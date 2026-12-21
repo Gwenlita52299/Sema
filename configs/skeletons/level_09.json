@@ -1,0 +1,60 @@
+{
+  "level": 9,
+  "split": "train",
+  "source_episodes": 4,
+  "raw_keystrokes_retained": 0,
+  "nodes": [
+    {
+      "id": "group4_on",
+      "kind": "group_on",
+      "group": 4,
+      "milestone": true,
+      "seen_episodes": 0,
+      "total_episodes": 4,
+      "primary_operator": null,
+      "median_step": null,
+      "median_pos_at_event": {}
+    },
+    {
+      "id": "exit_fb",
+      "kind": "exit",
+      "group": null,
+      "milestone": true,
+      "seen_episodes": 4,
+      "total_episodes": 4,
+      "primary_operator": "fb",
+      "median_step": 224.0,
+      "median_pos_at_event": {
+        "fb": [
+          192.0,
+          868.0
+        ],
+        "wg": [
+          96.0,
+          868.0
+        ]
+      }
+    },
+    {
+      "id": "exit_wg",
+      "kind": "exit",
+      "group": null,
+      "milestone": true,
+      "seen_episodes": 4,
+      "total_episodes": 4,
+      "primary_operator": "wg",
+      "median_step": 224.0,
+      "median_pos_at_event": {
+        "fb": [
+          192.0,
+          868.0
+        ],
+        "wg": [
+          96.0,
+          868.0
+        ]
+      }
+    }
+  ],
+  "dag_edges": []
+}

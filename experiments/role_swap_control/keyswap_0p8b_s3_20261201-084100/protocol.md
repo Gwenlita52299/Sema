@@ -1,0 +1,7 @@
+- model: GameScaling-0.8B-S3 (/Users/gwenlita/.cache/huggingface/hub/models--THUSI-Lab--GameScaling-0.8B-S3/snapshots/1b89640dcf2ef51fb53ad9338a0725e9622dd200), bf16 on MPS via tools/serve_gamescaling_mps.py
+- connector: THUSI-Lab/GameScaling evaluation/bench_eval/gameworld @ 8eb4789, agent qwen_3_vl_sft
+- condition: keyswap (prompt ACTION SPACE swapped: Watergirl told Up/Left/Right, Fireboy told W/A/D; SEMA_KEY_SWAP=1 maps executed keys w/a/s/d<->arrows instead of SFT_WASD_REMAP)
+- game: GameWorld 12_fireboy-and-watergirl, tasks 12_01..12_05, max_steps 100, repeat 3, clock paused, both roles same weights, no communication
+- knobs: SFT_THINK=1 SFT_TEMPERATURE=1 SFT_MEMORY_ROUNDS=5 SFT_RESIZE_HEIGHT=480 SFT_KEY_TIMELINE=1 SEMA_KEY_SWAP=1 SFT_SKIP_SPECIAL_TOKENS=0 stop=string <|action_end|> only
+- model profile: connector id qwen3-vl-8b-sft-g1 (endpoint overridden via SFT_ENDPOINT)
+- run date: 20261201-084100 on Apple M5

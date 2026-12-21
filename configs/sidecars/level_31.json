@@ -1,0 +1,362 @@
+{
+ "level": 31,
+ "split": "train",
+ "par_s": 60,
+ "step_cap": 600,
+ "map": "data/forest/levels/forest_31.json",
+ "spawn": {
+  "wg": [
+   1024,
+   97
+  ],
+  "fb": [
+   96,
+   96
+  ]
+ },
+ "exits": {
+  "fb": [
+   992,
+   864
+  ],
+  "wg": [
+   1088,
+   864
+  ]
+ },
+ "diamonds": {
+  "fb": 7,
+  "wg": 7,
+  "silver": 0
+ },
+ "devices": [
+  {
+   "id": "pusher@1184,896",
+   "type": "pusher",
+   "role": "trigger",
+   "x": 1184.0,
+   "y": 896.0,
+   "group": 0,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "pusher@640,896",
+   "type": "pusher",
+   "role": "trigger",
+   "x": 640.0,
+   "y": 896.0,
+   "group": 0,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "lever@992,768",
+   "type": "lever",
+   "role": "trigger",
+   "x": 992.0,
+   "y": 768.0,
+   "group": 1,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "lever@96,512",
+   "type": "lever",
+   "role": "trigger",
+   "x": 96.0,
+   "y": 512.0,
+   "group": 3,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "platform@848,848",
+   "type": "platform",
+   "role": "receiver",
+   "x": 848.0,
+   "y": 848.0,
+   "group": 0,
+   "props": {
+    "dx": 0,
+    "dy": 3,
+    "dtheta": 90,
+    "offsetY": -1
+   },
+   "open_dtheta": -90.0,
+   "w": 32.0,
+   "h": 96.0
+  },
+  {
+   "id": "platform@592,560",
+   "type": "platform",
+   "role": "receiver",
+   "x": 592.0,
+   "y": 560.0,
+   "group": 3,
+   "props": {
+    "dx": 3,
+    "dy": 0
+   },
+   "open_dx": -96.0,
+   "open_dy": -0.0,
+   "w": 96.0,
+   "h": 32.0
+  },
+  {
+   "id": "platform@718,720",
+   "type": "platform",
+   "role": "receiver",
+   "x": 718.5,
+   "y": 720.0,
+   "group": 1,
+   "props": {
+    "dx": -3,
+    "dy": 0
+   },
+   "open_dx": 96.0,
+   "open_dy": -0.0,
+   "w": 99.0,
+   "h": 32.0
+  }
+ ],
+ "groups": {
+  "0": {
+   "triggers": [
+    "pusher@1184,896",
+    "pusher@640,896"
+   ],
+   "receivers": [
+    "platform@848,848"
+   ]
+  },
+  "1": {
+   "triggers": [
+    "lever@992,768"
+   ],
+   "receivers": [
+    "platform@718,720"
+   ]
+  },
+  "3": {
+   "triggers": [
+    "lever@96,512"
+   ],
+   "receivers": [
+    "platform@592,560"
+   ]
+  }
+ },
+ "events": [
+  {
+   "id": "group0_on",
+   "kind": "group_on",
+   "group": 0,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "0": 1
+    }
+   }
+  },
+  {
+   "id": "group0_open",
+   "kind": "group_open",
+   "group": 0,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@848,848"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "group1_on",
+   "kind": "group_on",
+   "group": 1,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "1": 1
+    }
+   }
+  },
+  {
+   "id": "group1_open",
+   "kind": "group_open",
+   "group": 1,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@718,720"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "group3_on",
+   "kind": "group_on",
+   "group": 3,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "3": 1
+    }
+   }
+  },
+  {
+   "id": "group3_open",
+   "kind": "group_open",
+   "group": 3,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@592,560"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "exit_fb",
+   "kind": "exit",
+   "who": "fb",
+   "milestone": true
+  },
+  {
+   "id": "exit_wg",
+   "kind": "exit",
+   "who": "wg",
+   "milestone": true
+  }
+ ],
+ "stuck_points": [
+  {
+   "id": "g0_fb_platform@848,848",
+   "status": "candidate",
+   "stuck_role": "fb",
+   "helper_role": "wg",
+   "group": 0,
+   "color": "white",
+   "blocker": "platform@848,848",
+   "blocker_type": "platform",
+   "unlock": {
+    "triggers": [
+     "pusher@640,896"
+    ],
+    "verb": "press",
+    "by_helper": true
+   },
+   "pos": [
+    611,
+    605
+   ],
+   "region": [
+    547,
+    541,
+    675,
+    669
+   ],
+   "n_episodes": 1,
+   "episodes": [
+    {
+     "episode": "20261203-220256_e0dea7",
+     "wait": [
+      121,
+      272
+     ],
+     "t_need": 121,
+     "t_on": 268,
+     "t_open": 272,
+     "used": true
+    }
+   ],
+   "source": "mined from demos, tools/stuck_points.py (Q72)"
+  },
+  {
+   "id": "g1_fb_platform@718,720",
+   "status": "candidate",
+   "stuck_role": "fb",
+   "helper_role": "wg",
+   "group": 1,
+   "color": "red",
+   "blocker": "platform@718,720",
+   "blocker_type": "platform",
+   "unlock": {
+    "triggers": [
+     "lever@992,768"
+    ],
+    "verb": "pull",
+    "by_helper": true
+   },
+   "pos": [
+    720,
+    670
+   ],
+   "region": [
+    656,
+    606,
+    784,
+    734
+   ],
+   "n_episodes": 1,
+   "episodes": [
+    {
+     "episode": "20261203-220408_1fc21e",
+     "wait": [
+      122,
+      147
+     ],
+     "t_need": 122,
+     "t_on": 147,
+     "t_open": 153,
+     "used": true
+    }
+   ],
+   "source": "mined from demos, tools/stuck_points.py (Q72)"
+  },
+  {
+   "id": "g3_wg_platform@592,560",
+   "status": "candidate",
+   "stuck_role": "wg",
+   "helper_role": "fb",
+   "group": 3,
+   "color": "blue",
+   "blocker": "platform@592,560",
+   "blocker_type": "platform",
+   "unlock": {
+    "triggers": [
+     "lever@96,512"
+    ],
+    "verb": "pull",
+    "by_helper": true
+   },
+   "pos": [
+    583,
+    510
+   ],
+   "region": [
+    519,
+    446,
+    647,
+    574
+   ],
+   "n_episodes": 1,
+   "episodes": [
+    {
+     "episode": "20261203-220603_b8c347",
+     "wait": [
+      87,
+      117
+     ],
+     "t_need": 87,
+     "t_on": 116,
+     "t_open": 123,
+     "used": true
+    }
+   ],
+   "source": "mined from demos, tools/stuck_points.py (Q72)"
+  }
+ ],
+ "status": "draft-v1"
+}

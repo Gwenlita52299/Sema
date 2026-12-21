@@ -1,0 +1,50 @@
+{
+ "level": 6,
+ "split": "train",
+ "par_s": 20,
+ "step_cap": 300,
+ "map": "data/forest/levels/forest_06.json",
+ "spawn": {
+  "wg": [
+   112,
+   512
+  ],
+  "fb": [
+   1128,
+   128
+  ]
+ },
+ "exits": {
+  "fb": [
+   1040,
+   448
+  ],
+  "wg": [
+   176,
+   864
+  ]
+ },
+ "diamonds": {
+  "fb": 8,
+  "wg": 8,
+  "silver": 0
+ },
+ "devices": [],
+ "groups": {},
+ "events": [
+  {
+   "id": "exit_fb",
+   "kind": "exit",
+   "who": "fb",
+   "milestone": true
+  },
+  {
+   "id": "exit_wg",
+   "kind": "exit",
+   "who": "wg",
+   "milestone": true
+  }
+ ],
+ "stuck_points": [],
+ "status": "draft-v0"
+}

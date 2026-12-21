@@ -1,0 +1,258 @@
+{
+  "level": 8,
+  "split": "train",
+  "source_episodes": 3,
+  "raw_keystrokes_retained": 0,
+  "nodes": [
+    {
+      "id": "group0_on",
+      "kind": "group_on",
+      "group": 0,
+      "milestone": true,
+      "seen_episodes": 3,
+      "total_episodes": 3,
+      "primary_operator": null,
+      "median_step": 100,
+      "median_pos_at_event": {
+        "fb": [
+          830.4,
+          156.5
+        ],
+        "wg": [
+          698.6,
+          156.5
+        ]
+      }
+    },
+    {
+      "id": "group0_open",
+      "kind": "group_open",
+      "group": 0,
+      "milestone": false,
+      "seen_episodes": 3,
+      "total_episodes": 3,
+      "primary_operator": null,
+      "median_step": 106,
+      "median_pos_at_event": {
+        "fb": [
+          719.3,
+          55.0
+        ],
+        "wg": [
+          698.6,
+          156.5
+        ]
+      }
+    },
+    {
+      "id": "group1_on",
+      "kind": "group_on",
+      "group": 1,
+      "milestone": true,
+      "seen_episodes": 3,
+      "total_episodes": 3,
+      "primary_operator": "fb",
+      "median_step": 204,
+      "median_pos_at_event": {
+        "fb": [
+          453.2,
+          860.0
+        ],
+        "wg": [
+          186.6,
+          860.3
+        ]
+      }
+    },
+    {
+      "id": "group1_open",
+      "kind": "group_open",
+      "group": 1,
+      "milestone": false,
+      "seen_episodes": 3,
+      "total_episodes": 3,
+      "primary_operator": null,
+      "median_step": 213,
+      "median_pos_at_event": {
+        "fb": [
+          805.5,
+          860.5
+        ],
+        "wg": [
+          180.6,
+          860.3
+        ]
+      }
+    },
+    {
+      "id": "group2_on",
+      "kind": "group_on",
+      "group": 2,
+      "milestone": true,
+      "seen_episodes": 3,
+      "total_episodes": 3,
+      "primary_operator": "wg",
+      "median_step": 205,
+      "median_pos_at_event": {
+        "fb": [
+          399.1,
+          827.3
+        ],
+        "wg": [
+          180.2,
+          860.5
+        ]
+      }
+    },
+    {
+      "id": "group2_open",
+      "kind": "group_open",
+      "group": 2,
+      "milestone": false,
+      "seen_episodes": 3,
+      "total_episodes": 3,
+      "primary_operator": null,
+      "median_step": 214,
+      "median_pos_at_event": {
+        "fb": [
+          417.0,
+          804.0
+        ],
+        "wg": [
+          186.6,
+          860.3
+        ]
+      }
+    },
+    {
+      "id": "group5_on",
+      "kind": "group_on",
+      "group": 5,
+      "milestone": true,
+      "seen_episodes": 3,
+      "total_episodes": 3,
+      "primary_operator": null,
+      "median_step": 78,
+      "median_pos_at_event": {
+        "fb": [
+          911.6,
+          156.5
+        ],
+        "wg": [
+          698.6,
+          170.9
+        ]
+      }
+    },
+    {
+      "id": "group5_open",
+      "kind": "group_open",
+      "group": 5,
+      "milestone": false,
+      "seen_episodes": 3,
+      "total_episodes": 3,
+      "primary_operator": null,
+      "median_step": 83,
+      "median_pos_at_event": {
+        "fb": [
+          850.0,
+          156.5
+        ],
+        "wg": [
+          698.6,
+          170.9
+        ]
+      }
+    },
+    {
+      "id": "exit_fb",
+      "kind": "exit",
+      "group": null,
+      "milestone": true,
+      "seen_episodes": 3,
+      "total_episodes": 3,
+      "primary_operator": "fb",
+      "median_step": 334,
+      "median_pos_at_event": {
+        "fb": [
+          384,
+          388
+        ],
+        "wg": [
+          736,
+          388
+        ]
+      }
+    },
+    {
+      "id": "exit_wg",
+      "kind": "exit",
+      "group": null,
+      "milestone": true,
+      "seen_episodes": 3,
+      "total_episodes": 3,
+      "primary_operator": "wg",
+      "median_step": 334,
+      "median_pos_at_event": {
+        "fb": [
+          384,
+          388
+        ],
+        "wg": [
+          736,
+          388
+        ]
+      }
+    }
+  ],
+  "dag_edges": [
+    {
+      "from": "group0_on",
+      "to": "group0_open"
+    },
+    {
+      "from": "group0_open",
+      "to": "group1_on"
+    },
+    {
+      "from": "group0_open",
+      "to": "group2_on"
+    },
+    {
+      "from": "group1_on",
+      "to": "group1_open"
+    },
+    {
+      "from": "group1_open",
+      "to": "exit_fb"
+    },
+    {
+      "from": "group1_open",
+      "to": "exit_wg"
+    },
+    {
+      "from": "group2_on",
+      "to": "group1_open"
+    },
+    {
+      "from": "group2_on",
+      "to": "group2_open"
+    },
+    {
+      "from": "group2_open",
+      "to": "exit_fb"
+    },
+    {
+      "from": "group2_open",
+      "to": "exit_wg"
+    },
+    {
+      "from": "group5_on",
+      "to": "group5_open"
+    },
+    {
+      "from": "group5_open",
+      "to": "group0_on"
+    }
+  ]
+}

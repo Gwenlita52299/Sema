@@ -1,0 +1,242 @@
+[
+  {
+    "task": "12_01",
+    "run": "/Users/gwenlita/Documents/ai_product/Sema/results/keyswap_0p8b_s3_20261130-230156/sema_zero_shot_fbwg_paused_20261130_230207/runs/run_001_12_fireboy-and-watergirl_12_01_qwen3-vl-8b-sft-g1,qwen3-vl-8b-sft-g1",
+    "status": "fail",
+    "progress": 0.5,
+    "score": 1.0,
+    "target": 2.0,
+    "peak": {
+      "fireboy": 1,
+      "watergirl": 0
+    },
+    "deaths": {
+      "fireboy": 1,
+      "watergirl": 1
+    },
+    "moved": {
+      "fireboy": 467,
+      "watergirl": 401
+    },
+    "best_gain": {
+      "fireboy": 467,
+      "watergirl": 357
+    },
+    "agents": {
+      "agent_0": {
+        "role": "Watergirl",
+        "steps": 100,
+        "presses": 324,
+        "own": 287,
+        "partner": 0,
+        "junk": 37,
+        "slots": 600,
+        "empty": 344,
+        "think": 1
+      },
+      "agent_1": {
+        "role": "Fireboy",
+        "steps": 99,
+        "presses": 126,
+        "own": 89,
+        "partner": 0,
+        "junk": 37,
+        "slots": 594,
+        "empty": 506,
+        "think": 0
+      }
+    }
+  },
+  {
+    "task": "12_02",
+    "run": "/Users/gwenlita/Documents/ai_product/Sema/results/keyswap_0p8b_s3_20261130-230156/sema_zero_shot_fbwg_paused_20261130_230207/runs/run_002_12_fireboy-and-watergirl_12_02_qwen3-vl-8b-sft-g1,qwen3-vl-8b-sft-g1",
+    "status": "fail",
+    "progress": 0.0,
+    "score": 0.0,
+    "target": 7.0,
+    "peak": {
+      "fireboy": 0,
+      "watergirl": 0
+    },
+    "deaths": {
+      "fireboy": 0,
+      "watergirl": 6
+    },
+    "moved": {
+      "fireboy": 193,
+      "watergirl": 384
+    },
+    "best_gain": {
+      "fireboy": 153,
+      "watergirl": 341
+    },
+    "agents": {
+      "agent_0": {
+        "role": "Watergirl",
+        "steps": 100,
+        "presses": 481,
+        "own": 455,
+        "partner": 20,
+        "junk": 6,
+        "slots": 600,
+        "empty": 185,
+        "think": 0
+      },
+      "agent_1": {
+        "role": "Fireboy",
+        "steps": 99,
+        "presses": 363,
+        "own": 295,
+        "partner": 0,
+        "junk": 68,
+        "slots": 594,
+        "empty": 337,
+        "think": 0
+      }
+    }
+  },
+  {
+    "task": "12_03",
+    "run": "/Users/gwenlita/Documents/ai_product/Sema/results/keyswap_0p8b_s3_20261130-230156/sema_zero_shot_fbwg_paused_20261130_230207/runs/run_003_12_fireboy-and-watergirl_12_03_qwen3-vl-8b-sft-g1,qwen3-vl-8b-sft-g1",
+    "status": "fail",
+    "progress": 0.375,
+    "score": 6.0,
+    "target": 16.0,
+    "peak": {
+      "fireboy": 4,
+      "watergirl": 4
+    },
+    "deaths": {
+      "fireboy": 3,
+      "watergirl": 4
+    },
+    "moved": {
+      "fireboy": 649,
+      "watergirl": 551
+    },
+    "best_gain": {
+      "fireboy": 120,
+      "watergirl": 114
+    },
+    "agents": {
+      "agent_0": {
+        "role": "Watergirl",
+        "steps": 100,
+        "presses": 704,
+        "own": 674,
+        "partner": 30,
+        "junk": 0,
+        "slots": 600,
+        "empty": 119,
+        "think": 0
+      },
+      "agent_1": {
+        "role": "Fireboy",
+        "steps": 99,
+        "presses": 430,
+        "own": 430,
+        "partner": 0,
+        "junk": 0,
+        "slots": 594,
+        "empty": 308,
+        "think": 0
+      }
+    }
+  },
+  {
+    "task": "12_04",
+    "run": "/Users/gwenlita/Documents/ai_product/Sema/results/keyswap_0p8b_s3_20261130-230156/sema_zero_shot_fbwg_paused_20261130_230207/runs/run_004_12_fireboy-and-watergirl_12_04_qwen3-vl-8b-sft-g1,qwen3-vl-8b-sft-g1",
+    "status": "fail",
+    "progress": 0.25,
+    "score": 5.0,
+    "target": 20.0,
+    "peak": {
+      "fireboy": 3,
+      "watergirl": 3
+    },
+    "deaths": {
+      "fireboy": 4,
+      "watergirl": 1
+    },
+    "moved": {
+      "fireboy": 302,
+      "watergirl": 316
+    },
+    "best_gain": {
+      "fireboy": 183,
+      "watergirl": 202
+    },
+    "agents": {
+      "agent_0": {
+        "role": "Watergirl",
+        "steps": 100,
+        "presses": 433,
+        "own": 386,
+        "partner": 0,
+        "junk": 47,
+        "slots": 600,
+        "empty": 245,
+        "think": 0
+      },
+      "agent_1": {
+        "role": "Fireboy",
+        "steps": 99,
+        "presses": 564,
+        "own": 564,
+        "partner": 0,
+        "junk": 0,
+        "slots": 594,
+        "empty": 171,
+        "think": 0
+      }
+    }
+  },
+  {
+    "task": "12_05",
+    "run": "/Users/gwenlita/Documents/ai_product/Sema/results/keyswap_0p8b_s3_20261130-230156/sema_zero_shot_fbwg_paused_20261130_230207/runs/run_005_12_fireboy-and-watergirl_12_05_qwen3-vl-8b-sft-g1,qwen3-vl-8b-sft-g1",
+    "status": "fail",
+    "progress": 0.0,
+    "score": 0.0,
+    "target": 12.0,
+    "peak": {
+      "fireboy": 0,
+      "watergirl": 0
+    },
+    "deaths": {
+      "fireboy": 0,
+      "watergirl": 0
+    },
+    "moved": {
+      "fireboy": 21,
+      "watergirl": 0
+    },
+    "best_gain": {
+      "fireboy": 1,
+      "watergirl": 0
+    },
+    "agents": {
+      "agent_0": {
+        "role": "Watergirl",
+        "steps": 100,
+        "presses": 10,
+        "own": 0,
+        "partner": 10,
+        "junk": 0,
+        "slots": 600,
+        "empty": 590,
+        "think": 0
+      },
+      "agent_1": {
+        "role": "Fireboy",
+        "steps": 99,
+        "presses": 368,
+        "own": 368,
+        "partner": 0,
+        "junk": 0,
+        "slots": 594,
+        "empty": 304,
+        "think": 1
+      }
+    }
+  }
+]

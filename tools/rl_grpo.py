@@ -1,0 +1,1223 @@
+"""GRPO loss, dual-bucket advantage, rollout-trace bridge, and RL-A / RL-B update loop for SEMA
+(Q20, Q39, Q45, Q55-Q58).
+
+CLI dry-run on recorded `eval_sema.py --trace basic|frames` episodes (no GPU needed):
+    python3 tools/rl_grpo.py --episodes results/eval/<run>/items/L05_*/episodes/L05_*.json --stage rl_b
+
+Design goals (coupling SFT -> RL-A -> RL-B):
+  1. Action-grammar consistency (Q39): policy, old, and reference log-probs all share `masked_token_logprobs`,
+     applying the exact same `mask_ids` layout as `tools/train_sft.py` so ratios and KLs are valid under W/A/D mask.
+  2. Dual-bucket credit assignment:
+       - Action bucket (`<|action_start|>..<|action_end|>`, non-deterministic grammar slots only):
+         receives `A_task` ONLY, anchored by `beta_action` KL. Never polluted by message-length penalties.
+       - Think/Msg bucket (post-`<think>` sampled tokens through `</think>` / pre-action, message gate + `<msg>` tokens):
+         receives `A_task + A_eff` (`A_eff == 0` in RL-A), anchored by `beta_think` KL (weak/zero in RL-B so KL
+         does not pull compressed messages back to verbose SFT templates).
+     The two buckets are normalized independently (`L = L_action + lambda_msg * L_think`) so ~60 `<msg>` tokens
+     are not drowned out 200:1 by ~12,000 action tokens in an episode.
+  3. Lexicographic efficiency gating in RL-B (Q45, Q58):
+       - `A_eff` is computed ONLY among episodes in the group that reach the top `R_task` tier AND meet
+         `min_eff_r_task` (failing / lower-milestone episodes get `A_eff = 0`, preventing silence collapse).
+       - Invalid headers (`bad_headers`) and premature/unfounded DONE (`false_dones`) penalize efficiency score.
+       - `A_eff` is bounded by `eps_eff` (default 0.5 = half the 1.0 milestone step), staying subordinate to `A_task`.
+  4. Micro-batch / gradient-accumulation exactness:
+       - One episode has 300-600 VLM steps, so backward runs step-by-step. `plan_episode_scales()` precomputes exact
+         per-step bucket denominators so summing `step_grpo_loss(...).backward()` over all steps of a group matches
+         hierarchical episode-first group averaging (Q20) identically.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "tools") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tools"))
+
+import sema_format as sf  # noqa: E402
+import sidecar_events as se  # noqa: E402
+
+THINK_INNER_RE = re.compile(r"<think>(.*?)</think>", re.S)
+EXIT_Y_OFFSET_PX = 36.0     # gameAPI exit target sits 36px below sidecar Tiled exit coordinate
+GOAL_DIST_KEYS = (("fb", "fireboy_distance_to_goal"), ("wg", "watergirl_distance_to_goal"))
+
+
+# ------------------------------------------------------------------ config & records
+
+@dataclass
+class GRPOConfig:
+    stage: str = "rl_a"                 # "rl_a" (task milestones only) | "rl_b" (task + lexicographic msg efficiency)
+    clip_low: float = 0.2
+    clip_high: float = 0.2
+    beta_action: float = 0.02           # KL penalty on action tokens (RL-B typically raises e.g. 0.04 vs ref=RL-A)
+    beta_think: float = 0.02            # KL penalty on think/msg tokens (RL-B typically lowers e.g. 0.0-0.005)
+    lambda_msg: float = 1.0             # weight of think/msg bucket loss relative to action bucket loss
+    norm_task_std: bool = True          # divide (R_task - mean) by group std (False -> Dr.GRPO centered advantage)
+    adv_eps: float = 1e-6
+
+    # RL-B communication token efficiency (Q45, Q58)
+    eps_eff: float = 0.5                # max magnitude of efficiency advantage (half of 1.0 milestone step)
+    t_max: int = 320                    # episode comm-token normalization budget (~10 msgs x 32 tokens)
+    min_eff_r_task: float = 1.0         # never award efficiency bonus below this R_task (prevents 0-score silence)
+    eff_tier_tol: float = 1e-6          # episodes within `max(R_task) - tol` share the top task tier
+    eff_require_success: bool = False   # if True, only full successes compete on token efficiency
+    bad_header_penalty: float = 0.25    # subtracted from normalized eff_score per unparseable header
+    false_done_penalty: float = 0.25    # subtracted from normalized eff_score per unfounded DONE
+    silent_think_weight: float = 0.15   # relative weight of silent-step think gate vs msg-step think tokens (0..1)
+    death_discount: float = 1.0         # Q56: keep earned milestones on death (1.0); lower (<1.0) if death rate rises
+    temperature: float = 1.0            # sampling temperature used during rollout (must match behavior policy)
+    count_open_exits: bool = False      # also credit individual arrivals verified by the game's door sensors
+    task_std_floor: float = 0.0         # lower bound in reward units for the GRPO normalization denominator
+
+    def __post_init__(self) -> None:
+        if self.stage not in ("rl_a", "rl_b"):
+            raise ValueError(f"stage must be 'rl_a' or 'rl_b', got {self.stage!r}")
+        if self.temperature <= 0.0:
+            raise ValueError(f"temperature must be > 0 for GRPO log-prob evaluation, got {self.temperature!r}")
+        if not math.isfinite(self.task_std_floor) or self.task_std_floor < 0:
+            raise ValueError("task_std_floor must be finite and non-negative")
+
+
+@dataclass
+class EpisodeOutcome:
+    """Summary of one rollout episode (both roles combined) for group advantage calculation."""
+    episode_id: str
+    level: int
+    r_task: float                       # from compute_r_task()
+    success: bool
+    died: bool = False
+    comm_tokens: int = 0                # total <msg> communication tokens actually sent by both roles
+    n_messages: int = 0                 # total <msg> tags emitted
+    bad_headers: int = 0                # headers that failed sema_format.parse_header
+    false_dones: int = 0                # DONE sent before sidecar confirmed a mechanism event / unknown task id
+    n_action_tokens: int = 0            # sum of active (non-deterministic) action tokens across all steps of both roles
+    n_think_tokens_weighted: float = 0.0  # sum of weighted think/msg tokens across all steps
+    cot_tokens: int = 0                 # total non-<msg> reasoning (spatial CoT) tokens inside <think>
+
+
+@dataclass
+class EpisodeAdvantage:
+    episode_id: str
+    a_task: float
+    a_eff: float
+    eff_eligible: bool
+    eff_score: float
+
+
+@dataclass
+class StepRecord:
+    """One un-tokenized policy decision step reconstructed from an `eval_sema.py --trace frames` rollout."""
+    episode_id: str
+    level: int
+    role: str
+    t: int
+    history: list[dict]                 # [{"image": Path, "extra": str, "action": str, "msg": str | None}]
+    current_image: Path
+    current_extra: str
+    target_text: str                    # assistant completion (may include prefilled "<think>" / finish_text suffix)
+    has_msg: bool
+    comm_prompt: bool = True
+    hist_actions: bool = False          # False matches v3/v4 (`--hist-actions none`)
+    prompt_style: str = "full"          # "compact" for Step 1/2/2d checkpoints
+    token_ids: list[int] | None = None  # exact rollout-sampled token IDs after prefilled "<think>"
+    msg: str | None = None              # actual <msg> payload sent on this step (None if silent or comm="none")
+
+
+@dataclass
+class TokenizedStep:
+    """One model-ready rollout step aligned with `train_sft.model_forward` and `step_grpo_loss`."""
+    episode_id: str
+    role: str
+    t: int
+    item: dict                          # model inputs (input_ids, attention_mask, pixel_values, image_grid_thw, ...)
+    target_ids: Any                     # (n_t,) LongTensor
+    mask_ids: Any                       # (n_t, W) LongTensor (-1 padded)
+    action_start_idx: int               # token offset of `<|action_start|>` inside target_ids
+    has_msg: bool
+    comm_tokens: int                    # <msg> communication token count actually sent (0 when no <msg> sent)
+    n_action_tokens: int                # active non-deterministic action token count
+    n_think_tokens_weighted: float      # weighted think/msg token count for this step
+    cot_tokens: int = 0                 # non-<msg> spatial CoT token count inside <think> (tracked separately)
+
+
+# ------------------------------------------------------------------ milestone reward R_task (Q55, Q56)
+
+def compute_r_task(sidecar: dict, first_hit: dict[str, int | None], success: bool,
+                   died: bool = False, death_discount: float = 1.0) -> tuple[float, dict]:
+    """One-shot milestone reward R_task (Q55):
+      +1 for every sidecar event with `milestone == True` achieved at least once (coop devices + each exit),
+      +B (total count of milestone events in the sidecar) when both characters reach their exits (`success`),
+      optionally scaled by `death_discount` if `died` and not `success` (Q56).
+    """
+    milestones = [e["id"] for e in sidecar.get("events") or [] if e.get("milestone")]
+    hits = [eid for eid in milestones if first_hit.get(eid) is not None]
+    b_bonus = float(len(milestones)) if success else 0.0
+    raw = float(len(hits)) + b_bonus
+    reward = raw * float(death_discount) if (died and not success) else raw
+    return reward, {"milestones_hit": len(hits), "milestones_total": len(milestones),
+                    "completion_bonus": b_bonus, "raw": raw, "reward": reward}
+
+
+# ------------------------------------------------------------------ eval_sema trace -> milestones, validity, StepRecords
+
+def _state_from_trace_step(step_entry: dict | None, exits: dict | None) -> dict | None:
+    """Build a minimal `getState()`-shaped dict for `sidecar_events.first_steps`.
+
+    Prefers the exact gameAPI `fireboy_distance_to_goal` / `watergirl_distance_to_goal` fields preserved in
+    eval_sema traces. Falls back to `(ex_x, ex_y + EXIT_Y_OFFSET_PX)` distance from `pos` only for legacy traces
+    that lack those fields (never zeroing a 36px radius around the unshifted sidecar exit).
+    """
+    if not isinstance(step_entry, dict):
+        return None
+    gs: dict[str, Any] = {}
+    nested_gs = ((step_entry.get("state") or {}).get("game_state")) or {}
+    pos = step_entry.get("pos") or {}
+    for role, key in GOAL_DIST_KEYS:
+        val = step_entry.get(key)
+        if val is None:
+            val = nested_gs.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
+            gs[key] = float(val)
+            continue
+        if exits:
+            p = pos.get(role)
+            ex = exits.get(role)
+            if p and ex and p.get("x") is not None and p.get("y") is not None:
+                gs[key] = math.hypot(float(p["x"]) - float(ex[0]), float(p["y"]) - (float(ex[1]) + EXIT_Y_OFFSET_PX))
+    return {"game_state": gs} if gs else None
+
+
+def _at_open_exit(step: dict, role: str) -> bool:
+    """Door 1 responds exclusively to fb and door 2 to wg. The game finishes when both are up.
+
+    A matching character can hold a fully raised door while its center is still ~39 px from the
+    gameAPI target. Require both ongoing contact and full lift to exclude fly-bys and closing doors.
+    """
+    doors = (step.get("mech") or {}).get("doors") or {}
+    door = doors.get({"fb": "door1", "wg": "door2"}[role]) or {}
+    pos = (step.get("pos") or {}).get(role) or {}
+    return (door.get("open") is True and door.get("up") is True and pos.get("alive") is True
+            and not (step.get("dying") or {}).get(role))
+
+
+def extract_episode_milestones(ep: dict, sidecar: dict, *, count_open_exits: bool = False) -> dict[str, int | None]:
+    """Extract `{event_id: first_step | None}` from an `eval_sema.py` episode dict.
+
+    Reuses `sidecar_events.first_steps` on `steps_log` + `final` mechanism/distance snapshots, prefers exact
+    gameAPI `distance_to_goal` fields when present (even if `mech` is absent on a step), merges with
+    `ep["skills"]["switch_events"]`, and marks both exit milestones on `outcome == "success"`.
+    """
+    exits = sidecar.get("exits")
+    seq: list[dict] = []
+    for s in ep.get("steps_log") or []:
+        seq.append({"mechanisms": s.get("mech"), "state": _state_from_trace_step(s, exits)})
+    fin = ep.get("final")
+    if isinstance(fin, dict) and (fin.get("mech") or fin.get("pos")
+                                  or fin.get("fireboy_distance_to_goal") is not None
+                                  or fin.get("watergirl_distance_to_goal") is not None):
+        seq.append({"mechanisms": fin.get("mech"), "state": _state_from_trace_step(fin, exits)})
+
+    hits = se.first_steps(sidecar, seq)
+    if count_open_exits:
+        snapshots = list(ep.get("steps_log") or [])
+        if isinstance(fin, dict):
+            snapshots.append(fin)
+        for event in sidecar.get("events") or []:
+            if event.get("kind") != "exit" or event.get("who") not in sf.ROLES:
+                continue
+            prior = hits[event["id"]]
+            for index, step in enumerate(snapshots):
+                if prior is not None and index >= prior:
+                    break
+                if _at_open_exit(step, event["who"]):
+                    hits[event["id"]] = index
+                    break
+
+    # Merge any pre-computed switch_events from skill_metrics (covers traces where mech was not stored per step)
+    for sw in ((ep.get("skills") or {}).get("switch_events") or []):
+        eid, step = sw.get("id"), sw.get("step")
+        if eid in hits and hits[eid] is None and step is not None:
+            hits[eid] = int(step)
+
+    if ep.get("outcome") == "success":
+        end_t = int(ep.get("steps") or len(seq))
+        for e in sidecar.get("events") or []:
+            if e.get("kind") == "exit" and hits.get(e["id"]) is None:
+                hits[e["id"]] = end_t
+    return hits
+
+
+def count_comm_validity(ep: dict) -> tuple[int, int]:
+    """Return `(bad_headers, false_dones)` for an `eval_sema.py` episode (aligned with `tools/behavior_metrics.py`).
+
+    - `bad_headers`: messages failing `sema_format.parse_header` (or logged as `bad_header` in `queue_log`).
+    - `false_dones`: `DONE` entries in `queue_log` that either reference an unknown task (`done_unknown`) or
+      have no mechanism switch event between task enqueue (`t_enq - 1`) and `DONE` (`t_done`).
+    """
+    qlog = ep.get("queue_log") or []
+    bad_q = sum(1 for e in qlog if e.get("event") == "bad_header")
+    bad_s = 0
+    for s in ep.get("steps_log") or []:
+        for r in sf.ROLES:
+            m = (s.get(r) or {}).get("msg")
+            if m and sf.parse_header(m) is None:
+                bad_s += 1
+    bad_headers = max(bad_q, bad_s)
+
+    sw_steps = sorted(
+        int(e["step"]) for e in ((ep.get("skills") or {}).get("switch_events") or [])
+        if e.get("step") is not None
+    )
+    enq = {e["n"]: int(e["t"]) for e in qlog if e.get("event") == "enqueued" and "n" in e}
+    dones = [e for e in qlog if e.get("event") in ("done", "done_unknown")]
+    supported = 0
+    for e in dones:
+        if e.get("event") == "done_unknown":
+            continue
+        t0 = enq.get(e.get("n"))
+        if t0 is not None and any(t0 - 1 <= k <= int(e["t"]) for k in sw_steps):
+            supported += 1
+    false_dones = max(0, len(dones) - supported)
+    return bad_headers, false_dones
+
+
+def think_body_text(target_text: str) -> str:
+    """Text inside `<think>...</think>`, stripped of surrounding whitespace (empty string for silent steps)."""
+    m = THINK_INNER_RE.search(target_text or "")
+    return m.group(1).strip() if m else ""
+
+
+def msg_body_text(target_text: str) -> str:
+    """Actually-sent `<msg>...</msg>` payload inside reasoning (empty string when no message is emitted)."""
+    return sf.extract_msg(target_text or "") or ""
+
+
+def cot_body_text(target_text: str) -> str:
+    """Non-`<msg>` reasoning (spatial CoT) inside `<think>...</think>`, stripped of whitespace."""
+    body = think_body_text(target_text)
+    if not body:
+        return ""
+    return sf.MSG_RE.sub("", body).strip()
+
+
+def count_text_tokens(text: str, tokenizer=None) -> int:
+    """Token count for a plain text string (0 for empty/whitespace-only text)."""
+    s = (text or "").strip()
+    if not s:
+        return 0
+    if tokenizer is not None:
+        return len(tokenizer.encode(s, add_special_tokens=False))
+    return max(1, (len(s) + 3) // 4)
+
+
+def count_comm_tokens(target_text: str, tokenizer=None) -> int:
+    """Token count of the `<msg>` communication payload ONLY (Q45).
+
+    Excludes spatial CoT / private reasoning inside `<think>` so silent CoT steps count 0 toward the RL-B
+    communication budget (`t_max`).
+    """
+    return count_text_tokens(msg_body_text(target_text), tokenizer)
+
+
+def count_cot_tokens(target_text: str, tokenizer=None) -> int:
+    """Token count of non-`<msg>` reasoning (spatial CoT) inside `<think>...</think>`."""
+    return count_text_tokens(cot_body_text(target_text), tokenizer)
+
+
+def _normalize_target_text(raw_text: str) -> str:
+    t = raw_text or ""
+    if not t.startswith("<think>"):
+        t = "<think>" + t
+    return t
+
+
+def _is_replayed_role(step_entry: dict, role: str) -> bool:
+    rep = step_entry.get("replay")
+    if rep is True:
+        return True
+    if isinstance(rep, (list, tuple, set)):
+        return role in rep
+    return False
+
+
+def build_rollout_steps(
+    ep: dict,
+    frames_dir: Path,
+    episode_id: str | None = None,
+    hist_actions: bool = False,
+    comm_prompt: bool | None = None,
+    max_history: int = 5,
+    require_frames: bool = True,
+    prompt_style: str = "full",
+) -> list[StepRecord]:
+    """Reconstruct per-step policy decision records from an `eval_sema.py --trace frames` episode.
+
+    Skips prefix-replayed steps (`--prefix`) and steps where the policy request failed (`err`).
+    Each StepRecord carries lightweight image paths (loaded lazily during tokenization).
+    """
+    eid = episode_id or str(ep.get("episode") or f"L{int(ep['level']):02d}")
+    level = int(ep["level"])
+    use_comm = sf.comm_enabled(ep.get("comm", "msg")) if comm_prompt is None else sf.comm_enabled(comm_prompt)
+    log = ep.get("steps_log") or []
+    out: list[StepRecord] = []
+
+    for role in sf.ROLES:
+        hist: list[dict] = []
+        for s in log:
+            t = int(s["t"])
+            rr = s.get(role) or {}
+            img_path = frames_dir / f"{t:04d}_{role}.jpg"
+            if require_frames and not img_path.exists():
+                raise FileNotFoundError(f"missing traced frame {img_path} (run eval_sema with --trace frames)")
+            extra = rr.get("extra", "")
+            action = rr.get("action") or ""
+            msg = rr.get("msg")
+            raw_text = rr.get("text")
+            raw_tok_ids = rr.get("token_ids")
+
+            if not _is_replayed_role(s, role) and not rr.get("err") and (raw_text or raw_tok_ids):
+                out.append(StepRecord(
+                    episode_id=eid,
+                    level=level,
+                    role=role,
+                    t=t,
+                    history=[dict(h) for h in hist[-max_history:]] if max_history > 0 else [],
+                    current_image=img_path,
+                    current_extra=extra,
+                    target_text=_normalize_target_text(raw_text) if raw_text else "",
+                    has_msg=bool(msg),
+                    comm_prompt=use_comm,
+                    hist_actions=hist_actions,
+                    prompt_style=prompt_style,
+                    token_ids=[int(i) for i in raw_tok_ids] if raw_tok_ids is not None else None,
+                    msg=msg,
+                ))
+            hist.append({"image": img_path, "extra": extra, "action": action, "msg": msg})
+    return out
+
+
+def _load_pil_image(path: Path, height: int):
+    from PIL import Image
+    im = Image.open(path).convert("RGB")
+    if height and im.height != height:
+        im = im.resize((max(1, round(im.width * height / im.height)), height), Image.BILINEAR)
+    return im
+
+
+def step_to_prompt_chat(
+    step: StepRecord,
+    image_height: int = sf.IMAGE_HEIGHT,
+    image_loader: Callable[[Path, int], Any] | None = None,
+    prefill: str = "<think>",
+) -> list[dict]:
+    """Render a StepRecord into prompt chat messages matching rollout (`continue_final_message=True`)."""
+    load_fn = image_loader or _load_pil_image
+    msgs: list[dict] = [{"role": "system", "content": sf.system_prompt(step.role, step.level, step.comm_prompt,
+                                                                       style=step.prompt_style)}]
+    for h in step.history:
+        msgs.append({"role": "user", "content": sf.user_content(load_fn(h["image"], image_height), h["extra"])})
+        msgs.append({"role": "assistant", "content": sf.history_text(h["action"], h["msg"], step.hist_actions)})
+    msgs.append({"role": "user", "content": sf.user_content(load_fn(step.current_image, image_height), step.current_extra)})
+    if prefill:
+        msgs.append({"role": "assistant", "content": prefill})
+    return msgs
+
+
+def step_to_chat(step: StepRecord, image_height: int = sf.IMAGE_HEIGHT,
+                 image_loader: Callable[[Path, int], Any] | None = None) -> list[dict]:
+    """Render a StepRecord into HF processor chat messages (identical layout to `train_sft.chat`)."""
+    return step_to_prompt_chat(step, image_height=image_height, image_loader=image_loader, prefill=step.target_text)
+
+
+def _tokenizer_eos_ids(tok) -> list[int]:
+    ids: list[int] = []
+    for s in ("<|im_end|>", "<|endoftext|>"):
+        tid = tok.convert_tokens_to_ids(s)
+        if tid is not None and int(tid) not in ids:
+            ids.append(int(tid))
+    eos_id = getattr(tok, "eos_token_id", None)
+    if isinstance(eos_id, int) and eos_id not in ids:
+        ids.append(eos_id)
+    elif isinstance(eos_id, (list, tuple)):
+        for x in eos_id:
+            if x is not None and int(x) not in ids:
+                ids.append(int(x))
+    return ids
+
+
+def _label_sampled_tokens(
+    gen_ids: list[int],
+    tok,
+    grammar,
+    eos_ids: list[int],
+) -> tuple[int, list[list[int] | None], str]:
+    """Compute `(action_start_idx, allowed, gen_text)` directly over the exact rollout-sampled `gen_ids`.
+
+    Mirrors `action_grammar.make_logits_processor` at every sampled token position `j`:
+      - while `constrained_tail(decode(gen_ids[:j]))` is None: unconstrained (`allowed[j] = None`).
+      - once `</think>` has been generated: constrained by `grammar.allowed(tail)` (or `eos_ids` if complete);
+        raises `ValueError` if `gen_ids[j]` is not in `cand`.
+    Does not require `<|action_end|>` to be present so truncated rollouts still train strictly on their sampled
+    tokens and never on suffixes appended by `eval_sema.finish_text`.
+    """
+    from action_grammar import ACTION_START, THINK_END, constrained_tail
+
+    n_t = len(gen_ids)
+    pref_texts = [tok.decode(gen_ids[:j], skip_special_tokens=False) for j in range(n_t + 1)]
+    gen_text = pref_texts[-1]
+    pref = [len(s) for s in pref_texts]
+
+    te = gen_text.rfind(THINK_END)
+    a_char = gen_text.find(ACTION_START, te + len(THINK_END)) if te >= 0 else -1
+    if a_char >= 0:
+        action_start_idx = next(j for j in range(n_t) if pref[j + 1] > a_char)
+    else:
+        action_start_idx = n_t
+
+    allowed: list[list[int] | None] = [None] * n_t
+    if grammar is not None:
+        for j in range(n_t):
+            tail = constrained_tail(pref_texts[j])
+            if tail is None:
+                continue
+            cand = list(eos_ids) if grammar.complete(tail) else grammar.allowed(tail)
+            if not cand:
+                cand = list(eos_ids)
+            if gen_ids[j] not in cand:
+                raise ValueError(
+                    f"sampled token {tok.decode([gen_ids[j]], skip_special_tokens=False)!r} "
+                    f"(id={gen_ids[j]}) not allowed after {tail!r}"
+                )
+            allowed[j] = cand
+    return action_start_idx, allowed, gen_text
+
+
+def tokenize_rollout_step(
+    step: StepRecord,
+    processor,
+    labeller,
+    cfg: GRPOConfig,
+    image_height: int = sf.IMAGE_HEIGHT,
+    image_loader: Callable[[Path, int], Any] | None = None,
+) -> TokenizedStep | None:
+    """Build a model-ready `TokenizedStep` restricted strictly to rollout-sampled tokens.
+
+    Primary path (`step.token_ids` present, from `LocalModelPolicy`):
+      - Applies the rollout prefill prompt (`assistant: "<think>"`, `continue_final_message=True`).
+      - Appends the exact sampled `step.token_ids` directly (no re-tokenization, no prefilled `<think>`,
+        no template-appended `<|im_end|>` / newline, and no `finish_text`-appended suffix).
+      - Computes grammar masks directly against `action_grammar.constrained_tail` on the sampled prefix.
+
+    Fallback path (`step.token_ids is None`, e.g. legacy offline eval traces):
+      - Renders via `apply_chat_template` + `labeller`, and when a tokenizer is available, strips the
+        prefilled `<think>` prefix and post-`<|action_end|>` template suffix (`<|im_end|>`, newline).
+
+    Returns `None` if the completion is empty or violates the action grammar.
+    """
+    import torch
+
+    tok = getattr(processor, "tokenizer", None) or getattr(labeller, "tok", None)
+
+    if step.token_ids is not None and tok is not None:
+        gen_ids = [int(i) for i in step.token_ids]
+        if not gen_ids:
+            return None
+        prompt_msgs = step_to_prompt_chat(step, image_height=image_height, image_loader=image_loader, prefill="<think>")
+        enc = processor.apply_chat_template(
+            prompt_msgs,
+            tokenize=True,
+            return_dict=True,
+            return_tensors="pt",
+            add_generation_prompt=False,
+            continue_final_message=True,
+        )
+        prompt_len = int(enc["input_ids"].shape[1])
+        grammar = getattr(labeller, "grammar", None)
+        try:
+            action_start_idx, cand, gen_text = _label_sampled_tokens(gen_ids, tok, grammar, _tokenizer_eos_ids(tok))
+        except ValueError:
+            return None
+
+        n_t = len(gen_ids)
+        gen_t = torch.tensor([gen_ids], dtype=enc["input_ids"].dtype)
+        item: dict[str, Any] = {}
+        for k, v in enc.items():
+            if k == "input_ids":
+                item[k] = torch.cat([v, gen_t], dim=1)
+            elif k == "attention_mask":
+                item[k] = torch.cat([v, torch.ones((v.shape[0], n_t), dtype=v.dtype)], dim=1)
+            elif isinstance(v, torch.Tensor) and v.ndim == 2 and v.shape[1] == prompt_len:
+                item[k] = torch.cat([v, torch.zeros((v.shape[0], n_t), dtype=v.dtype)], dim=1)
+            else:
+                item[k] = v
+
+        target_ids = torch.tensor(gen_ids, dtype=torch.long)
+        comm_text = "<think>" + gen_text
+    else:
+        msgs = step_to_chat(step, image_height=image_height, image_loader=image_loader)
+        enc = processor.apply_chat_template(
+            msgs, tokenize=True, return_dict=True, return_tensors="pt", add_generation_prompt=False
+        )
+        ids = enc["input_ids"][0].tolist()
+        try:
+            # Distinct sentinel weights (1.0 vs 2.0) recover `action_start_idx` directly from `train_sft.Labeller`
+            lab = labeller(ids, step.target_text, w_msg=1.0, w_action=2.0)
+        except ValueError:
+            return None
+
+        t0 = int(lab["t0"])
+        weights = list(lab["weights"])
+        cand = list(lab["allowed"])
+        tgt = ids[t0:]
+
+        s0, s1 = 0, len(tgt)
+        if tok is not None and tgt:
+            pref = [len(tok.decode(tgt[:j], skip_special_tokens=False)) for j in range(len(tgt) + 1)]
+            full_t = tok.decode(tgt, skip_special_tokens=False)
+            if full_t.startswith("<think>"):
+                k0 = next((j for j in range(len(tgt) + 1) if pref[j] >= len("<think>")), 0)
+                if pref[k0] == len("<think>"):
+                    s0 = k0
+            a_c = full_t.find("<|action_start|>")
+            e_c = full_t.find("<|action_end|>", a_c) if a_c >= 0 else -1
+            if e_c >= 0:
+                e_end = e_c + len("<|action_end|>")
+                s1 = next((j for j in range(len(tgt) + 1) if pref[j] >= e_end), len(tgt))
+        if s1 <= s0:
+            return None
+
+        tgt = tgt[s0:s1]
+        weights = weights[s0:s1]
+        cand = cand[s0:s1]
+        n_t = len(tgt)
+        action_start_idx = next((j for j, w in enumerate(weights) if w == 2.0), len(weights))
+        seq_end = t0 + s1
+        seq_len = int(enc["input_ids"].shape[1])
+        item = {
+            k: (v[:, :seq_end] if (isinstance(v, torch.Tensor) and v.ndim == 2 and v.shape[1] == seq_len) else v)
+            for k, v in enc.items()
+        }
+        target_ids = torch.tensor(tgt, dtype=torch.long)
+        comm_text = step.target_text
+
+    width = max([len(c) for c in cand if c] or [1])
+    mask_ids = torch.full((n_t, width), -1, dtype=torch.long)
+    for j, c in enumerate(cand):
+        if c:
+            mask_ids[j, :len(c)] = torch.tensor(c, dtype=torch.long)
+
+    has_mask = mask_ids[:, 0] >= 0
+    n_allowed = torch.where(has_mask, (mask_ids >= 0).sum(dim=-1), torch.zeros(n_t, dtype=torch.long))
+    action_w, think_w = build_bucket_masks(n_t, action_start_idx, n_allowed, step.has_msg, cfg)
+
+    if step.has_msg:
+        comm_toks = count_comm_tokens(comm_text, tok)
+        if comm_toks == 0 and step.msg:
+            comm_toks = count_text_tokens(step.msg, tok)
+    else:
+        comm_toks = 0
+    cot_toks = count_cot_tokens(comm_text, tok)
+    return TokenizedStep(
+        episode_id=step.episode_id,
+        role=step.role,
+        t=step.t,
+        item=item,
+        target_ids=target_ids,
+        mask_ids=mask_ids,
+        action_start_idx=action_start_idx,
+        has_msg=step.has_msg,
+        comm_tokens=comm_toks,
+        n_action_tokens=int(action_w.sum().item()),
+        n_think_tokens_weighted=float(think_w.sum().item()),
+        cot_tokens=cot_toks,
+    )
+
+
+def episode_outcome_from_eval(
+    ep: dict,
+    sidecar: dict,
+    cfg: GRPOConfig,
+    tokenized_steps: Sequence[TokenizedStep] | None = None,
+    episode_id: str | None = None,
+    tokenizer=None,
+) -> tuple[EpisodeOutcome, dict]:
+    """Assemble `EpisodeOutcome` + diagnostic breakdown from an `eval_sema.py` episode dict."""
+    eid = episode_id or str(ep.get("episode") or f"L{int(ep['level']):02d}")
+    level = int(ep["level"])
+    success = ep.get("outcome") == "success"
+    died = ep.get("outcome") == "death"
+    first_hit = extract_episode_milestones(ep, sidecar, count_open_exits=cfg.count_open_exits)
+    r_task, r_info = compute_r_task(sidecar, first_hit, success=success, died=died, death_discount=cfg.death_discount)
+    bad_headers, false_dones = count_comm_validity(ep)
+
+    if tokenized_steps is not None:
+        comm_tokens = sum(s.comm_tokens for s in tokenized_steps)
+        cot_tokens = sum(s.cot_tokens for s in tokenized_steps)
+        n_messages = sum(1 for s in tokenized_steps if s.has_msg)
+        n_act = sum(s.n_action_tokens for s in tokenized_steps)
+        n_thk = sum(s.n_think_tokens_weighted for s in tokenized_steps)
+    else:
+        comm_tokens = 0
+        cot_tokens = 0
+        n_messages = 0
+        for s in ep.get("steps_log") or []:
+            for r in sf.ROLES:
+                rr = s.get(r) or {}
+                raw_t = _normalize_target_text(rr["text"]) if rr.get("text") else ""
+                if rr.get("msg"):
+                    n_messages += 1
+                    c_tok = count_comm_tokens(raw_t, tokenizer) if raw_t else 0
+                    comm_tokens += c_tok if c_tok > 0 else count_text_tokens(rr["msg"], tokenizer)
+                if raw_t:
+                    cot_tokens += count_cot_tokens(raw_t, tokenizer)
+        n_act = 0
+        n_thk = 0.0
+
+    outcome = EpisodeOutcome(
+        episode_id=eid,
+        level=level,
+        r_task=r_task,
+        success=success,
+        died=died,
+        comm_tokens=comm_tokens,
+        n_messages=n_messages,
+        bad_headers=bad_headers,
+        false_dones=false_dones,
+        n_action_tokens=n_act,
+        n_think_tokens_weighted=n_thk,
+        cot_tokens=cot_tokens,
+    )
+    info = {**r_info, "first_hit": first_hit, "bad_headers": bad_headers, "false_dones": false_dones}
+    return outcome, info
+
+
+# ------------------------------------------------------------------ group advantages (RL-A & RL-B)
+
+def _eff_score(ep: EpisodeOutcome, cfg: GRPOConfig) -> float:
+    """Higher is better: 1 - comm_tokens/T_max minus validity penalties, clipped to [-1, 1]."""
+    frac = min(max(0, ep.comm_tokens), max(1, cfg.t_max)) / float(max(1, cfg.t_max))
+    pen = cfg.bad_header_penalty * max(0, ep.bad_headers) + cfg.false_done_penalty * max(0, ep.false_dones)
+    return max(-1.0, 1.0 - frac - pen)
+
+
+def compute_group_advantages(episodes: Sequence[EpisodeOutcome],
+                             cfg: GRPOConfig) -> tuple[list[EpisodeAdvantage], dict]:
+    """Compute dual-bucket advantages (a_task, a_eff) for a group of G rollouts on the same level.
+
+    - `a_task`: standard GRPO group advantage on `r_task`.
+    - `a_eff`: 0.0 in RL-A. In RL-B, computed strictly within the top `r_task` tier (lexicographic), requiring
+      `r_task >= min_eff_r_task` (and `success` if configured) and at least 2 eligible episodes in the tier.
+      Bounded to `[-eps_eff, +eps_eff]` so efficiency can never override task milestones.
+    """
+    g = len(episodes)
+    if g == 0:
+        return [], {"group_size": 0}
+
+    rs = [float(e.r_task) for e in episodes]
+    mean_r = sum(rs) / g
+    var_r = sum((r - mean_r) ** 2 for r in rs) / g
+    std_r = math.sqrt(var_r)
+
+    if var_r <= 1e-12:
+        a_tasks = [0.0] * g
+    elif cfg.norm_task_std:
+        # Otherwise group normalization can cancel a shared death discount on small rewards.
+        # Keep the true variance for diagnostics, zero-signal skips and level sampling.
+        divisor = max(std_r, cfg.task_std_floor) + cfg.adv_eps
+        a_tasks = [(r - mean_r) / divisor for r in rs]
+    else:
+        a_tasks = [r - mean_r for r in rs]
+
+    eff_scores = [_eff_score(e, cfg) for e in episodes]
+    a_effs = [0.0] * g
+    eligible_idx: list[int] = []
+
+    if cfg.stage == "rl_b":
+        top_r = max(rs)
+        for i, e in enumerate(episodes):
+            ok_task = (e.r_task >= cfg.min_eff_r_task) and (e.r_task >= top_r - cfg.eff_tier_tol)
+            ok_succ = (not cfg.eff_require_success) or e.success
+            if ok_task and ok_succ:
+                eligible_idx.append(i)
+        if len(eligible_idx) >= 2:
+            el_scores = [eff_scores[i] for i in eligible_idx]
+            mean_eff = sum(el_scores) / len(el_scores)
+            max_dev = max(abs(s - mean_eff) for s in el_scores)
+            if max_dev > 1e-12:
+                scale = max(max_dev, 0.5)
+                for i in eligible_idx:
+                    raw_a = (eff_scores[i] - mean_eff) / scale
+                    a_effs[i] = max(-cfg.eps_eff, min(cfg.eps_eff, cfg.eps_eff * raw_a))
+
+    out = [
+        EpisodeAdvantage(
+            episode_id=episodes[i].episode_id,
+            a_task=a_tasks[i],
+            a_eff=a_effs[i],
+            eff_eligible=(i in eligible_idx),
+            eff_score=eff_scores[i],
+        )
+        for i in range(g)
+    ]
+    stats = {
+        "group_size": g,
+        "r_task_mean": mean_r,
+        "r_task_std": std_r,
+        "r_task_var": var_r,
+        "task_std_floor": cfg.task_std_floor,
+        "r_task_max": max(rs),
+        "success_rate": sum(e.success for e in episodes) / g,
+        "comm_tokens_mean": sum(e.comm_tokens for e in episodes) / g,
+        "n_messages_mean": sum(e.n_messages for e in episodes) / g,
+        "eff_eligible_count": len(eligible_idx),
+        "zero_task_var": var_r <= 1e-12,
+    }
+    return out, stats
+
+
+def plan_episode_scales(episodes: Sequence[EpisodeOutcome], cfg: GRPOConfig) -> dict[str, tuple[float, float]]:
+    """Per-episode exact scaling factors `(action_denom, think_denom)` for step-by-step gradient accumulation.
+
+    For step s of episode i:
+      `step_loss = (action_loss_sum_s / action_denom_i) + lambda_msg * (think_loss_sum_s / think_denom_i)`
+    Summing `step_loss` over every step of every episode in the group yields the exact hierarchical loss:
+      `(1 / G_act) * sum_i mean_tok(action_i) + lambda_msg * (1 / G_think) * sum_i mean_tok(think_i)`.
+    """
+    g_act = sum(1 for e in episodes if e.n_action_tokens > 0)
+    g_think = sum(1 for e in episodes if e.n_think_tokens_weighted > 0)
+    scales: dict[str, tuple[float, float]] = {}
+    for e in episodes:
+        a_den = float(g_act * e.n_action_tokens) if (g_act and e.n_action_tokens > 0) else 0.0
+        t_den = float(g_think * e.n_think_tokens_weighted) if (g_think and e.n_think_tokens_weighted > 0) else 0.0
+        scales[e.episode_id] = (a_den, t_den)
+    return scales
+
+
+# ------------------------------------------------------------------ token-level masks & masked logprobs (Q39)
+
+def masked_token_logprobs(logits, target_ids, mask_ids, temperature: float = 1.0):
+    """Exact log pi(target_ids | context, grammar, temperature) under `train_sft.py`'s `mask_ids` layout.
+
+    Args:
+      logits:      (n_t, V) float/bf16 logits for the n_t target positions.
+      target_ids:  (n_t,) long token ids generated/evaluated at each position.
+      mask_ids:    (n_t, W) long allowed token ids (-1 padded); row with mask_ids[j, 0] < 0 is unconstrained.
+      temperature: > 0 rollout sampling temperature applied to logits before softmax.
+
+    Returns:
+      logp:       (n_t,) float32 log-probabilities.
+      n_allowed:  (n_t,) long count of allowed tokens (0 for unconstrained full-vocab rows, 1 for deterministic slots).
+    """
+    import torch
+
+    temp = float(temperature)
+    if temp <= 0.0:
+        raise ValueError(f"temperature must be > 0, got {temperature!r}")
+    logits_f = logits.float()
+    if temp != 1.0:
+        logits_f = logits_f / temp
+    picked = logits_f.gather(1, target_ids[:, None])[:, 0]
+    lse_full = torch.logsumexp(logits_f, dim=-1)
+
+    has_mask = mask_ids[:, 0] >= 0
+    n_allowed = (mask_ids >= 0).sum(dim=-1)
+    n_allowed = torch.where(has_mask, n_allowed, torch.zeros_like(n_allowed))
+
+    if has_mask.any():
+        idx = mask_ids.clamp(min=0)
+        sub = logits_f.gather(1, idx).masked_fill(mask_ids < 0, float("-inf"))
+        lse_masked = torch.logsumexp(sub, dim=-1)
+        lse = torch.where(has_mask, lse_masked, lse_full)
+    else:
+        lse = lse_full
+    return picked - lse, n_allowed
+
+
+def build_bucket_masks(n_t: int, action_start_idx: int, n_allowed, has_msg: bool, cfg: GRPOConfig,
+                       include_im_end: bool = True):
+    """Partition the n_t target tokens into two disjoint, weighted buckets:
+      - `action_w`: 1.0 on non-deterministic action tokens (positions >= action_start_idx with n_allowed != 1);
+                    0.0 on deterministic grammar tokens (`n_allowed == 1`, whose log-prob is identically 0).
+      - `think_w`:  1.0 on think/msg tokens (positions < action_start_idx) if `has_msg`, else `cfg.silent_think_weight`.
+    """
+    import torch
+
+    dev = n_allowed.device
+    pos = torch.arange(n_t, device=dev)
+    in_think = pos < action_start_idx
+    in_action = pos >= action_start_idx
+    if not include_im_end and n_t > 0:
+        in_action = in_action & (pos < n_t - 1)
+
+    non_det = n_allowed != 1
+    action_w = (in_action & non_det).float()
+    t_scale = 1.0 if has_msg else float(cfg.silent_think_weight)
+    think_w = (in_think & non_det).float() * t_scale
+    return action_w, think_w
+
+
+# ------------------------------------------------------------------ GRPO surrogate + dual-bucket loss
+
+def _k3_kl(logp_theta, logp_ref):
+    """Unbiased non-negative Schulman k3 KL approximation: exp(r) - r - 1 where r = logp_ref - logp_theta."""
+    import torch
+
+    delta = (logp_ref - logp_theta).clamp(-20.0, 20.0)
+    return torch.exp(delta) - delta - 1.0
+
+
+def _clipped_surrogate(logp_theta, logp_old, advantage: float, clip_low: float, clip_high: float):
+    """Per-token clipped PPO/GRPO policy loss (negative objective)."""
+    import torch
+
+    log_ratio = (logp_theta - logp_old).clamp(-20.0, 20.0)
+    ratio = torch.exp(log_ratio)
+    clipped = torch.clamp(ratio, 1.0 - clip_low, 1.0 + clip_high)
+    adv = float(advantage)
+    surr1 = ratio * adv
+    surr2 = clipped * adv
+    return -torch.minimum(surr1, surr2), ratio
+
+
+def step_grpo_loss(
+    logits_theta,
+    target_ids,
+    mask_ids,
+    logp_old,
+    logp_ref,
+    action_start_idx: int,
+    has_msg: bool,
+    a_task: float,
+    a_eff: float,
+    cfg: GRPOConfig,
+    action_denom: float | None = None,
+    think_denom: float | None = None,
+) -> tuple:
+    """Compute dual-bucket GRPO loss for ONE step (ready for micro-batched `.backward()`).
+
+    Advantage & KL isolation:
+      - Action bucket:    advantage = a_task,           KL weight = cfg.beta_action
+      - Think/Msg bucket: advantage = a_task + a_eff,   KL weight = cfg.beta_think
+
+    When `action_denom` / `think_denom` come from `plan_episode_scales()`, summing this loss over all steps in a
+    group produces the exact episode-first group average (Q20) without holding the whole group in VRAM.
+    """
+    import torch
+
+    logp_theta, n_allowed = masked_token_logprobs(logits_theta, target_ids, mask_ids, temperature=cfg.temperature)
+    action_w, think_w = build_bucket_masks(target_ids.numel(), action_start_idx, n_allowed, has_msg, cfg)
+
+    pg_act, ratio_act = _clipped_surrogate(logp_theta, logp_old, a_task, cfg.clip_low, cfg.clip_high)
+    kl_act = _k3_kl(logp_theta, logp_ref)
+    tok_loss_act = pg_act + cfg.beta_action * kl_act
+
+    adv_think = a_task + (a_eff if cfg.stage == "rl_b" else 0.0)
+    pg_thk, ratio_thk = _clipped_surrogate(logp_theta, logp_old, adv_think, cfg.clip_low, cfg.clip_high)
+    kl_thk = _k3_kl(logp_theta, logp_ref)
+    tok_loss_thk = pg_thk + cfg.beta_think * kl_thk
+
+    act_sum = (action_w * tok_loss_act).sum()
+    thk_sum = (think_w * tok_loss_thk).sum()
+
+    a_tok_n = float(action_w.sum().item())
+    t_tok_n = float(think_w.sum().item())
+
+    a_den = a_tok_n if action_denom is None else float(action_denom)
+    t_den = t_tok_n if think_denom is None else float(think_denom)
+
+    zero = logits_theta.sum() * 0.0
+    loss_act = act_sum / a_den if (a_den > 0 and a_tok_n > 0) else zero
+    loss_thk = thk_sum / t_den if (t_den > 0 and t_tok_n > 0) else zero
+    total = loss_act + cfg.lambda_msg * loss_thk
+
+    with torch.no_grad():
+        metrics = {
+            "loss_total": float(total.item()),
+            "loss_action": float(loss_act.item()),
+            "loss_think": float(loss_thk.item()),
+            "action_tokens": a_tok_n,
+            "think_tokens_w": t_tok_n,
+            "kl_action_sum": float((action_w * kl_act).sum().item()),
+            "kl_think_sum": float((think_w * kl_thk).sum().item()),
+            "kl_action": float(((action_w * kl_act).sum() / max(1.0, a_tok_n)).item()),
+            "kl_think": float(((think_w * kl_thk).sum() / max(1.0, t_tok_n)).item()),
+            "clip_frac_action": float(
+                ((action_w * ((ratio_act < 1.0 - cfg.clip_low) | (ratio_act > 1.0 + cfg.clip_high)).float()).sum()
+                 / max(1.0, a_tok_n)).item()
+            ),
+            "clip_frac_think": float(
+                ((think_w * ((ratio_thk < 1.0 - cfg.clip_low) | (ratio_thk > 1.0 + cfg.clip_high)).float()).sum()
+                 / max(1.0, t_tok_n)).item()
+            ),
+        }
+    return total, metrics
+
+
+# ------------------------------------------------------------------ micro-batched group update loop
+
+def _default_forward(model, item: dict, n_t: int):
+    """Same logits slicing as `train_sft.model_forward`: only keep the (n_t + 1) tail logits."""
+    out = model(**item, logits_to_keep=n_t + 1, use_cache=False)
+    return out.logits[:, :-1].squeeze(0)
+
+
+def _move_item(item: dict, device) -> dict:
+    import torch
+    return {k: (v.to(device) if isinstance(v, torch.Tensor) else v) for k, v in item.items()}
+
+
+def _step_logits(model, steps, device, forward_fn):
+    """Right-pad inputs as in SFT and return only the logits predicting each sampled completion."""
+    if len(steps) == 1:
+        step = steps[0]
+        return [forward_fn(model, _move_item(step.item, device), step.target_ids.numel())]
+
+    import torch
+    from train_sft import META_KEYS, make_collate
+
+    # make_collate pads on the right, so each sample has its own offset in the shared tail.
+    pad_id = getattr(getattr(model, "config", None), "pad_token_id", None) or 0
+    batch = make_collate(pad_id)([
+        dict(step.item, target_ids=step.target_ids, mask_ids=step.mask_ids,
+             target_w=torch.ones_like(step.target_ids, dtype=torch.float32))
+        for step in steps
+    ])
+    inputs = {key: value for key, value in batch.items() if key not in META_KEYS}
+    starts = batch["t0"].tolist()
+    first = min(starts)
+    tail = inputs["input_ids"].shape[1] - first
+    logits = forward_fn(model, _move_item(inputs, device), tail)
+    return [logits[i, start - first:start - first + step.target_ids.numel()]
+            for i, (start, step) in enumerate(zip(starts, steps))]
+
+
+def cache_step_logprobs(
+    model,
+    steps: Sequence[TokenizedStep],
+    device,
+    forward_fn: Callable[[Any, dict, int], Any] = _default_forward,
+    temperature: float = 1.0,
+    batch_size: int = 1,
+) -> list:
+    """Compute detached CPU float32 masked log-probs for a list of TokenizedSteps (for `logp_old` / `logp_ref`)."""
+    import torch
+
+    was_training = model.training
+    model.eval()
+    first_param = next(model.parameters(), None)
+    dev = first_param.device if first_param is not None else device
+    cached = []
+    with torch.no_grad():
+        for start in range(0, len(steps), batch_size):
+            group = steps[start:start + batch_size]
+            for st, logits in zip(group, _step_logits(model, group, dev, forward_fn)):
+                lp, _ = masked_token_logprobs(logits, st.target_ids.to(dev), st.mask_ids.to(dev), temperature=temperature)
+                cached.append(lp.detach().cpu())
+    if was_training:
+        model.train()
+    return cached
+
+
+def grpo_update_group(
+    model,
+    ref_model,
+    optimizer,
+    episodes: Sequence[EpisodeOutcome],
+    tokenized_by_ep: dict[str, Sequence[TokenizedStep]],
+    cfg: GRPOConfig,
+    device,
+    ppo_epochs: int = 1,
+    max_grad_norm: float = 1.0,
+    forward_fn: Callable[[Any, dict, int], Any] = _default_forward,
+    update_batch_size: int = 1,
+) -> dict:
+    """Execute one complete RL-A or RL-B GRPO update over a group of G rollouts.
+
+    Steps:
+      1. Compute dual-bucket advantages `(a_task, a_eff)` and exact per-episode denominators.
+      2. Early-skip if every episode has `a_task == 0` and `a_eff == 0` (saves wasted forward/backward).
+      3. Cache `logp_old` (current policy) and `logp_ref` (reference policy) on CPU.
+      4. Accumulate gradients over microbatches using the same group-wide denominators for every sample.
+    """
+    import torch
+
+    advs, group_stats = compute_group_advantages(episodes, cfg)
+    scales = plan_episode_scales(episodes, cfg)
+    adv_map = {a.episode_id: a for a in advs}
+
+    has_signal = any(abs(a.a_task) > 1e-12 or abs(a.a_eff) > 1e-12 for a in advs)
+    if not has_signal:
+        return {**group_stats, "skipped_zero_adv": True, "loss_total": 0.0, "loss_action": 0.0,
+                "loss_think": 0.0, "grad_norm": 0.0}
+
+    flat_steps: list[TokenizedStep] = []
+    for ep in episodes:
+        flat_steps.extend(tokenized_by_ep.get(ep.episode_id) or [])
+    if not flat_steps:
+        return {**group_stats, "skipped_zero_adv": True, "loss_total": 0.0, "loss_action": 0.0,
+                "loss_think": 0.0, "grad_norm": 0.0}
+
+    if update_batch_size < 1:
+        raise ValueError("update_batch_size must be positive")
+    if update_batch_size > 1:
+        # Group similar prompt lengths to bound the cost of the shared vocabulary projection.
+        flat_steps.sort(key=lambda step: step.item["input_ids"].shape[1] - step.target_ids.numel())
+    logp_old_list = cache_step_logprobs(model, flat_steps, device, forward_fn, cfg.temperature, update_batch_size)
+    logp_ref_list = (cache_step_logprobs(ref_model, flat_steps, device, forward_fn, cfg.temperature, update_batch_size)
+                     if ref_model is not None else logp_old_list)
+
+    last_metrics: dict[str, float] = {}
+    model.train()
+    for _ in range(max(1, int(ppo_epochs))):
+        optimizer.zero_grad(set_to_none=True)
+        tot_loss = act_loss = thk_loss = 0.0
+        kl_a_sum = kl_t_sum = a_toks = t_toks = 0.0
+
+        for start in range(0, len(flat_steps), update_batch_size):
+            group = flat_steps[start:start + update_batch_size]
+            losses = []
+            for i, (st, logits) in enumerate(zip(group, _step_logits(model, group, device, forward_fn)), start):
+                a = adv_map[st.episode_id]
+                a_den, t_den = scales[st.episode_id]
+                if a_den <= 0.0 and t_den <= 0.0:
+                    continue
+                loss, m = step_grpo_loss(
+                    logits,
+                    st.target_ids.to(device),
+                    st.mask_ids.to(device),
+                    logp_old_list[i].to(device),
+                    logp_ref_list[i].to(device),
+                    action_start_idx=st.action_start_idx,
+                    has_msg=st.has_msg,
+                    a_task=a.a_task,
+                    a_eff=a.a_eff,
+                    cfg=cfg,
+                    action_denom=a_den,
+                    think_denom=t_den,
+                )
+                losses.append(loss)
+                tot_loss += m["loss_total"]
+                act_loss += m["loss_action"]
+                thk_loss += m["loss_think"]
+                kl_a_sum += m["kl_action_sum"]
+                kl_t_sum += m["kl_think_sum"]
+                a_toks += m["action_tokens"]
+                t_toks += m["think_tokens_w"]
+            if losses:
+                torch.stack(losses).sum().backward()
+
+        grad_norm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm, error_if_nonfinite=True).item())
+        optimizer.step()
+        last_metrics = {
+            "loss_total": tot_loss,
+            "loss_action": act_loss,
+            "loss_think": thk_loss,
+            "kl_action": kl_a_sum / max(1.0, a_toks),
+            "kl_think": kl_t_sum / max(1.0, t_toks),
+            "grad_norm": grad_norm,
+            "n_steps": len(flat_steps),
+        }
+
+    return {**group_stats, "skipped_zero_adv": False, **last_metrics}
+
+
+# ------------------------------------------------------------------ RL-A -> RL-B guardrails & dynamic level sampler (Q57, Q58)
+
+@dataclass
+class LevelSampler:
+    """Dynamic level sampler by recent within-group R_task variance (Q57).
+
+    Zero-variance levels (all succeed or all fail identically) are downweighted, keeping a minimum floor probability.
+    """
+    levels: list[int]
+    ema_decay: float = 0.7
+    min_prob: float = 0.02
+    var_ema: dict[int, float] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for lv in self.levels:
+            self.var_ema.setdefault(lv, 1.0)    # optimistic prior so every level gets sampled first
+
+    def update(self, level: int, group_r_task_var: float) -> None:
+        prev = self.var_ema.get(level, 1.0)
+        self.var_ema[level] = self.ema_decay * prev + (1.0 - self.ema_decay) * max(0.0, float(group_r_task_var))
+
+    def probs(self) -> dict[int, float]:
+        n = len(self.levels)
+        if n == 0:
+            return {}
+        floor = min(self.min_prob, 1.0 / n)
+        rem = 1.0 - floor * n
+        weights = [max(0.0, self.var_ema.get(lv, 1.0)) for lv in self.levels]
+        s = sum(weights)
+        if s <= 1e-12:
+            return {lv: 1.0 / n for lv in self.levels}
+        return {lv: floor + rem * (w / s) for lv, w in zip(self.levels, weights)}
+
+
+def check_rl_b_guardrails(
+    heldout_success: float,
+    rl_a_end_heldout_success: float,
+    need_rate: float,
+    min_need_rate: float = 0.25,
+    max_drop_pp: float = 0.05,
+) -> dict:
+    """RL-B safety check (Q58): rollback and halve `eps_eff` if held-out success drops > 5pp or NEED collapses."""
+    drop = rl_a_end_heldout_success - heldout_success
+    reasons = []
+    if drop > max_drop_pp:
+        reasons.append(f"heldout_drop_{drop:.3f}>{max_drop_pp:.3f}")
+    if need_rate < min_need_rate:
+        reasons.append(f"need_rate_{need_rate:.3f}<{min_need_rate:.3f}")
+    return {"ok": not reasons, "rollback_and_halve_eps": bool(reasons), "reasons": reasons}
+
+
+# ------------------------------------------------------------------ CLI dry-run inspector
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description="Inspect R_task and dual-bucket GRPO advantages on eval_sema traces.")
+    ap.add_argument("--episodes", nargs="+", required=True, help="Paths to eval_sema episode JSONs (same level)")
+    ap.add_argument("--stage", choices=["rl_a", "rl_b"], default="rl_b")
+    ap.add_argument("--eps-eff", type=float, default=0.5)
+    ap.add_argument("--t-max", type=int, default=320)
+    ap.add_argument("--min-eff-r-task", type=float, default=1.0)
+    a = ap.parse_args(argv)
+
+    cfg = GRPOConfig(stage=a.stage, eps_eff=a.eps_eff, t_max=a.t_max, min_eff_r_task=a.min_eff_r_task)
+    outcomes, infos = [], []
+    for raw_p in a.episodes:
+        p = Path(raw_p)
+        ep = json.loads(p.read_text())
+        sc = se.load_sidecar(int(ep["level"]))
+        eid = f"{p.parent.parent.name}/{p.stem}"
+        oc, info = episode_outcome_from_eval(ep, sc, cfg, episode_id=eid)
+        outcomes.append(oc)
+        infos.append(info)
+
+    advs, stats = compute_group_advantages(outcomes, cfg)
+    print(json.dumps({
+        "config": {"stage": cfg.stage, "eps_eff": cfg.eps_eff, "t_max": cfg.t_max},
+        "group_stats": stats,
+        "episodes": [
+            {
+                "id": oc.episode_id, "level": oc.level, "success": oc.success, "r_task": oc.r_task,
+                "milestones": f"{inf['milestones_hit']}/{inf['milestones_total']}",
+                "comm_tokens_est": oc.comm_tokens, "cot_tokens_est": oc.cot_tokens, "n_messages": oc.n_messages,
+                "bad_headers": oc.bad_headers, "false_dones": oc.false_dones,
+                "a_task": round(ad.a_task, 4), "a_eff": round(ad.a_eff, 4), "eff_eligible": ad.eff_eligible,
+            }
+            for oc, inf, ad in zip(outcomes, infos, advs)
+        ],
+    }, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

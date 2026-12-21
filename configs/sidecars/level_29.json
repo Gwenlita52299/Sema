@@ -1,0 +1,287 @@
+{
+ "level": 29,
+ "split": "holdout",
+ "par_s": 70,
+ "step_cap": 700,
+ "map": "data/forest/levels/forest_29.json",
+ "spawn": {
+  "wg": [
+   864,
+   448
+  ],
+  "fb": [
+   496,
+   128
+  ]
+ },
+ "exits": {
+  "fb": [
+   96,
+   864
+  ],
+  "wg": [
+   224,
+   864
+  ]
+ },
+ "diamonds": {
+  "fb": 0,
+  "wg": 0,
+  "silver": 1
+ },
+ "devices": [
+  {
+   "id": "box@368,512",
+   "type": "box",
+   "role": "free",
+   "x": 368.0,
+   "y": 512.0,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "platform@944,720",
+   "type": "platform",
+   "role": "receiver",
+   "x": 944.0,
+   "y": 720.0,
+   "group": 2,
+   "props": {
+    "dx": 0,
+    "dy": 4
+   },
+   "open_dx": -0.0,
+   "open_dy": -128.0,
+   "w": 32.0,
+   "h": 160.0
+  },
+  {
+   "id": "platform@1008,112",
+   "type": "platform",
+   "role": "receiver",
+   "x": 1008.0,
+   "y": 112.0,
+   "group": 2,
+   "props": {
+    "dx": 0,
+    "dy": -3
+   },
+   "open_dx": -0.0,
+   "open_dy": 96.0,
+   "w": 32.0,
+   "h": 96.0
+  },
+  {
+   "id": "platform@496,624",
+   "type": "platform",
+   "role": "receiver",
+   "x": 496.0,
+   "y": 624.0,
+   "group": 5,
+   "props": {
+    "dx": 3,
+    "dy": 0
+   },
+   "open_dx": -96.0,
+   "open_dy": -0.0,
+   "w": 96.0,
+   "h": 32.0
+  },
+  {
+   "id": "pusher@320,736",
+   "type": "pusher",
+   "role": "trigger",
+   "x": 320.0,
+   "y": 736.0,
+   "group": 5,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "pusher@352,896",
+   "type": "pusher",
+   "role": "trigger",
+   "x": 352.0,
+   "y": 896.0,
+   "group": 0,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "platform@144,560",
+   "type": "platform",
+   "role": "receiver",
+   "x": 144.0,
+   "y": 560.0,
+   "group": 0,
+   "props": {
+    "dx": 0,
+    "dy": -3
+   },
+   "open_dx": -0.0,
+   "open_dy": 96.0,
+   "w": 32.0,
+   "h": 96.0
+  },
+  {
+   "id": "lever@480,416",
+   "type": "lever",
+   "role": "trigger",
+   "x": 480.0,
+   "y": 416.0,
+   "group": 2,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "ball@768,224",
+   "type": "ball",
+   "role": "free",
+   "x": 768.0,
+   "y": 224.0,
+   "match": "nearest",
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "pulley@368,544",
+   "type": "pulley",
+   "role": "free",
+   "x": 368.0,
+   "y": 544.0,
+   "ends": [
+    [
+     368.0,
+     544.0
+    ],
+    [
+     560.0,
+     736.0
+    ]
+   ],
+   "top": 344.0
+  }
+ ],
+ "groups": {
+  "2": {
+   "triggers": [
+    "lever@480,416"
+   ],
+   "receivers": [
+    "platform@944,720",
+    "platform@1008,112"
+   ]
+  },
+  "5": {
+   "triggers": [
+    "pusher@320,736"
+   ],
+   "receivers": [
+    "platform@496,624"
+   ]
+  },
+  "0": {
+   "triggers": [
+    "pusher@352,896"
+   ],
+   "receivers": [
+    "platform@144,560"
+   ]
+  }
+ },
+ "events": [
+  {
+   "id": "group0_on",
+   "kind": "group_on",
+   "group": 0,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "0": 1
+    }
+   }
+  },
+  {
+   "id": "group0_open",
+   "kind": "group_open",
+   "group": 0,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@144,560"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "group2_on",
+   "kind": "group_on",
+   "group": 2,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "2": 1
+    }
+   }
+  },
+  {
+   "id": "group2_open",
+   "kind": "group_open",
+   "group": 2,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@944,720",
+     "platform@1008,112"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "group5_on",
+   "kind": "group_on",
+   "group": 5,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "5": 1
+    }
+   }
+  },
+  {
+   "id": "group5_open",
+   "kind": "group_open",
+   "group": 5,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@496,624"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "pulley@368,544_used",
+   "kind": "pulley_used",
+   "milestone": true,
+   "detect": {
+    "device": "pulley@368,544",
+    "platform_moved_px": 64
+   }
+  },
+  {
+   "id": "exit_fb",
+   "kind": "exit",
+   "who": "fb",
+   "milestone": true
+  },
+  {
+   "id": "exit_wg",
+   "kind": "exit",
+   "who": "wg",
+   "milestone": true
+  }
+ ],
+ "stuck_points": [],
+ "status": "draft-v0"
+}

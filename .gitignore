@@ -1,0 +1,22 @@
+# Standalone environments and third-party clones (created by scripts/setup_workspace.sh)
+.venv/
+third_party/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local ops, credentials, and scratch
+_local_ops/
+.probe/
+.screenshots_temp/
+*credentials*.json
+*.pem
+*.key
+.DS_Store
+
+# Model weights, checkpoints, and raw run outputs
+models/
+checkpoints/
+results/
+*.safetensors
+*.tar

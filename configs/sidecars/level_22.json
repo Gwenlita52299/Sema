@@ -1,0 +1,306 @@
+{
+ "level": 22,
+ "split": "holdout",
+ "par_s": 95,
+ "step_cap": 950,
+ "map": "data/forest/levels/forest_22.json",
+ "spawn": {
+  "wg": [
+   352,
+   640
+  ],
+  "fb": [
+   128,
+   128
+  ]
+ },
+ "exits": {
+  "fb": [
+   96,
+   640
+  ],
+  "wg": [
+   80,
+   128
+  ]
+ },
+ "diamonds": {
+  "fb": 6,
+  "wg": 6,
+  "silver": 0
+ },
+ "devices": [
+  {
+   "id": "wind@784,880",
+   "type": "wind",
+   "role": "receiver",
+   "x": 784.0,
+   "y": 880.0,
+   "group": 4,
+   "props": {
+    "initialState": 1,
+    "length": 9
+   },
+   "w": 64.0,
+   "h": 96.0,
+   "rot": -90.0
+  },
+  {
+   "id": "wind@208,880",
+   "type": "wind",
+   "role": "receiver",
+   "x": 208.0,
+   "y": 880.0,
+   "group": 4,
+   "props": {
+    "initialState": 1,
+    "length": 8
+   },
+   "w": 64.0,
+   "h": 96.0,
+   "rot": -90.0
+  },
+  {
+   "id": "wind@656,656",
+   "type": "wind",
+   "role": "receiver",
+   "x": 656.0,
+   "y": 656.0,
+   "group": 4,
+   "props": {
+    "initialState": 1,
+    "length": 8
+   },
+   "w": 64.0,
+   "h": 96.0,
+   "rot": -90.0
+  },
+  {
+   "id": "wind@1168,880",
+   "type": "wind",
+   "role": "receiver",
+   "x": 1168.0,
+   "y": 880.0,
+   "group": 4,
+   "props": {
+    "initialState": 1,
+    "length": 8,
+    "windWidth": 1.5
+   },
+   "w": 64.0,
+   "h": 96.0,
+   "rot": -90.0
+  },
+  {
+   "id": "wind@496,656",
+   "type": "wind",
+   "role": "receiver",
+   "x": 496.0,
+   "y": 656.0,
+   "group": 4,
+   "props": {
+    "initialState": 1,
+    "length": 8
+   },
+   "w": 64.0,
+   "h": 96.0,
+   "rot": -90.0
+  },
+  {
+   "id": "platform@400,176",
+   "type": "platform",
+   "role": "receiver",
+   "x": 400.0,
+   "y": 176.0,
+   "group": 5,
+   "props": {
+    "dx": 5,
+    "dy": 0
+   },
+   "open_dx": -160.0,
+   "open_dy": -0.0,
+   "w": 160.0,
+   "h": 32.0
+  },
+  {
+   "id": "platform@1168,208",
+   "type": "platform",
+   "role": "receiver",
+   "x": 1168.0,
+   "y": 208.0,
+   "group": 0,
+   "props": {
+    "dx": 0,
+    "dy": -3
+   },
+   "open_dx": -0.0,
+   "open_dy": 96.0,
+   "w": 96.0,
+   "h": 32.0
+  },
+  {
+   "id": "platform@1168,112",
+   "type": "platform",
+   "role": "receiver",
+   "x": 1168.0,
+   "y": 112.0,
+   "group": 0,
+   "props": {
+    "dx": 0,
+    "dy": -3
+   },
+   "open_dx": -0.0,
+   "open_dy": 96.0,
+   "w": 96.0,
+   "h": 32.0
+  },
+  {
+   "id": "platform@1168,720",
+   "type": "platform",
+   "role": "receiver",
+   "x": 1168.0,
+   "y": 720.0,
+   "group": 0,
+   "props": {
+    "dx": 3,
+    "dy": 0
+   },
+   "open_dx": -96.0,
+   "open_dy": -0.0,
+   "w": 96.0,
+   "h": 32.0
+  },
+  {
+   "id": "pusher@80,896",
+   "type": "pusher",
+   "role": "trigger",
+   "x": 80.0,
+   "y": 896.0,
+   "group": 5,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "pusher@960,896",
+   "type": "pusher",
+   "role": "trigger",
+   "x": 960.0,
+   "y": 896.0,
+   "group": 0,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "platform@1040,464",
+   "type": "platform",
+   "role": "receiver",
+   "x": 1040.0,
+   "y": 464.0,
+   "group": 5,
+   "props": {
+    "dx": 0,
+    "dy": 3
+   },
+   "open_dx": -0.0,
+   "open_dy": -96.0,
+   "w": 32.0,
+   "h": 96.0
+  }
+ ],
+ "groups": {
+  "4": {
+   "triggers": [],
+   "receivers": [
+    "wind@784,880",
+    "wind@208,880",
+    "wind@656,656",
+    "wind@1168,880",
+    "wind@496,656"
+   ]
+  },
+  "5": {
+   "triggers": [
+    "pusher@80,896"
+   ],
+   "receivers": [
+    "platform@400,176",
+    "platform@1040,464"
+   ]
+  },
+  "0": {
+   "triggers": [
+    "pusher@960,896"
+   ],
+   "receivers": [
+    "platform@1168,208",
+    "platform@1168,112",
+    "platform@1168,720"
+   ]
+  }
+ },
+ "events": [
+  {
+   "id": "group0_on",
+   "kind": "group_on",
+   "group": 0,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "0": 1
+    }
+   }
+  },
+  {
+   "id": "group0_open",
+   "kind": "group_open",
+   "group": 0,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@1168,208",
+     "platform@1168,112",
+     "platform@1168,720"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "group5_on",
+   "kind": "group_on",
+   "group": 5,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "5": 1
+    }
+   }
+  },
+  {
+   "id": "group5_open",
+   "kind": "group_open",
+   "group": 5,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@400,176",
+     "platform@1040,464"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "exit_fb",
+   "kind": "exit",
+   "who": "fb",
+   "milestone": true
+  },
+  {
+   "id": "exit_wg",
+   "kind": "exit",
+   "who": "wg",
+   "milestone": true
+  }
+ ],
+ "stuck_points": [],
+ "status": "draft-v0"
+}

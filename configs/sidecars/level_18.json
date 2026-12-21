@@ -1,0 +1,301 @@
+{
+ "level": 18,
+ "split": "holdout",
+ "par_s": 70,
+ "step_cap": 700,
+ "map": "data/forest/levels/forest_18.json",
+ "spawn": {
+  "fb": [
+   576,
+   384
+  ],
+  "wg": [
+   640,
+   384
+  ]
+ },
+ "exits": {
+  "wg": [
+   384,
+   864
+  ],
+  "fb": [
+   1120,
+   864
+  ]
+ },
+ "diamonds": {
+  "fb": 5,
+  "wg": 4,
+  "silver": 0
+ },
+ "devices": [
+  {
+   "id": "lever@368,704",
+   "type": "lever",
+   "role": "trigger",
+   "x": 368.0,
+   "y": 704.0,
+   "group": 0,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "pusher@880,704",
+   "type": "pusher",
+   "role": "trigger",
+   "x": 880.0,
+   "y": 704.0,
+   "group": 3,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "platform@464,656",
+   "type": "platform",
+   "role": "receiver",
+   "x": 464.0,
+   "y": 656.0,
+   "group": 0,
+   "props": {
+    "dx": 4,
+    "dy": 0,
+    "dtheta": 90,
+    "offsetY": -1
+   },
+   "open_dtheta": -90.0,
+   "w": 32.0,
+   "h": 96.0
+  },
+  {
+   "id": "platform@720,656",
+   "type": "platform",
+   "role": "receiver",
+   "x": 720.0,
+   "y": 656.0,
+   "group": 0,
+   "props": {
+    "dx": 4,
+    "dy": 0,
+    "dtheta": 90,
+    "offsetY": -1
+   },
+   "open_dtheta": -90.0,
+   "w": 32.0,
+   "h": 96.0
+  },
+  {
+   "id": "platform@240,784",
+   "type": "platform",
+   "role": "receiver",
+   "x": 240.0,
+   "y": 784.0,
+   "group": 3,
+   "props": {
+    "dx": 0,
+    "dy": 4
+   },
+   "open_dx": -0.0,
+   "open_dy": -128.0,
+   "w": 96.0,
+   "h": 32.0
+  },
+  {
+   "id": "platform@592,32",
+   "type": "platform",
+   "role": "receiver",
+   "x": 592.0,
+   "y": 32.0,
+   "group": 8,
+   "props": {
+    "dx": 0,
+    "dy": -3
+   },
+   "open_dx": -0.0,
+   "open_dy": 96.0,
+   "w": 96.0,
+   "h": 32.0
+  },
+  {
+   "id": "pusher@64,96",
+   "type": "pusher",
+   "role": "trigger",
+   "x": 64.0,
+   "y": 96.0,
+   "group": 8,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "lever@448,224",
+   "type": "lever",
+   "role": "trigger",
+   "x": 448.0,
+   "y": 224.0,
+   "group": 2,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "platform@912,400",
+   "type": "platform",
+   "role": "receiver",
+   "x": 912.0,
+   "y": 400.0,
+   "group": 2,
+   "props": {
+    "dx": 4,
+    "dy": 0,
+    "dtheta": 90,
+    "offsetY": -1
+   },
+   "open_dtheta": -90.0,
+   "w": 32.0,
+   "h": 96.0
+  }
+ ],
+ "groups": {
+  "0": {
+   "triggers": [
+    "lever@368,704"
+   ],
+   "receivers": [
+    "platform@464,656",
+    "platform@720,656"
+   ]
+  },
+  "3": {
+   "triggers": [
+    "pusher@880,704"
+   ],
+   "receivers": [
+    "platform@240,784"
+   ]
+  },
+  "8": {
+   "triggers": [
+    "pusher@64,96"
+   ],
+   "receivers": [
+    "platform@592,32"
+   ]
+  },
+  "2": {
+   "triggers": [
+    "lever@448,224"
+   ],
+   "receivers": [
+    "platform@912,400"
+   ]
+  }
+ },
+ "events": [
+  {
+   "id": "group0_on",
+   "kind": "group_on",
+   "group": 0,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "0": 1
+    }
+   }
+  },
+  {
+   "id": "group0_open",
+   "kind": "group_open",
+   "group": 0,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@464,656",
+     "platform@720,656"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "group2_on",
+   "kind": "group_on",
+   "group": 2,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "2": 1
+    }
+   }
+  },
+  {
+   "id": "group2_open",
+   "kind": "group_open",
+   "group": 2,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@912,400"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "group3_on",
+   "kind": "group_on",
+   "group": 3,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "3": 1
+    }
+   }
+  },
+  {
+   "id": "group3_open",
+   "kind": "group_open",
+   "group": 3,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@240,784"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "group8_on",
+   "kind": "group_on",
+   "group": 8,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "8": 1
+    }
+   }
+  },
+  {
+   "id": "group8_open",
+   "kind": "group_open",
+   "group": 8,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@592,32"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "exit_fb",
+   "kind": "exit",
+   "who": "fb",
+   "milestone": true
+  },
+  {
+   "id": "exit_wg",
+   "kind": "exit",
+   "who": "wg",
+   "milestone": true
+  }
+ ],
+ "stuck_points": [],
+ "status": "draft-v0"
+}

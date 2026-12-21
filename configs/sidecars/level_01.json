@@ -1,0 +1,271 @@
+{
+ "level": 1,
+ "split": "train",
+ "par_s": 40,
+ "step_cap": 400,
+ "map": "data/tutorials/levels/forest_01.json",
+ "spawn": {
+  "fb": [
+   96,
+   864
+  ],
+  "wg": [
+   96,
+   736
+  ]
+ },
+ "exits": {
+  "wg": [
+   1168,
+   160
+  ],
+  "fb": [
+   1056,
+   160
+  ]
+ },
+ "diamonds": {
+  "fb": 3,
+  "wg": 4,
+  "silver": 0
+ },
+ "devices": [
+  {
+   "id": "pusher@992,352",
+   "type": "pusher",
+   "role": "trigger",
+   "x": 992.0,
+   "y": 352.0,
+   "group": 5,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "pusher@352,480",
+   "type": "pusher",
+   "role": "trigger",
+   "x": 352.0,
+   "y": 480.0,
+   "group": 5,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "lever@304,640",
+   "type": "lever",
+   "role": "trigger",
+   "x": 304.0,
+   "y": 640.0,
+   "group": 4,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "platform@1152,400",
+   "type": "platform",
+   "role": "receiver",
+   "x": 1152.0,
+   "y": 400.0,
+   "group": 5,
+   "props": {
+    "dx": 0,
+    "dy": -3
+   },
+   "open_dx": -0.0,
+   "open_dy": 96.0,
+   "w": 128.0,
+   "h": 32.0
+  },
+  {
+   "id": "box@736,256",
+   "type": "box",
+   "role": "free",
+   "x": 736.0,
+   "y": 256.0,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "platform@96,496",
+   "type": "platform",
+   "role": "receiver",
+   "x": 96.0,
+   "y": 496.0,
+   "group": 4,
+   "props": {
+    "dx": 0,
+    "dy": -3
+   },
+   "open_dx": -0.0,
+   "open_dy": 96.0,
+   "w": 128.0,
+   "h": 32.0
+  }
+ ],
+ "groups": {
+  "5": {
+   "triggers": [
+    "pusher@992,352",
+    "pusher@352,480"
+   ],
+   "receivers": [
+    "platform@1152,400"
+   ]
+  },
+  "4": {
+   "triggers": [
+    "lever@304,640"
+   ],
+   "receivers": [
+    "platform@96,496"
+   ]
+  }
+ },
+ "events": [
+  {
+   "id": "group4_on",
+   "kind": "group_on",
+   "group": 4,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "4": 1
+    }
+   }
+  },
+  {
+   "id": "group4_open",
+   "kind": "group_open",
+   "group": 4,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@96,496"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "group5_on",
+   "kind": "group_on",
+   "group": 5,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "5": 1
+    }
+   }
+  },
+  {
+   "id": "group5_open",
+   "kind": "group_open",
+   "group": 5,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@1152,400"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "exit_fb",
+   "kind": "exit",
+   "who": "fb",
+   "milestone": true
+  },
+  {
+   "id": "exit_wg",
+   "kind": "exit",
+   "who": "wg",
+   "milestone": true
+  }
+ ],
+ "stuck_points": [
+  {
+   "id": "g4_fb_platform@96,496",
+   "status": "candidate",
+   "stuck_role": "fb",
+   "helper_role": "wg",
+   "group": 4,
+   "color": "yellow",
+   "blocker": "platform@96,496",
+   "blocker_type": "platform",
+   "unlock": {
+    "triggers": [
+     "lever@304,640"
+    ],
+    "verb": "pull",
+    "by_helper": true
+   },
+   "pos": [
+    96,
+    861
+   ],
+   "region": [
+    32,
+    797,
+    160,
+    925
+   ],
+   "n_episodes": 1,
+   "episodes": [
+    {
+     "episode": "20261202-222318_cf80a3",
+     "wait": [
+      1,
+      65
+     ],
+     "t_need": 5,
+     "t_on": 57,
+     "t_open": 64,
+     "used": true
+    }
+   ],
+   "source": "mined from demos, tools/stuck_points.py (Q72)"
+  },
+  {
+   "id": "g4_wg_platform@96,496",
+   "status": "candidate",
+   "stuck_role": "wg",
+   "helper_role": "fb",
+   "group": 4,
+   "color": "yellow",
+   "blocker": "platform@96,496",
+   "blocker_type": "platform",
+   "unlock": {
+    "triggers": [
+     "lever@304,640"
+    ],
+    "verb": "pull",
+    "by_helper": true
+   },
+   "pos": [
+    96,
+    733
+   ],
+   "region": [
+    32,
+    669,
+    160,
+    797
+   ],
+   "n_episodes": 1,
+   "episodes": [
+    {
+     "episode": "20261202-222210_5a5db3",
+     "wait": [
+      1,
+      97
+     ],
+     "t_need": 2,
+     "t_on": 55,
+     "t_open": 62,
+     "used": true
+    }
+   ],
+   "source": "mined from demos, tools/stuck_points.py (Q72)"
+  }
+ ],
+ "status": "draft-v1"
+}

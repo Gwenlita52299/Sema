@@ -1,0 +1,99 @@
+{
+ "level": 9,
+ "split": "train",
+ "par_s": 40,
+ "step_cap": 400,
+ "map": "data/forest/levels/forest_09.json",
+ "spawn": {
+  "wg": [
+   160,
+   160
+  ],
+  "fb": [
+   80,
+   128
+  ]
+ },
+ "exits": {
+  "fb": [
+   192,
+   832
+  ],
+  "wg": [
+   96,
+   832
+  ]
+ },
+ "diamonds": {
+  "fb": 7,
+  "wg": 7,
+  "silver": 0
+ },
+ "devices": [
+  {
+   "id": "wind@898,531",
+   "type": "wind",
+   "role": "receiver",
+   "x": 898.0,
+   "y": 531.0,
+   "group": 4,
+   "props": {
+    "initialState": 1,
+    "length": 15
+   },
+   "w": 64.0,
+   "h": 96.0
+  },
+  {
+   "id": "lever@208,608",
+   "type": "lever",
+   "role": "trigger",
+   "x": 208.0,
+   "y": 608.0,
+   "group": 4,
+   "props": {
+    "onis": 1,
+    "startPos": 1
+   },
+   "w": 64.0,
+   "h": 64.0
+  }
+ ],
+ "groups": {
+  "4": {
+   "triggers": [
+    "lever@208,608"
+   ],
+   "receivers": [
+    "wind@898,531"
+   ]
+  }
+ },
+ "events": [
+  {
+   "id": "group4_on",
+   "kind": "group_on",
+   "group": 4,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "4": 1
+    }
+   }
+  },
+  {
+   "id": "exit_fb",
+   "kind": "exit",
+   "who": "fb",
+   "milestone": true
+  },
+  {
+   "id": "exit_wg",
+   "kind": "exit",
+   "who": "wg",
+   "milestone": true
+  }
+ ],
+ "stuck_points": [],
+ "status": "draft-v0"
+}

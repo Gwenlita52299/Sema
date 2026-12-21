@@ -1,0 +1,178 @@
+{
+  "level": 4,
+  "split": "train",
+  "source_episodes": 6,
+  "raw_keystrokes_retained": 0,
+  "nodes": [
+    {
+      "id": "group4_on",
+      "kind": "group_on",
+      "group": 4,
+      "milestone": true,
+      "seen_episodes": 6,
+      "total_episodes": 6,
+      "primary_operator": "fb",
+      "median_step": 114.5,
+      "median_pos_at_event": {
+        "fb": [
+          159.6,
+          92.5
+        ],
+        "wg": [
+          1032.9,
+          412.5
+        ]
+      }
+    },
+    {
+      "id": "group4_open",
+      "kind": "group_open",
+      "group": 4,
+      "milestone": false,
+      "seen_episodes": 6,
+      "total_episodes": 6,
+      "primary_operator": null,
+      "median_step": 124.0,
+      "median_pos_at_event": {
+        "fb": [
+          324.1,
+          155.8
+        ],
+        "wg": [
+          1032.9,
+          412.5
+        ]
+      }
+    },
+    {
+      "id": "group5_on",
+      "kind": "group_on",
+      "group": 5,
+      "milestone": true,
+      "seen_episodes": 6,
+      "total_episodes": 6,
+      "primary_operator": "wg",
+      "median_step": 104.0,
+      "median_pos_at_event": {
+        "fb": [
+          285.8,
+          124.5
+        ],
+        "wg": [
+          1034.1,
+          412.6
+        ]
+      }
+    },
+    {
+      "id": "group5_open",
+      "kind": "group_open",
+      "group": 5,
+      "milestone": false,
+      "seen_episodes": 6,
+      "total_episodes": 6,
+      "primary_operator": null,
+      "median_step": 113.0,
+      "median_pos_at_event": {
+        "fb": [
+          207.1,
+          105.4
+        ],
+        "wg": [
+          1036.3,
+          412.5
+        ]
+      }
+    },
+    {
+      "id": "pulley@80,890_used",
+      "kind": "pulley_used",
+      "group": null,
+      "milestone": true,
+      "seen_episodes": 6,
+      "total_episodes": 6,
+      "primary_operator": null,
+      "median_step": 45.5,
+      "median_pos_at_event": {
+        "fb": [
+          76.9,
+          770.4
+        ],
+        "wg": [
+          932.7,
+          165.7
+        ]
+      }
+    },
+    {
+      "id": "exit_fb",
+      "kind": "exit",
+      "group": null,
+      "milestone": true,
+      "seen_episodes": 6,
+      "total_episodes": 6,
+      "primary_operator": "fb",
+      "median_step": 220.5,
+      "median_pos_at_event": {
+        "fb": [
+          208.0,
+          740.0
+        ],
+        "wg": [
+          304.0,
+          740.0
+        ]
+      }
+    },
+    {
+      "id": "exit_wg",
+      "kind": "exit",
+      "group": null,
+      "milestone": true,
+      "seen_episodes": 6,
+      "total_episodes": 6,
+      "primary_operator": "wg",
+      "median_step": 220.5,
+      "median_pos_at_event": {
+        "fb": [
+          208.0,
+          740.0
+        ],
+        "wg": [
+          304.0,
+          740.0
+        ]
+      }
+    }
+  ],
+  "dag_edges": [
+    {
+      "from": "group4_on",
+      "to": "group4_open"
+    },
+    {
+      "from": "group4_open",
+      "to": "exit_fb"
+    },
+    {
+      "from": "group4_open",
+      "to": "exit_wg"
+    },
+    {
+      "from": "group5_on",
+      "to": "group4_on"
+    },
+    {
+      "from": "group5_on",
+      "to": "group5_open"
+    },
+    {
+      "from": "group5_open",
+      "to": "group4_open"
+    },
+    {
+      "from": "pulley@80,890_used",
+      "to": "group5_on"
+    }
+  ]
+}

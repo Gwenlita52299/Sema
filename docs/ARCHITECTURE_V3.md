@@ -1,0 +1,214 @@
+# SEMA v3.1 顶会级全栈重构终定稿（`CCG-10` 最小动作改造 + 原生特权教师产数 + 快照回退 DAgger + 多步因果 VoI）
+
+> **版本定位（v3.1 Final）**：在 v3 初稿基础上，完整融合 **GPT Astra 评审的五项科学补强** 与 **「锁死 Stage 0 快照内核 $\to$ 极简人工骨架 DAG $\to$ 原生 `CCG-10` 特权教师批产 20–30 万步与反事实双胞胎分支 $\to$ 快照回退教师接管闭环 DAgger」** 数据引擎方案。所有物理参数、帧号偏移与分词前缀树均经仓库源码、真实轨迹与 `GameScaling-0.8B-S3` 分词器实测核验。
+
+---
+
+## 第一部分：双重法医级审视——引擎源码实证根因与旧方案硬伤
+
+### 1.1 深入 `min.js` 引擎、真实轨迹与分词器挖出的 6 个底层物理/系统 Bug
+
+直接反查 [fireboy-and-watergirl-forest-temple.min.js](file:///Users/gwenlita/Documents/ai_product/Sema/third_party/GameScaling/evaluation/bench_eval/gameworld/games/gameworld-games/benchmark/12_fireboy-and-watergirl/fireboy-and-watergirl-forest-temple.min.js)、[fixed_clock.js](file:///Users/gwenlita/Documents/ai_product/Sema/tools/recorder/fixed_clock.js)、[mechanisms.js](file:///Users/gwenlita/Documents/ai_product/Sema/tools/recorder/mechanisms.js) 与 RL-A 轨迹后，确认以下 **6 个此前被忽视的硬核根因**：
+
+| 底层根因 | 代码库 / 轨迹实证证据 | 造成的连锁故障 |
+|---|---|---|
+| **① `this.prohibitJump` 跨步锁死（连续池必死真凶）** | `min.js` `Character.prototype.update`：起跳当帧置 `this.prohibitJump = true`，**必须经历至少 1 帧 `!cursors.up.isDown` 才解锁**；而 [eval_sema.py](file:///Users/gwenlita/Documents/ai_product/Sema/tools/eval_sema.py#L418) `held = slot` 将末槽 `W` 跨步保持，SFT 高频动作含全槽 `W A / W D`（1,151 条） | 只要前一次跳跃第 6 槽仍含 `W`，落地紧接第二池再次采样全槽 `W D`（如 L6 连续池），**`W` 从未松开，引擎直接吞掉起跳指令，角色笔直走入死池** |
+| **② `startLevel()` 2000ms 冻结与 `fixed_clock.js` 竞态（前缀回放 `0/7` 真凶）** | `min.js` `startLevel()` 置 `levelStarted = true` 后锁死 `box2d.paused = true`，经 `1600ms + 400ms = 120 帧` 定时器才解冻物理；[fixed_clock.js](file:///Users/gwenlita/Documents/ai_product/Sema/tools/recorder/fixed_clock.js#L85-L90) 自由运行且仅对齐 60 帧，超时后无法回退 | ① 每局前 6–7 步（[audit.md](file:///Users/gwenlita/Documents/ai_product/Sema/results/audit/step2c_vs_step2d_5ep_3t/audit.md) 全场 `first move = 7`）物理根本没动，浪费推理且污染开局分布；② 机器负载波动导致物理真解冻帧相位漂移，[summary.json](file:///Users/gwenlita/Documents/ai_product/Sema/results/rl/rla_step2d/host_handover/summary.json) 前缀回放 **0/7 失败、漂移达 628 px** |
+| **③ `door.currentFrac` 图集帧号偏移（势能偏置 Bug）** | 实查 [L03_02.trace.json](file:///Users/gwenlita/Documents/ai_product/Sema/results/rl/rla_step2d/eval_0040_t1_n5/L03_02.trace.json) `t=137..143`：[mechanisms.js](file:///Users/gwenlita/Documents/ai_product/Sema/tools/recorder/mechanisms.js#L74) 导出的 `door1.frac` 为 **`3.4 → 23.8`**，而 `door2.frac` 为 **`25.0 → 45.8`** | `currentFrac` 存的是纹理图集（Atlas）全局帧下标而非 `[0, 21]` 相对开度！不按各自 `_outputFrames[0]` 归一化会给水门注入虚假初始偏置 |
+| **④ 双门 `isUp` 后 8 步（1600ms）僵尸过场动画（误判超时 Bug）** | `min.js` `checkEndGame()`：双门真正开满仅需 **4.2 步（0.84s）**，一旦 `door1.isUp && door2.isUp` 立即锁死 `this.ended = true; box2d.paused = true` 并播 1600ms（8 步）爬楼梯动画；见 `L03_02.trace.json` `t=143..150` | ① 每赢一局多跑 8 步按键完全失效的僵尸 VLM 推理，污染 SFT/RL 梯度；② [decision_0040.md](file:///Users/gwenlita/Documents/ai_product/Sema/results/rl/rla_step2d/decision_0040.md#L68) `L3 g04` 在 `t=295` 已双人进门判胜，却因未播完 8 步过场动画在 `t=300` 被冤判为超时失败！ |
+| **⑤ 腾空态 `go:?` 失明 + 提前 3.5 格标 `jump` + 空动作双空格失配** | [L06_00.trace.json](file:///Users/gwenlita/Documents/ai_product/Sema/results/rl/rla_step2d/eval_0040_t1_n5/L06_00.trace.json) 越池空中输出 `go:?`（全集 1,996 条）；`JUMP_LEAD_PX = 112px` 提前 2 步贴 `jump`；[synth_demos.py](file:///Users/gwenlita/Documents/ai_product/Sema/tools/synth_demos.py#L42) 拼出 27-token 双空格空动作（偏离官方 22-token `NOOP_ACTION_TEXT`） | 事后在单人双控人类轨迹上硬贴规则 CoT 造成 **>55% 脑手分裂**，且浅层规则/投影无法覆盖窄岛控速与箱子单侧推压 |
+| **⑥ RL-A `6.67×` 发言梯度放大器 + 原版确定性关的“盲同步”混杂** | [decision_0040.md](file:///Users/gwenlita/Documents/ai_product/Sema/results/rl/rla_step2d/decision_0040.md#L50) `kl_think / kl_action = 57×`，假 `DONE` 达 `93.1%`；[report.md](file:///Users/gwenlita/Documents/ai_product/Sema/results/counterfactual/step2d_L05_wg_t27_31/report.md) $\Delta P \approx 0\%$ | ① `has_msg` 权重 `1.0 vs 0.15` 配合超时拿里程碑正优势，直接训成刷屏器；② 确定性关卡无私有隐变量时，强 `No-Comm` 可靠“背路线 + 盲数帧松按钮”偷走收益，必须先建立 $\Delta J_{\mathrm{oracle}} > 0$ 的真决策冲突基准 |
+
+### 1.2 对旧版 [sema_technical_redesign.md](file:///Users/gwenlita/.gemini/antigravity/brain/838123be-ffd9-437b-aa6e-fbe52f620c02/sema_technical_redesign.md) 关键偏差的终审修正
+
+1. **拒绝分层宏动作（Track A）与虚构 `SHORT_JUMP` 词表（Track B）**：分层 DSL 抹杀了 SEMA 在**实时帧 $\to$ 键鼠具身 VLA（GameScaling）上端到端学通信**的唯一学术空白；而引擎起跳是单帧定值赋值 $v_y = 15.5$，根本不存在可变高度 `SHORT_JUMP`。采用第二部分的 **`CCG-10` 原生规范块语法**，零词表改动保留 1600h 预训练先验。
+2. **拒绝“人工轨迹投影”与“纯浅层 2 步 MPC”，升级为「极简人工骨架 DAG + 原生 `CCG-10` 轻量特权 RL 教师」**：单次跳跃滞空达 **4 步（800ms）**、满速起跳助跑加速需 **1.5–2 步（300ms）**，2 步（400ms）浅层前瞻搜索在需要“先退半步助跑再跨 5 格大池”或“跳上箱顶绕到右侧向左推”时会陷入局部极小；必须在高速无渲染内核上训练带长程价值函数的原生 `CCG-10` 特权教师。
+3. **升级为同构双尺度双帧视觉、增广马尔可夫 Critic 与多步配对反事实 $\widehat{\mathrm{VoI}}_H$**：修复视野外运动盲区、`TaskQueue` 腾空延迟响应盲区与纯物理势能惩罚利他救人的反激励问题。
+
+---
+
+## 第二部分：结合森林冰火人物理特点最小改动 GameScaling 动作（`CCG-10`）
+
+> [!IMPORTANT]
+> **零侵入兼容保证**：不改模型架构、不新增特殊 token、不改 System Prompt `Output Format` 段、100% 兼容 `gamescaling.action.parse_action`。输出的每一条动作都是字节级原生的 GameScaling 六槽字符串 `<|action_start|>0 0 0 ; s1 ; s2 ; s3 ; s4 ; s5 ; s6<|action_end|>`。
+
+### 2.1 由引擎物理导出的 10 个正交规范动作块（`CCG-10`）
+
+基于引擎六项物理事实——① `A D` 同按短路为 `A` 且 `S` 无效；② 起跳为单帧定值脉冲 $v_y = 15.5$ 且 `W` 不松开会锁死 `prohibitJump`；③ 满速步进 `54.4 px / 200ms`，需 `+100ms` 半步起跳将起跳空间量化误差减半至 `27.2 px`；④ 松开 `A/D` 立即触发 `-7 * vx` 强阻尼刹停；⑤ 双门开满需连续静止 **4.2 步（0.84s）**、踩瞬时按钮需 **20–40 步**；⑥ 推箱保力需 `s6 = A/D` 跨步不断键——将 380 种嘈杂串收敛为 **10 个物理完备基**（实测覆盖 [msg.jsonl](file:///Users/gwenlita/Documents/ai_product/Sema/results/sft/step2d_synth/msg.jsonl) **`99.01%`** 真实意图）：
+
+| 索引与代号 | 100% 原生 GameScaling 字符串（字节级精确格式） | 森林冰火人物理语义 | 关键物理保证 |
+|---|---|---|---|
+| **`0` `IDLE`** | `<\|action_start\|>0 0 0 ; ; ; ; ; ; <\|action_end\|>` | 急停 / 站门 / 持续踩按钮 / 乘升降台 / 风柱悬停 | 与官方 `NOOP_ACTION_TEXT` 完全一致（22 tok）；单次采样管满 200ms |
+| **`1` `RUN_L`** | `<\|action_start\|>0 0 0 ; A ; A ; A ; A ; A ; A<\|action_end\|>` | 全速左跑 / 持续左推箱（满速位移 `~54 px`） | `s6 = A` 跨步不断键，保持峰值推力 `runForce = 50` |
+| **`2` `RUN_R`** | `<\|action_start\|>0 0 0 ; D ; D ; D ; D ; D ; D<\|action_end\|>` | 全速右跑 / 持续右推箱（满速位移 `~54 px`） | 与 `1` 严格左右镜像对偶 |
+| **`3` `STEP_L`** | `<\|action_start\|>0 0 0 ; A ; A ; A ; ; ; <\|action_end\|>` | 左半步微调 / 空中左刹落岛（推进 `~22 px` 后 `-7*vx` 制动） | 精确停准 32px 按钮中心、L6 双池间 2 格窄岛与池沿助跑位 |
+| **`4` `STEP_R`** | `<\|action_start\|>0 0 0 ; D ; D ; D ; ; ; <\|action_end\|>` | 右半步微调 / 空中右刹落岛（推进 `~22 px` 后 `-7*vx` 制动） | 与 `3` 严格左右镜像对偶 |
+| **`5` `JUMP_UP`** | `<\|action_start\|>0 0 0 ; W ; W ; ; ; ; <\|action_end\|>` | 原地垂直满高跳（满 $v_y = 15.5$，爬 3.5 格高台） | **`s3..s6` 强制松开 `W`，100% 自动复位 `prohibitJump`** |
+| **`6` `JUMP_L`** | `<\|action_start\|>0 0 0 ; W A ; W A ; A ; A ; A ; A<\|action_end\|>` | `0ms` 立即左跳 + 全程空中左携行（跨 5–6 格液池） | **第 0 帧即起跳（零坠崖）**；`s3..s6` 松 `W` 解锁连跳，`s6 = A` 保水平惯性 |
+| **`7` `JUMP_R`** | `<\|action_start\|>0 0 0 ; W D ; W D ; D ; D ; D ; D<\|action_end\|>` | `0ms` 立即右跳 + 全程空中右携行（跨 5–6 格液池） | 与 `6` 严格左右镜像对偶 |
+| **`8` `STRIDE_JUMP_L`** | `<\|action_start\|>0 0 0 ; A ; A ; A ; W A ; W A ; A<\|action_end\|>` | 左助跑半步（`~27 px`）+ `+100ms` 踩沿起跳 | 消除 200ms 步长起跳相位盲区；**`s6 = A` 依然强制松 `W` 防连跳锁死** |
+| **`9` `STRIDE_JUMP_R`** | `<\|action_start\|>0 0 0 ; D ; D ; D ; W D ; W D ; D<\|action_end\|>` | 右助跑半步（`~27 px`）+ `+100ms` 踩沿起跳 | 与 `8` 严格左右镜像对偶 |
+
+### 2.2 Qwen3.5-VL 分词器实测验证的 **2-分支前缀树（2-Branch Token Trie）与跳步解码**
+
+在 `GameScaling-0.8B-S3` 真实分词器上，上述 10 条字符串拥有完全相同的 12-token 确定性前缀 `<|action_start|>0 0 0 ;`，整棵语法树**仅有 1–2 个分支决策位**：
+- **第 1 分支位（`pos 12`，4 选 1：`{' ;', ' W', ' A', ' D'}`）**：
+  - 选 `' ;'`（token `2502`）$\implies$ **1 步唯一锁定 `0: IDLE`**（后续 10 个 token `n_allowed == 1`，零采样直接拼入）；
+  - 选 `' W'`（token `457`）$\implies$ 进入紧邻 **第 2a 分支位（`pos 13`，3 选 1：`{' ;', ' A', ' D'}`）**，唯一锁定 `5: JUMP_UP` / `6: JUMP_L` / `7: JUMP_R`；
+  - 选 `' A'` 或 `' D'` $\implies$ 直接跳过 5 个确定性中段 token `' ; A ; A ;'`，进入 **第 2b/2c 分支位（`pos 18`，3 选 1：`{' A'/' D', ' ;', ' W'}`）**，唯一锁定 `RUN` / `STEP` / `STRIDE_JUMP`。
+- **算法与系统三重收益**：
+  1. **Jump-Ahead 跳步解码**：所有 `n_allowed == 1` 的 21–29 个格式 token 直接整块写入 KV Cache，31 步自回归解码压缩为 **1–2 次采样**（零 Python `regex` 开销，动作段提速 **`8×`**）；
+  2. **闭式动作分布**：VLM 对全部 10 个动作块的概率 $\Pi_\theta^{\text{act}}(c \mid h_t) = P_\theta(t_{12}) P_\theta(t_{\text{b2}} \mid t_{12})$ 精确解析可算，与离散 `CCG-10` 特权教师实现 **1:1 零损蒸馏（KL / Cross-Entropy）**；
+  3. **左右翻转群严格封闭**：`mirror_action` 在 `{0..9}` 上为精确置换 `(0)(5)(1 2)(3 4)(6 7)(8 9)`。
+
+---
+
+## 第三部分：端到端架构总览与 Stage 0 确定性物理/快照内核
+
+```mermaid
+flowchart TD
+    S0["Stage 0: 确定性物理内核 (解冻对齐 + 终局截断 + 门归一化 + snapshot.js + V8 40k steps/s 无渲染批步进 + 机关语义验证器)"]
+    S0 -->|"验收: 前缀回放 vs 快照恢复 0.0px 零误差; 吞吐 >= 30k steps/s"| S05["Stage 0.5: 极简骨架 DAG + 原生 CCG-10 特权教师 + ΔJ_oracle 通信收益上限审计"]
+    S05 -->|"验收: 24 训练关 >= 90% 通关; 明确各机制 ΔJ_oracle > 0 冲突场景"| S1["Stage 1: 开启同构双帧双尺度渲染 -> 批产 20~30 万步主轨迹 + 5k~10k 同快照反事实双胞胎分支"]
+    S1 --> S2["Stage 2: 轨迹打包 SFT 初训 + 2 轮 snapshot 回退 10~15 步教师接管闭环 DAgger (3~5 万步纠偏)"]
+    S2 -->|"门检: 单人关 >= 85%, 反事实 ΔP >= +50%, 离线校准增广 Critic V_φ 与最优窗口 H*"| S3["Stage 3: CTDE-CCG MARL (增广 Critic + DAG-PBRS + 多步 CRN 配对 VoI_H* + 三桶自适应 KL + Other-Play)"]
+    S3 --> S4["Stage 4: 率失真 Pareto 前沿 + 等算力/假消息/跨种子/8 留出关 Oral 实验矩阵"]
+```
+
+### 3.1 Stage 0 五项硬核底座改造（全部通过后才允许产数）
+
+1. **绝对虚拟时间、物理积分、输入相位与随机状态四重对齐**：
+   - 升级 [fixed_clock.js](file:///Users/gwenlita/Documents/ai_product/Sema/tools/recorder/fixed_clock.js)：将 episode 起点 `t = 0` 严格锚定在 `startLevel()` 内部 `1600ms + 400ms` 定时器触发后 **`levelStarted === true && box2d.paused === false` 的首个可动物理帧**，到达该帧立刻自动置 `manual = true` 冻结时钟（彻底消除 `lag_before_align` 跨机竞态与开局 7 步无效空转）；
+   - 每决策步固定推进 `6 槽 × 2 帧 = 12 帧`（严格 `1/60 s` 定步长 Box2D 积分），输入按键集 `held_keys` 与 [seed_random.js](file:///Users/gwenlita/Documents/ai_product/Sema/tools/recorder/seed_random.js) 的 PRNG 内部整数种子状态全程显式纳管。
+2. **亚毫秒级完整快照 `recorder/snapshot.js` + 确定性前缀回放金标准校验**：
+   - 完整序列化/恢复：① `box2d.world.m_bodyList` 全刚体 `(pos, angle, linVel, angVel, awake)`；② 双角色内部标志 `(prohibitJump, currentRunForce, isOnIce, isOnLiquid, dying, dead, facing)` 及脚底接触表；③ 全部机关 `(state, signal, running)` 与关节状态；④ 双门 `(isOpen, isUp, currentFrac, animFrame)`；⑤ 虚拟时钟 `vt / frames`、待触发虚拟定时器队列 `timers`、PRNG 状态与当前 `held_keys`。
+   - **金标准参照测试**：在 24 关随机抽取 200 条轨迹前缀 $0 \to t$，对比「从 $0$ 确定性前缀回放至 $T$」与「`restoreState(snap_t)` 后执行相同动作后缀 $t \to T$」，要求全帧角色/刚体坐标差 **$= 0.000\text{ px}$**、机关事件与结局 **100% 一致**。
+3. **终局动画与有效控制步数解耦（砍掉 8 步僵尸过场与冤假超时）**：
+   - 在环境循环中直接检测引擎真判胜条件 `levelState.ended && door1.isUp && door2.isUp`（以及任一角色 `dying === true` 的真死亡帧）：**一旦触发，当步立即终止智能体控制循环并记为最终 `success / death`**（如需触发原生结算回调，由 JS 在后台无推理快进 `step(100)`），确保训练与评测的**每一步 100% 都是有效物理控制步**。
+4. **门开度 `currentFrac` 相对动画进度归一化**：
+   - 修复 [mechanisms.js](file:///Users/gwenlita/Documents/ai_product/Sema/tools/recorder/mechanisms.js#L74)，读取每扇门自身的动画帧序列 `_outputFrames`，导出严格归一化的相对进度：
+     $$\text{door\_prog}_k(s_t) = \operatorname{clamp}_{[0,1]}\!\left(\frac{\text{currentFrac}_k - \text{outputFrames}_k[0]}{\text{len}(\text{outputFrames}_k) - 1}\right) \in [0, 1]$$
+     彻底消除 `door1 (3..24)` 与 `door2 (25..46)` 的图集偏移。
+5. **页内 V8 极速无渲染批步进（`40,000+ env steps/s`，支撑 Stage 0.5 秒级训教师）**：
+   - 物理步进时跳过 Phaser/PIXI WebGL 渲染（仅调 `game.updateLogic()`，单步 12 帧仅耗时 `~0.4 ms`）；
+   - 提供 `window.__semaBatchRollout(mlpWeightsBlob, episodesCfg)` 接口：在训轻量特权教师时，将 ~150K 参数的 `Float32Array` 权重一次性下发到 16 个无头浏览器页内本地完成整局 300 步物理闭环，**彻底绕开 Python$\leftrightarrow$Playwright 逐步 RPC 延迟**，单机吞吐直达 **`35,000–50,000 steps/s`**！
+6. **四阶机关语义验证器 `tools/mech_validator.py`（严守评测公平性红线）**：
+   - 基于真实物理轨迹核验每条消息的四项因果事实：① **目标存在与受阻真值**（`@c,r` $\pm 1$ 粗格邻域内确有该 `(color, type)` 机关，且发送方确受其阻挡或已在升降台就位）；② **执行角色归因**（接收方进入触发器有效半径致信号翻转）；③ **机关物理变位**（对应 `group` 真实激活或箱体到位）；④ **实际穿越验证**（`RELEASE #n` 发出前请求方碰撞中心确已越过受控门/升降区）。
+   - **公平性红线**：该验证器**仅用于离线数据质检、RL 训练期 `c_false` 真实性奖惩与评测期 Grounding 指标统计**；**绝不在测试期放进采样 Token Mask**（采样期 `SemaGrammar` 仅约束通用网格边界 $c\in[0,9], r\in[0,7]$ 与当前队列活动编号 `#n`，杜绝泄露关卡机关字典）。
+
+---
+
+## 第四部分：真决策冲突场景构造（$\Delta J_{\mathrm{oracle}}$ 审计）与同构双帧双尺度视觉
+
+### 4.1 构造真正具有决策冲突的配对场景与通信潜在收益 $\Delta J_{\mathrm{oracle}}$
+
+为彻底消除“单向锁存关背地图即可无通信通关”与“确定性起步靠盲数帧松按钮即可假同步”的科学漏洞，按四项公理——**(1) 接收者可见历史完全相同；(2) 发送者掌握不同私有状态 $\theta \in \{\theta_1, \theta_2\}$；(3) 两种状态要求接收者采取互斥/不同动作 $a^*(\theta_1) \neq a^*(\theta_2)$；(4) 空等或公共视觉反馈无法低代价同时兼顾**——在不改原版地图的前提下通过运行时钩子建立两级基准：
+
+1. **机制 I（Partner-Occluded + 私有相位延迟扰动，主攻时序同步冲突）**：
+   - 隐藏队友精灵；在含瞬时按钮、配重滑轮、双向切换机关的关卡上，开局对被遮挡方采样仅自身可见的**私有起步冻结延迟 $\tau_{\text{priv}} \in \{0, 25, 50\}$ 步**（或支线绕行变体）。
+   - **决策冲突验证**：帮手可见画面完全一致，但盲目提前松开 `HOLD` 按钮或过早拨动双向拉杆/推下配重箱会把延迟到达的队友锁死在门外；无限死等则双双超时或丢光时间分，唯有依赖 `HOLD / READY / RELEASE` 闭环同步。
+2. **机制 II（Render-Layer Fog-of-War + 迷雾内机关初始相位分支，主攻空间信息聚合冲突）**：
+   - 在 `capture3()` 渲染层遮罩距自身 $R = 6$ 格外的远端动态机关精灵；在含多组开关/双向门的关卡上，支持对发送方迷雾区内的受控门组施加初始开闭翻转 $\theta \in \{A, B\}$——接收方本地视野完全相同，面前有两个不同色触发器，**不听发送方 `NEED <color>` 就只有 50% 盲猜概率（按错轻则浪费数十步、重则触发软锁）**。
+3. **前置科学标尺：通信潜在收益 $\Delta J_{\mathrm{oracle}}$ 与归一化捕获率 $\mathrm{CCR}$**：
+   - 在训任何 VLM 之前，先在 Stage 0.5 用特权教师跑出每个关卡与机制下的**通信理论收益空间**：
+     $$\Delta J_{\mathrm{oracle}}(L) = J_{\mathrm{oracle\ comm}}(L) - J_{\mathrm{strong\ no\ comm}}(L)$$
+     其中 $J_{\mathrm{strong\ no\ comm}}$ 是**带完整历史记忆与步数计数器的贝叶斯最优无通信分散式教师**（而非弱无通信基线！）。
+   - 明确划分关卡角色：① **高收益协作关（$\Delta J_{\mathrm{oracle}} \gg 0$）**——衡量模型捕获了多少理论通信增益 $\mathrm{CCR}(\pi) = \frac{J(\pi) - J_{\mathrm{strong\ no\ comm}}}{\Delta J_{\mathrm{oracle}}}$；② **零收益独立关（$\Delta J_{\mathrm{oracle}} \approx 0$，如 L3/L6/L12/L26）**——作为负对照，检验模型能否学会**零废话静默（0 msg/ep）**。
+
+### 4.2 同构「全局双帧 + 局部双帧」无涂改中央凹视觉
+
+采纳 Astra 第 1 点建议，摒弃人工涂画残影，将**每一个 `user` 轮**统一为完全同构的双图输入 `[Global_t, Ego_t]`，配合 `history = 1` 自然构成 **全局双帧 $(I_{t-1}^{\text{glob}}, I_t^{\text{glob}})$ + 局部 1:1 双帧 $(I_{t-1}^{\text{ego}}, I_t^{\text{ego}})$**：
+
+| 图像槽（每轮固定 2 张，`history=1` 共 4 张） | 规格（零像素涂改） | 视觉 Token 数 | 物理分辨率与职责 |
+|---|---|---|---|
+| **$I_{t-1}^{\text{glob}}, I_t^{\text{glob}}$（全局遮挡双帧）** | 去黑边视口缩至 `448×320`（隐藏队友；机制 II 另加远端动态机关迷雾） | $140 \times 2 = \mathbf{280}$ tok | `89 px/tok`；不仅看全图拓扑与开关状态，**还能直接观测局部框外远端摆锤、滑轮、滚球的运动方向与速度** |
+| **$I_{t-1}^{\text{ego}}, I_t^{\text{ego}}$（局部 1:1 原生双帧）** | 以自身坐标为中心裁 `256×256` **1:1 原生像素**（不缩放，隐藏队友） | $64 \times 2 = \mathbf{128}$ tok | **`32 px/tok`（精确 1 格/token）**；像素级看清池沿起跳线、按钮中心、箱子推压面及自身瞬时速度矢量 $(v_x, v_y)$ |
+
+- **KV-Cache 100% 同构复用**：因历史轮与当前轮图像规格逐字一致，在 SFT 轨迹打包（$M=16$ 步一块）和 vLLM/SGLang Prefix Caching 采样中，**每步新产生的 `[Global_t, Ego_t]`（仅 204 tokens）只过 1 次 ViT，下一步直接命中前缀缓存复用为 $t-1$ 帧**，总显存（H100 约 `52 GiB`）与算力完全受控。（Stage 1 起步用 20 分钟线性探针确认“单轮双 `<image>` 标签” vs “拼接单图 `704×320`”在 0.8B 上的坐标读出率，择优锁死）。
+
+---
+
+## 第五部分：原生 `CCG-10` 特权教师产数引擎与快照回退闭环 DAgger
+
+彻底废除“人类单键盘双控轨迹硬投影 + 事后强贴冲突 CoT”的旧管线，严格按以下四步构建**零脑手矛盾、零全知混杂、高覆盖度**的 VLM 训练数据源：
+
+### 5.1 第一步：20 分钟极简骨架提取（仅保留机关依赖 DAG，丢弃全部原始按键）
+
+- **自动挖掘 + 复杂关单局补齐**：对 24 个训练关（**严禁触碰 8 个留出关 `{10,13,14,18,22,25,29,32}`**），先从现有 `results/demos/` 成功局自动提取机关状态跃迁偏序，仅对多阶段耦合复杂关（如双球/配重滑轮/往返门关）人工干净通关 1 局（合计 $\le 20$ 分钟）。
+- **只抽骨架不留键**：脚本仅从 `mechanisms` 与 `state` 序列自动导出每关的**有向依赖骨架 DAG $\mathcal{G}_L$**：包含节点序列（`trigger_group_g`、`hold_group_g [until partner crosses zone Z]`、`place_box_b -> target_x`、`ride_pulley_p`、`reach_exit`）及各阶段角色分工，**100% 丢弃人类原始按键槽**。
+
+### 5.2 第二步：信息屏蔽的原生 `CCG-10` 特权教师训练（40k steps/s 极速收敛）
+
+在 Stage 0 的 V8 页内无渲染批步进内核上，用 **CTDE-MAPPO** 直接在 `CCG-10`（10 离散动作 + 6 通信原语触发器）空间训练轻量特权教师（3 层 MLP，~150K 参数）：
+- **关键防混杂设计（信息屏蔽型分散式教师 Actor $\pi_{\text{teacher}}^i(s_t^i)$）**：
+  - 教师的 **中心化 Critic $V_{\text{teacher}}(s_t^{\text{full}})$** 读取完整双人 64 维物理状态与 $\mathcal{G}_L$ 进度；
+  - 但教师的 **执行 Actor $\pi_{\text{teacher}}^i(c^i, m^i \mid s_t^i)$** 输入为 **`(自身精确物理量 x,y,vx,vy,grounded,prohibitJump,runForce + Tiled 静态地图查表得到的自身周围 11×9 地形/死池网格 + 可见机关态 + TaskQueue 队列态 q_t^i + 当前 DAG 阶段路标)`** —— **严格屏蔽被遮挡队友未通过消息告知的私密坐标 $(x_{-i}, y_{-i})$**！
+  - **为什么这一屏蔽至关重要？** 因为教师 Actor 自己也看不到隐身队友，它在瞬时按钮上**必须等收到队友发来的 `RELEASE #n` 才能松脚**，在分叉口**必须收到 `NEED / HOLD` 才会转身去帮手开关**！这从源头上保证了教师产出的每一条轨迹**100% 符合部分可观测因果律，零“单人双控全知读心术”泄漏**！
+- **奖励与收敛速度**：使用第五部分修正后的联合依赖图势能 `DAG-PBRS`（含归一化 `door_prog`），简单关可叠加 2 步 `snapshot.js` 安全掩码兜底（过滤掉 2 步内必进死池的自杀动作）。在 `40,000 steps/s` 吞吐下，单关百万步仅需 ~25 秒，确保 **24 个训练关全部达到 $\ge 90\%$（核心关 $\ge 95\%$）原生 `CCG-10` 双人通关率**。
+
+### 5.3 第三步：开启双尺度渲染，批产 20–30 万步多样化主轨迹 + 5,000–10,000 组反事实双胞胎
+
+冻结达标后的原生 `CCG-10` 特权教师，开启 `Global + 1:1 Ego` 渲染（每步仅渲染第 12 帧，16 并发浏览器约 5–8 分钟即可采完）：
+1. **20–30 万步宽管道多样化主轨迹**：
+   - 通过 `snapshot.js` 对开局站位施加轻微水平扰动（`±16 px`）、采样不同私有起步延迟 $\tau_{\text{priv}}$，并在教师满足安全优势阈值 $\{c : A_{\text{teacher}}(s_t, c) \ge -\delta_{\text{safe}}\}$ 的安全动作子集内施加温和采样温度 $T \in [0.4, 0.7]$ 拓宽状态访问管道；
+   - **SFT 监督标签取该状态下的教师贪心最优 `CCG-10` 动作** $c^* = \arg\max_c \pi_{\text{teacher}}(c \mid s_t^i)$，并自动生成与 $c^*$ **100% 零矛盾对齐**的单行紧凑感知/目标锚点 `role@c,r [haz:...] aim:<subgoal>@c,r` + `L0–L3` 四档长度混合 `<msg>`。
+2. **5,000–10,000 组同快照反事实通信双胞胎分支（Counterfactual Twin Branches）**：
+   - 在每个协作触发点保存精确快照 `snap_t`（此时接收者可见画面历史 $o_{\le t}^j$ 完全固定），分别分叉 roll 出：
+     - **`deliver` 分支**：正常投递 `NEED / HOLD / READY`（或不同颜色机关请求 $\theta_1$ vs $\theta_2$），教师立即 `ACK` 并前往操作/按住目标机关；
+     - **`drop`（或冲突请求）分支**：抹除该消息（或投递另一冲突分支请求），教师继续自身路线或前往另一机关；
+   - 配对加入反幻觉负例（已在门口、未受阻、队列已存在同任务时严禁发消息；未通过 `mech_validator` 状态跃迁严禁发 `DONE / RELEASE`）。
+
+### 5.4 第四步：首版 SFT + 2 轮 `snapshot.js` 回退 10–15 步教师接管闭环 DAgger（3–5 万步）
+
+1. 在上述主数据集上以 **多轮轨迹打包（Trajectory Packing，$M=16$）** 训出首版 `0.8B-S3` VLM（同步训配对 `No-Comm` 与 `Equal-Compute No-Comm` 基线）。
+2. **快照环形缓冲回退接管 DAgger（循环 2 轮）**：
+   - 让 VLM 在 24 个训练关实跑，内存中维护最近 20 步的 `snapshot.js` 环形缓冲区；
+   - 每当检测到 **落池死亡、触发软锁、偏离 DAG 走廊超过阈值、或卡死超 25 步未发求助**，立即从环形缓冲区取出 **事发前 10–15 步的物理快照 `snap_{t-12}`** 恢复现场，无缝切换 **原生 `CCG-10` 特权教师接管连续执行 25–35 步** 脱离险境并回到正轨！
+   - 每轮采集 **1.5–2.5 万步（两轮共 3–5 万步）** 高价值边缘纠偏片段并入训练集微调，彻底根除行为克隆的协变量偏移（OOD 坠池与斜坡卡死）。
+
+---
+
+## 第六部分：多步配对反事实 $\widehat{\mathrm{VoI}}_H$、增广 Critic 与 `CTDE-CCG` MARL
+
+### 6.1 增广马尔可夫特权 Critic $\tilde{s}_t$ 与修正版 `DAG-PBRS`
+
+1. **增广闭环状态 $\tilde{s}_t$（修复纯物理 Critic 的非马尔可夫缺陷）**：
+   特权价值网络 $V_\phi(\tilde{s}_t)$ 与联合动作价值矩阵 $Q_\phi(\tilde{s}_t) \in \mathbb{R}^{10 \times 10}$ 的输入扩充为 `~96 维` 增广状态：
+   $$\tilde{s}_t = \Big(s_t^{\text{phys}},\; q_t^{\text{TaskQueue}},\; h_t^{\text{recent\_aim\_msg}},\; \tau_t^{\text{rem}} = \frac{T_{\max} - t}{T_{\max}},\; \text{level\_id}\Big)$$
+   显式纳入当前未结任务队列 $q_t$、双方近期目标/发言摘要与归一化剩余时间 $\tau_t^{\text{rem}}$，使 Critic 能精确评估**队列中挂起任务的未来多步协同收益**以及临近超时前的动作紧迫度。
+2. **严格策略不变的 `DAG-PBRS` 团队塑形奖励**：
+   $$\Phi(s_t) = \sum_{m \in \mathcal{M}_{\text{cleared}}(s_t)} W_m + W_{\text{door}} \big(\text{door\_prog}_1(s_t) + \text{door\_prog}_2(s_t)\big) - \alpha \sum_{i \in \{\text{fb}, \text{wg}\}} d_{\text{DAG}}\big(p_i(s_t),\, g_i^*(s_t);\, s_t\big)$$
+   $$r_t^{\text{team}} = r_t^{\text{win}} + \big(\gamma \Phi(s_{t+1}) - \Phi(s_t)\big) - c_{\text{step}} - c_{\text{death}} \cdot \mathbb{I}[\text{died}_t]$$
+   因 $g_i^*(s_t)$ 取自联合依赖图 $\mathcal{G}_L$，帮手转身走向救援开关、双人稳站出口门推高 `door_prog` 均即时获得正势能差分，且任意绕圈刷步的累积塑形和恒为 0。
+
+### 6.2 两阶段多步配对反事实通信价值估计 $\widehat{\mathrm{VoI}}_H(m)$
+
+针对 `TaskQueue` 消息常在送达数步后才触发动作分叉（例如接收方正跃过岩浆池，需 4 步落地后才转向开关，单步 $t+1$ 动作差为 0）的核心特性，采用**公共随机数（CRN）多步配对估计器**：
+
+$$\widehat{\mathrm{VoI}}_H(m_t^i) = \frac{1}{K} \sum_{k=1}^{K} \left( G_{\tau_k, k}^{\mathrm{deliver}} - G_{\tau_k, k}^{\mathrm{drop}} \right), \quad G_{\tau, k}^{(u)} = \sum_{\ell=0}^{\tau - 1} \gamma^\ell r_{t+1+\ell}^{(u, \xi_k)} + \gamma^{\tau} V_\phi\!\left(\tilde{s}_{t+1+\tau}^{(u, \xi_k)}\right)$$
+
+其中 $\tau_k = \min(H, \tau_{\text{event}, k})$，$\tau_{\text{event}}$ 为**事件终止窗口**（该消息关联的机关完成变位/队友完成穿越、或发生死亡/软锁即提前截断，消除远期无关噪声），$\xi_k$ 为 `deliver` 与 `drop` 两分支严格共享的随机种子序列。按两阶段准入：
+
+1. **Stage 2.5（离线诊断与增广 Critic 校准——接入策略训练前的硬门槛）**：
+   - 在 SFT+DAgger 产出的评测轨迹上，利用 `snapshot.js` 对全部消息事件做真实引擎分叉实验，$K = 4$ 组配对种子，系统对比 $H \in \{8, 32, 64, \tau_{\text{event}}\}$ 与整局真实终局回报差 $\Delta J_{\infty}$；
+   - 选出偏差-方差最优窗口 $H^*$（如 $\min(32, \tau_{\text{event}})$），并用真实分叉回报监督校准 $V_\phi(\tilde{s}_t)$。**验收门槛**：$\widehat{\mathrm{VoI}}_{H^*}(m)$ 对“机关实际完成、队友成功通过及整局通关增益”的预测符号准确率 **$\ge 85\%$**、Spearman 秩相关 **$\rho \ge 0.75$**，达标后才准许接入 Stage 3 策略梯度！
+2. **Stage 3（在线 RL 低开销配对执行 + 三桶自适应 KL + `Other-Play`）**：
+   - **算力受控设计（总额外采样开销 `< 25%`）**：
+     - 凡被 `mech_validator.py` 当场判定为目标不存在、未受阻乱发、虚假 `DONE/RELEASE` 或 10 步内重复入队的废话，**无需分叉 rollout**，直接赋负优势 $-c_{\text{false}} - \lambda_{\text{tok}}\text{len}(m)$；
+     - 对每局真正改变队列状态的合法消息（每局上限 $M_{\text{fork}} \le 4$ 条），**主 rollout 轨迹天然充当 $K=1$ 的 `deliver` 分支（零额外采样）**，仅需从 `snap_{t+1}` 以相同随机种子 $\xi_1$ **单侧补跑 1 条 $\tau = \min(H^*, \tau_{\text{event}})$ 的 `drop` 短分支**，并以 Critic 即时队列差分 $\Delta V_\phi(\tilde{s}_{t+1})$ 作控制变量进一步降方差！
+   - **三桶梯度与自适应 KL 严格解耦**：
+     - **Bucket 1（动作桶，仅 `CCG-10` 的 1–2 个分支 token）**：吃解析闭式个体优势 $A_{\text{act}}^i(t) = Q_\phi(\tilde{s}_t, c_t^i, c_t^{-i}) - \sum_{\tilde{c}^i} \Pi_\theta^{\text{act}}(\tilde{c}^i \mid h_t^i) Q_\phi(\tilde{s}_t, \tilde{c}^i, c_t^{-i})$，目标 $\mathrm{KL}_{\text{act}} = 0.005$；
+     - **Bucket 2（发言二元门控桶，沉默步与发言步等权 `1.0`，彻底废除 `6.67×` 放大器）** & **Bucket 3（`<msg>` 内容桶）**：吃 $A_{\text{comm}}(m_t^i) = \widehat{\mathrm{VoI}}_{H^*}(m_t^i) - \lambda_{\text{tok}} \cdot \text{len}(m_t^i) - c_{\text{false}} \mathbb{I}[\text{invalid}]$，独立自适应调节 $\beta_{\text{gate}}, \beta_{\text{msg}}$；
+   - **异体混配 `Other-Play` + 学习进度 PLR 选关**：50% 自博弈 + 25% 配历史检查点池 + 25% 配固定语法 SFT 伙伴（防退化出跨种子失灵的私有暗号）；单关采样概率硬上限 `<= 0.15`（防 L3 垄断）。
+
+---
+
+## 第七部分：分阶段严格验收清单与顶会实验矩阵
+
+| 阶段 | 核心交付物 | 硬性量化验收标准（不达标绝不放行下一阶段） |
+|---|---|---|
+| **Stage 0：物理与快照底座** | [fixed_clock.js](file:///Users/gwenlita/Documents/ai_product/Sema/tools/recorder/fixed_clock.js) 真解冻对齐、终局动画即刻截断、门 `door_prog` 归一化、`snapshot.js`、V8 页内无渲染批步进、`CCG-10` 跳步解码、`mech_validator.py` | ① 200 组「确定性前缀回放 vs 快照恢复」轨迹全帧误差 **$= 0.000\text{ px}$**，事件/结局 **100% 一致**；② 无渲染批吞吐 **$\ge 30,000\text{ steps/s}$**；③ 连续池连跳 **`0` 次 `prohibitJump` 锁死**，胜局 **`0` 步僵尸过场推理** |
+| **Stage 0.5：骨架 DAG、特权教师与 $\Delta J_{\mathrm{oracle}}$** | 24 训练关无按键骨架 DAG $\mathcal{G}_L$；信息屏蔽型原生 `CCG-10` 特权教师；机制 I / II 冲突场景与 $\Delta J_{\mathrm{oracle}}$ 基准表 | ① 原生 `CCG-10` 教师在 24 训练关通关率 **$\ge 90\%$**（L1–L8 **$8/8$**）；② 明确产出每类协作机制的 $\Delta J_{\mathrm{oracle}} = J_{\mathrm{oracle\ comm}} - J_{\mathrm{strong\ no\ comm}}$，确认冲突场景下 $\Delta J_{\mathrm{oracle}} \ge +25\%$ |
+| **Stage 1：大规模渲染产数** | 开启同构 `[Global_t, Ego_t]` 双帧双尺度渲染，批产 **20–30 万步**多样化主轨迹 + **5,000–10,000 组**同快照反事实双胞胎分支 + 反幻觉静默负例 | ① CoT `aim` 与 `CCG-10` 标签一致性 **$= 100\%$**，空中 `go:?` **$= 0\%$**；② 反事实双胞胎分支通过 `mech_validator.py` 100% 物理真值校验；③ 全程 **0 接触 8 个留出关** |
+| **Stage 2 & 2.5：打包 SFT + 快照回退 DAgger + 离线 VoI 校准** | 轨迹打包初版 SFT + **2 轮 `snapshot.js` 回退 10–15 步教师接管闭环 DAgger（3–5 万步）**；离线对比 $H \in \{8,32,64,\tau_{\text{event}}\}$ 校准增广 Critic $V_\phi(\tilde{s}_t)$ | ① 单人关通关 **$\ge 85\%$**，24 训练关通关 **$\ge 60\%$**，同快照反事实响应 **$\Delta P \ge +50\%$**；② 离线 $\widehat{\mathrm{VoI}}_{H^*}$ 预测真实机关完成与通关收益的符号准确率 **$\ge 85\%$**、秩相关 **$\rho \ge 0.75$** |
+| **Stage 3 & 4：`CTDE-CCG` MARL 与顶会全矩阵** | 在线单侧 CRN `drop` 短分叉 $\widehat{\mathrm{VoI}}_{H^*}$ + 三桶自适应 KL + `Other-Play`；跑满 **8 组对照**（含 `Equal-Compute No-Comm`、`Sham-Comm`、`Frozen-Comm Rule RL`、`Prompt-Evolved`）× **双机制** × **3 种子** × **8 零接触留出关** + $\lambda_{\text{tok}}$ 率失真曲线 | ① 在训练关与 **8 个留出关**上统计显著击败 `Equal-Compute No-Comm` 与固定规则协议，捕获高比例 $\mathrm{CCR}$；② $3\times 3$ 跨种子零样本配对不退化；③ `mech_validator` 核验假 `DONE/RELEASE` **$< 5\%$**，独立关接近零废话静默 |

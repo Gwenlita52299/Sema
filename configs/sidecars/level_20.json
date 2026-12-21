@@ -1,0 +1,660 @@
+{
+ "level": 20,
+ "split": "train",
+ "par_s": 105,
+ "step_cap": 1050,
+ "map": "data/forest/levels/forest_20.json",
+ "spawn": {
+  "wg": [
+   736,
+   128
+  ],
+  "fb": [
+   576,
+   128
+  ]
+ },
+ "exits": {
+  "fb": [
+   784,
+   768
+  ],
+  "wg": [
+   944,
+   832
+  ]
+ },
+ "diamonds": {
+  "fb": 0,
+  "wg": 0,
+  "silver": 1
+ },
+ "devices": [
+  {
+   "id": "pusher@352,896",
+   "type": "pusher",
+   "role": "trigger",
+   "x": 352.0,
+   "y": 896.0,
+   "group": 1,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "platform@1168,656",
+   "type": "platform",
+   "role": "receiver",
+   "x": 1168.0,
+   "y": 656.0,
+   "group": 2,
+   "props": {
+    "dx": 3,
+    "dy": 0
+   },
+   "open_dx": -96.0,
+   "open_dy": -0.0,
+   "w": 96.0,
+   "h": 32.0
+  },
+  {
+   "id": "ball@96,608",
+   "type": "ball",
+   "role": "free",
+   "x": 96.0,
+   "y": 608.0,
+   "match": "nearest",
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "pusher@1024,544",
+   "type": "pusher",
+   "role": "trigger",
+   "x": 1024.0,
+   "y": 544.0,
+   "group": 4,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "ball@384,672",
+   "type": "ball",
+   "role": "free",
+   "x": 384.0,
+   "y": 672.0,
+   "match": "nearest",
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "platform@112,848",
+   "type": "platform",
+   "role": "receiver",
+   "x": 112.0,
+   "y": 848.0,
+   "group": 3,
+   "props": {
+    "dx": -2,
+    "dy": 0
+   },
+   "open_dx": 64.0,
+   "open_dy": -0.0,
+   "w": 96.0,
+   "h": 32.0
+  },
+  {
+   "id": "pusher@272,544",
+   "type": "pusher",
+   "role": "trigger",
+   "x": 272.0,
+   "y": 544.0,
+   "group": 31,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "pusher@192,896",
+   "type": "pusher",
+   "role": "trigger",
+   "x": 192.0,
+   "y": 896.0,
+   "group": 3,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "wind@656,513",
+   "type": "wind",
+   "role": "receiver",
+   "x": 655.6,
+   "y": 512.6,
+   "group": 21,
+   "props": {
+    "length": 12
+   },
+   "w": 64.0,
+   "h": 96.0,
+   "rot": -90.736
+  },
+  {
+   "id": "ball@480,672",
+   "type": "ball",
+   "role": "free",
+   "x": 480.0,
+   "y": 672.0,
+   "match": "nearest",
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "platform@272,848",
+   "type": "platform",
+   "role": "receiver",
+   "x": 272.0,
+   "y": 848.0,
+   "group": 1,
+   "props": {
+    "dx": -2,
+    "dy": 0
+   },
+   "open_dx": 64.0,
+   "open_dy": -0.0,
+   "w": 96.0,
+   "h": 32.0
+  },
+  {
+   "id": "lever@896,544",
+   "type": "lever",
+   "role": "trigger",
+   "x": 896.0,
+   "y": 544.0,
+   "group": 0,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "platform@784,560",
+   "type": "platform",
+   "role": "receiver",
+   "x": 784.0,
+   "y": 560.0,
+   "group": 0,
+   "props": {
+    "dx": 3,
+    "dy": 0
+   },
+   "open_dx": -96.0,
+   "open_dy": -0.0,
+   "w": 96.0,
+   "h": 32.0
+  },
+  {
+   "id": "pusher@928,416",
+   "type": "pusher",
+   "role": "trigger",
+   "x": 928.0,
+   "y": 416.0,
+   "group": 5,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "pusher@768,896",
+   "type": "pusher",
+   "role": "trigger",
+   "x": 768.0,
+   "y": 896.0,
+   "group": 2,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "lever@512,544",
+   "type": "lever",
+   "role": "trigger",
+   "x": 512.0,
+   "y": 544.0,
+   "group": 21,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "platform@272,432",
+   "type": "platform",
+   "role": "receiver",
+   "x": 272.0,
+   "y": 432.0,
+   "group": 31,
+   "props": {
+    "dx": -3,
+    "dy": 0
+   },
+   "open_dx": 96.0,
+   "open_dy": -0.0,
+   "w": 96.0,
+   "h": 32.0
+  },
+  {
+   "id": "platform@592,368",
+   "type": "platform",
+   "role": "receiver",
+   "x": 592.0,
+   "y": 368.0,
+   "group": 4,
+   "props": {
+    "dx": 0,
+    "dy": 4
+   },
+   "open_dx": -0.0,
+   "open_dy": -128.0,
+   "w": 32.0,
+   "h": 96.0
+  },
+  {
+   "id": "platform@720,368",
+   "type": "platform",
+   "role": "receiver",
+   "x": 720.0,
+   "y": 368.0,
+   "group": 4,
+   "props": {
+    "dx": 0,
+    "dy": 4
+   },
+   "open_dx": -0.0,
+   "open_dy": -128.0,
+   "w": 32.0,
+   "h": 96.0
+  },
+  {
+   "id": "platform@400,496",
+   "type": "platform",
+   "role": "receiver",
+   "x": 400.0,
+   "y": 496.0,
+   "group": 5,
+   "props": {
+    "dx": 0,
+    "dy": 3
+   },
+   "open_dx": -0.0,
+   "open_dy": -96.0,
+   "w": 32.0,
+   "h": 96.0
+  }
+ ],
+ "groups": {
+  "1": {
+   "triggers": [
+    "pusher@352,896"
+   ],
+   "receivers": [
+    "platform@272,848"
+   ]
+  },
+  "2": {
+   "triggers": [
+    "pusher@768,896"
+   ],
+   "receivers": [
+    "platform@1168,656"
+   ]
+  },
+  "4": {
+   "triggers": [
+    "pusher@1024,544"
+   ],
+   "receivers": [
+    "platform@592,368",
+    "platform@720,368"
+   ]
+  },
+  "3": {
+   "triggers": [
+    "pusher@192,896"
+   ],
+   "receivers": [
+    "platform@112,848"
+   ]
+  },
+  "31": {
+   "triggers": [
+    "pusher@272,544"
+   ],
+   "receivers": [
+    "platform@272,432"
+   ]
+  },
+  "21": {
+   "triggers": [
+    "lever@512,544"
+   ],
+   "receivers": [
+    "wind@656,513"
+   ]
+  },
+  "0": {
+   "triggers": [
+    "lever@896,544"
+   ],
+   "receivers": [
+    "platform@784,560"
+   ]
+  },
+  "5": {
+   "triggers": [
+    "pusher@928,416"
+   ],
+   "receivers": [
+    "platform@400,496"
+   ]
+  }
+ },
+ "events": [
+  {
+   "id": "group0_on",
+   "kind": "group_on",
+   "group": 0,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "0": 1
+    }
+   }
+  },
+  {
+   "id": "group0_open",
+   "kind": "group_open",
+   "group": 0,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@784,560"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "group1_on",
+   "kind": "group_on",
+   "group": 1,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "1": 1
+    }
+   }
+  },
+  {
+   "id": "group1_open",
+   "kind": "group_open",
+   "group": 1,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@272,848"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "group2_on",
+   "kind": "group_on",
+   "group": 2,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "2": 1
+    }
+   }
+  },
+  {
+   "id": "group2_open",
+   "kind": "group_open",
+   "group": 2,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@1168,656"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "group3_on",
+   "kind": "group_on",
+   "group": 3,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "3": 1
+    }
+   }
+  },
+  {
+   "id": "group3_open",
+   "kind": "group_open",
+   "group": 3,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@112,848"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "group4_on",
+   "kind": "group_on",
+   "group": 4,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "4": 1
+    }
+   }
+  },
+  {
+   "id": "group4_open",
+   "kind": "group_open",
+   "group": 4,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@592,368",
+     "platform@720,368"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "group5_on",
+   "kind": "group_on",
+   "group": 5,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "5": 1
+    }
+   }
+  },
+  {
+   "id": "group5_open",
+   "kind": "group_open",
+   "group": 5,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@400,496"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "group21_on",
+   "kind": "group_on",
+   "group": 21,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "21": 1
+    }
+   }
+  },
+  {
+   "id": "group31_on",
+   "kind": "group_on",
+   "group": 31,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "31": 1
+    }
+   }
+  },
+  {
+   "id": "group31_open",
+   "kind": "group_open",
+   "group": 31,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@272,432"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "exit_fb",
+   "kind": "exit",
+   "who": "fb",
+   "milestone": true
+  },
+  {
+   "id": "exit_wg",
+   "kind": "exit",
+   "who": "wg",
+   "milestone": true
+  }
+ ],
+ "stuck_points": [
+  {
+   "id": "g1_fb_platform@272,848",
+   "status": "confirmed",
+   "stuck_role": "fb",
+   "helper_role": "wg",
+   "group": 1,
+   "color": "red",
+   "blocker": "platform@272,848",
+   "blocker_type": "platform",
+   "unlock": {
+    "triggers": [
+     "pusher@352,896"
+    ],
+    "verb": "press",
+    "by_helper": false
+   },
+   "pos": [
+    365,
+    668
+   ],
+   "region": [
+    301,
+    604,
+    429,
+    732
+   ],
+   "n_episodes": 2,
+   "episodes": [
+    {
+     "episode": "20261203-231143_5d2387",
+     "wait": [
+      66,
+      72
+     ],
+     "t_need": 66,
+     "t_on": 70,
+     "t_open": 75,
+     "used": false
+    },
+    {
+     "episode": "20261203-231231_0a06b8",
+     "wait": [
+      67,
+      75
+     ],
+     "t_need": 67,
+     "t_on": 72,
+     "t_open": 77,
+     "used": false
+    }
+   ],
+   "source": "mined from demos, tools/stuck_points.py (Q72)"
+  },
+  {
+   "id": "g1_wg_platform@272,848",
+   "status": "confirmed",
+   "stuck_role": "wg",
+   "helper_role": "fb",
+   "group": 1,
+   "color": "red",
+   "blocker": "platform@272,848",
+   "blocker_type": "platform",
+   "unlock": {
+    "triggers": [
+     "pusher@352,896"
+    ],
+    "verb": "press",
+    "by_helper": false
+   },
+   "pos": [
+    365,
+    668
+   ],
+   "region": [
+    301,
+    604,
+    429,
+    733
+   ],
+   "n_episodes": 3,
+   "episodes": [
+    {
+     "episode": "20261203-231102_e70fac",
+     "wait": [
+      57,
+      69
+     ],
+     "t_need": 57,
+     "t_on": 62,
+     "t_open": 66,
+     "used": false
+    },
+    {
+     "episode": "20261203-231143_5d2387",
+     "wait": [
+      66,
+      72
+     ],
+     "t_need": 66,
+     "t_on": 70,
+     "t_open": 75,
+     "used": false
+    },
+    {
+     "episode": "20261203-231231_0a06b8",
+     "wait": [
+      69,
+      74
+     ],
+     "t_need": 69,
+     "t_on": 72,
+     "t_open": 77,
+     "used": false
+    }
+   ],
+   "source": "mined from demos, tools/stuck_points.py (Q72)"
+  }
+ ],
+ "status": "draft-v1"
+}

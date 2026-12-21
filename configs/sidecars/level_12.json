@@ -1,0 +1,81 @@
+{
+ "level": 12,
+ "split": "train",
+ "par_s": 25,
+ "step_cap": 300,
+ "map": "data/forest/levels/forest_12.json",
+ "spawn": {
+  "fb": [
+   96,
+   128
+  ],
+  "wg": [
+   1152,
+   128
+  ]
+ },
+ "exits": {
+  "wg": [
+   1136,
+   864
+  ],
+  "fb": [
+   112,
+   864
+  ]
+ },
+ "diamonds": {
+  "fb": 10,
+  "wg": 10,
+  "silver": 0
+ },
+ "devices": [
+  {
+   "id": "hanging@752,560",
+   "type": "hanging",
+   "role": "free",
+   "x": 752.0,
+   "y": 560.0,
+   "props": {
+    "fullRotation": true
+   }
+  },
+  {
+   "id": "hanging@496,560",
+   "type": "hanging",
+   "role": "free",
+   "x": 496.0,
+   "y": 560.0,
+   "props": {
+    "fullRotation": true
+   }
+  },
+  {
+   "id": "hanging@624,528",
+   "type": "hanging",
+   "role": "free",
+   "x": 624.0,
+   "y": 528.0,
+   "props": {
+    "fullRotation": true
+   }
+  }
+ ],
+ "groups": {},
+ "events": [
+  {
+   "id": "exit_fb",
+   "kind": "exit",
+   "who": "fb",
+   "milestone": true
+  },
+  {
+   "id": "exit_wg",
+   "kind": "exit",
+   "who": "wg",
+   "milestone": true
+  }
+ ],
+ "stuck_points": [],
+ "status": "draft-v0"
+}

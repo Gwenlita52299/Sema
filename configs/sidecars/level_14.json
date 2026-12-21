@@ -1,0 +1,88 @@
+{
+ "level": 14,
+ "split": "holdout",
+ "par_s": 30,
+ "step_cap": 300,
+ "map": "data/forest/levels/forest_14.json",
+ "spawn": {
+  "fb": [
+   64,
+   832
+  ],
+  "wg": [
+   128,
+   832
+  ]
+ },
+ "exits": {
+  "fb": [
+   96,
+   224
+  ],
+  "wg": [
+   192,
+   224
+  ]
+ },
+ "diamonds": {
+  "fb": 8,
+  "wg": 7,
+  "silver": 0
+ },
+ "devices": [
+  {
+   "id": "wind@80,656",
+   "type": "wind",
+   "role": "receiver",
+   "x": 80.0,
+   "y": 656.0,
+   "group": 2,
+   "props": {
+    "initialState": 1
+   },
+   "w": 64.0,
+   "h": 96.0,
+   "rot": -90.0
+  },
+  {
+   "id": "box@1086,159",
+   "type": "box",
+   "role": "free",
+   "x": 1086.0,
+   "y": 159.0,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "roman@640,416",
+   "type": "roman",
+   "role": "free",
+   "x": 640.0,
+   "y": 416.0
+  }
+ ],
+ "groups": {
+  "2": {
+   "triggers": [],
+   "receivers": [
+    "wind@80,656"
+   ]
+  }
+ },
+ "events": [
+  {
+   "id": "exit_fb",
+   "kind": "exit",
+   "who": "fb",
+   "milestone": true
+  },
+  {
+   "id": "exit_wg",
+   "kind": "exit",
+   "who": "wg",
+   "milestone": true
+  }
+ ],
+ "stuck_points": [],
+ "status": "draft-v0"
+}

@@ -1,0 +1,222 @@
+{
+  "level": 5,
+  "split": "train",
+  "source_episodes": 12,
+  "raw_keystrokes_retained": 0,
+  "nodes": [
+    {
+      "id": "group0_on",
+      "kind": "group_on",
+      "group": 0,
+      "milestone": true,
+      "seen_episodes": 12,
+      "total_episodes": 12,
+      "primary_operator": "fb",
+      "median_step": 81.5,
+      "median_pos_at_event": {
+        "fb": [
+          431.1,
+          284.3
+        ],
+        "wg": [
+          811.9,
+          476.4
+        ]
+      }
+    },
+    {
+      "id": "group0_open",
+      "kind": "group_open",
+      "group": 0,
+      "milestone": false,
+      "seen_episodes": 12,
+      "total_episodes": 12,
+      "primary_operator": null,
+      "median_step": 90.5,
+      "median_pos_at_event": {
+        "fb": [
+          429.6,
+          284.4
+        ],
+        "wg": [
+          797.4,
+          381.8
+        ]
+      }
+    },
+    {
+      "id": "group2_on",
+      "kind": "group_on",
+      "group": 2,
+      "milestone": true,
+      "seen_episodes": 12,
+      "total_episodes": 12,
+      "primary_operator": "wg",
+      "median_step": 52.0,
+      "median_pos_at_event": {
+        "fb": [
+          431.2,
+          668.5
+        ],
+        "wg": [
+          812.2,
+          472.6
+        ]
+      }
+    },
+    {
+      "id": "group2_open",
+      "kind": "group_open",
+      "group": 2,
+      "milestone": false,
+      "seen_episodes": 12,
+      "total_episodes": 12,
+      "primary_operator": null,
+      "median_step": 61.0,
+      "median_pos_at_event": {
+        "fb": [
+          457.9,
+          580.8
+        ],
+        "wg": [
+          811.9,
+          476.4
+        ]
+      }
+    },
+    {
+      "id": "group3_on",
+      "kind": "group_on",
+      "group": 3,
+      "milestone": true,
+      "seen_episodes": 12,
+      "total_episodes": 12,
+      "primary_operator": "fb",
+      "median_step": 27.5,
+      "median_pos_at_event": {
+        "fb": [
+          423.7,
+          661.0
+        ],
+        "wg": [
+          832.0,
+          860.5
+        ]
+      }
+    },
+    {
+      "id": "group3_open",
+      "kind": "group_open",
+      "group": 3,
+      "milestone": false,
+      "seen_episodes": 12,
+      "total_episodes": 12,
+      "primary_operator": null,
+      "median_step": 36.5,
+      "median_pos_at_event": {
+        "fb": [
+          431.2,
+          668.3
+        ],
+        "wg": [
+          808.8,
+          792.0
+        ]
+      }
+    },
+    {
+      "id": "pulley@144,832_used",
+      "kind": "pulley_used",
+      "group": null,
+      "milestone": true,
+      "seen_episodes": 12,
+      "total_episodes": 12,
+      "primary_operator": null,
+      "median_step": 138.5,
+      "median_pos_at_event": {
+        "fb": [
+          1113.3,
+          238.8
+        ],
+        "wg": [
+          137.6,
+          464.9
+        ]
+      }
+    },
+    {
+      "id": "exit_fb",
+      "kind": "exit",
+      "group": null,
+      "milestone": true,
+      "seen_episodes": 12,
+      "total_episodes": 12,
+      "primary_operator": "fb",
+      "median_step": 213.5,
+      "median_pos_at_event": {
+        "fb": [
+          948.0,
+          548.0
+        ],
+        "wg": [
+          304.0,
+          548.0
+        ]
+      }
+    },
+    {
+      "id": "exit_wg",
+      "kind": "exit",
+      "group": null,
+      "milestone": true,
+      "seen_episodes": 12,
+      "total_episodes": 12,
+      "primary_operator": "wg",
+      "median_step": 213.5,
+      "median_pos_at_event": {
+        "fb": [
+          948.0,
+          548.0
+        ],
+        "wg": [
+          304.0,
+          548.0
+        ]
+      }
+    }
+  ],
+  "dag_edges": [
+    {
+      "from": "group0_on",
+      "to": "group0_open"
+    },
+    {
+      "from": "group0_open",
+      "to": "pulley@144,832_used"
+    },
+    {
+      "from": "group2_on",
+      "to": "group2_open"
+    },
+    {
+      "from": "group2_open",
+      "to": "group0_on"
+    },
+    {
+      "from": "group3_on",
+      "to": "group3_open"
+    },
+    {
+      "from": "group3_open",
+      "to": "group2_on"
+    },
+    {
+      "from": "pulley@144,832_used",
+      "to": "exit_fb"
+    },
+    {
+      "from": "pulley@144,832_used",
+      "to": "exit_wg"
+    }
+  ]
+}

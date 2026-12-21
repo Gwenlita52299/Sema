@@ -1,0 +1,150 @@
+{
+  "level": 21,
+  "split": "train",
+  "source_episodes": 3,
+  "raw_keystrokes_retained": 0,
+  "nodes": [
+    {
+      "id": "group1_on",
+      "kind": "group_on",
+      "group": 1,
+      "milestone": true,
+      "seen_episodes": 3,
+      "total_episodes": 3,
+      "primary_operator": "fb",
+      "median_step": 72,
+      "median_pos_at_event": {
+        "fb": [
+          962.3,
+          856.6
+        ],
+        "wg": [
+          217.0,
+          377.6
+        ]
+      }
+    },
+    {
+      "id": "group3_on",
+      "kind": "group_on",
+      "group": 3,
+      "milestone": true,
+      "seen_episodes": 1,
+      "total_episodes": 3,
+      "primary_operator": null,
+      "median_step": 76,
+      "median_pos_at_event": {
+        "fb": [
+          818.4,
+          852.1
+        ],
+        "wg": [
+          113.2,
+          116.1
+        ]
+      }
+    },
+    {
+      "id": "group4_on",
+      "kind": "group_on",
+      "group": 4,
+      "milestone": true,
+      "seen_episodes": 2,
+      "total_episodes": 3,
+      "primary_operator": "wg",
+      "median_step": 37.5,
+      "median_pos_at_event": {
+        "fb": [
+          1187.7,
+          330.4
+        ],
+        "wg": [
+          358.6,
+          634.7
+        ]
+      }
+    },
+    {
+      "id": "pulley@592,480_used",
+      "kind": "pulley_used",
+      "group": null,
+      "milestone": true,
+      "seen_episodes": 3,
+      "total_episodes": 3,
+      "primary_operator": null,
+      "median_step": 125,
+      "median_pos_at_event": {
+        "fb": [
+          815.5,
+          751.6
+        ],
+        "wg": [
+          552.9,
+          505.7
+        ]
+      }
+    },
+    {
+      "id": "exit_fb",
+      "kind": "exit",
+      "group": null,
+      "milestone": true,
+      "seen_episodes": 3,
+      "total_episodes": 3,
+      "primary_operator": "fb",
+      "median_step": 208,
+      "median_pos_at_event": {
+        "fb": [
+          512,
+          196
+        ],
+        "wg": [
+          128,
+          900
+        ]
+      }
+    },
+    {
+      "id": "exit_wg",
+      "kind": "exit",
+      "group": null,
+      "milestone": true,
+      "seen_episodes": 3,
+      "total_episodes": 3,
+      "primary_operator": "wg",
+      "median_step": 208,
+      "median_pos_at_event": {
+        "fb": [
+          512,
+          196
+        ],
+        "wg": [
+          128,
+          900
+        ]
+      }
+    }
+  ],
+  "dag_edges": [
+    {
+      "from": "group1_on",
+      "to": "group3_on"
+    },
+    {
+      "from": "group3_on",
+      "to": "pulley@592,480_used"
+    },
+    {
+      "from": "group4_on",
+      "to": "group1_on"
+    },
+    {
+      "from": "pulley@592,480_used",
+      "to": "exit_fb"
+    },
+    {
+      "from": "pulley@592,480_used",
+      "to": "exit_wg"
+    }
+  ]
+}

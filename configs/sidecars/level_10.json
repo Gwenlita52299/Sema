@@ -1,0 +1,166 @@
+{
+ "level": 10,
+ "split": "holdout",
+ "par_s": 45,
+ "step_cap": 450,
+ "map": "data/forest/levels/forest_10.json",
+ "spawn": {
+  "fb": [
+   560,
+   128
+  ],
+  "wg": [
+   592,
+   128
+  ]
+ },
+ "exits": {
+  "wg": [
+   80,
+   768
+  ],
+  "fb": [
+   1168,
+   608
+  ]
+ },
+ "diamonds": {
+  "fb": 6,
+  "wg": 6,
+  "silver": 0
+ },
+ "devices": [
+  {
+   "id": "lever@1120,192",
+   "type": "lever",
+   "role": "trigger",
+   "x": 1120.0,
+   "y": 192.0,
+   "group": 4,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "lever@320,384",
+   "type": "lever",
+   "role": "trigger",
+   "x": 320.0,
+   "y": 384.0,
+   "group": 3,
+   "w": 64.0,
+   "h": 64.0
+  },
+  {
+   "id": "platform@400,80",
+   "type": "platform",
+   "role": "receiver",
+   "x": 400.0,
+   "y": 80.0,
+   "group": 4,
+   "props": {
+    "dx": 0,
+    "dy": 3
+   },
+   "open_dx": -0.0,
+   "open_dy": -96.0,
+   "w": 32.0,
+   "h": 96.0
+  },
+  {
+   "id": "platform@1088,304",
+   "type": "platform",
+   "role": "receiver",
+   "x": 1088.0,
+   "y": 304.0,
+   "group": 3,
+   "props": {
+    "dx": -3,
+    "dy": 0
+   },
+   "open_dx": 96.0,
+   "open_dy": -0.0,
+   "w": 128.0,
+   "h": 32.0
+  }
+ ],
+ "groups": {
+  "4": {
+   "triggers": [
+    "lever@1120,192"
+   ],
+   "receivers": [
+    "platform@400,80"
+   ]
+  },
+  "3": {
+   "triggers": [
+    "lever@320,384"
+   ],
+   "receivers": [
+    "platform@1088,304"
+   ]
+  }
+ },
+ "events": [
+  {
+   "id": "group3_on",
+   "kind": "group_on",
+   "group": 3,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "3": 1
+    }
+   }
+  },
+  {
+   "id": "group3_open",
+   "kind": "group_open",
+   "group": 3,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@1088,304"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "group4_on",
+   "kind": "group_on",
+   "group": 4,
+   "milestone": true,
+   "detect": {
+    "groups": {
+     "4": 1
+    }
+   }
+  },
+  {
+   "id": "group4_open",
+   "kind": "group_open",
+   "group": 4,
+   "milestone": false,
+   "detect": {
+    "receivers_moved": [
+     "platform@400,80"
+    ],
+    "fraction": 0.9
+   }
+  },
+  {
+   "id": "exit_fb",
+   "kind": "exit",
+   "who": "fb",
+   "milestone": true
+  },
+  {
+   "id": "exit_wg",
+   "kind": "exit",
+   "who": "wg",
+   "milestone": true
+  }
+ ],
+ "stuck_points": [],
+ "status": "draft-v0"
+}

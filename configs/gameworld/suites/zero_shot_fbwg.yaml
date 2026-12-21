@@ -1,0 +1,12 @@
+# SEMA zero-shot baseline: GameScaling (no comm, no extra training) on GameWorld
+# Fireboy & Watergirl. Both roles use the same checkpoint (one model token -> 2 roles).
+# Model id: the connector's factory only registers qwen3-vl-8b-sft-g{1..8} (profile -> 127.0.0.1:8088, served name /model);
+# the official run_bench.sh uses these ids for every checkpoint.
+# Tasks follow GameScaling's released GameWorld protocol (12_01..12_05, 100 steps each).
+suite_name: sema_zero_shot_fbwg
+headless: true
+cases:
+  - game: "12_fireboy-and-watergirl"
+    tasks: ['12_01', '12_02', '12_03', '12_04', '12_05']
+    models: ["qwen3-vl-8b-sft-g1"]
+    repeat: 1

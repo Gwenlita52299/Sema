@@ -1,0 +1,136 @@
+{
+ "level": 26,
+ "split": "train",
+ "par_s": 18,
+ "step_cap": 300,
+ "map": "data/forest/levels/forest_26.json",
+ "spawn": {
+  "fb": [
+   656,
+   96
+  ],
+  "wg": [
+   592,
+   96
+  ]
+ },
+ "exits": {
+  "fb": [
+   344,
+   256
+  ],
+  "wg": [
+   904,
+   256
+  ]
+ },
+ "diamonds": {
+  "fb": 13,
+  "wg": 13,
+  "silver": 0
+ },
+ "devices": [
+  {
+   "id": "wind@536,624",
+   "type": "wind",
+   "role": "receiver",
+   "x": 536.0,
+   "y": 624.0,
+   "group": 5,
+   "props": {
+    "initialState": 1,
+    "length": 10
+   },
+   "w": 64.0,
+   "h": 96.0,
+   "rot": 180.0
+  },
+  {
+   "id": "wind@688,880",
+   "type": "wind",
+   "role": "receiver",
+   "x": 688.0,
+   "y": 880.0,
+   "group": 5,
+   "props": {
+    "initialState": 1,
+    "length": 7
+   },
+   "w": 64.0,
+   "h": 96.0,
+   "rot": -90.0
+  },
+  {
+   "id": "wind@704,624",
+   "type": "wind",
+   "role": "receiver",
+   "x": 704.0,
+   "y": 624.0,
+   "group": 5,
+   "props": {
+    "initialState": 1,
+    "length": 10
+   },
+   "w": 64.0,
+   "h": 96.0
+  },
+  {
+   "id": "wind@560,880",
+   "type": "wind",
+   "role": "receiver",
+   "x": 560.0,
+   "y": 880.0,
+   "group": 5,
+   "props": {
+    "initialState": 1,
+    "length": 7
+   },
+   "w": 64.0,
+   "h": 96.0,
+   "rot": -90.0
+  },
+  {
+   "id": "wind@624,496",
+   "type": "wind",
+   "role": "receiver",
+   "x": 624.0,
+   "y": 496.0,
+   "group": 5,
+   "props": {
+    "initialState": 1,
+    "length": 10
+   },
+   "w": 64.0,
+   "h": 96.0,
+   "rot": -90.0
+  }
+ ],
+ "groups": {
+  "5": {
+   "triggers": [],
+   "receivers": [
+    "wind@536,624",
+    "wind@688,880",
+    "wind@704,624",
+    "wind@560,880",
+    "wind@624,496"
+   ]
+  }
+ },
+ "events": [
+  {
+   "id": "exit_fb",
+   "kind": "exit",
+   "who": "fb",
+   "milestone": true
+  },
+  {
+   "id": "exit_wg",
+   "kind": "exit",
+   "who": "wg",
+   "milestone": true
+  }
+ ],
+ "stuck_points": [],
+ "status": "draft-v0"
+}
