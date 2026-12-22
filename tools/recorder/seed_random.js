@@ -17,4 +17,8 @@
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
   window.__semaSeed = seed;
+  window.__semaRng = {
+    getState: function () { return s | 0; },
+    setState: function (v) { s = v | 0; },
+  };
 })();

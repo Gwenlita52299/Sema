@@ -203,9 +203,20 @@ def illegal_keys(act) -> int:
         int(act.mouse != (0.0, 0.0, 0.0))
 
 
-def outcome_of(state: dict | None, killed: str | None) -> str | None:
+def outcome_of(state: dict | None, killed: str | None, mech: dict | None = None) -> str | None:
     if killed:
         return "death"
+    # Stage 0 v3.1: immediate truncation on true engine win/death before 8-step zombie finish animation.
+    if mech:
+        mterm = mech.get("terminal")
+        if mterm == "success":
+            return "success"
+        if mterm == "death":
+            return "death"
+        doors = mech.get("doors") or {}
+        d1, d2 = doors.get("door1") or {}, doors.get("door2") or {}
+        if mech.get("ended") and d1.get("up") and d2.get("up"):
+            return "success"
     if not state:
         return None
     gs = state.get("game_state") or {}
@@ -268,8 +279,10 @@ async def run_episode(mgr, url: str, level: int, args, policy, first: bool, pool
     fixed = getattr(args, "clock", "wall") == "fixed"
     clock_info = {"mode": "fixed" if fixed else "wall"}
     if fixed:
-        clock_info["at_fix"] = await page.evaluate("a => window.__semaClock ? window.__semaClock.fix(a) : null",
-                                                   CLOCK_ALIGN_FRAMES)
+        clock_info["at_fix"] = await page.evaluate(
+            "a => window.__semaClock ? (window.__semaClock.fixAtPlayable ? window.__semaClock.fixAtPlayable(600) : window.__semaClock.fix(a)) : null",
+            CLOCK_ALIGN_FRAMES,
+        )
         if clock_info["at_fix"] is None:
             raise RuntimeError("--clock fixed: window.__semaClock missing (fixed_clock.js not injected?)")
         if not clock_info["at_fix"].get("aligned"):
@@ -337,7 +350,7 @@ async def run_episode(mgr, url: str, level: int, args, policy, first: bool, pool
             kills = [{"who": w} for w in ("fb", "wg") if dying.get(w)]
         if kills and not killed:
             killed = {"fb": "fireboy", "wg": "watergirl"}.get(kills[0].get("who"), kills[0].get("who"))
-        outcome = outcome_of(state, killed)
+        outcome = outcome_of(state, killed, mech)
         if watch and not outcome and not soft:
             soft = watch.update(t, state, mech)
             if soft:

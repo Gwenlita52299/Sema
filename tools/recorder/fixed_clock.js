@@ -25,6 +25,7 @@
   var vt = 1000;                                          // virtual performance.now()
   var DATE0 = 1767225600000;                              // virtual Date.now() at vt = 0 (fixed, 2026-01-01)
   var rafQ = [], rafId = 1, timers = [], timerId = 1, frames = 0, manual = false, playableAt = null;
+  var autoFreezeOnPlayable = false;
 
   performance.now = function () { return vt; };
   window.Date.now = function () { return DATE0 + vt; };
@@ -50,11 +51,20 @@
     } catch (e) { console.error("[SemaClock]", e); }
   }
 
-  function playable() {                                  // the level's startLevel() has run (physics unpaused)
+  function gameRef() {
+    if (window.__fbwg_game) return window.__fbwg_game;
+    var P = window.Phaser;
+    return (P && P.GAMES && P.GAMES[0]) || null;
+  }
+
+  function playable() {
+    // Stage 0 v3.1: anchor t=0 strictly on the FIRST movable physics frame after startLevel()'s
+    // 1600ms+400ms timer unpauses Box2D (levelStarted === true && !box2d.paused).
     try {
-      var g = window.Phaser && window.Phaser.GAMES && window.Phaser.GAMES[0];
+      var g = gameRef();
       var st = g && g.state && g.state.getCurrentState ? g.state.getCurrentState() : null;
-      return !!(st && st.levelStarted);
+      var b2 = g && g.physics && g.physics.box2d;
+      return !!(st && st.levelStarted && b2 && !b2.paused);
     } catch (e) { return false; }
   }
 
@@ -71,27 +81,94 @@
     var q = rafQ;
     rafQ = [];
     for (var j = 0; j < q.length; j++) run(q[j].cb, [vt]);
-    if (playableAt === null && playable()) playableAt = frames;
+    if (playableAt === null && playable()) {
+      playableAt = frames;
+      if (autoFreezeOnPlayable) manual = true;
+    }
   }
 
   function tick() {
     if (manual) return;
     frame();
-    wallTimeout(tick, FRAME);
+    if (!manual) wallTimeout(tick, FRAME);
   }
   wallTimeout(tick, FRAME);
 
+  function noop() {}
+
+  function stepNoRender(n) {
+    var g = gameRef();
+    var count = n || 1;
+    if (!g) {
+      for (var k = 0; k < count; k++) frame();
+      return { frames: frames, vt: vt };
+    }
+    var origRender = g.renderer && g.renderer.render;
+    var origUpdateRender = g.updateRender;
+    if (g.renderer) g.renderer.render = noop;
+    if (typeof g.updateRender === "function") g.updateRender = noop;
+    try {
+      for (var k2 = 0; k2 < count; k2++) frame();
+    } finally {
+      if (g.renderer && origRender) g.renderer.render = origRender;
+      if (typeof origUpdateRender === "function") g.updateRender = origUpdateRender;
+    }
+    return { frames: frames, vt: vt };
+  }
+
   window.__semaClock = {
+    enableAutoFreeze: function (v) { autoFreezeOnPlayable = !!v; return autoFreezeOnPlayable; },
+    playable: playable,
     fix: function (align) {
       manual = true;
       var lag = playableAt === null ? null : frames - playableAt;
       if (align && lag !== null) while (frames - playableAt < align) frame();
       return { frames: frames, vt: vt, playable_at: playableAt, lag_before_align: lag, align: align || null,
-               aligned: !!(align && lag !== null && lag <= align) };
+               aligned: !!(lag !== null && (!align || lag <= align)) };
+    },
+    fixAtPlayable: function (maxFrames) {
+      manual = true;
+      var limit = maxFrames || 600;
+      var stepped = 0;
+      while (playableAt === null && stepped < limit) {
+        frame();
+        stepped += 1;
+      }
+      var lag = playableAt === null ? null : frames - playableAt;
+      return { frames: frames, vt: vt, playable_at: playableAt, lag_before_align: lag,
+               stepped: stepped, aligned: playableAt !== null && lag === 0 };
     },
     step: function (n) { for (var k = 0; k < (n || 1); k++) frame(); return { frames: frames, vt: vt }; },
+    stepNoRender: stepNoRender,
+    getState: function () {
+      return {
+        vt: vt,
+        frames: frames,
+        manual: manual,
+        playableAt: playableAt,
+        rafId: rafId,
+        timerId: timerId,
+        rafQ: rafQ.slice(),
+        timers: timers.map(function (t) {
+          return { id: t.id, at: t.at, h: t.h, args: t.args, every: t.every };
+        }),
+      };
+    },
+    setState: function (st) {
+      vt = st.vt;
+      frames = st.frames;
+      manual = st.manual;
+      playableAt = st.playableAt;
+      rafId = st.rafId;
+      timerId = st.timerId;
+      rafQ = st.rafQ.slice();
+      timers = st.timers.map(function (t) {
+        return { id: t.id, at: t.at, h: t.h, args: t.args, every: t.every };
+      });
+    },
     state: function () {
-      return { manual: manual, frames: frames, vt: vt, raf: rafQ.length, timers: timers.length, playable_at: playableAt };
+      return { manual: manual, frames: frames, vt: vt, raf: rafQ.length, timers: timers.length,
+               playable_at: playableAt, playable: playable(), auto_freeze: autoFreezeOnPlayable };
     }
   };
 })();

@@ -75,6 +75,7 @@ PAGE_JS = Path(__file__).with_name("recorder") / "page_recorder.js"
 MECH_JS = Path(__file__).with_name("recorder") / "mechanisms.js"  # step 5: window.__semaMechanisms()
 SEED_JS = Path(__file__).with_name("recorder") / "seed_random.js"  # ?sema_seed=N -> seeded Math.random (eval)
 FIXED_JS = Path(__file__).with_name("recorder") / "fixed_clock.js"  # ?sema_clock=fixed -> virtual clock (eval)
+SNAPSHOT_JS = Path(__file__).with_name("recorder") / "snapshot.js"  # Stage 0 deterministic snapshot/restore
 FRAME_KINDS = ("full", "hide_wg", "hide_fb")
 NO_FRAME_ABORT = 10  # steps in a row without frames -> capture is broken, abort the episode
 DEATH_GRACE_S = 4.0  # stop this long after a kill even if the level never reports terminal
@@ -157,6 +158,7 @@ def make_manager(url: str, seed: int | None, width: int, height: int):
             await self.page.add_init_script(PAGE_JS.read_text(encoding="utf-8"))
             await self.page.add_init_script(SEED_JS.read_text(encoding="utf-8"))
             await self.page.add_init_script(FIXED_JS.read_text(encoding="utf-8"))
+            await self.page.add_init_script(SNAPSHOT_JS.read_text(encoding="utf-8"))
 
     cfg = BrowserConfig(game_url=url, width=width, height=height, headless=False, speed_multiplier=1.0,
                         random_seed=seed)

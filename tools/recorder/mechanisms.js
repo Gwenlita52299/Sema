@@ -71,10 +71,53 @@
     ["door1", "door2"].forEach(function (k) {
       const o = s[k];
       if (!o) return;
-      doors[k] = {open: !!o.isOpen, up: !!o.isUp, frac: r1(o.currentFrac || 0),
-                  x: o.sprite ? r1(o.sprite.x) : null, y: o.sprite ? r1(o.sprite.y) : null};
+      const frac = o.currentFrac || 0;
+      const frames = o.sprite && o.sprite.animations && o.sprite.animations._outputFrames;
+      const base = (frames && frames.length) ? frames[0] : 0;
+      const span = (frames && frames.length > 1) ? (frames.length - 1) : 21;
+      const prog = Math.max(0, Math.min(1, (frac - base) / span));
+      doors[k] = {
+        open: !!o.isOpen,
+        up: !!o.isUp,
+        frac: r1(frac),
+        prog: r3(prog),
+        x: o.sprite ? r1(o.sprite.x) : null,
+        y: o.sprite ? r1(o.sprite.y) : null,
+      };
     });
-    return {v: 1, groups: groups, devices: devices, doors: doors};
+    const chars = {};
+    [["fb", s.pers1], ["wg", s.pers2]].forEach(function (pair) {
+      const role = pair[0], p = pair[1];
+      if (!p) return;
+      const lv = p.body && p.body.data && p.body.data.GetLinearVelocity ? p.body.data.GetLinearVelocity() : null;
+      const feet = p.feetSensor && Array.isArray(p.feetSensor.contacts) ? p.feetSensor.contacts.length : 0;
+      chars[role] = {
+        x: p.sprite ? r1(p.sprite.x) : null,
+        y: p.sprite ? r1(p.sprite.y) : null,
+        vx: lv ? r3(lv.x) : null,
+        vy: lv ? r3(lv.y) : null,
+        prohibitJump: !!p.prohibitJump,
+        currentRunForce: typeof p.currentRunForce === "number" ? r3(p.currentRunForce) : null,
+        grounded: feet > 0,
+        isOnIce: !!p.isOnIce,
+        isOnLiquid: !!p.isOnLiquid,
+        dying: !!p.dying,
+        dead: !!p.isDead,
+        facing: p.facing != null ? p.facing : null,
+      };
+    });
+    const terminalWin = !!(s.ended && s.door1 && s.door1.isUp && s.door2 && s.door2.isUp);
+    const terminalDeath = !!((s.pers1 && (s.pers1.dying || s.pers1.isDead)) ||
+                             (s.pers2 && (s.pers2.dying || s.pers2.isDead)));
+    return {
+      v: 2,
+      ended: !!s.ended,
+      terminal: terminalWin ? "success" : (terminalDeath ? "death" : null),
+      groups: groups,
+      devices: devices,
+      doors: doors,
+      chars: chars,
+    };
   }
 
   window.__semaMechanisms = snapshot;
