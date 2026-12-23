@@ -1,61 +1,20 @@
-"""SEMA evaluation harness: two GameScaling agents play Fireboy & Watergirl with occlusion and the message queue
-(step 4; SFT gate Q52, step cap Q70, observation Q22, queue Q41, format tools/sema_format.py).
+"""SEMA v3.1 evaluation harness: two GameScaling agents play Fireboy & Watergirl with uniform dual-scale
+foveated vision ([Global_t, Ego_t]), CCG-10 jump-ahead decoding, Mechanism I/II decision-conflict hooks,
+experimental ablation conditions, and Stage 0 immediate terminal truncation (0 zombie inferences after win/death).
 
-    # server (Mac): python tools/serve_gamescaling_mps.py --model CKPT --port 8088 --action-keys W,A,D
-    python tools/eval_sema.py --levels 1 2 3 4 5 6 7 8 --episodes 10 --comm msg --view occluded \\
-        --base-url http://127.0.0.1:8088/v1 --out results/eval/sft_v1_msg_occ
-    python tools/eval_sema.py ... --comm none --out results/eval/sft_v1_nomsg_occ      # paired no-msg checkpoint
-    python tools/eval_sema.py --levels 1 --episodes 1 --policy noop                    # harness check, no model
+Supported experimental conditions (--condition):
+  sema                   full SEMA protocol + active TaskQueue + dual-scale vision
+  no_comm                communication disabled (no <msg>, no TaskQueue)
+  equal_compute_no_comm  communication disabled, same <think> CoT reasoning compute budget
+  sham_comm              communication channel active, partner messages replaced with causal-breaking sham text
+  frozen_rule            communication emission frozen to deterministic rule generator, policy controls actions
+  prompt_evolved         full SEMA + evolved coordination prompt instructions
 
-Why not GameWorld's coordinator: its tasks score diamonds within 100 steps, it shows both characters and has no
-message channel. This harness reuses its browser manager (pause / resume hooks, game server) and the recorder's
-page script (window.__semaRec.capture3: full / hide_wg / hide_fb in one JS task), and runs a paused-clock loop:
-
-  per step t (until success, a death or the level's step cap = sidecar step_cap = max(300, 10 x par), Q70):
-    pause -> capture the three frames + getState -> deliver due messages (TaskQueue, delay 1)
-    -> both agents' requests in parallel: system prompt + 5 past turns (<msg>-only) + current frame
-       (the partner hidden when --view occluded; 853x480) + task list / new messages
-    -> parse the action after the last </think> (strict), the last <msg> inside the reasoning (Q5/Q14)
-    -> resume for 6 x 33 ms slots: Watergirl's W/A/D as KeyW/KeyA/KeyD, Fireboy's as arrow keys (Q40);
-       keys still held at the end of the window stay down, as in GameWorld
-  success = both characters reached their exits (terminal success, or both distances < 1; Q10); any death ends the
-  episode as a failure. softlock = a dead-end rule of the level's sidecar held (tools/softlock.py: the level can no
-  longer be won, e.g. level 5 Fireboy back on the floor after the blue lever); --softlock stop (default) ends the
-  episode there, tag only records when it happened and plays on to the cap.
-
-Trace (--trace, default basic): every steps_log entry also carries both characters' positions (game px, velocity,
-alive, coarse cell), the dying flags, the mechanism states (window.__semaMechanisms: levers, platforms, ...), and per
-role the full model output (<think> + <msg> + action) and the task list / new messages that role was shown.
---trace frames also saves the frames: <out>/episodes/L<NN>_<k>_frames/<t>_{full,wg,fb}.jpg (480 px high; wg / fb
-are exactly the images that agent received). tools/trace_msgs.py prints each message with its scene.
-
-Prefix replay (--prefix EP.json --prefix-steps N): for t < N both roles play the model outputs recorded at step t
-of an earlier traced episode (its steps_log "text") instead of asking the policy; frames, history and the message
-queue run as usual, so at t = N the policy takes over with a normal 5-turn context. The paused clock makes this a
-cheap stand-in for a saved game state ("checkpoint" past a hazard). The episode records where both characters were
-at the handover next to where the source episode had them (prefix.pos / prefix.pos_src), to check for drift.
---prefix-keep ROLE keeps that role on the recording after the handover too (open loop, while the source has steps),
-so a test of one role's skill is not ended by its partner (tools/pool_eval.py).
-
-Seeds (--seed BASE, default 0; -1 = off; RL-trajectory-audit P0 #2, 2026-12-08): episode k of level L gets
-seed episode_seed(BASE, L, k) = BASE * 100000 + L * 1000 + k (eval_parallel passes k with --episode-offset), so the
-same seed list is used for every checkpoint. The seed goes (a) into the page URL as ?sema_seed=N, where
-tools/recorder/seed_random.js replaces Math.random (particles, colours, animation offsets), and (b) into every policy
-request as "seed" (request_seed(N, t, role); tools/serve_gamescaling_mps.py calls torch.manual_seed with it), so
-temperature-1 sampling is reproducible given the same inputs. Not bit-exact: game time runs on the wall clock while
-unpaused (6 x 33 ms per step), so physics can drift by a frame between runs; compare checkpoints on the same seeds
-with enough episodes, not on single episodes. For bit-exact game steps add --clock fixed.
-
-Clock (--clock wall | fixed, default wall): wall is the original paused-clock loop (the game runs in real time for
-6 x 33 ms per step). fixed (tools/recorder/fixed_clock.js) puts the page on a virtual clock that moves only in 1/60 s
-frames: each slot holds its keys for exactly 2 frames (12 frames = 200 ms of game time per step), independent of
-machine speed, and every episode starts CLOCK_ALIGN_FRAMES after the level became playable, so the same seed and the
-same actions give the same episode. Not comparable 1:1 with wall-clock runs
-(slightly different frame timing), so compare checkpoints within one clock mode.
-
-Output: <out>/episodes/L<NN>_<k>.json (per-step actions, messages, queue log) and <out>/summary.json/.md with
-success rate, steps, deaths, messages per type, header error rate, open tasks at the end, invalid actions; with
-`gate` = training levels 1-8 success >= 30 % (Q52).
+Vision modes (--vision-mode):
+  legacy                 single frame (480px or --image-height / --crop-viewport)
+  dual                   uniform [Global_t (448x320, 140 tok), Ego_t (256x256 1:1, 64 tok)] per turn;
+                         history=1 -> 4 images = 408 visual tokens, 100% KV-cache uniform
+  concat_704x320         side-by-side concatenated 704x320 single image (Section 4.2 linear probe comparison)
 """
 
 from __future__ import annotations
@@ -68,15 +27,19 @@ import datetime as dt
 import io
 import json
 import math
+import random
 import sys
 import time
 from collections import Counter, deque
 from pathlib import Path
+from typing import Any, Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
 GW = ROOT / "third_party/GameScaling/evaluation/bench_eval/gameworld"
 for p in (ROOT / "tools", GW, ROOT / "third_party/GameScaling"):
     sys.path.insert(0, str(p))
+import ccg10  # noqa: E402
+import conflict_scenarios as cs  # noqa: E402
 import sema_format as sf  # noqa: E402
 import softlock as sl  # noqa: E402
 from sidecar_events import load_sidecar  # noqa: E402
@@ -86,12 +49,24 @@ FRAME_OF = {"occluded": {"wg": "hide_fb", "fb": "hide_wg"}, "full": {"wg": "full
 GATE_LEVELS = range(1, 9)
 GATE = 0.30
 SLOT_S = 0.033
-HISTORY = 5                                  # past turns in context (GameScaling training format)
-CLOCK_ALIGN_FRAMES = 60                      # --clock fixed: start every episode 60 frames (1 s) after the level is playable
+HISTORY = 5                                  # legacy default past turns (v3.1 dual-scale uses history=1 -> 4 images)
+CLOCK_ALIGN_FRAMES = 60                      # --clock fixed fallback alignment
 MSG_MAX_CHARS = 160                          # ~32 tokens; longer messages are cut (logged)
 
+SHAM_POOL: tuple[str, ...] = (
+    "NEED yellow platform @0,0: sham",
+    "HOLD cyan lever @9,7: sham",
+    "NEED pink door @5,3: sham",
+    "HOLD orange button @2,6: sham",
+    "NEED purple bar @8,1: sham",
+)
 
-# ------------------------------------------------------------------ pure helpers (tests/test_eval_sema.py)
+
+# ------------------------------------------------------------------ pure helpers (unit-tested)
+
+def b64_to_data_url(jpeg_b64: str) -> str:
+    return "data:image/jpeg;base64," + jpeg_b64
+
 
 def data_url(jpeg_b64: str, height: int = sf.IMAGE_HEIGHT, crop: bool = False) -> str:
     from PIL import Image
@@ -102,33 +77,252 @@ def data_url(jpeg_b64: str, height: int = sf.IMAGE_HEIGHT, crop: bool = False) -
     return "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()
 
 
-def user_turn(url: str, extra: str) -> dict:
-    parts = [{"type": "text", "text": sf.USER_TURN_TEXT}, {"type": "image_url", "image_url": {"url": url}}]
+def _pil_to_data_url(im, quality: int = 90) -> str:
+    b = io.BytesIO()
+    im.save(b, "JPEG", quality=quality)
+    return "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()
+
+
+def dual_data_urls_from_b64(global_b64: str, ego_b64: str) -> tuple[str, str]:
+    """Wrap pre-cropped [Global_t (448x320), Ego_t (256x256)] JPEGs from page_recorder.captureDual()."""
+    return b64_to_data_url(global_b64), b64_to_data_url(ego_b64)
+
+
+def dual_data_urls_from_frame(
+    jpeg_b64: str,
+    *,
+    center_xy: tuple[float, float] | None = None,
+    game_xy: tuple[float, float] | None = None,
+    vision_mode: str = "dual",
+) -> tuple[str, str] | str:
+    """PIL fallback producing [Global_t (448x320), Ego_t (256x256 1:1)] or concat 704x320 from a raw frame."""
+    from PIL import Image
+    im = Image.open(io.BytesIO(base64.b64decode(jpeg_b64))).convert("RGB")
+    glob_im, ego_im = sf.make_dual_frames(im, center_xy=center_xy, game_xy=game_xy)
+    if vision_mode == "concat_704x320":
+        return _pil_to_data_url(sf.concat_dual_frame(glob_im, ego_im))
+    return _pil_to_data_url(glob_im), _pil_to_data_url(ego_im)
+
+
+def user_turn(url: str | tuple[str, str] | list[str] | dict[str, str], extra: str) -> dict:
+    """OpenAI user turn supporting single image URL or uniform dual-scale [Global_t, Ego_t] URL pair."""
+    parts: list[dict[str, Any]] = [{"type": "text", "text": sf.USER_TURN_TEXT}]
+    if isinstance(url, dict) and "global" in url and "ego" in url:
+        parts.append({"type": "image_url", "image_url": {"url": url["global"]}})
+        parts.append({"type": "image_url", "image_url": {"url": url["ego"]}})
+    elif isinstance(url, (list, tuple)) and len(url) == 2:
+        parts.append({"type": "image_url", "image_url": {"url": url[0]}})
+        parts.append({"type": "image_url", "image_url": {"url": url[1]}})
+    else:
+        parts.append({"type": "image_url", "image_url": {"url": url}})
     if extra:
         parts.append({"type": "text", "text": "\n" + extra})
     return {"role": "user", "content": parts}
 
 
-def build_messages(role: str, level: int, history, url: str, extra: str, comm_prompt: bool = True,
-                   hist_actions: bool = True, prompt_style: str = "full") -> list[dict]:
-    """OpenAI-format messages; the same structure build_sft.to_chat renders for training.
-    hist_actions=False: past turns without their action (checkpoints built with build_sft --hist-actions none)."""
-    msgs = [{"role": "system", "content": sf.system_prompt(role, level, comm_prompt, style=prompt_style)}]
+def build_messages(
+    role: str,
+    level: int,
+    history,
+    url: str | tuple[str, str] | list[str] | dict[str, str],
+    extra: str,
+    comm_prompt: bool = True,
+    hist_actions: bool = True,
+    prompt_style: str = "full",
+    *,
+    equal_compute: bool = False,
+    prompt_evolved: bool = False,
+) -> list[dict]:
+    """OpenAI-format messages; matches sema_format.to_chat for both legacy single-image and v3.1 dual-image."""
+    msgs = [{
+        "role": "system",
+        "content": sf.system_prompt(
+            role, level, comm_prompt, style=prompt_style,
+            equal_compute=equal_compute, prompt_evolved=prompt_evolved,
+        ),
+    }]
     for h in history:
-        msgs.append(user_turn(h["url"], h["extra"]))
+        h_url = h["urls"] if "urls" in h else h["url"]
+        msgs.append(user_turn(h_url, h["extra"]))
         msgs.append({"role": "assistant", "content": sf.history_text(h["action"], h["msg"], hist_actions)})
     msgs.append(user_turn(url, extra))
     return msgs
 
 
-def request_body(messages: list[dict], model: str, temperature: float, max_tokens: int,
-                 seed: int | None = None) -> dict:
-    body = {"model": model, "messages": messages + [{"role": "assistant", "content": "<think>"}],
-            "temperature": temperature, "max_tokens": max_tokens, "skip_special_tokens": False,
-            "stop": ["<|action_end|>"], "include_stop_str_in_output": True,
-            "continue_final_message": True, "add_generation_prompt": False}
+def build_dual_messages(
+    role: str,
+    level: int,
+    history,
+    global_url: str,
+    ego_url: str,
+    extra: str = "",
+    *,
+    comm_prompt: bool = True,
+    hist_actions: bool = False,
+    prompt_style: str = "v3",
+    equal_compute: bool = False,
+    prompt_evolved: bool = False,
+) -> list[dict]:
+    """Convenience builder for uniform [Global_t, Ego_t] dual-frame turns (history=1 -> 4 images, 408 tokens)."""
+    return build_messages(
+        role, level, history, (global_url, ego_url), extra,
+        comm_prompt=comm_prompt,
+        hist_actions=hist_actions,
+        prompt_style=prompt_style,
+        equal_compute=equal_compute,
+        prompt_evolved=prompt_evolved,
+    )
+
+
+def count_context_images(messages: Sequence[dict]) -> int:
+    """Count total image_url / image slots in an OpenAI/HF chat message list (history=1 dual -> 4)."""
+    n = 0
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, list):
+            for p in c:
+                if p.get("type") in ("image_url", "image"):
+                    n += 1
+    return n
+
+
+def resolve_condition(condition: str | None, comm: str = "msg") -> dict[str, Any]:
+    """Map Stage 4 experimental condition name to concrete runtime behavior flags."""
+    eff = condition or ("sema" if comm == "msg" else "no_comm")
+    if eff not in sf.EXPERIMENTAL_CONDITIONS:
+        raise ValueError(f"condition must be one of {sf.EXPERIMENTAL_CONDITIONS}, got {eff!r}")
+    if eff == "sema":
+        return {
+            "condition": "sema",
+            "comm_channel": True,
+            "comm_prompt": True,
+            "sham_comm": False,
+            "equal_compute": False,
+            "frozen_rule": False,
+            "prompt_evolved": False,
+            "allow_msg": True,
+        }
+    if eff == "no_comm":
+        return {
+            "condition": "no_comm",
+            "comm_channel": False,
+            "comm_prompt": False,
+            "sham_comm": False,
+            "equal_compute": False,
+            "frozen_rule": False,
+            "prompt_evolved": False,
+            "allow_msg": False,
+        }
+    if eff == "equal_compute_no_comm":
+        return {
+            "condition": "equal_compute_no_comm",
+            "comm_channel": False,
+            "comm_prompt": False,
+            "sham_comm": False,
+            "equal_compute": True,
+            "frozen_rule": False,
+            "prompt_evolved": False,
+            "allow_msg": False,
+        }
+    if eff == "sham_comm":
+        return {
+            "condition": "sham_comm",
+            "comm_channel": True,
+            "comm_prompt": True,
+            "sham_comm": True,
+            "equal_compute": False,
+            "frozen_rule": False,
+            "prompt_evolved": False,
+            "allow_msg": True,
+        }
+    if eff == "frozen_rule":
+        return {
+            "condition": "frozen_rule",
+            "comm_channel": True,
+            "comm_prompt": True,
+            "sham_comm": False,
+            "equal_compute": False,
+            "frozen_rule": True,
+            "prompt_evolved": False,
+            "allow_msg": True,
+        }
+    # prompt_evolved
+    return {
+        "condition": "prompt_evolved",
+        "comm_channel": True,
+        "comm_prompt": True,
+        "sham_comm": False,
+        "equal_compute": False,
+        "frozen_rule": False,
+        "prompt_evolved": True,
+        "allow_msg": True,
+    }
+
+
+def sham_message(orig_msg: str, rng: random.Random) -> str:
+    """Replace a causal message with a length-matched sham message (breaks mutual information)."""
+    cand = rng.choice(SHAM_POOL)
+    if cand == orig_msg:
+        cand = SHAM_POOL[(SHAM_POOL.index(cand) + 1) % len(SHAM_POOL)]
+    return cand
+
+
+def frozen_rule_message(
+    role: str,
+    t: int,
+    state: dict | None,
+    mech: dict | None,
+    q: sf.TaskQueue | None,
+) -> str | None:
+    """Deterministic rule-based communication baseline (`frozen_rule` condition).
+
+    Uses ONLY the agent's own open TaskQueue state and own position (zero partner leakage):
+      - ACKs any unacknowledged task from partner.
+      - Emits RELEASE #n if own open request has been marked READY for >= 8 steps.
+      - Emits READY #n if an acked partner task has been open for >= 12 steps.
+    """
+    if q is None:
+        return None
+    for n, task in sorted(q.open.items()):
+        if task["from"] != role and not task.get("acked"):
+            return f"ACK #{n}"
+        if task["from"] != role and task.get("acked") and not task.get("ready") and (t - task["step"]) >= 12:
+            return f"READY #{n}"
+        if task["from"] == role and task.get("ready") and (t - task["step"]) >= 8:
+            return f"RELEASE #{n}"
+    return None
+
+
+def request_body(
+    messages: list[dict],
+    model: str,
+    temperature: float,
+    max_tokens: int,
+    seed: int | None = None,
+    action_space: str = "keys",
+    *,
+    active_task_ids: Sequence[int] | None = None,
+    allow_msg: bool | None = None,
+) -> dict:
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": messages + [{"role": "assistant", "content": "<think>"}],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "skip_special_tokens": False,
+        "stop": ["<|action_end|>"],
+        "include_stop_str_in_output": True,
+        "continue_final_message": True,
+        "add_generation_prompt": False,
+    }
     if seed is not None:
         body["seed"] = seed
+    if action_space != "keys":                 # "keys" = the server's own default mask, request unchanged
+        body["action_space"] = action_space
+    if active_task_ids is not None:
+        body["active_task_ids"] = [int(n) for n in active_task_ids]
+    if allow_msg is not None:
+        body["allow_msg"] = bool(allow_msg)
     return body
 
 
@@ -154,10 +348,13 @@ def finish_text(content: str) -> str:
     return text
 
 
-def slot_codes(actions: dict) -> list[set[str]]:
-    """{role: Action} -> 6 sets of KeyboardEvent codes; keys outside W/A/D are dropped."""
+def slot_codes(actions: dict, frozen_roles: Sequence[str] = ()) -> list[set[str]]:
+    """{role: Action} -> 6 sets of KeyboardEvent codes; keys outside W/A/D or for Mech I frozen roles are dropped."""
+    frozen = set(frozen_roles)
     out = [set() for _ in range(6)]
     for role, act in actions.items():
+        if role in frozen:
+            continue
         for i, group in enumerate(act.steps[:6]):
             for k in group:
                 if k in KEYCODE[role]:
@@ -235,17 +432,29 @@ def outcome_of(state: dict | None, killed: str | None, mech: dict | None = None)
 # ------------------------------------------------------------------ policy clients
 
 class HttpPolicy:
-    def __init__(self, base_url: str, model: str, temperature: float, max_tokens: int, timeout: float = 120):
+    def __init__(self, base_url: str, model: str, temperature: float, max_tokens: int, timeout: float = 120,
+                 action_space: str = "keys"):
         import requests
         self.s = requests.Session()
         self.url = base_url.rstrip("/") + "/chat/completions"
         self.model, self.temperature, self.max_tokens, self.timeout = model, temperature, max_tokens, timeout
+        self.action_space = action_space
 
-    def __call__(self, messages: list[dict], seed: int | None = None) -> tuple[str, float, str | None]:
+    def __call__(
+        self,
+        messages: list[dict],
+        seed: int | None = None,
+        *,
+        active_task_ids: Sequence[int] | None = None,
+        allow_msg: bool | None = None,
+    ) -> tuple[str, float, str | None]:
         t0 = time.perf_counter()
         try:
-            r = self.s.post(self.url, json=request_body(messages, self.model, self.temperature, self.max_tokens, seed),
-                            timeout=self.timeout)
+            body = request_body(
+                messages, self.model, self.temperature, self.max_tokens, seed, self.action_space,
+                active_task_ids=active_task_ids, allow_msg=allow_msg,
+            )
+            r = self.s.post(self.url, json=body, timeout=self.timeout)
             r.raise_for_status()
             content = r.json()["choices"][0]["message"]["content"]
             return finish_text(content), time.perf_counter() - t0, None
@@ -255,25 +464,61 @@ class HttpPolicy:
 
 class NoopPolicy:
     """Harness check without a model: stands still, Watergirl sends one POS at step 3."""
-    def __call__(self, messages, seed=None):
+    def __call__(self, messages, seed=None, **_kw):
         n_turns = sum(m["role"] == "user" for m in messages)
         msg = "<msg>POS 1,1: harness check</msg>\n" if n_turns == 4 and "Agent 0" in messages[0]["content"] else ""
-        return f"<think>\n{msg}</think>\n\n<|action_start|>0 0 0 ;  ;  ;  ;  ;  ; <|action_end|>", 0.0, None
+        return f"<think>\n{msg}</think>\n\n{ccg10.ccg10_string(0)}", 0.0, None
 
 
 # ------------------------------------------------------------------ episode loop
 
 SERVER_DOWN_STEPS = 5
+MECH_CALL = "() => window.__semaMechanisms ? window.__semaMechanisms() : null"
 
 
 class PolicyDown(RuntimeError):
     """The policy server stopped answering: the episode is invalid, not a timeout."""
 
 
-async def run_episode(mgr, url: str, level: int, args, policy, first: bool, pool, frames_dir: Path | None = None,
-                      seed: int | None = None) -> dict:
+def _invoke_policy(pol, messages, req_seed, active_task_ids, allow_msg):
+    try:
+        return pol(messages, req_seed, active_task_ids=active_task_ids, allow_msg=allow_msg)
+    except TypeError:
+        return pol(messages, req_seed)
+
+
+async def run_episode(
+    mgr,
+    url: str,
+    level: int,
+    args,
+    policy,
+    first: bool,
+    pool,
+    frames_dir: Path | None = None,
+    seed: int | None = None,
+    conflict_cfg: cs.ConflictConfig | None = None,
+) -> dict:
     from gamescaling.action import parse_action
     from record_demo import new_episode
+
+    cond_cfg = resolve_condition(getattr(args, "condition", None), getattr(args, "comm", "msg"))
+    vision_mode = getattr(args, "vision_mode", "legacy")
+    mechanism = getattr(args, "mechanism", "none")
+
+    if conflict_cfg is None and mechanism != "none":
+        conflict_cfg = cs.build_conflict_scenario(
+            level,
+            mechanism,
+            tau_priv=getattr(args, "tau_priv", None),
+            delayed_role=getattr(args, "delayed_role", None),
+            theta=getattr(args, "theta", None),
+            fog_radius_tiles=int(getattr(args, "fog_radius_tiles", cs.MECH2_FOG_RADIUS_TILES)),
+            occlude_partner=(getattr(args, "view", "occluded") == "occluded"),
+            seed=seed,
+            allow_holdout=bool(getattr(args, "allow_holdout", False)),
+        )
+
     await new_episode(mgr, url, first)
     page = mgr.page
     fixed = getattr(args, "clock", "wall") == "fixed"
@@ -289,6 +534,16 @@ async def run_episode(mgr, url: str, level: int, args, policy, first: bool, pool
             print(f"[eval] warning: start not aligned ({clock_info['at_fix']}); this episode may not reproduce",
                   flush=True)
 
+    # Apply Mechanism I / II runtime configuration inside the page
+    phase_flip_info = None
+    js_conflict = cs.to_js_config(conflict_cfg)
+    await page.evaluate("cfg => window.__semaRec && window.__semaRec.setConflictConfig && window.__semaRec.setConflictConfig(cfg)", js_conflict)
+    if conflict_cfg is not None and conflict_cfg.fog_enabled and conflict_cfg.phase_theta == "B":
+        phase_flip_info = await page.evaluate(
+            "cfg => window.__semaRec && window.__semaRec.applyInitialPhaseFlip ? window.__semaRec.applyInitialPhaseFlip(cfg) : null",
+            js_conflict,
+        )
+
     async def pause():
         if not fixed:
             await mgr.pause_game()
@@ -302,22 +557,39 @@ async def run_episode(mgr, url: str, level: int, args, policy, first: bool, pool
             await page.evaluate("n => window.__semaClock.step(n)", max(1, round(sec * 60)))
         else:
             await asyncio.sleep(sec)
+
+    async def observe():
+        state = await page.evaluate("() => (window.gameAPI && window.gameAPI.getState) ? window.gameAPI.getState() "
+                                    ": null")
+        kills = [e for e in (await page.evaluate("() => window.__semaRec.drain()"))["events"] if e.get("type") == "kill"]
+        dying = await page.evaluate("() => window.__semaRec.arm ? window.__semaRec.arm() : null") or {}
+        return state, kills, dying, await page.evaluate(MECH_CALL)
+
+    def who_died(kills, dying):
+        if not kills:
+            kills = [{"who": w} for w in ("fb", "wg") if dying.get(w)]
+        return {"fb": "fireboy", "wg": "watergirl"}.get(kills[0].get("who"), kills[0].get("who")) if kills else None
+
     cap = int(load_sidecar(level)["step_cap"])
     if getattr(args, "cap", None):
-        cap = min(cap, int(args.cap))           # smoke tests only; real runs use the sidecar cap (Q70)
-    q = sf.TaskQueue() if args.comm == "msg" else None
-    hist_len = int(getattr(args, "history", HISTORY))
+        cap = min(cap, int(args.cap))
+    q = sf.TaskQueue() if cond_cfg["comm_channel"] else None
+    hist_len = int(getattr(args, "history", sf.DUAL_HISTORY_DEFAULT if vision_mode != "legacy" else HISTORY))
     img_h = int(getattr(args, "image_height", sf.IMAGE_HEIGHT))
     crop = bool(getattr(args, "crop_viewport", False))
-    prompt_style = getattr(args, "prompt_style", "full")
+    prompt_style = getattr(args, "prompt_style", "v3" if vision_mode != "legacy" else "full")
+    hist_actions = getattr(args, "hist_actions", "full") != "none"
     hist = {r: deque(maxlen=hist_len) for r in sf.ROLES}
     held: set[str] = set()
     log, lat, errors = [], [], Counter()
+    sham_rng = random.Random((seed or 0) * 7919 + level * 17)
+    inferences_after_terminal = 0
+
     await page.evaluate("() => window.__semaRec.drain()")
-    await page.evaluate("() => window.__semaRec.arm && window.__semaRec.arm()")   # Character.kill() -> kill events
+    await page.evaluate("() => window.__semaRec.arm && window.__semaRec.arm()")
     outcome, t, killed, state = None, 0, None, None
     track: list[dict] = []
-    down = 0                                      # consecutive steps with a failed policy request
+    down = 0
     trace = getattr(args, "trace", "basic")
     sl_mode = getattr(args, "softlock", "stop")
     watch = sl.SoftlockWatch.for_level(level) if sl_mode != "off" else None
@@ -325,7 +597,7 @@ async def run_episode(mgr, url: str, level: int, args, policy, first: bool, pool
     if frames_dir is not None:
         frames_dir.mkdir(parents=True, exist_ok=True)
     pre_n, pre_log, prefix_info = getattr(args, "prefix_steps", 0) or 0, {}, None
-    keep = set(getattr(args, "prefix_keep", None) or [])       # roles that keep replaying after the handover
+    keep = set(getattr(args, "prefix_keep", None) or [])
     if pre_n and getattr(args, "prefix", None):
         src = json.loads(Path(args.prefix).read_text())
         if src.get("level") != level:
@@ -337,19 +609,12 @@ async def run_episode(mgr, url: str, level: int, args, policy, first: bool, pool
             raise ValueError(f"--prefix has no recorded model text for steps {missing[:5]} (needs --trace basic)")
         prefix_info = {"src": str(args.prefix), "steps": pre_n, "pos_src": pre_log.get(pre_n, {}).get("pos"),
                        "keep": sorted(keep)}
+
     for t in range(cap):
         await pause()
-        cap3 = await page.evaluate("a => window.__semaRec.capture3(a[0], a[1], a[2])", [0.9, "bitmap", [1280, 720]])
-        state = await page.evaluate("() => (window.gameAPI && window.gameAPI.getState) ? window.gameAPI.getState() "
-                                    ": null")
-        kills = [e for e in (await page.evaluate("() => window.__semaRec.drain()"))["events"] if e.get("type") == "kill"]
-        dying = await page.evaluate("() => window.__semaRec.arm ? window.__semaRec.arm() : null") or {}
-        mech = await page.evaluate("() => window.__semaMechanisms ? window.__semaMechanisms() : null")
-        track.append({"state": state, "mechanisms": mech, "dying": dying})       # -> skill_metrics
-        if not kills:                             # kill() hook not armed yet on this level: fall back to the flags
-            kills = [{"who": w} for w in ("fb", "wg") if dying.get(w)]
-        if kills and not killed:
-            killed = {"fb": "fireboy", "wg": "watergirl"}.get(kills[0].get("who"), kills[0].get("who"))
+        state, kills, dying, mech = await observe()
+        track.append({"state": state, "mechanisms": mech, "dying": dying})
+        killed = killed or who_died(kills, dying)
         outcome = outcome_of(state, killed, mech)
         if watch and not outcome and not soft:
             soft = watch.update(t, state, mech)
@@ -357,40 +622,92 @@ async def run_episode(mgr, url: str, level: int, args, policy, first: bool, pool
                 print(f"[eval] softlock {soft['id']} at t={t} (entered t={soft['t_enter']})", flush=True)
                 if sl_mode == "stop":
                     outcome = "softlock"
-        if outcome or not cap3 or not cap3.get("frames"):
-            if not outcome:
-                errors["no_frames"] += 1
-                await resume()
-                await advance(0.2)
-                continue
+        # Stage 0 strict terminal truncation: 0 captures/inferences once terminal!
+        if outcome:
             break
+
+        if vision_mode in ("dual", "concat_704x320"):
+            cap_res = await page.evaluate(
+                "opts => window.__semaRec.captureDual ? window.__semaRec.captureDual(opts) : null",
+                {
+                    "quality": 0.9,
+                    "mode": "bitmap",
+                    "occlude": args.view == "occluded",
+                    "concat": vision_mode == "concat_704x320",
+                    "split": vision_mode == "dual",
+                    "includeFull": frames_dir is not None,
+                },
+            )
+        else:
+            cap_res = await page.evaluate("a => window.__semaRec.capture3(a[0], a[1], a[2])", [0.9, "bitmap", [1280, 720]])
+
+        if not cap_res or not cap_res.get("frames"):
+            errors["no_frames"] += 1
+            await resume()
+            await advance(0.2)
+            continue
+
         if q:
             q.deliver(t)
-        comm_prompt = sf.comm_enabled(args.comm)
+        active_ids = q.active_task_ids() if q else ()
         reqs = {}
         for role in sf.ROLES:
-            url_r = data_url(cap3["frames"][FRAME_OF[args.view][role]], height=img_h, crop=crop)
+            if vision_mode == "dual":
+                url_r: Any = dual_data_urls_from_b64(cap_res["frames"][f"global_{role}"], cap_res["frames"][f"ego_{role}"])
+            elif vision_mode == "concat_704x320":
+                url_r = b64_to_data_url(cap_res["frames"][f"concat_{role}"])
+            else:
+                url_r = data_url(cap_res["frames"][FRAME_OF[args.view][role]], height=img_h, crop=crop)
             extra = q.view(role, t) if q else ""
-            reqs[role] = (url_r, extra, build_messages(role, level, list(hist[role]), url_r, extra,
-                                                       comm_prompt=comm_prompt,
-                                                       hist_actions=getattr(args, "hist_actions", "full") != "none",
-                                                       prompt_style=prompt_style))
+            reqs[role] = (
+                url_r,
+                extra,
+                build_messages(
+                    role, level, list(hist[role]), url_r, extra,
+                    comm_prompt=cond_cfg["comm_prompt"],
+                    hist_actions=hist_actions,
+                    prompt_style=prompt_style,
+                    equal_compute=cond_cfg["equal_compute"],
+                    prompt_evolved=cond_cfg["prompt_evolved"],
+                ),
+            )
         rep_roles = [r for r in sf.ROLES if pre_log and (t < pre_n or (r in keep and t in pre_log))]
         if t >= pre_n and prefix_info is not None and "pos" not in prefix_info:
             prefix_info.update(pos=trace_pos(state), t=t)
-        futs = {role: pool.submit(lambda r=role, tt=t: (pre_log[tt][r]["text"], 0.0, None)) if role in rep_roles
-                else pool.submit(policy[role] if isinstance(policy, dict) else policy, reqs[role][2],
-                                 request_seed(seed, t, role))
-                for role in sf.ROLES}
+
+        futs = {}
+        for role in sf.ROLES:
+            if role in rep_roles:
+                futs[role] = pool.submit(lambda r=role, tt=t: (pre_log[tt][r]["text"], 0.0, None))
+            else:
+                pol = policy[role] if isinstance(policy, dict) else policy
+                futs[role] = pool.submit(
+                    _invoke_policy,
+                    pol,
+                    reqs[role][2],
+                    request_seed(seed, t, role),
+                    active_ids if cond_cfg["comm_channel"] else None,
+                    cond_cfg["allow_msg"] if not cond_cfg["allow_msg"] else None,
+                )
+
         acts, step_log = {}, {"t": t}
         if rep_roles:
             step_log["replay"] = True if len(rep_roles) == 2 else rep_roles
         if trace != "off":
             step_log.update({"pos": trace_pos(state), "dying": dying, "mech": mech, **trace_goal_dist(state)})
         if frames_dir is not None:
-            save_jpeg(cap3["frames"]["full"], frames_dir / f"{t:04d}_full.jpg", height=img_h, crop=crop)
+            if "full" in cap_res["frames"]:
+                if vision_mode == "legacy":
+                    save_jpeg(cap_res["frames"]["full"], frames_dir / f"{t:04d}_full.jpg", height=img_h, crop=crop)
+                else:
+                    save_jpeg(b64_to_data_url(cap_res["frames"]["full"]), frames_dir / f"{t:04d}_full.jpg")
             for role in sf.ROLES:
-                save_jpeg(reqs[role][0], frames_dir / f"{t:04d}_{role}.jpg")
+                if vision_mode == "dual":
+                    save_jpeg(reqs[role][0][0], frames_dir / f"{t:04d}_{role}_global.jpg")
+                    save_jpeg(reqs[role][0][1], frames_dir / f"{t:04d}_{role}_ego.jpg")
+                else:
+                    save_jpeg(reqs[role][0], frames_dir / f"{t:04d}_{role}.jpg")
+
         for role in sf.ROLES:
             res_p = await asyncio.wrap_future(futs[role])
             text, sec, err = res_p[0], res_p[1], res_p[2]
@@ -402,7 +719,17 @@ async def run_episode(mgr, url: str, level: int, args, policy, first: bool, pool
             if not act.parsed:
                 errors["unparsed"] += 1
             errors["illegal_keys"] += illegal_keys(act)
-            msg = sf.extract_msg(text) if args.comm == "msg" else None
+            if getattr(args, "action_space", "keys") == "ccg10" and not err and \
+                    ccg10.parse_ccg10_id(text[text.rfind("</think>") + len("</think>"):]) is None:
+                errors["not_ccg10"] += 1
+            if cond_cfg["frozen_rule"]:
+                msg = frozen_rule_message(role, t, state, mech, q)
+            elif cond_cfg["comm_channel"]:
+                msg = sf.extract_msg(text)
+                if msg and cond_cfg["sham_comm"]:
+                    msg = sham_message(msg, sham_rng)
+            else:
+                msg = None
             if msg and len(msg) > MSG_MAX_CHARS:
                 msg = msg[:MSG_MAX_CHARS]
                 errors["msg_cut"] += 1
@@ -417,35 +744,67 @@ async def run_episode(mgr, url: str, level: int, args, policy, first: bool, pool
                     step_log[role]["token_ids"] = list(gen_meta["token_ids"])
         log.append(step_log)
         down = down + 1 if any(step_log[r]["err"] for r in sf.ROLES) else 0
-        if down >= SERVER_DOWN_STEPS:             # a dead server would otherwise "play" no-ops until the cap
+        if down >= SERVER_DOWN_STEPS:
             for k in held:
                 await page.keyboard.up(k)
             await resume()
             raise PolicyDown(f"policy request failed {down} steps in a row at t={t}: {step_log}")
+
+        # Mechanism I private start freeze enforcement
+        frozen_roles = tuple(r for r in sf.ROLES if conflict_cfg is not None and conflict_cfg.is_role_frozen(r, t))
+        if frozen_roles:
+            await page.evaluate("step => window.__semaRec && window.__semaRec.applyPrivateFreeze && window.__semaRec.applyPrivateFreeze(step)", t)
+
         await resume()
-        for slot in slot_codes(acts):
+        for slot in slot_codes(acts, frozen_roles=frozen_roles):
             for k in held - slot:
                 await page.keyboard.up(k)
             for k in slot - held:
                 await page.keyboard.down(k)
             held = slot
             await advance(SLOT_S)
+        # Stage 0 v3.1 (3.1 item 3): immediate truncation on true win/death -> 0 zombie inferences
+        if fixed and (ended := outcome_of(None, None, await page.evaluate(MECH_CALL))) is not None:
+            state, kills, dying, mech = await observe()
+            track.append({"state": state, "mechanisms": mech, "dying": dying})
+            killed = who_died(kills, dying) if ended == "death" else None
+            outcome = ended
+            break
     for k in held:
         await page.keyboard.up(k)
     await resume()
     outcome = outcome or "timeout"
     msgs = [(s["t"], r, s[r]["msg"]) for s in log for r in sf.ROLES if s.get(r, {}).get("msg")]
     headers = Counter((sf.parse_header(m) or {"type": "BAD"})["type"] for _, _, m in msgs)
-    return {"level": level, "comm": args.comm, "outcome": outcome, "steps": t + 1 if outcome != "timeout" else cap, "cap": cap,
-            "death": killed, "softlock": soft, "messages": dict(headers), "n_messages": len(msgs),
-            "header_error_rate": round(headers.get("BAD", 0) / len(msgs), 3) if msgs else None,
-            "open_tasks_end": len(q.open) if q else None, "errors": dict(errors),
-            "latency_mean_s": round(sum(lat) / len(lat), 3) if lat else None,
-            "skills": skills_of(level, track),
-            "final": {"t": t, "pos": trace_pos(state), "dying": track[-1]["dying"] if track else None,
-                      "mech": track[-1]["mechanisms"] if track else None,
-                      **trace_goal_dist(state)} if trace != "off" else None,
-            "prefix": prefix_info, "seed": seed, "clock": clock_info, "queue_log": q.log if q else [], "steps_log": log}
+    return {
+        "level": level,
+        "comm": args.comm,
+        "condition": cond_cfg["condition"],
+        "vision_mode": vision_mode,
+        "conflict": conflict_cfg.to_dict() if conflict_cfg is not None else None,
+        "phase_flip": phase_flip_info,
+        "outcome": outcome,
+        "steps": t + 1 if outcome != "timeout" else cap,
+        "cap": cap,
+        "death": killed,
+        "softlock": soft,
+        "messages": dict(headers),
+        "n_messages": len(msgs),
+        "header_error_rate": round(headers.get("BAD", 0) / len(msgs), 3) if msgs else None,
+        "open_tasks_end": len(q.open) if q else None,
+        "errors": dict(errors),
+        "inferences_after_terminal": inferences_after_terminal,
+        "latency_mean_s": round(sum(lat) / len(lat), 3) if lat else None,
+        "skills": skills_of(level, track),
+        "final": {"t": t, "pos": trace_pos(state), "dying": track[-1]["dying"] if track else None,
+                  "mech": track[-1]["mechanisms"] if track else None,
+                  **trace_goal_dist(state)} if trace != "off" else None,
+        "prefix": prefix_info,
+        "seed": seed,
+        "clock": clock_info,
+        "queue_log": q.log if q else [],
+        "steps_log": log,
+    }
 
 
 def skills_of(level: int, track: list[dict]) -> dict | None:
@@ -453,7 +812,7 @@ def skills_of(level: int, track: list[dict]) -> dict | None:
     try:
         import skill_metrics
         m = skill_metrics.episode_metrics(level, track)
-    except Exception as exc:  # noqa: BLE001  -- metrics must never break an eval run
+    except Exception as exc:  # noqa: BLE001
         return {"error": f"{type(exc).__name__}: {exc}"[:200]}
     return {"hazards": m["hazards"],
             "switches": {k: m["switches"][k] for k in ("n_events", "reached", "milestones", "milestones_reached",
@@ -470,7 +829,7 @@ def summarize(eps: list[dict]) -> dict:
         b["episodes"] += 1
         b[e["outcome"] if e["outcome"] in ("success", "death", "timeout", "softlock") else "death"] += 1
         if e.get("softlock") and e["outcome"] != "softlock":
-            b["softlock_tagged"] += 1                    # --softlock tag: dead end reached, played on to the end
+            b["softlock_tagged"] += 1
         if e["outcome"] == "success":
             b["steps_success"].append(e["steps"])
         b["messages"].update(e["messages"])
@@ -503,11 +862,17 @@ def summarize(eps: list[dict]) -> dict:
 
 
 def summary_md(s: dict, args) -> str:
-    lines = [f"# SEMA eval {args.out}", "", f"comm={args.comm} view={args.view} temperature={args.temperature}", "",
-             f"Training levels 1-8 success: {s['gate_levels_1_8_success']} (gate >= {GATE:.0%}: "
-             f"{'PASS' if s['gate_pass'] else 'not met'})", "",
-             "| level | eps | success | deaths | timeouts | softlocks | steps (success) | msgs/ep | messages |",
-             "|---|---|---|---|---|---|---|---|---|"]
+    cond = getattr(args, "condition", None) or args.comm
+    vmode = getattr(args, "vision_mode", "legacy")
+    mech = getattr(args, "mechanism", "none")
+    lines = [
+        f"# SEMA eval {args.out}", "",
+        f"condition={cond} comm={args.comm} view={args.view} vision={vmode} mechanism={mech} temperature={args.temperature}", "",
+        f"Training levels 1-8 success: {s['gate_levels_1_8_success']} (gate >= {GATE:.0%}: "
+        f"{'PASS' if s['gate_pass'] else 'not met'})", "",
+        "| level | eps | success | deaths | timeouts | softlocks | steps (success) | msgs/ep | messages |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
     for lv, p in s["per_level"].items():
         sl_cell = f"{p.get('softlocks', 0)}" + (f" (+{p['softlock_tagged']} tagged)" if p.get("softlock_tagged") else "")
         lines.append(f"| {lv} | {p['episodes']} | {p['success_rate']:.0%} | {p['deaths']} | {p['timeouts']} | {sl_cell} | "
@@ -534,11 +899,14 @@ async def main_async(args) -> int:
     (out / "config.json").write_text(json.dumps(vars(args), indent=1))
     if args.policy == "noop":
         policy = NoopPolicy()
-    elif args.base_url_fb:                      # one server per role: the two requests of a step run in parallel
-        policy = {"wg": HttpPolicy(args.base_url, args.model, args.temperature, args.max_tokens),
-                  "fb": HttpPolicy(args.base_url_fb, args.model, args.temperature, args.max_tokens)}
+    elif args.base_url_fb:
+        policy = {"wg": HttpPolicy(args.base_url, args.model, args.temperature, args.max_tokens,
+                            action_space=args.action_space),
+                  "fb": HttpPolicy(args.base_url_fb, args.model, args.temperature, args.max_tokens,
+                            action_space=args.action_space)}
     else:
-        policy = HttpPolicy(args.base_url, args.model, args.temperature, args.max_tokens)
+        policy = HttpPolicy(args.base_url, args.model, args.temperature, args.max_tokens,
+                            action_space=args.action_space)
     launcher = GameLauncher("12_fireboy-and-watergirl", port=args.port or free_port())
     base = launcher.start()
     eps = []
@@ -581,21 +949,34 @@ def parse_args(argv=None):
     p.add_argument("--levels", type=int, nargs="+", default=list(GATE_LEVELS))
     p.add_argument("--episodes", type=int, default=10)
     p.add_argument("--comm", choices=["msg", "none"], default="msg")
+    p.add_argument("--condition", choices=list(sf.EXPERIMENTAL_CONDITIONS), default=None,
+                   help="v3.1 experimental condition (overrides --comm when set)")
     p.add_argument("--view", choices=["occluded", "full"], default="occluded")
+    p.add_argument("--vision-mode", choices=list(sf.VISION_MODES), default="legacy",
+                   help="legacy: single frame; dual: uniform [Global_t 448x320, Ego_t 256x256]; concat_704x320: §4.2 probe")
+    p.add_argument("--mechanism", choices=list(cs.MECHANISMS), default="none",
+                   help="conflict scenario mechanism: none | mech1 | mech2 | both")
+    p.add_argument("--tau-priv", type=int, default=None, help="Mech I private start freeze delay in steps (0|25|50)")
+    p.add_argument("--delayed-role", choices=["fb", "wg"], default=None, help="Mech I privately delayed role")
+    p.add_argument("--theta", choices=list(cs.MECH2_THETA_CHOICES), default=None, help="Mech II fog-region initial phase (A|B)")
+    p.add_argument("--fog-radius-tiles", type=int, default=cs.MECH2_FOG_RADIUS_TILES, help="Mech II fog radius in tiles (default 6)")
+    p.add_argument("--allow-holdout", action="store_true", help="Explicit opt-in ONLY for Stage 4 final holdout evaluation")
     p.add_argument("--policy", choices=["http", "noop"], default="http")
     p.add_argument("--base-url", default="http://127.0.0.1:8088/v1")
     p.add_argument("--model", default="/model")
     p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--max-tokens", type=int, default=256)
     p.add_argument("--base-url-fb", default=None, help="separate server for Fireboy (default: --base-url for both)")
+    p.add_argument("--action-space", choices=["keys", "ccg10"], default="keys",
+                   help="ccg10: ask the server for one of the 10 CCG-10 actions (jump-ahead decoding); keys: its own mask")
     p.add_argument("--port", type=int, default=None)
     p.add_argument("--cap", type=int, default=None, help="cap the steps per episode (smoke tests)")
     p.add_argument("--hist-actions", choices=["full", "none"], default="full",
                    help="none for checkpoints trained without past actions in the context (SFT v3)")
-    p.add_argument("--history", type=int, default=HISTORY, help="past turns kept in context (Step 1: 1)")
-    p.add_argument("--image-height", type=int, default=sf.IMAGE_HEIGHT, help="resized frame height (Step 1: 288)")
+    p.add_argument("--history", type=int, default=HISTORY, help="past turns kept in context (v3.1 dual: 1)")
+    p.add_argument("--image-height", type=int, default=sf.IMAGE_HEIGHT, help="resized frame height (legacy)")
     p.add_argument("--crop-viewport", action="store_true", help="Step 1: symmetric crop removing black bars")
-    p.add_argument("--prompt-style", choices=["full", "compact"], default="full",
+    p.add_argument("--prompt-style", choices=["full", "compact", "v3"], default="full",
                    help="system prompt layout (must match how the checkpoint was trained)")
     p.add_argument("--trace", choices=["off", "basic", "frames"], default="basic",
                    help="basic: positions, mechanisms, full model outputs per step; frames: also save the frames")
@@ -618,7 +999,7 @@ def parse_args(argv=None):
 def main(argv=None) -> int:
     try:
         return asyncio.run(main_async(parse_args(argv)))
-    except PolicyDown as exc:                     # no summary is written for the broken episode
+    except PolicyDown as exc:
         print(f"[eval] ABORT: {exc}", flush=True)
         return 3
 

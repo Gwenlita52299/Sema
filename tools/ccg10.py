@@ -2,6 +2,10 @@
 
 Every CCG-10 action is a byte-exact native GameScaling 6-slot string:
   <|action_start|>0 0 0 ; s1 ; s2 ; s3 ; s4 ; s5 ; s6<|action_end|>
+An empty slot adds nothing after its ";" (single spaces, as in gamescaling.action.NOOP_ACTION_TEXT):
+  <|action_start|>0 0 0 ; A ; A ; A ; ; ; <|action_end|>
+Upstream's own Action.to_text() joins the groups with " ; " and so writes TWO spaces around an empty group; both
+spellings parse to the same keys, but they are different tokens, and only the single-space one is CCG-10.
 Zero vocabulary modifications, zero new special tokens, 100% compatible with
 gamescaling.action.parse_action, and guaranteed s3..s6 release of W on all jump
 blocks so Fireboy & Watergirl's `prohibitJump` flag automatically resets.
@@ -9,6 +13,7 @@ blocks so Fireboy & Watergirl's `prohibitJump` flag automatically resets.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Callable, Iterable, Sequence
 
@@ -41,11 +46,17 @@ CCG10_SLOTS: tuple[tuple[str, str, str, str, str, str], ...] = (
     ("D", "D", "D", "W D", "W D", "D"),    # 9: STRIDE_JUMP_R
 )
 
+ACTION_START, ACTION_END = "<|action_start|>", "<|action_end|>"
+
+
+def render_slots(slots: Sequence[str]) -> str:
+    """6 slots -> the canonical action string (single spaces, trailing space when the last slot is empty)."""
+    body = "0 0 0" + "".join(f" ; {s}" if s else " ;" for s in slots)
+    return ACTION_START + body + ("" if slots[-1] else " ") + ACTION_END
+
+
 # Exact byte-level GameScaling strings.
-CCG10_STRINGS: tuple[str, ...] = tuple(
-    "<|action_start|>0 0 0 ; " + " ; ".join(slots) + "<|action_end|>"
-    for slots in CCG10_SLOTS
-)
+CCG10_STRINGS: tuple[str, ...] = tuple(render_slots(slots) for slots in CCG10_SLOTS)
 
 CCG10_ID_BY_NAME: dict[str, int] = {name: i for i, name in enumerate(CCG10_NAMES)}
 CCG10_ID_BY_STRING: dict[str, int] = {s: i for i, s in enumerate(CCG10_STRINGS)}
@@ -216,8 +227,6 @@ class CCG10TokenTrie:
         `branch_logprobs_fn(prefix_tokens, allowed_next_ids)` must return log-probabilities
         (log_softmax over `allowed_next_ids`) aligned with `allowed_next_ids`.
         """
-        import math
-
         probs = [0.0] * len(self.token_seqs)
 
         def dfs(prefix: tuple[int, ...], node: TrieNode, log_p: float) -> None:
@@ -251,65 +260,195 @@ class CCG10TokenTrie:
         }
 
 
+SEPARATORS = ("optional", "required", "none")
+
+
+class CCG10ActionGate:
+    """Allowed next tokens after `</think>`: an optional "\\n\\n" token (sema_format.THINK_EMPTY), then the trie.
+
+    separator: "optional" accepts the action with or without the blank line (the model chooses: one more two-way
+    decision before the action), "required" forces it (the SFT format, `</think>\\n\\n<|action_start|>`), "none"
+    forbids it (the format of GameScaling's own system prompt).
+    """
+
+    def __init__(self, trie: CCG10TokenTrie, sep_id: int | None = None, separator: str = "optional"):
+        if separator not in SEPARATORS:
+            raise ValueError(f"separator must be one of {SEPARATORS}, not {separator!r}")
+        if separator != "none" and sep_id is None:
+            raise ValueError(f"separator={separator!r} needs the token id of '\\n\\n'")
+        if separator != "none" and sep_id in trie.root.children:
+            raise ValueError("the separator token is also the first token of an action")
+        self.trie, self.sep_id, self.separator = trie, sep_id, separator
+
+    def _split(self, tail: Sequence[int]) -> tuple[bool, Sequence[int]]:
+        if self.separator != "none" and tail and tail[0] == self.sep_id:
+            return True, tail[1:]
+        return False, tail
+
+    def allowed(self, tail: Sequence[int]) -> tuple[int, ...]:
+        """Allowed ids after the tokens `tail` that follow `</think>`; () = action complete (or invalid)."""
+        if not tail and self.separator == "required":
+            return (self.sep_id,)
+        if not tail and self.separator == "optional":
+            return (self.sep_id, *self.trie.root.children)
+        seen, action = self._split(tail)
+        if self.separator == "required" and not seen:
+            return ()
+        return self.trie.allowed(action)
+
+    def action_id(self, tail: Sequence[int]) -> int | None:
+        node = self.trie.walk(self._split(tail)[1])
+        return node.action_ids[0] if node is not None and node.is_leaf else None
+
+
+def build_gate(tokenizer, separator: str = "optional") -> tuple[CCG10ActionGate, int]:
+    """(gate, </think> id) for a Hugging Face tokenizer; raises when it does not tokenize CCG-10 as assumed."""
+    def encode(text: str) -> list[int]:
+        return list(tokenizer.encode(text, add_special_tokens=False))
+    think, sep = encode(THINK_END), encode("\n\n")
+    if len(think) != 1 or len(sep) != 1:
+        raise ValueError(f"</think> or a blank line is not one token: {think}, {sep}")
+    trie = CCG10TokenTrie(encode)
+    for text, seq in zip(CCG10_STRINGS, trie.token_seqs):         # no merge across the borders of the action
+        if tuple(encode(THINK_END + "\n\n" + text)) != (think[0], sep[0], *seq) or \
+                tuple(encode(THINK_END + text)) != (think[0], *seq):
+            raise ValueError(f"tokens merge across the start of the action: {text}")
+    return CCG10ActionGate(trie, sep[0], separator), think[0]
+
+
 def make_ccg10_logits_processor(
-    trie: CCG10TokenTrie,
-    think_end_id: int | None,
+    gate: CCG10ActionGate | CCG10TokenTrie,
+    think_end_id: int,
     eos_ids: Sequence[int],
-    decode: Callable[[list[int]], str] | None = None,
     prompt_len: int = 0,
 ):
-    """Transformers LogitsProcessor enforcing exact CCG-10 trie after `</think>` with O(1) lookup."""
+    """Transformers LogitsProcessor: after the last generated `</think>` only the gate's tokens keep their scores
+    (then EOS once the action is complete). Text before `</think>` is not touched."""
     import torch
     from transformers import LogitsProcessor
 
+    if isinstance(gate, CCG10TokenTrie):
+        gate = CCG10ActionGate(gate, separator="none")
     eos_tuple = tuple(eos_ids)
 
     class _CCG10Processor(LogitsProcessor):
-        def __init__(self) -> None:
-            self._idx_cache: dict[tuple[int, ...], torch.Tensor] = {}
-            self._dev: torch.device | None = None
-
-        def _idx(self, ids: tuple[int, ...], device: torch.device) -> torch.Tensor:
-            if self._dev != device:
-                self._idx_cache.clear()
-                self._dev = device
-            t = self._idx_cache.get(ids)
-            if t is None:
-                t = torch.tensor(ids, device=device, dtype=torch.long)
-                self._idx_cache[ids] = t
-            return t
-
-        def _after_think(self, row: list[int]) -> list[int] | None:
-            if think_end_id is not None:
-                for i in range(len(row) - 1, -1, -1):
-                    if row[i] == think_end_id:
-                        return row[i + 1:]
-                return None
-            if decode is None:
-                return None
-            txt = decode(row)
-            pos = txt.rfind(THINK_END)
-            if pos < 0:
-                return None
-            return None  # caller should pass think_end_id for exact token-space slicing
-
         def __call__(self, input_ids, scores):
-            if int(input_ids.shape[1]) <= prompt_len:
-                return scores
-            gen_rows = input_ids[:, prompt_len:].tolist()
             out = None
-            for b, row in enumerate(gen_rows):
-                tail_ids = self._after_think(row)
-                if tail_ids is None:
+            for b, row in enumerate(input_ids[:, prompt_len:].tolist()):
+                if think_end_id not in row:
                     continue
-                allowed = trie.allowed(tail_ids)
-                ids = allowed if allowed else eos_tuple
+                tail = row[len(row) - row[::-1].index(think_end_id):]
+                idx = torch.tensor(gate.allowed(tail) or eos_tuple, device=scores.device, dtype=torch.long)
                 if out is None:
                     out = scores.clone()
-                masked = torch.full_like(scores[b], float("-inf"))
-                idx = self._idx(ids, scores.device)
-                masked[idx] = scores[b, idx]
-                out[b] = masked
+                out[b] = float("-inf")
+                out[b, idx] = scores[b, idx]
             return scores if out is None else out
 
     return _CCG10Processor()
+
+
+# ------------------------------------------------------------------ jump-ahead decoding
+
+class CachedDecoder:
+    """Feeds token chunks of any length to a transformers model, keeping its cache (KV and recurrent states).
+    One unpadded prompt. After the prompt no attention mask is passed: Qwen3.5 would derive the positions of the whole
+    sequence from it instead of those of the new tokens."""
+
+    def __init__(self, model, inputs: dict):
+        import inspect
+        self.model = model
+        names = inspect.signature(model.forward).parameters
+        self.cache_arg = "cache" if "cache" in names else "past_key_values"
+        self.inputs, self.cache = dict(inputs), None
+        mask = self.inputs.pop("attention_mask", None)
+        if self.inputs["input_ids"].shape[0] != 1 or (mask is not None and not bool(mask.all())):
+            raise ValueError("CachedDecoder takes one prompt without padding")
+        self.device = self.inputs["input_ids"].device
+        self.forwards = 0
+        inner = getattr(model, "model", None)
+        if hasattr(inner, "rope_deltas"):          # M-RoPE offset of the previous request; a text-only prompt keeps it
+            inner.rope_deltas = None
+
+    def feed(self, ids: Sequence[int] | None = None):
+        """Append `ids` (None = the prompt) and return the next-token logits, shape (vocab,)."""
+        import torch
+        if ids is None:
+            kw = self.inputs
+        else:
+            kw = {"input_ids": torch.tensor([list(ids)], device=self.device, dtype=torch.long)}
+        out = self.model(**kw, **{self.cache_arg: self.cache}, use_cache=True, logits_to_keep=1)
+        self.cache = getattr(out, self.cache_arg)
+        self.forwards += 1
+        return out.logits[0, -1]
+
+
+def _pick(logits, allowed: Sequence[int] | None, temperature: float, generator) -> int:
+    """Sample one id from softmax(logits / T) restricted to `allowed` (None = all); T <= 0 = argmax."""
+    import torch
+    x = logits.detach().float().cpu()
+    if allowed is not None:
+        x = x[torch.tensor(allowed, dtype=torch.long)]
+    if temperature <= 0:
+        i = int(x.argmax())
+    else:
+        i = int(torch.multinomial(torch.softmax(x / temperature, dim=-1), 1, generator=generator))
+    return i if allowed is None else allowed[i]
+
+
+def generate_ccg10(model, inputs: dict, gate: CCG10ActionGate, think_end_id: int, eos_ids: Sequence[int], *,
+                   temperature: float = 0.0, max_new_tokens: int = 256, seed: int | None = None,
+                   score_hook: Callable | None = None, stop_fn: Callable[[list[int]], bool] | None = None,
+                   jump_ahead: bool = True) -> tuple[list[int], dict]:
+    """Free text up to `</think>`, then exactly one CCG-10 action; returns (new token ids, stats). Batch size 1.
+
+    Tokens with one legal continuation are never sampled. With jump_ahead=True they are written into the cache as one
+    chunk together with the last sampled token, so the action costs one forward per decision; jump_ahead=False feeds
+    them one by one (the reference the tests compare with). Random numbers are drawn only at real decisions, so both
+    settings give the same tokens for the same seed.
+      score_hook(new_ids, logits) -> logits  before `</think>` only (e.g. a minimum thinking length)
+      stop_fn(new_ids) -> bool               before `</think>` only (stop strings)
+    """
+    import torch
+    generator = torch.Generator().manual_seed(int(seed)) if seed is not None else None
+    dec = CachedDecoder(model, inputs)
+    out: list[int] = []
+    eos = set(eos_ids)
+    logits = dec.feed()
+    stats = {"finish": "length", "action_id": None, "decisions": 0, "action_forwards": 0}
+    while len(out) < max_new_tokens:
+        x = logits if score_hook is None else score_hook(out, logits)
+        tid = _pick(x, None, temperature, generator)
+        out.append(tid)
+        if tid == think_end_id:
+            break
+        if tid in eos or (stop_fn is not None and stop_fn(out)):
+            stats["finish"] = "stop"
+            break
+        if len(out) < max_new_tokens:
+            logits = dec.feed([tid])
+    think_forwards = dec.forwards
+    if out and out[-1] == think_end_id:
+        tail: list[int] = []
+        pending = [think_end_id]                          # generated but not in the cache yet
+        while len(out) < max_new_tokens:
+            allowed = gate.allowed(tail)
+            if not allowed:
+                break
+            if len(allowed) == 1:
+                tid = allowed[0]
+                if not jump_ahead:
+                    dec.feed(pending)
+                    pending = []
+            else:
+                tid = _pick(dec.feed(pending), allowed, temperature, generator)
+                stats["decisions"] += 1
+                pending = []
+            tail.append(tid)
+            out.append(tid)
+            pending.append(tid)
+        stats["action_id"] = gate.action_id(tail)
+        if stats["action_id"] is not None:
+            stats["finish"] = "stop"
+    stats.update(forwards=dec.forwards, action_forwards=dec.forwards - think_forwards, new_tokens=len(out))
+    return out, stats

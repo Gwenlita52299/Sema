@@ -13,6 +13,8 @@ Usage:
   python tools/serve_gamescaling_mps.py --model /path/to/GameScaling-0.8B-S3 --port 8088
   ... --action-keys W,A,D   # SEMA per-role action mask: after </think>, constrain decoding to
                             # <|action_start|>0 0 0 ; groups of these keys ; ...<|action_end|> (tools/action_grammar.py)
+  ... --ccg10               # after </think>, exactly one of the 10 CCG-10 actions, decoded with jump-ahead
+                            # (tools/ccg10.py). A request can also choose: "action_space": "ccg10" | "keys".
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from PIL import Image
 from transformers import AutoModelForImageTextToText, AutoProcessor, LogitsProcessorList
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ccg10  # noqa: E402
 from action_grammar import ActionGrammar, make_logits_processor  # noqa: E402
 
 EOS_STRINGS = ("<|im_end|>", "<|endoftext|>")
@@ -108,6 +111,33 @@ class MinThinkTokens:
         return scores
 
 
+def _ccg10_gate():
+    """(gate, </think> id), built on the first use."""
+    if STATE.get("ccg10_gate") is None:
+        STATE["ccg10_gate"] = ccg10.build_gate(STATE["processor"].tokenizer, STATE.get("ccg10_separator", "optional"))
+    return STATE["ccg10_gate"]
+
+
+def _generate_ccg10(inputs, tok, body: dict, eos_ids: list[int], stop_strs: list[str], temperature: float,
+                    max_new: int) -> tuple[list[int], dict]:
+    gate, think_end = _ccg10_gate()
+    min_think = int(body.get("min_think_tokens") or 0)
+    banned = [think_end] + list(eos_ids)
+
+    def score_hook(new_ids, logits):
+        if len(new_ids) < min_think:
+            logits = logits.clone()
+            logits[banned] = float("-inf")
+        return logits
+
+    def stop_fn(new_ids):                    # stop strings inside the reasoning, as generate(stop_strings=...) does
+        return any(tok.decode(new_ids[-32:], skip_special_tokens=False).endswith(s) for s in stop_strs)
+
+    return ccg10.generate_ccg10(STATE["model"], inputs, gate, think_end, eos_ids, temperature=temperature,
+                                max_new_tokens=max_new, seed=body.get("seed"), score_hook=score_hook, stop_fn=stop_fn,
+                                jump_ahead=bool(body.get("jump_ahead", True)))
+
+
 def _generate(body: dict) -> dict:
     processor = STATE["processor"]
     model = STATE["model"]
@@ -153,16 +183,23 @@ def _generate(body: dict) -> dict:
     if procs:
         gen_kwargs["logits_processor"] = LogitsProcessorList(procs)
 
+    space = body.get("action_space") or ("ccg10" if STATE.get("ccg10") else "keys")
+    if space not in ("ccg10", "keys"):
+        raise ValueError(f"unknown action_space {space!r}")
+    ccg10_stats = None
     seed = body.get("seed")                 # eval_sema --seed: reproducible sampling per (episode, step, role)
     t0 = time.perf_counter()
     with LOCK, torch.inference_mode():
-        if seed is not None:
-            torch.manual_seed(int(seed))
-        out = model.generate(**inputs, **gen_kwargs)
+        if space == "ccg10":
+            new_ids, ccg10_stats = _generate_ccg10(inputs, tok, body, eos_ids, stop_strs, temperature, max_new)
+        else:
+            if seed is not None:
+                torch.manual_seed(int(seed))
+            out = model.generate(**inputs, **gen_kwargs)
+            new_ids = out[0, inputs["input_ids"].shape[1]:].tolist()
     dt = time.perf_counter() - t0
 
     prompt_len = inputs["input_ids"].shape[1]
-    new_ids = out[0, prompt_len:].tolist()
     skip_special = bool(body.get("skip_special_tokens", True))
     text = tok.decode(new_ids, skip_special_tokens=skip_special)
 
@@ -186,6 +223,7 @@ def _generate(body: dict) -> dict:
         "model": STATE["served_name"],
         "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": finish}],
         "usage": {"prompt_tokens": prompt_len, "completion_tokens": len(new_ids), "total_tokens": prompt_len + len(new_ids)},
+        **({"ccg10": ccg10_stats} if ccg10_stats is not None else {}),
     }
 
 
@@ -199,7 +237,13 @@ def main() -> None:
     ap.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float16", "float32"])
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--action-keys", default="", help="comma-separated model-space keys for the action mask, e.g. W,A,D")
+    ap.add_argument("--ccg10", action="store_true",
+                    help="default action space = the 10 CCG-10 actions with jump-ahead decoding (tools/ccg10.py)")
+    ap.add_argument("--ccg10-separator", choices=ccg10.SEPARATORS, default="optional",
+                    help="blank line between </think> and the action: model's choice, always (SFT format) or never")
     args = ap.parse_args()
+    if args.ccg10 and args.action_keys:
+        ap.error("--ccg10 and --action-keys are two different action masks; pass one")
 
     dtype = getattr(torch, args.dtype)
     if str(args.device).startswith("cuda"):
@@ -227,7 +271,11 @@ def main() -> None:
         print(f"[serve] action mask on: keys={keys}, {n} candidate tokens, built in {time.perf_counter()-t0:.1f}s",
               flush=True)
     STATE.update(processor=processor, model=model, served_name=args.served_model_name,
-                 eos_ids=eos_ids, verbose=not args.quiet, grammar=grammar)
+                 eos_ids=eos_ids, verbose=not args.quiet, grammar=grammar, ccg10=args.ccg10,
+                 ccg10_separator=args.ccg10_separator)
+    if args.ccg10:
+        _ccg10_gate()
+        print(f"[serve] CCG-10 on: {STATE['ccg10_gate'][0].trie.verify_structure()}", flush=True)
     print(f"[serve] ready on http://{args.host}:{args.port}  eos_ids={eos_ids}", flush=True)
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 

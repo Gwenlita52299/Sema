@@ -41,7 +41,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+import conflict_scenarios as cs  # noqa: E402
+import mech_validator as mv  # noqa: E402
 import sema_format as sf  # noqa: E402
+import sidecar_events as se  # noqa: E402
 import skill_metrics as sk  # noqa: E402
 
 ROLES = ("fb", "wg")
@@ -345,6 +348,211 @@ def flags_of(m: dict, ref: dict) -> list[str]:
     if m["outcome"] == "timeout":
         f.append("timeout")
     return f
+
+
+# ------------------------------------------------------------------ SEMA v3.1 mech_validator & silent-control audits
+
+FALSE_DONE_RELEASE_LIMIT = 0.05  # Oral acceptance criterion: < 5% false DONE/RELEASE
+
+
+def mech_validator_audit(
+    ep: dict,
+    sidecar: dict | None = None,
+    *,
+    horizon: int = 80,
+) -> dict:
+    """Audit every emitted message in an episode against Stage 0 `mech_validator.py`.
+
+    Tracks:
+      - `total_messages`, `valid_messages`, `invalid_messages`, `grounding_pass_rate`
+      - `done_release_total`, `false_done_count`, `false_release_count`, `false_done_release_rate`
+      - `passes_false_done_release_gate` (< 5% when done_release_total > 0, True when 0)
+      - `per_type`, `per_reason`
+    """
+    level = int(ep["level"])
+    sc = sidecar if sidecar is not None else se.load_sidecar(level)
+    raw_steps = ep.get("steps_log") or []
+
+    # Normalize eval_sema step dicts to the shape expected by mech_validator
+    norm_steps: list[dict] = []
+    for s in raw_steps:
+        mech = dict(s.get("mechanisms") or s.get("mech") or {})
+        if "chars" not in mech and isinstance(s.get("pos"), dict):
+            mech["chars"] = {
+                r: s["pos"][r]
+                for r in ROLES
+                if isinstance(s["pos"].get(r), dict) and s["pos"][r].get("x") is not None
+            }
+        norm_steps.append({
+            "mechanisms": mech,
+            "state": s.get("state") or {},
+        })
+
+    # Reconstruct task_info context per task ID from queue_log + enqueued message headers
+    task_contexts: dict[int, dict] = {}
+    qlog = ep.get("queue_log") or []
+    for q in qlog:
+        if q.get("event") == "enqueued" and "n" in q:
+            n = int(q["n"])
+            t_enq = int(q.get("t", 0))
+            sender_q = q.get("from")
+            msg_q = q.get("msg")
+            if not msg_q and 0 <= t_enq < len(raw_steps) and sender_q in ROLES:
+                msg_q = (raw_steps[t_enq].get(sender_q) or {}).get("msg")
+            group = q.get("group")
+            zone = q.get("zone")
+            origin_pos = None
+            if 0 <= t_enq < len(norm_steps) and sender_q in ROLES:
+                origin_pos = mv._char_pos(norm_steps[t_enq], sender_q)
+            if group is None and msg_q:
+                parsed_q = mv.parse_msg_header(msg_q)
+                if parsed_q and "cell" in parsed_q:
+                    hits = mv._match_device(
+                        sc, parsed_q["cell"], color=parsed_q.get("color"), obj_type=parsed_q.get("obj")
+                    )
+                    if hits:
+                        group = hits[0].get("group")
+                        if zone is None:
+                            zone = {"x": float(hits[0]["x"]), "y": float(hits[0]["y"]), "side_before": "left"}
+            task_contexts[n] = {
+                "open": True,
+                "group": group,
+                "zone": zone,
+                "origin_pos": origin_pos,
+            }
+
+    total = 0
+    valid = 0
+    done_release_total = 0
+    false_done = 0
+    false_release = 0
+    per_type: Counter = Counter()
+    per_reason: Counter = Counter()
+    details: list[dict] = []
+
+    for idx, s in enumerate(raw_steps):
+        for r in ROLES:
+            msg = (s.get(r) or {}).get("msg")
+            if not msg:
+                continue
+            total += 1
+            parsed = mv.parse_msg_header(msg)
+            tinfo = None
+            if parsed and "ref" in parsed:
+                tinfo = task_contexts.get(int(parsed["ref"]))
+            res = mv.validate_message(
+                msg, r, idx, norm_steps, sc, task_info=tinfo, horizon=horizon,
+            )
+            mtype = res.msg_type or "MALFORMED"
+            per_type[mtype] += 1
+            per_reason[res.reason] += 1
+            if res.valid:
+                valid += 1
+            if mtype in ("DONE", "READY", "RELEASE"):
+                done_release_total += 1
+                if not res.valid:
+                    if mtype == "RELEASE":
+                        false_release += 1
+                    else:
+                        false_done += 1
+            details.append({
+                "t": int(s.get("t", idx)),
+                "role": r,
+                "msg": msg,
+                "type": mtype,
+                "valid": res.valid,
+                "reason": res.reason,
+                "matched_group": res.matched_group,
+            })
+
+    false_dr = false_done + false_release
+    false_dr_rate = (false_dr / done_release_total) if done_release_total > 0 else 0.0
+    grounding_rate = (valid / total) if total > 0 else 1.0
+    return {
+        "level": level,
+        "total_messages": total,
+        "valid_messages": valid,
+        "invalid_messages": total - valid,
+        "grounding_pass_rate": round(grounding_rate, 4),
+        "done_release_total": done_release_total,
+        "false_done_count": false_done,
+        "false_release_count": false_release,
+        "false_done_release_count": false_dr,
+        "false_done_release_rate": round(false_dr_rate, 4),
+        "passes_false_done_release_gate": false_dr_rate < FALSE_DONE_RELEASE_LIMIT,
+        "per_type": dict(per_type),
+        "per_reason": dict(per_reason),
+        "details": details,
+    }
+
+
+def silent_control_chatter_audit(
+    episodes: list[dict],
+    *,
+    silent_levels: tuple[int, ...] = cs.INDEPENDENT_CONTROL_LEVELS,
+    max_msgs_per_ep: float = 0.5,
+) -> dict:
+    """Audit communication silence on independent control levels `(3, 6, 12, 26)` where Delta J_oracle ~ 0."""
+    target_set = set(int(lv) for lv in silent_levels)
+    matched = [ep for ep in episodes if int(ep.get("level", -1)) in target_set]
+    if not matched:
+        return {
+            "silent_levels": list(silent_levels),
+            "n_episodes": 0,
+            "msgs_per_ep": 0.0,
+            "comm_tokens_per_ep": 0.0,
+            "zero_msg_episode_rate": 1.0,
+            "passes_silent_chatter_gate": True,
+            "per_level": {},
+        }
+
+    total_msgs = 0
+    total_toks = 0
+    zero_eps = 0
+    by_lv: dict[int, list[tuple[int, int]]] = defaultdict(list)
+
+    for ep in matched:
+        lv = int(ep["level"])
+        n_m = 0
+        c_tok = 0
+        if "steps_log" in ep and ep["steps_log"]:
+            for s in ep["steps_log"]:
+                for r in ROLES:
+                    m = (s.get(r) or {}).get("msg")
+                    if m:
+                        n_m += 1
+                        c_tok += max(1, (len(m.strip()) + 3) // 4)
+        else:
+            n_m = int(ep.get("n_messages") or 0)
+            c_tok = int(ep.get("comm_tokens") or 0)
+        total_msgs += n_m
+        total_toks += c_tok
+        if n_m == 0:
+            zero_eps += 1
+        by_lv[lv].append((n_m, c_tok))
+
+    n_eps = len(matched)
+    msgs_per_ep = total_msgs / float(n_eps)
+    toks_per_ep = total_toks / float(n_eps)
+    zero_rate = zero_eps / float(n_eps)
+    per_level = {
+        str(lv): {
+            "n_episodes": len(rows),
+            "msgs_per_ep": round(sum(m for m, _ in rows) / len(rows), 3),
+            "comm_tokens_per_ep": round(sum(t for _, t in rows) / len(rows), 2),
+            "zero_msg_rate": round(sum(1 for m, _ in rows if m == 0) / len(rows), 3),
+        }
+        for lv, rows in sorted(by_lv.items())
+    }
+    return {
+        "silent_levels": list(silent_levels),
+        "n_episodes": n_eps,
+        "msgs_per_ep": round(msgs_per_ep, 3),
+        "comm_tokens_per_ep": round(toks_per_ep, 2),
+        "zero_msg_episode_rate": round(zero_rate, 4),
+        "passes_silent_chatter_gate": msgs_per_ep <= max_msgs_per_ep,
+        "per_level": per_level,
+    }
 
 
 # ------------------------------------------------------------------ runs + report

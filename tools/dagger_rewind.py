@@ -1,0 +1,748 @@
+"""SEMA v3.1 Stage 2 Closed-Loop Snapshot-Rewind Teacher-Takeover DAgger (docs/ARCHITECTURE_V3.md §5.4).
+
+Eliminates behavior-cloning covariate shift (OOD pool deaths, softlocks, corridor drift, and silent stalls)
+across 2 closed-loop rounds (15k-25k recovery steps/round, 30k-50k total) strictly on the 24 training levels:
+
+  1. Maintains a 20-step `snapshot.js` ring buffer during VLM rollouts (synced with `TaskQueue` and
+     `[Global_t, Ego_t]` history window).
+  2. Monitors 4 failure triggers every step:
+       - `pool_death`: either character enters `dying` / `dead`.
+       - `softlock`: `tools/softlock.py` sidecar dead-end rule fires.
+       - `dag_corridor_deviation`: distance to active DAG waypoint (`dag_pbrs.py` / skeleton) > threshold
+         for `corridor_persist` consecutive steps.
+       - `stall_no_help`: character displacement < `stall_eps_px` for > `stall_steps` (default 25) steps
+         without emitting a help request (`NEED` / `HOLD` / `DO`) and not at exit door.
+  3. On trigger at step `t`:
+       - Restores `snap_{t - rewind_steps}` (default `rewind_steps = 12`, configurable in `[10, 15]`).
+       - Hands control to frozen native `CCG-10` privileged teacher for `recovery_steps` (`25..35`, default 30).
+       - Captures uniform `[Global_t, Ego_t]` frames + 100%-aligned CoT (`0% go:?`) + `CCG-10` labels +
+         anti-hallucination-checked `L0-L3` messages.
+       - Validates all emitted messages via `tools/mech_validator.py`; discards segments ending in teacher death.
+  4. Merges validated recovery shards into the SFT training dataset with strict holdout-level protection.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import random
+import sys
+from collections import deque
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Protocol, Sequence
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS_DIR = ROOT / "tools"
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import ccg10  # noqa: E402
+import conflict_scenarios as cs  # noqa: E402
+import dag_pbrs as dp  # noqa: E402
+import gen_teacher_data as gtd  # noqa: E402
+import mech_validator as mv  # noqa: E402
+import sema_format as sf  # noqa: E402
+import sidecar_events as se  # noqa: E402
+import softlock as sl  # noqa: E402
+import teacher_obs as tobs  # noqa: E402
+
+DEFAULT_RING_CAPACITY: int = 20
+DEFAULT_REWIND_STEPS: int = 12            # 10..15 steps before failure trigger
+MIN_REWIND_STEPS: int = 10
+MAX_REWIND_STEPS: int = 15
+DEFAULT_RECOVERY_STEPS: int = 30          # 25..35 recovery steps under privileged teacher
+MIN_RECOVERY_STEPS: int = 25
+MAX_RECOVERY_STEPS: int = 35
+DEFAULT_STALL_STEPS: int = 25
+DEFAULT_STALL_EPS_PX: float = 24.0
+DEFAULT_CORRIDOR_THRESH_PX: float = 256.0
+DEFAULT_CORRIDOR_PERSIST: int = 5
+MAX_DAGGER_ROUNDS: int = 2
+
+
+def _try_import(name: str):
+    try:
+        return __import__(name)
+    except Exception:
+        return None
+
+
+@dataclass
+class DaggerConfig:
+    round_idx: int = 1
+    levels: tuple[int, ...] = cs.TRAIN_LEVELS
+    target_recovery_steps: int = 20_000     # 15k-25k per round -> 30k-50k across 2 rounds
+    max_vlm_steps: int = 300
+    ring_capacity: int = DEFAULT_RING_CAPACITY
+    rewind_steps: int = DEFAULT_REWIND_STEPS
+    recovery_steps: int = DEFAULT_RECOVERY_STEPS
+    corridor_threshold_px: float = DEFAULT_CORRIDOR_THRESH_PX
+    corridor_persist: int = DEFAULT_CORRIDOR_PERSIST
+    stall_steps: int = DEFAULT_STALL_STEPS
+    stall_eps_px: float = DEFAULT_STALL_EPS_PX
+    max_rewinds_per_ep: int = 2
+    history_len: int = 1
+    seed: int = 0
+    output_dir: str = "results/sft/v3_dagger_r1"
+
+    def validate(self) -> None:
+        if self.round_idx not in (1, 2):
+            raise ValueError(f"round_idx must be 1 or 2, got {self.round_idx}")
+        for lv in self.levels:
+            gtd.assert_train_level(lv)
+        if not (MIN_REWIND_STEPS <= self.rewind_steps <= MAX_REWIND_STEPS):
+            raise ValueError(
+                f"rewind_steps must be in [{MIN_REWIND_STEPS}, {MAX_REWIND_STEPS}], got {self.rewind_steps}"
+            )
+        if not (MIN_RECOVERY_STEPS <= self.recovery_steps <= MAX_RECOVERY_STEPS):
+            raise ValueError(
+                f"recovery_steps must be in [{MIN_RECOVERY_STEPS}, {MAX_RECOVERY_STEPS}], got {self.recovery_steps}"
+            )
+        if self.ring_capacity < self.rewind_steps + 1:
+            raise ValueError("ring_capacity must be >= rewind_steps + 1")
+
+
+# ------------------------------------------------------------------ 20-step snapshot ring buffer
+
+class RingSnapshotEnv(Protocol):
+    """Environment protocol exposing `snapshot.js` ring buffer + dual-scale capture."""
+
+    level: int
+
+    def push_ring(self, max_len: int = DEFAULT_RING_CAPACITY) -> int: ...
+    def restore_ring(self, steps_ago: int) -> bool: ...
+    def clear_ring(self) -> None: ...
+    def capture_dual_frames(self, role: str) -> tuple[bytes, bytes]: ...
+    def get_step_record(self) -> dict[str, Any]: ...
+    def step(self, action_fb: int, action_wg: int) -> dict[str, Any]: ...
+
+
+@dataclass
+class RingMetaEntry:
+    t: int
+    queue_snap: dict[str, Any]
+    hist_by_role: dict[str, list[dict[str, Any]]]
+    step_rec: dict[str, Any]
+
+
+class SnapshotRingBuffer:
+    """20-step ring buffer keeping `window.__semaSnapshot` in lockstep with `TaskQueue` & history."""
+
+    def __init__(self, env: RingSnapshotEnv, capacity: int = DEFAULT_RING_CAPACITY):
+        self.env = env
+        self.capacity = int(capacity)
+        self.entries: deque[RingMetaEntry] = deque(maxlen=self.capacity)
+        self.env.clear_ring()
+
+    def __len__(self) -> int:
+        return len(self.entries)
+
+    def push(
+        self,
+        t: int,
+        queue: sf.TaskQueue,
+        hist_by_role: dict[str, list[dict[str, Any]]],
+        step_rec: dict[str, Any],
+    ) -> int:
+        self.env.push_ring(self.capacity)
+        entry = RingMetaEntry(
+            t=int(t),
+            queue_snap=gtd._task_queue_snapshot(queue),
+            hist_by_role={r: [dict(h) for h in hs] for r, hs in hist_by_role.items()},
+            step_rec=step_rec,
+        )
+        self.entries.append(entry)
+        return len(self.entries)
+
+    def restore(self, steps_ago: int) -> RingMetaEntry | None:
+        """Restore both physics snapshot and Python queue/history metadata from `steps_ago` steps back."""
+        if not self.entries:
+            return None
+        actual = min(max(0, int(steps_ago)), len(self.entries) - 1)
+        ok = self.env.restore_ring(actual)
+        if not ok:
+            return None
+        idx = len(self.entries) - 1 - actual
+        return self.entries[idx]
+
+    def clear(self) -> None:
+        self.entries.clear()
+        self.env.clear_ring()
+
+
+# ------------------------------------------------------------------ 4-trigger failure detector
+
+@dataclass
+class FailureTrigger:
+    trigger_type: str      # "pool_death" | "softlock" | "dag_corridor_deviation" | "stall_no_help"
+    t: int
+    role: str | None
+    detail: dict[str, Any] = field(default_factory=dict)
+
+
+def _skeleton_waypoints(level: int) -> dict[str, list[tuple[float, float]]]:
+    """Load keystroke-free DAG skeleton node positions for corridor checking (24 train levels only)."""
+    gtd.assert_train_level(level)
+    skel_path = ROOT / "configs" / "skeletons" / f"level_{int(level):02d}.json"
+    if not skel_path.exists():
+        return {"fb": [], "wg": []}
+    data = json.loads(skel_path.read_text(encoding="utf-8"))
+    pts: dict[str, list[tuple[float, float]]] = {"fb": [], "wg": []}
+    for node in data.get("nodes", ()):
+        mpos = node.get("median_pos_at_event") or {}
+        for r in ("fb", "wg"):
+            xy = mpos.get(r)
+            if isinstance(xy, (list, tuple)) and len(xy) >= 2:
+                pts[r].append((float(xy[0]), float(xy[1])))
+    return pts
+
+
+def _corridor_distance(
+    level: int,
+    role: str,
+    step_rec: dict[str, Any],
+    skel_pts: dict[str, list[tuple[float, float]]],
+    dag_dist_fn: Callable[[int, str, dict[str, Any]], float | None] | None = None,
+    dag_pbrs_obj: dp.DAGPBRS | None = None,
+) -> float | None:
+    if dag_dist_fn is not None:
+        d = dag_dist_fn(level, role, step_rec)
+        if d is not None:
+            return float(d)
+    pos = mv._char_pos(step_rec, role)
+    if pos is None:
+        return None
+    # Direct integration with Stage 0.5 `tools/dag_pbrs.py`: compute distance to nearest skeleton waypoint
+    # and active DAG subgoal (in px).
+    mech = step_rec.get("mechanisms") or {}
+    if mech:
+        try:
+            dag = dag_pbrs_obj if dag_pbrs_obj is not None else dp.get_dag_pbrs(level)
+            dstate = dp.DAGState.from_mechanisms(level, mech, allow_holdout=False)
+            sg = dag.role_subgoal(role, dstate)
+            d_goal_px = float(dag.d_dag(role, pos, sg.target_xy, opened=dstate.groups_on)) * float(cs.TILE_PX)
+            pts = skel_pts.get(role) or []
+            if pts:
+                d_skel_px = min(math.hypot(pos[0] - px, pos[1] - py) for px, py in pts)
+                return min(d_goal_px, d_skel_px)
+            return d_goal_px
+        except Exception:
+            pass
+    pts = skel_pts.get(role) or []
+    if not pts:
+        return None
+    return min(math.hypot(pos[0] - px, pos[1] - py) for px, py in pts)
+
+
+class FailureDetector:
+    """Monitors pool death, softlock, DAG corridor deviation, and stall > 25 steps without help request."""
+
+    def __init__(
+        self,
+        level: int,
+        *,
+        sidecar: dict[str, Any] | None = None,
+        corridor_threshold_px: float = DEFAULT_CORRIDOR_THRESH_PX,
+        corridor_persist: int = DEFAULT_CORRIDOR_PERSIST,
+        stall_steps: int = DEFAULT_STALL_STEPS,
+        stall_eps_px: float = DEFAULT_STALL_EPS_PX,
+        dag_dist_fn: Callable[[int, str, dict[str, Any]], float | None] | None = None,
+    ):
+        self.level = gtd.assert_train_level(level)
+        self.sidecar = sidecar if sidecar is not None else se.load_sidecar(self.level)
+        self.softlock = sl.SoftlockWatch(list(self.sidecar.get("softlocks") or []))
+        self.corridor_threshold_px = float(corridor_threshold_px)
+        self.corridor_persist = int(corridor_persist)
+        self.stall_steps = int(stall_steps)
+        self.stall_eps_px = float(stall_eps_px)
+        self.dag_dist_fn = dag_dist_fn
+        self.skel_pts = _skeleton_waypoints(self.level)
+
+        self._corridor_run: dict[str, int] = {"fb": 0, "wg": 0}
+        self._anchor_pos: dict[str, tuple[float, float] | None] = {"fb": None, "wg": None}
+        self._stall_run: dict[str, int] = {"fb": 0, "wg": 0}
+        self._help_sent_since_move: dict[str, bool] = {"fb": False, "wg": False}
+
+    def reset(self) -> None:
+        self.softlock = sl.SoftlockWatch(list(self.sidecar.get("softlocks") or []))
+        self._corridor_run = {"fb": 0, "wg": 0}
+        self._anchor_pos = {"fb": None, "wg": None}
+        self._stall_run = {"fb": 0, "wg": 0}
+        self._help_sent_since_move = {"fb": False, "wg": False}
+
+    def update(
+        self,
+        t: int,
+        step_rec: dict[str, Any],
+        emitted_msgs: dict[str, str | None] | None = None,
+    ) -> FailureTrigger | None:
+        mech = step_rec.get("mechanisms") or {}
+        state = step_rec.get("state") or {}
+        msgs = emitted_msgs or {}
+
+        # 1. Pool death (highest priority)
+        if mech.get("terminal") == "death":
+            chars = mech.get("chars") or {}
+            who = next((r for r in ("fb", "wg") if (chars.get(r) or {}).get("dying") or (chars.get(r) or {}).get("dead")), None)
+            return FailureTrigger("pool_death", t, who, {"source": "mech_terminal"})
+        chars = mech.get("chars") or {}
+        for r in ("fb", "wg"):
+            c = chars.get(r) or {}
+            if c.get("dying") or c.get("dead"):
+                return FailureTrigger("pool_death", t, r, {"source": "char_dying"})
+        gs = state.get("game_state") or {}
+        for r, key in (("fb", "player"), ("wg", "watergirl")):
+            if (gs.get(key) or {}).get("alive") is False:
+                return FailureTrigger("pool_death", t, r, {"source": "state_alive_false"})
+
+        # 2. Softlock via tools/softlock.py
+        sfired = self.softlock.update(t, state, mech)
+        if sfired is not None:
+            return FailureTrigger("softlock", t, sfired.get("role"), dict(sfired))
+
+        # 3. DAG corridor deviation > threshold
+        for r in ("fb", "wg"):
+            dist = _corridor_distance(self.level, r, step_rec, self.skel_pts, self.dag_dist_fn)
+            if dist is not None and dist > self.corridor_threshold_px:
+                self._corridor_run[r] += 1
+                if self._corridor_run[r] >= self.corridor_persist:
+                    return FailureTrigger(
+                        "dag_corridor_deviation", t, r,
+                        {"distance_px": round(dist, 1), "threshold_px": self.corridor_threshold_px,
+                         "persist": self._corridor_run[r]},
+                    )
+            else:
+                self._corridor_run[r] = 0
+
+        # 4. Stall > 25 steps without help request (ignoring characters already at exit door)
+        for r in ("fb", "wg"):
+            msg = msgs.get(r)
+            if msg:
+                parsed = mv.parse_msg_header(msg)
+                if parsed and parsed["type"] in ("NEED", "HOLD", "DO"):
+                    self._help_sent_since_move[r] = True
+            if gtd._is_at_exit_door(r, step_rec, self.sidecar):
+                self._stall_run[r] = 0
+                self._anchor_pos[r] = mv._char_pos(step_rec, r)
+                continue
+            pos = mv._char_pos(step_rec, r)
+            if pos is None:
+                continue
+            anc = self._anchor_pos[r]
+            if anc is None or math.hypot(pos[0] - anc[0], pos[1] - anc[1]) >= self.stall_eps_px:
+                self._anchor_pos[r] = pos
+                self._stall_run[r] = 0
+                self._help_sent_since_move[r] = False
+            else:
+                self._stall_run[r] += 1
+                if self._stall_run[r] > self.stall_steps and not self._help_sent_since_move[r]:
+                    return FailureTrigger(
+                        "stall_no_help", t, r,
+                        {"stalled_steps": self._stall_run[r], "pos": [round(pos[0], 1), round(pos[1], 1)]},
+                    )
+        return None
+
+
+# ------------------------------------------------------------------ snapshot-rewind teacher takeover
+
+@dataclass
+class RecoverySegment:
+    segment_id: str
+    round_idx: int
+    level: int
+    episode: str
+    trigger: FailureTrigger
+    rewind_to_t: int
+    rewind_steps_actual: int
+    teacher_steps: int
+    teacher_outcome: str       # "recovered" | "success" | "death"
+    samples: list[dict[str, Any]]
+    invalid_msgs_suppressed: int
+
+
+def run_teacher_takeover(
+    env: RingSnapshotEnv,
+    ring: SnapshotRingBuffer,
+    teacher_fn: Callable[[str, dict[str, Any], sf.TaskQueue, int], Any],
+    trigger: FailureTrigger,
+    *,
+    cfg: DaggerConfig,
+    episode: str,
+    sidecar: dict[str, Any],
+    frames_dir: Path,
+    seed: int,
+    comm_header_fn: Callable[[str, int, dict[str, Any], sf.TaskQueue, dict[str, Any]], tuple[str | None, dict[str, Any] | None]] | None = None,
+) -> RecoverySegment | None:
+    """Restore `snap_{t - rewind_steps}`, run native CCG-10 privileged teacher for `recovery_steps`,
+    validate with `mech_validator.py`, and return the validated recovery segment."""
+    gtd.assert_train_level(env.level)
+    if not ring.entries:
+        return None
+    latest_t = ring.entries[-1].t
+    # Target snapshot is `snap_{trigger.t - cfg.rewind_steps}`.
+    ring_steps_ago = max(0, cfg.rewind_steps - max(0, trigger.t - latest_t))
+    entry = ring.restore(ring_steps_ago)
+    if entry is None:
+        return None
+
+    rng = random.Random(seed + trigger.t * 97)
+    q = gtd._task_queue_restore(entry.queue_snap)
+    hist_by_role = {r: [dict(h) for h in hs] for r, hs in entry.hist_by_role.items()}
+    rewind_to_t = entry.t
+    actual_rewind = max(0, trigger.t - rewind_to_t)
+    seg_id = f"r{cfg.round_idx}_L{env.level:02d}_{episode}_t{trigger.t:04d}_{trigger.trigger_type}"
+
+    steps_rec: list[dict[str, Any]] = []
+    samples: list[dict[str, Any]] = []
+    pending_validations: list[tuple[int, str, str, dict[str, Any] | None, int]] = []
+    invalid_suppressed = 0
+    teacher_outcome = "recovered"
+
+    for off in range(cfg.recovery_steps):
+        t_cur = rewind_to_t + off
+        q.deliver(t_cur)
+        rec = env.get_step_record()
+        steps_rec.append(rec)
+
+        act_pair: dict[str, int] = {}
+        for role in ("fb", "wg"):
+            g_bytes, e_bytes = env.capture_dual_frames(role)
+            g_path, e_path = gtd._save_dual_frames(frames_dir, seg_id, role, t_cur, g_bytes, e_bytes)
+
+            out = gtd.normalize_teacher_output(teacher_fn(role, rec, q, t_cur))
+            # Teacher takeover uses greedy optimal CCG-10 action for crisp recovery supervision.
+            c_star = max(range(10), key=lambda i: out["action_probs"][i])
+            act_pair[role] = c_star
+
+            pos = mv._char_pos(rec, role) or (0.0, 0.0)
+            wp, _ = gtd.resolve_dag_waypoint(env.level, role, rec)
+            cot = gtd.build_aligned_cot(env.level, role, pos, c_star, target_pos=wp)
+
+            comm_id = out["comm_id"]
+            comm_prim = gtd.COMM_PRIMITIVES[comm_id] if 0 <= comm_id < len(gtd.COMM_PRIMITIVES) else "NONE"
+            raw_header: str | None = None
+            task_info: dict[str, Any] | None = None
+            if comm_prim != "NONE":
+                if comm_header_fn is not None:
+                    raw_header, task_info = comm_header_fn(role, comm_id, rec, q, sidecar)
+                elif comm_prim in ("ACK", "READY", "RELEASE") and q.open:
+                    ref_id = max(q.open.keys())
+                    raw_header = gtd.build_comm_header(comm_prim, task_ref=ref_id)
+                    task_info = {"open": True, "group": q.open[ref_id].get("group")}
+
+            tier: str | None = None
+            proposed_msg: str | None = None
+            if raw_header:
+                tier = gtd.sample_msg_tier(rng)
+                proposed_msg = gtd.format_tiered_message(raw_header, tier, rng)
+
+            suppress, neg_type = gtd.should_suppress_message(
+                role, proposed_msg, rec,
+                open_tasks=q.open, sidecar=sidecar,
+                steps_so_far=steps_rec, emit_step=off, task_info=task_info,
+            )
+
+            final_msg: str | None = None
+            final_tier: str | None = None
+            final_prim = "NONE"
+            is_silent_neg = False
+            if suppress:
+                is_silent_neg = True
+                invalid_suppressed += 1
+            elif proposed_msg:
+                final_msg = proposed_msg
+                final_tier = tier
+                final_prim = comm_prim
+                q.send(role, final_msg, t_cur)
+
+            extra = q.view(role, t_cur)
+            sample = gtd.build_sft_sample(
+                sample_id=f"L{env.level:02d}/{episode}/dagger_r{cfg.round_idx}/{trigger.t:04d}/{role}/{t_cur:04d}",
+                level=env.level,
+                episode=episode,
+                role=role,
+                t=t_cur,
+                seed=seed,
+                global_image=g_path,
+                ego_image=e_path,
+                extra=extra,
+                history=hist_by_role[role][-cfg.history_len:] if cfg.history_len > 0 else [],
+                c_star=c_star,
+                c_exec=c_star,
+                cot=cot,
+                msg=final_msg,
+                msg_tier=final_tier,
+                comm_primitive=final_prim,
+                key=True,
+                response=bool(extra),
+                is_silent_negative=is_silent_neg,
+                negative_type=neg_type,
+                mech_validated=True,
+                source=f"stage2_dagger_r{cfg.round_idx}",
+                extra_meta={
+                    "dagger_round": cfg.round_idx,
+                    "trigger_type": trigger.trigger_type,
+                    "rewind_from_t": trigger.t,
+                    "rewind_to_t": rewind_to_t,
+                    "recovery_offset": off,
+                },
+            )
+            if final_msg:
+                pending_validations.append((len(samples), role, final_msg, task_info, off))
+            samples.append(sample)
+            hist_by_role[role].append({
+                "t": t_cur,
+                "global_image": g_path,
+                "ego_image": e_path,
+                "image": g_path,
+                "extra": extra,
+                "action": sample["action"],
+                "ccg10_id": c_star,
+                "msg": final_msg,
+                "cot": cot,
+            })
+
+        nxt = env.step(act_pair["fb"], act_pair["wg"])
+        term = (nxt.get("mechanisms") or {}).get("terminal")
+        if term == "death":
+            teacher_outcome = "death"
+            steps_rec.append(nxt)
+            break
+        if term == "success":
+            teacher_outcome = "success"
+            steps_rec.append(nxt)
+            break
+
+    # Post-hoc full-trajectory mech_validator check on every emitted message in the recovery segment
+    for sample_idx, sender, msg_text, task_info, emit_off in pending_validations:
+        vres = mv.validate_message(
+            msg_text, sender, emit_off, steps_rec, sidecar,
+            task_info=task_info, horizon=len(steps_rec) - emit_off,
+        )
+        if not vres.valid:
+            # Strip invalid message -> turn into verified silent negative
+            samples[sample_idx]["msg"] = None
+            samples[sample_idx]["msg_tier"] = None
+            samples[sample_idx]["comm_primitive"] = "NONE"
+            samples[sample_idx]["is_silent_negative"] = True
+            samples[sample_idx]["negative_type"] = f"mech_invalid:{vres.reason}"
+            invalid_suppressed += 1
+
+    # Discard recovery segments where even the teacher died
+    kept_samples = [] if teacher_outcome == "death" else samples
+    return RecoverySegment(
+        segment_id=seg_id,
+        round_idx=cfg.round_idx,
+        level=env.level,
+        episode=episode,
+        trigger=trigger,
+        rewind_to_t=rewind_to_t,
+        rewind_steps_actual=actual_rewind,
+        teacher_steps=len(steps_rec),
+        teacher_outcome=teacher_outcome,
+        samples=kept_samples,
+        invalid_msgs_suppressed=invalid_suppressed,
+    )
+
+
+def run_dagger_episode(
+    env: RingSnapshotEnv,
+    vlm_fn: Callable[[str, dict[str, Any], sf.TaskQueue, int], tuple[int, str | None]],
+    teacher_fn: Callable[[str, dict[str, Any], sf.TaskQueue, int], Any],
+    *,
+    episode: str,
+    sidecar: dict[str, Any],
+    frames_dir: Path,
+    cfg: DaggerConfig,
+    seed: int,
+    dag_dist_fn: Callable[[int, str, dict[str, Any]], float | None] | None = None,
+    comm_header_fn: Callable[[str, int, dict[str, Any], sf.TaskQueue, dict[str, Any]], tuple[str | None, dict[str, Any] | None]] | None = None,
+) -> dict[str, Any]:
+    """Run one VLM episode with a 20-step snapshot ring buffer and trigger-based teacher takeover."""
+    cfg.validate()
+    gtd.assert_train_level(env.level)
+    ring = SnapshotRingBuffer(env, capacity=cfg.ring_capacity)
+    detector = FailureDetector(
+        env.level,
+        sidecar=sidecar,
+        corridor_threshold_px=cfg.corridor_threshold_px,
+        corridor_persist=cfg.corridor_persist,
+        stall_steps=cfg.stall_steps,
+        stall_eps_px=cfg.stall_eps_px,
+        dag_dist_fn=dag_dist_fn,
+    )
+    q = sf.TaskQueue()
+    hist_by_role: dict[str, list[dict[str, Any]]] = {"fb": [], "wg": []}
+    segments: list[RecoverySegment] = []
+    outcome = "timeout"
+
+    for t in range(cfg.max_vlm_steps):
+        q.deliver(t)
+        rec = env.get_step_record()
+        ring.push(t, q, hist_by_role, rec)
+
+        actions: dict[str, int] = {}
+        emitted: dict[str, str | None] = {}
+        for role in ("fb", "wg"):
+            g_bytes, e_bytes = env.capture_dual_frames(role)
+            g_path, e_path = gtd._save_dual_frames(frames_dir / "vlm", episode, role, t, g_bytes, e_bytes)
+            aid, msg = vlm_fn(role, rec, q, t)
+            actions[role] = int(aid)
+            emitted[role] = msg
+            if msg:
+                q.send(role, msg, t)
+            hist_by_role[role].append({
+                "t": t,
+                "global_image": g_path,
+                "ego_image": e_path,
+                "image": g_path,
+                "extra": q.view(role, t),
+                "action": ccg10.ccg10_string(int(aid)),
+                "ccg10_id": int(aid),
+                "msg": msg,
+                "cot": None,
+            })
+
+        nxt = env.step(actions["fb"], actions["wg"])
+        term = (nxt.get("mechanisms") or {}).get("terminal")
+        if term == "success":
+            outcome = "success"
+            break
+
+        trig = detector.update(t + 1, nxt, emitted)
+        if trig is not None:
+            seg = run_teacher_takeover(
+                env, ring, teacher_fn, trig,
+                cfg=cfg, episode=episode, sidecar=sidecar,
+                frames_dir=frames_dir / "recovery", seed=seed + len(segments) * 1009,
+                comm_header_fn=comm_header_fn,
+            )
+            if seg is not None:
+                segments.append(seg)
+            if len(segments) >= cfg.max_rewinds_per_ep or trig.trigger_type in ("pool_death", "softlock"):
+                outcome = trig.trigger_type
+                break
+            detector.reset()
+
+    all_recovery = [s for seg in segments for s in seg.samples]
+    return {
+        "episode": episode,
+        "level": env.level,
+        "round_idx": cfg.round_idx,
+        "vlm_outcome": outcome,
+        "num_triggers": len(segments),
+        "triggers": [asdict(seg.trigger) for seg in segments],
+        "recovery_samples": all_recovery,
+        "segments": segments,
+    }
+
+
+# ------------------------------------------------------------------ shard merging
+
+def merge_recovery_shards(
+    base_jsonl: Path,
+    recovery_shards: Sequence[Path],
+    out_jsonl: Path,
+    *,
+    deduplicate: bool = True,
+) -> dict[str, Any]:
+    """Merge Stage 2 DAgger recovery shards into the Stage 1 SFT dataset with strict holdout check."""
+    out_jsonl.parent.mkdir(parents=True, exist_ok=True)
+    seen_ids: set[str] = set()
+    base_count = 0
+    recovery_count = 0
+    dup_skipped = 0
+    levels_seen: set[int] = set()
+    sources: dict[str, int] = {}
+
+    def _emit(row: dict[str, Any], fh, is_recovery: bool) -> bool:
+        nonlocal base_count, recovery_count, dup_skipped
+        gtd.assert_train_level(int(row["level"]))
+        rid = str(row.get("id") or "")
+        if deduplicate and rid and rid in seen_ids:
+            dup_skipped += 1
+            return False
+        if rid:
+            seen_ids.add(rid)
+        ok, reason = gtd.verify_cot_ccg10_alignment(row["cot"], int(row["ccg10_id"]), row["action"])
+        if not ok:
+            raise ValueError(f"cannot merge unaligned sample {rid}: {reason}")
+        levels_seen.add(int(row["level"]))
+        src = str(row.get("source", "unknown"))
+        sources[src] = sources.get(src, 0) + 1
+        fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        if is_recovery:
+            recovery_count += 1
+        else:
+            base_count += 1
+        return True
+
+    with out_jsonl.open("w", encoding="utf-8") as out_f:
+        if base_jsonl.exists():
+            for line in base_jsonl.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    _emit(json.loads(line), out_f, is_recovery=False)
+        for shard in recovery_shards:
+            if not shard.exists():
+                continue
+            for line in shard.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    _emit(json.loads(line), out_f, is_recovery=True)
+
+    summary = {
+        "out_jsonl": str(out_jsonl),
+        "base_samples": base_count,
+        "recovery_samples": recovery_count,
+        "total_samples": base_count + recovery_count,
+        "duplicates_skipped": dup_skipped,
+        "levels": sorted(levels_seen),
+        "holdout_touched": 0,
+        "sources": sources,
+    }
+    (out_jsonl.parent / f"{out_jsonl.stem}_merge_summary.json").write_text(
+        json.dumps(summary, indent=2), encoding="utf-8"
+    )
+    return summary
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--round", type=int, choices=(1, 2), default=1)
+    ap.add_argument("--levels", type=int, nargs="*", default=list(cs.TRAIN_LEVELS))
+    ap.add_argument("--target-steps", type=int, default=20_000)
+    ap.add_argument("--rewind-steps", type=int, default=DEFAULT_REWIND_STEPS)
+    ap.add_argument("--recovery-steps", type=int, default=DEFAULT_RECOVERY_STEPS)
+    ap.add_argument("--stall-steps", type=int, default=DEFAULT_STALL_STEPS)
+    ap.add_argument("--corridor-thresh", type=float, default=DEFAULT_CORRIDOR_THRESH_PX)
+    ap.add_argument("--base-jsonl", type=Path, help="existing SFT jsonl for shard merge")
+    ap.add_argument("--merge-shards", type=Path, nargs="*", help="recovery shard jsonls to merge")
+    ap.add_argument("--out", type=Path, default=Path("results/sft/v3_dagger_r1"))
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args(argv)
+
+    cfg = DaggerConfig(
+        round_idx=a.round,
+        levels=tuple(a.levels),
+        target_recovery_steps=a.target_steps,
+        rewind_steps=a.rewind_steps,
+        recovery_steps=a.recovery_steps,
+        stall_steps=a.stall_steps,
+        corridor_threshold_px=a.corridor_thresh,
+        output_dir=str(a.out),
+    )
+    cfg.validate()
+    if a.base_jsonl and a.merge_shards:
+        summary = merge_recovery_shards(a.base_jsonl, a.merge_shards, a.out / f"merged_r{cfg.round_idx}.jsonl")
+        print(json.dumps(summary, indent=2))
+        return 0
+    if a.dry_run:
+        print(json.dumps({"status": "ok", "dry_run": True, "config": asdict(cfg)}, indent=2))
+        return 0
+    print(f"DAgger Round {cfg.round_idx} validated on {len(cfg.levels)} train levels -> {cfg.output_dir}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

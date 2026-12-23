@@ -465,8 +465,8 @@ def test_nocomm_context_matches_across_sft_rollout_and_grpo(tmp_path, monkeypatc
                 self._cap_calls += 1
                 return {"frames": {"full": jpg_b64, "hide_fb": jpg_b64, "hide_wg": jpg_b64}}
             if "getState" in script:
-                # Step 0 playing, step 1 terminal death so episode ends after 1 policy step
-                alive = self._cap_calls <= 1
+                # Step 0 playing (before first capture3), step 1 terminal death (after 1 policy step)
+                alive = self._cap_calls < 1
                 return {
                     "game_state": {
                         "player": {"x": 200, "y": 500, "vx": 0, "vy": 0, "alive": alive},

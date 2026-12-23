@@ -41,6 +41,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
+import ccg10  # noqa: E402
+import conflict_scenarios as cs  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
 
@@ -77,8 +79,8 @@ class GRPOConfig:
     task_std_floor: float = 0.0         # lower bound in reward units for the GRPO normalization denominator
 
     def __post_init__(self) -> None:
-        if self.stage not in ("rl_a", "rl_b"):
-            raise ValueError(f"stage must be 'rl_a' or 'rl_b', got {self.stage!r}")
+        if self.stage not in ("rl_a", "rl_b", "ctde_ccg"):
+            raise ValueError(f"stage must be 'rl_a', 'rl_b', or 'ctde_ccg', got {self.stage!r}")
         if self.temperature <= 0.0:
             raise ValueError(f"temperature must be > 0 for GRPO log-prob evaluation, got {self.temperature!r}")
         if not math.isfinite(self.task_std_floor) or self.task_std_floor < 0:
@@ -1126,6 +1128,653 @@ def grpo_update_group(
         }
 
     return {**group_stats, "skipped_zero_adv": False, **last_metrics}
+
+
+# ------------------------------------------------------------------ SEMA v3.1 CTDE-CCG Three-Bucket MARL, Adaptive KL, Other-Play & PLR
+
+@dataclass
+class AdaptiveKLController:
+    """Independent per-bucket adaptive KL controller (Ziegler / PPO-KL style)."""
+    beta: float = 0.02
+    target_kl: float = 0.005
+    min_beta: float = 1e-4
+    max_beta: float = 1.0
+    adapt_rate: float = 1.5
+    tol_ratio: float = 1.5
+
+    def __post_init__(self) -> None:
+        if self.target_kl <= 0.0:
+            raise ValueError(f"target_kl must be > 0, got {self.target_kl}")
+        if self.min_beta <= 0.0 or self.max_beta < self.min_beta:
+            raise ValueError(f"invalid beta bounds: [{self.min_beta}, {self.max_beta}]")
+        self.beta = max(self.min_beta, min(self.max_beta, float(self.beta)))
+
+    def update(self, observed_kl: float) -> float:
+        kl = max(0.0, float(observed_kl))
+        if kl > self.target_kl * self.tol_ratio:
+            self.beta = min(self.max_beta, self.beta * self.adapt_rate)
+        elif kl < self.target_kl / self.tol_ratio:
+            self.beta = max(self.min_beta, self.beta / self.adapt_rate)
+        return self.beta
+
+
+@dataclass
+class ThreeBucketConfig:
+    """SEMA v3.1 CTDE-CCG three-bucket decoupled gradient & independent adaptive KL config.
+
+    Strict invariants (docs/ARCHITECTURE_V3.md Section 6.2):
+      - Bucket 1 (Action): ONLY the 1–2 CCG-10 branch decision tokens from `ccg10.py`, analytical A_act^i(t),
+        independent target KL_act = 0.005.
+      - Bucket 2 (Message binary gate): STRICT equal weight 1.0 for BOTH silent and speaking steps
+        (permanently eliminating the legacy 6.67x spam amplifier), independent adaptive beta_gate.
+      - Bucket 3 (`<msg>` content tokens): A_comm(m_t^i) = VoI_{H*}(m_t^i) - lambda_tok * len(m_t^i) - c_false * I[invalid],
+        independent adaptive beta_msg.
+    """
+    clip_low: float = 0.2
+    clip_high: float = 0.2
+    temperature: float = 1.0
+
+    # Bucket 1: Action (CCG-10 1-2 branch tokens)
+    beta_act: float = 0.02
+    target_kl_act: float = 0.005
+
+    # Bucket 2: Message binary gate (STRICT 1.0 silent == 1.0 speaking)
+    beta_gate: float = 0.02
+    target_kl_gate: float = 0.01
+    lambda_gate: float = 1.0
+    gate_silent_weight: float = 1.0
+    gate_speak_weight: float = 1.0
+
+    # Bucket 3: <msg> content tokens
+    beta_msg: float = 0.01
+    target_kl_msg: float = 0.02
+    lambda_msg: float = 1.0
+
+    # Communication advantage shaping
+    lambda_tok: float = 0.01
+    c_false: float = 1.0
+
+    # Adaptive KL bounds
+    min_beta: float = 1e-4
+    max_beta: float = 1.0
+
+    def __post_init__(self) -> None:
+        if self.temperature <= 0.0:
+            raise ValueError(f"temperature must be > 0, got {self.temperature}")
+        # Hard redline: never allow unequal silent vs speaking gate weight (prevents 6.67x spam amplifier)
+        if abs(self.gate_silent_weight - 1.0) > 1e-9 or abs(self.gate_speak_weight - 1.0) > 1e-9:
+            raise ValueError(
+                "SEMA v3.1 Bucket 2 redline: gate_silent_weight and gate_speak_weight must BOTH be 1.0 "
+                f"(got silent={self.gate_silent_weight}, speak={self.gate_speak_weight})"
+            )
+
+    def make_kl_controllers(self) -> tuple[AdaptiveKLController, AdaptiveKLController, AdaptiveKLController]:
+        return (
+            AdaptiveKLController(self.beta_act, self.target_kl_act, self.min_beta, self.max_beta),
+            AdaptiveKLController(self.beta_gate, self.target_kl_gate, self.min_beta, self.max_beta),
+            AdaptiveKLController(self.beta_msg, self.target_kl_msg, self.min_beta, self.max_beta),
+        )
+
+
+@dataclass
+class CTDEStepRecord:
+    """One tokenized decision step for Stage 3 CTDE-CCG three-bucket MARL."""
+    episode_id: str
+    role: str
+    t: int
+    item: dict[str, Any]
+    target_ids: Any                         # (n_t,) LongTensor
+    mask_ids: Any                           # (n_t, W) LongTensor (-1 padded)
+    action_start_idx: int
+    has_msg: bool
+    a_act: float                            # analytical counterfactual advantage A_act^i(t) from critic_ccg
+    a_comm: float = 0.0                     # VoI_{H*} - lambda_tok * len(m) - c_false * I[invalid]
+    a_gate: float | None = None             # binary gate advantage (defaults to a_comm when speaking, 0.0 when silent)
+    gate_token_indices: tuple[int, ...] = ()
+    msg_token_indices: tuple[int, ...] = ()
+    branch_token_indices: tuple[int, ...] = ()
+    msg_tokens: int = 0
+    invalid_msg: bool = False
+    voi_est: float = 0.0
+    action_id: int | None = None            # CCG-10 action id 0..9
+
+
+def compute_comm_advantage(
+    voi_h: float,
+    msg_tokens: int,
+    *,
+    invalid: bool = False,
+    lambda_tok: float = 0.01,
+    c_false: float = 1.0,
+) -> float:
+    """SEMA v3.1 communication advantage:
+      A_comm(m_t^i) = VoI_{H*}(m_t^i) - lambda_tok * len(m_t^i) - c_false * I[invalid]
+    """
+    return float(voi_h) - float(lambda_tok) * max(0, int(msg_tokens)) - (float(c_false) if invalid else 0.0)
+
+
+def extract_ccg10_branch_indices(
+    action_start_idx: int,
+    n_allowed,
+    *,
+    branch_token_indices: Sequence[int] | None = None,
+) -> list[int]:
+    """Identify ONLY the 1–2 CCG-10 branch decision token indices inside target_ids.
+
+    When `branch_token_indices` is explicitly supplied (from `CCG10TokenTrie`), those indices are
+    validated to lie at `>= action_start_idx`. Otherwise, selects positions `>= action_start_idx`
+    with `n_allowed > 1` (which for `CCG-10` is strictly the 1–2 branch decision positions).
+    """
+    n_t = int(n_allowed.numel())
+    if branch_token_indices:
+        return [int(j) for j in branch_token_indices if action_start_idx <= int(j) < n_t]
+    out: list[int] = []
+    al = n_allowed.tolist()
+    for j in range(max(0, action_start_idx), n_t):
+        if int(al[j]) > 1:
+            out.append(j)
+    return out
+
+
+def build_three_bucket_masks(
+    n_t: int,
+    action_start_idx: int,
+    n_allowed,
+    has_msg: bool,
+    cfg: ThreeBucketConfig,
+    *,
+    gate_token_indices: Sequence[int] | None = None,
+    msg_token_indices: Sequence[int] | None = None,
+    branch_token_indices: Sequence[int] | None = None,
+):
+    """Partition `n_t` target tokens into THREE strictly disjoint buckets:
+
+      1. `action_w`: 1.0 ONLY on the 1–2 CCG-10 branch decision tokens (`>= action_start_idx` and `n_allowed > 1`,
+                     or explicit `branch_token_indices`). All deterministic prefix/suffix tokens get 0.0.
+      2. `gate_w`:   STRICT equal weight 1.0 for BOTH silent and speaking steps on the binary message-gate
+                     decision token(s) (`< action_start_idx`). Eliminates the 6.67x spam amplifier.
+      3. `msg_w`:    1.0 on `<msg>` content tokens (`< action_start_idx`, disjoint from `gate_w`) when
+                     `has_msg=True`, else 0.0.
+    """
+    import torch
+
+    dev = n_allowed.device
+    action_w = torch.zeros(n_t, dtype=torch.float32, device=dev)
+    gate_w = torch.zeros(n_t, dtype=torch.float32, device=dev)
+    msg_w = torch.zeros(n_t, dtype=torch.float32, device=dev)
+
+    # Bucket 1: ONLY the 1–2 CCG-10 branch decision tokens
+    b_idx = extract_ccg10_branch_indices(action_start_idx, n_allowed, branch_token_indices=branch_token_indices)
+    for j in b_idx:
+        if 0 <= j < n_t:
+            action_w[j] = 1.0
+
+    # Bucket 2: Message binary gate (strict 1.0 weight for BOTH silent and speaking steps!)
+    think_end = max(0, min(int(action_start_idx), n_t))
+    if gate_token_indices:
+        g_idx = [int(j) for j in gate_token_indices if 0 <= int(j) < think_end]
+    elif think_end > 0:
+        # Default gate decision position: first token inside <think> (or last CoT token before <msg> / </think>)
+        if msg_token_indices:
+            first_m = min(int(j) for j in msg_token_indices if 0 <= int(j) < think_end)
+            g_idx = [first_m]
+        else:
+            g_idx = [think_end - 1]
+    else:
+        g_idx = []
+
+    gate_weight = cfg.gate_speak_weight if has_msg else cfg.gate_silent_weight  # strictly 1.0 == 1.0
+    g_set: set[int] = set()
+    for j in g_idx:
+        if action_w[j].item() == 0.0:
+            gate_w[j] = float(gate_weight)
+            g_set.add(j)
+
+    # Bucket 3: <msg> content tokens (only when speaking, strictly disjoint from gate_w & action_w)
+    if has_msg and think_end > 0:
+        if msg_token_indices:
+            m_idx = [int(j) for j in msg_token_indices if 0 <= int(j) < think_end and int(j) not in g_set]
+        else:
+            m_idx = [j for j in range(think_end) if j not in g_set]
+        for j in m_idx:
+            if action_w[j].item() == 0.0 and gate_w[j].item() == 0.0:
+                msg_w[j] = 1.0
+
+    return action_w, gate_w, msg_w
+
+
+def step_ctde_ccg_loss(
+    logits_theta,
+    target_ids,
+    mask_ids,
+    logp_old,
+    logp_ref,
+    *,
+    action_start_idx: int,
+    has_msg: bool,
+    a_act: float,
+    a_comm: float,
+    cfg: ThreeBucketConfig,
+    a_gate: float | None = None,
+    beta_act: float | None = None,
+    beta_gate: float | None = None,
+    beta_msg: float | None = None,
+    gate_token_indices: Sequence[int] | None = None,
+    msg_token_indices: Sequence[int] | None = None,
+    branch_token_indices: Sequence[int] | None = None,
+    act_denom: float | None = None,
+    gate_denom: float | None = None,
+    msg_denom: float | None = None,
+) -> tuple:
+    """Compute SEMA v3.1 three-bucket decoupled CTDE-CCG loss for ONE step:
+
+      L = L_act(A_act^i, beta_act) + lambda_gate * L_gate(A_gate, beta_gate) + lambda_msg * L_msg(A_comm, beta_msg)
+
+    Guarantees complete gradient isolation across all 3 buckets:
+      - `a_comm` NEVER flows into Bucket 1 (CCG-10 action branch tokens).
+      - `a_act` NEVER flows into Bucket 2 (message gate) or Bucket 3 (`<msg>` content).
+      - Bucket 2 weights silent and speaking steps identically (1.0 == 1.0).
+    """
+    import torch
+
+    logp_theta, n_allowed = masked_token_logprobs(logits_theta, target_ids, mask_ids, temperature=cfg.temperature)
+    action_w, gate_w, msg_w = build_three_bucket_masks(
+        target_ids.numel(),
+        action_start_idx,
+        n_allowed,
+        has_msg,
+        cfg,
+        gate_token_indices=gate_token_indices,
+        msg_token_indices=msg_token_indices,
+        branch_token_indices=branch_token_indices,
+    )
+
+    b_act = cfg.beta_act if beta_act is None else float(beta_act)
+    b_gate = cfg.beta_gate if beta_gate is None else float(beta_gate)
+    b_msg = cfg.beta_msg if beta_msg is None else float(beta_msg)
+
+    kl_tok = _k3_kl(logp_theta, logp_ref)
+
+    # Bucket 1: Action (1-2 CCG-10 branch tokens)
+    pg_act, ratio_act = _clipped_surrogate(logp_theta, logp_old, a_act, cfg.clip_low, cfg.clip_high)
+    tok_loss_act = pg_act + b_act * kl_tok
+
+    # Bucket 2: Message binary gate
+    adv_gate = float(a_gate) if a_gate is not None else (float(a_comm) if has_msg else 0.0)
+    pg_gate, ratio_gate = _clipped_surrogate(logp_theta, logp_old, adv_gate, cfg.clip_low, cfg.clip_high)
+    tok_loss_gate = pg_gate + b_gate * kl_tok
+
+    # Bucket 3: <msg> content tokens
+    pg_msg, ratio_msg = _clipped_surrogate(logp_theta, logp_old, a_comm, cfg.clip_low, cfg.clip_high)
+    tok_loss_msg = pg_msg + b_msg * kl_tok
+
+    n_act = float(action_w.sum().item())
+    n_gate = float(gate_w.sum().item())
+    n_msg = float(msg_w.sum().item())
+
+    d_act = n_act if act_denom is None else float(act_denom)
+    d_gate = n_gate if gate_denom is None else float(gate_denom)
+    d_msg = n_msg if msg_denom is None else float(msg_denom)
+
+    zero = logits_theta.sum() * 0.0
+    loss_act = (action_w * tok_loss_act).sum() / d_act if (d_act > 0 and n_act > 0) else zero
+    loss_gate = (gate_w * tok_loss_gate).sum() / d_gate if (d_gate > 0 and n_gate > 0) else zero
+    loss_msg = (msg_w * tok_loss_msg).sum() / d_msg if (d_msg > 0 and n_msg > 0) else zero
+
+    total = loss_act + cfg.lambda_gate * loss_gate + cfg.lambda_msg * loss_msg
+
+    with torch.no_grad():
+        kl_act_sum = float((action_w * kl_tok).sum().item())
+        kl_gate_sum = float((gate_w * kl_tok).sum().item())
+        kl_msg_sum = float((msg_w * kl_tok).sum().item())
+        metrics = {
+            "loss_total": float(total.item()),
+            "loss_act": float(loss_act.item()),
+            "loss_gate": float(loss_gate.item()),
+            "loss_msg": float(loss_msg.item()),
+            "act_tokens": n_act,
+            "gate_tokens": n_gate,
+            "msg_tokens": n_msg,
+            "kl_act_sum": kl_act_sum,
+            "kl_gate_sum": kl_gate_sum,
+            "kl_msg_sum": kl_msg_sum,
+            "kl_act": kl_act_sum / max(1.0, n_act),
+            "kl_gate": kl_gate_sum / max(1.0, n_gate),
+            "kl_msg": kl_msg_sum / max(1.0, n_msg),
+            "beta_act": b_act,
+            "beta_gate": b_gate,
+            "beta_msg": b_msg,
+            "clip_frac_act": float(
+                ((action_w * ((ratio_act < 1.0 - cfg.clip_low) | (ratio_act > 1.0 + cfg.clip_high)).float()).sum()
+                 / max(1.0, n_act)).item()
+            ),
+            "clip_frac_gate": float(
+                ((gate_w * ((ratio_gate < 1.0 - cfg.clip_low) | (ratio_gate > 1.0 + cfg.clip_high)).float()).sum()
+                 / max(1.0, n_gate)).item()
+            ),
+            "clip_frac_msg": float(
+                ((msg_w * ((ratio_msg < 1.0 - cfg.clip_low) | (ratio_msg > 1.0 + cfg.clip_high)).float()).sum()
+                 / max(1.0, n_msg)).item()
+            ),
+        }
+    return total, metrics
+
+
+def ctde_ccg_update_group(
+    model,
+    ref_model,
+    optimizer,
+    steps: Sequence[CTDEStepRecord],
+    cfg: ThreeBucketConfig,
+    device,
+    *,
+    kl_controllers: tuple[AdaptiveKLController, AdaptiveKLController, AdaptiveKLController] | None = None,
+    ppo_epochs: int = 1,
+    max_grad_norm: float = 1.0,
+    forward_fn: Callable[[Any, dict, int], Any] = _default_forward,
+) -> dict[str, Any]:
+    """Execute one SEMA v3.1 CTDE-CCG three-bucket group update with independent adaptive KL."""
+    import torch
+
+    if not steps:
+        return {
+            "skipped": True,
+            "loss_total": 0.0,
+            "loss_act": 0.0,
+            "loss_gate": 0.0,
+            "loss_msg": 0.0,
+            "kl_act": 0.0,
+            "kl_gate": 0.0,
+            "kl_msg": 0.0,
+            "grad_norm": 0.0,
+            "n_steps": 0,
+        }
+
+    if kl_controllers is None:
+        kl_act_ctrl, kl_gate_ctrl, kl_msg_ctrl = cfg.make_kl_controllers()
+    else:
+        kl_act_ctrl, kl_gate_ctrl, kl_msg_ctrl = kl_controllers
+
+    # Cache logp_old and logp_ref
+    def _cache(m):
+        was_tr = m.training
+        m.eval()
+        dev_m = getattr(next(m.parameters(), None), "device", device)
+        out = []
+        with torch.no_grad():
+            for st in steps:
+                logits = forward_fn(m, _move_item(st.item, dev_m), st.target_ids.numel())
+                lp, _ = masked_token_logprobs(logits, st.target_ids.to(dev_m), st.mask_ids.to(dev_m),
+                                              temperature=cfg.temperature)
+                out.append(lp.detach().cpu())
+        if was_tr:
+            m.train()
+        return out
+
+    logp_old_list = _cache(model)
+    logp_ref_list = _cache(ref_model) if ref_model is not None else logp_old_list
+
+    # Precompute group-wide bucket denominators so each bucket is normalized cleanly
+    tot_act_tok = 0.0
+    tot_gate_tok = 0.0
+    tot_msg_tok = 0.0
+    for st in steps:
+        has_mask = st.mask_ids[:, 0] >= 0
+        n_allowed = torch.where(has_mask, (st.mask_ids >= 0).sum(dim=-1), torch.zeros(st.target_ids.numel(), dtype=torch.long))
+        aw, gw, mw_t = build_three_bucket_masks(
+            st.target_ids.numel(),
+            st.action_start_idx,
+            n_allowed,
+            st.has_msg,
+            cfg,
+            gate_token_indices=st.gate_token_indices or None,
+            msg_token_indices=st.msg_token_indices or None,
+            branch_token_indices=st.branch_token_indices or None,
+        )
+        tot_act_tok += float(aw.sum().item())
+        tot_gate_tok += float(gw.sum().item())
+        tot_msg_tok += float(mw_t.sum().item())
+
+    model.train()
+    last_m: dict[str, Any] = {}
+    for _ in range(max(1, int(ppo_epochs))):
+        optimizer.zero_grad(set_to_none=True)
+        tot_loss = act_loss = gate_loss = msg_loss = 0.0
+        kl_a_sum = kl_g_sum = kl_m_sum = 0.0
+        a_cnt = g_cnt = m_cnt = 0.0
+
+        for i, st in enumerate(steps):
+            logits = forward_fn(model, _move_item(st.item, device), st.target_ids.numel())
+            loss, m = step_ctde_ccg_loss(
+                logits,
+                st.target_ids.to(device),
+                st.mask_ids.to(device),
+                logp_old_list[i].to(device),
+                logp_ref_list[i].to(device),
+                action_start_idx=st.action_start_idx,
+                has_msg=st.has_msg,
+                a_act=st.a_act,
+                a_comm=st.a_comm,
+                a_gate=st.a_gate,
+                cfg=cfg,
+                beta_act=kl_act_ctrl.beta,
+                beta_gate=kl_gate_ctrl.beta,
+                beta_msg=kl_msg_ctrl.beta,
+                gate_token_indices=st.gate_token_indices or None,
+                msg_token_indices=st.msg_token_indices or None,
+                branch_token_indices=st.branch_token_indices or None,
+                act_denom=max(1.0, tot_act_tok),
+                gate_denom=max(1.0, tot_gate_tok),
+                msg_denom=max(1.0, tot_msg_tok),
+            )
+            loss.backward()
+            tot_loss += m["loss_total"]
+            act_loss += m["loss_act"]
+            gate_loss += m["loss_gate"]
+            msg_loss += m["loss_msg"]
+            kl_a_sum += m["kl_act_sum"]
+            kl_g_sum += m["kl_gate_sum"]
+            kl_m_sum += m["kl_msg_sum"]
+            a_cnt += m["act_tokens"]
+            g_cnt += m["gate_tokens"]
+            m_cnt += m["msg_tokens"]
+
+        grad_norm = float(
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm, error_if_nonfinite=True).item()
+        )
+        optimizer.step()
+
+        kl_a = kl_a_sum / max(1.0, a_cnt)
+        kl_g = kl_g_sum / max(1.0, g_cnt)
+        kl_m = kl_m_sum / max(1.0, m_cnt)
+
+        # Update three independent adaptive KL controllers
+        if a_cnt > 0:
+            kl_act_ctrl.update(kl_a)
+        if g_cnt > 0:
+            kl_gate_ctrl.update(kl_g)
+        if m_cnt > 0:
+            kl_msg_ctrl.update(kl_m)
+
+        last_m = {
+            "skipped": False,
+            "loss_total": tot_loss,
+            "loss_act": act_loss,
+            "loss_gate": gate_loss,
+            "loss_msg": msg_loss,
+            "kl_act": kl_a,
+            "kl_gate": kl_g,
+            "kl_msg": kl_m,
+            "beta_act": kl_act_ctrl.beta,
+            "beta_gate": kl_gate_ctrl.beta,
+            "beta_msg": kl_msg_ctrl.beta,
+            "act_tokens": a_cnt,
+            "gate_tokens": g_cnt,
+            "msg_tokens": m_cnt,
+            "grad_norm": grad_norm,
+            "n_steps": len(steps),
+        }
+
+    return last_m
+
+
+# ------------------------------------------------------------------ Other-Play Partner Pool (50/25/25) & Capped PLR Sampler (<= 0.15)
+
+@dataclass
+class PartnerSelection:
+    mode: str                               # "self_play" | "historical" | "frozen_sft"
+    checkpoint: str | None = None
+
+
+@dataclass
+class OtherPlayPartnerPool:
+    """SEMA v3.1 Other-Play partner mixing pool (docs/ARCHITECTURE_V3.md Section 6.2):
+      - 50% self-play (current policy)
+      - 25% historical checkpoint pool
+      - 25% frozen-grammar SFT partner
+    Prevents degenerate seed-specific private codes and improves 3x3 cross-seed zero-shot pairing.
+    """
+    frozen_sft_checkpoint: str
+    self_play_prob: float = 0.50
+    hist_pool_prob: float = 0.25
+    frozen_sft_prob: float = 0.25
+    max_history: int = 16
+    historical_checkpoints: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        total = self.self_play_prob + self.hist_pool_prob + self.frozen_sft_prob
+        if abs(total - 1.0) > 1e-6:
+            raise ValueError(f"Other-Play probs must sum to 1.0, got {total}")
+        if min(self.self_play_prob, self.hist_pool_prob, self.frozen_sft_prob) < 0.0:
+            raise ValueError("Other-Play probs must be non-negative")
+
+    def add_checkpoint(self, ckpt_path: str) -> None:
+        p = str(ckpt_path)
+        if not p:
+            return
+        if p not in self.historical_checkpoints:
+            self.historical_checkpoints.append(p)
+            if len(self.historical_checkpoints) > self.max_history:
+                self.historical_checkpoints.pop(0)
+
+    def sample_partner(self, rng) -> PartnerSelection:
+        u = rng.random()
+        if not self.historical_checkpoints:
+            # Before any historical checkpoint is saved, split hist_pool_prob proportionally or fall back to self/frozen
+            p_self = self.self_play_prob + 0.5 * self.hist_pool_prob
+            if u < p_self:
+                return PartnerSelection(mode="self_play", checkpoint=None)
+            return PartnerSelection(mode="frozen_sft", checkpoint=self.frozen_sft_checkpoint)
+
+        if u < self.self_play_prob:
+            return PartnerSelection(mode="self_play", checkpoint=None)
+        if u < self.self_play_prob + self.hist_pool_prob:
+            return PartnerSelection(mode="historical", checkpoint=rng.choice(self.historical_checkpoints))
+        return PartnerSelection(mode="frozen_sft", checkpoint=self.frozen_sft_checkpoint)
+
+
+def _project_capped_simplex(
+    raw_weights: Sequence[float],
+    *,
+    min_prob: float = 0.01,
+    max_prob: float = 0.15,
+) -> list[float]:
+    """Exact Euclidean projection onto the box-constrained simplex:
+      `{p : lo <= p_i <= hi, sum(p_i) = 1.0}`
+    via monotone bisection solving `sum_i clamp(p0_i - lam, lo, hi) = 1.0`.
+
+    Guarantees `lo <= p_i <= hi`, `sum(p_i) == 1.0`, and order preservation (`w_i >= w_j => p_i >= p_j`)
+    unconditionally for any non-negative weights (including extreme `1e6`/`1e12` outliers or sparse zeros).
+    """
+    n = len(raw_weights)
+    if n == 0:
+        return []
+    lo = min(float(min_prob), 1.0 / n)
+    hi = max(float(max_prob), 1.0 / n)
+
+    w = [max(0.0, float(x)) for x in raw_weights]
+    s = sum(w)
+    p0 = [1.0 / n] * n if s <= 1e-12 else [x / s for x in w]
+
+    # f(lam) = sum_i clamp(p0_i - lam, lo, hi) is continuous and monotonically non-increasing:
+    #   f(min(p0) - hi) = n * hi >= 1.0
+    #   f(max(p0) - lo) = n * lo <= 1.0
+    lam_lo = min(p0) - hi
+    lam_hi = max(p0) - lo
+    for _ in range(80):
+        mid = 0.5 * (lam_lo + lam_hi)
+        total = sum(min(hi, max(lo, x - mid)) for x in p0)
+        if total > 1.0:
+            lam_lo = mid
+        else:
+            lam_hi = mid
+    lam = 0.5 * (lam_lo + lam_hi)
+    return [min(hi, max(lo, x - lam)) for x in p0]
+
+
+@dataclass
+class PLRLevelSampler:
+    """SEMA v3.1 Prioritized Level Replay (PLR) sampler with HARD probability cap <= 0.15 per level.
+
+    Strictly enforces zero-touch exclusion of HOLDOUT levels `{10, 13, 14, 18, 22, 25, 29, 32}`.
+    Combines learning-progress score (TD/advantage magnitude EMA) with staleness bonus so no single
+    easy level (e.g. L3) can ever monopolize > 15% of training rollouts.
+    """
+    levels: list[int] = field(default_factory=lambda: list(cs.TRAIN_LEVELS))
+    ema_decay: float = 0.7
+    min_prob: float = 0.01
+    max_prob: float = 0.15                  # hard cap <= 0.15
+    staleness_coef: float = 0.2
+    temperature: float = 1.0
+    score_ema: dict[int, float] = field(default_factory=dict)
+    last_seen: dict[int, int] = field(default_factory=dict)
+    step_count: int = 0
+
+    def __post_init__(self) -> None:
+        self.levels = [int(lv) for lv in self.levels]
+        if not self.levels:
+            raise ValueError("PLRLevelSampler requires non-empty train levels")
+        for lv in self.levels:
+            cs.assert_not_holdout(lv, allow_holdout=False)
+        if self.max_prob <= 0.0 or self.max_prob > 1.0:
+            raise ValueError(f"max_prob must be in (0, 1], got {self.max_prob}")
+        if len(self.levels) * self.max_prob + 1e-9 < 1.0:
+            raise ValueError(
+                f"Cannot satisfy hard cap max_prob={self.max_prob} with only {len(self.levels)} levels "
+                f"(need at least {math.ceil(1.0 / self.max_prob)} levels)"
+            )
+        for lv in self.levels:
+            self.score_ema.setdefault(lv, 1.0)
+            self.last_seen.setdefault(lv, 0)
+
+    def update(self, level: int, learning_progress_score: float) -> None:
+        lv = int(level)
+        cs.assert_not_holdout(lv, allow_holdout=False)
+        self.step_count += 1
+        prev = self.score_ema.get(lv, 1.0)
+        self.score_ema[lv] = self.ema_decay * prev + (1.0 - self.ema_decay) * max(0.0, float(learning_progress_score))
+        self.last_seen[lv] = self.step_count
+
+    def probs(self) -> dict[int, float]:
+        n = len(self.levels)
+        scores = [max(1e-6, self.score_ema.get(lv, 1.0)) ** (1.0 / max(1e-6, self.temperature)) for lv in self.levels]
+        score_sum = sum(scores)
+        p_score = [s / score_sum for s in scores]
+
+        staleness = [max(0, self.step_count - self.last_seen.get(lv, 0)) + 1 for lv in self.levels]
+        st_sum = float(sum(staleness))
+        p_stale = [s / st_sum for s in staleness]
+
+        alpha = max(0.0, min(1.0, self.staleness_coef))
+        blended = [(1.0 - alpha) * ps + alpha * pt for ps, pt in zip(p_score, p_stale)]
+        capped = _project_capped_simplex(blended, min_prob=self.min_prob, max_prob=self.max_prob)
+        return {lv: p for lv, p in zip(self.levels, capped)}
+
+    def sample(self, rng) -> int:
+        p = self.probs()
+        lvs = list(p.keys())
+        weights = [p[lv] for lv in lvs]
+        return rng.choices(lvs, weights=weights, k=1)[0]
 
 
 # ------------------------------------------------------------------ RL-A -> RL-B guardrails & dynamic level sampler (Q57, Q58)

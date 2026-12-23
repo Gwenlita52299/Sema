@@ -1,0 +1,532 @@
+"""Comprehensive unit & V8 browser integration tests for SEMA v3.1 Stage 0.5 (`teacher-engine`).
+
+Covers:
+  - `tools/dag_pbrs.py`: 24-train-level skeleton loading, strict holdout guard, normalized door_prog,
+    zero cycle-farming potential gain, and altruism compatibility.
+  - `tools/teacher_obs.py`: BIT-IDENTICAL information shielding under partner coordinate perturbation,
+    Mech II fog-of-war radius masking, 64-dim centralized Critic state, TeacherTaskQueue, and 2-step safety mask.
+  - `tools/train_teacher.py`: CTDE-MAPPO updates for `oracle_comm` (3-layer ~154K MLP) and `strong_no_comm`
+    (GRU + zero-comm), `Float32Array` export/load, `TeacherPolicy` checkpoints & safe exploration.
+  - `tools/eval_oracle_delta.py`: `Delta J_oracle`, `CCR`, Mech I / II, silent controls `(3, 6, 12, 26)`,
+    and JSON + Markdown report generation.
+  - `tools/recorder/batch_rollout.js` & `tools/batch_rollout.py`: exact PyTorch-vs-V8 WASM numerical parity
+    (v1 & v2), in-page TaskQueue, Mech I freeze delay, Mech II fog + phase flip, and browser safety mask.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+import torch
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS = ROOT / "tools"
+if str(TOOLS) not in sys.path:
+    sys.path.insert(0, str(TOOLS))
+
+import batch_rollout as br  # noqa: E402
+import ccg10  # noqa: E402
+import conflict_scenarios as cs  # noqa: E402
+import dag_pbrs as dp  # noqa: E402
+import eval_oracle_delta as eod  # noqa: E402
+import mech_validator as mv  # noqa: E402
+import sidecar_events as se  # noqa: E402
+import teacher_obs as to  # noqa: E402
+import train_teacher as tt  # noqa: E402
+
+
+def _make_sample_mech(
+    fb_xy=(120.0, 860.0),
+    wg_xy=(100.0, 730.0),
+    *,
+    fb_vel=(1.5, 0.0),
+    wg_vel=(-0.5, 0.0),
+    wg_flags=None,
+    groups=None,
+    devices=None,
+    door1_prog=0.0,
+    door2_prog=0.0,
+) -> dict:
+    wg_extra = dict(wg_flags or {})
+    return {
+        "chars": {
+            "fb": {
+                "x": fb_xy[0],
+                "y": fb_xy[1],
+                "vx": fb_vel[0],
+                "vy": fb_vel[1],
+                "grounded": True,
+                "prohibitJump": False,
+                "currentRunForce": 50.0,
+                "isOnLiquid": False,
+                "isOnIce": False,
+                "facing": "right",
+                "dying": False,
+                "dead": False,
+            },
+            "wg": {
+                "x": wg_xy[0],
+                "y": wg_xy[1],
+                "vx": wg_vel[0],
+                "vy": wg_vel[1],
+                "grounded": wg_extra.get("grounded", True),
+                "prohibitJump": wg_extra.get("prohibitJump", False),
+                "currentRunForce": wg_extra.get("currentRunForce", 0.0),
+                "isOnLiquid": wg_extra.get("isOnLiquid", False),
+                "isOnIce": wg_extra.get("isOnIce", False),
+                "facing": wg_extra.get("facing", "left"),
+                "dying": wg_extra.get("dying", False),
+                "dead": wg_extra.get("dead", False),
+            },
+        },
+        "doors": {
+            "door1": {"open": door1_prog > 0, "up": door1_prog >= 1.0, "prog": door1_prog, "x": 1056.0, "y": 160.0},
+            "door2": {"open": door2_prog > 0, "up": door2_prog >= 1.0, "prog": door2_prog, "x": 1168.0, "y": 160.0},
+        },
+        "groups": dict(groups or {"4": 0, "5": 0}),
+        "devices": list(
+            devices
+            if devices is not None
+            else [
+                {"id": "lever@304,640", "type": "lever", "x": 304.0, "y": 640.0, "state": 0, "g": 4},
+                {"id": "pusher@992,352", "type": "pusher", "x": 992.0, "y": 352.0, "state": 1, "g": 5},
+            ]
+        ),
+    }
+
+
+# ------------------------------------------------------------------ 1. DAG-PBRS Tests
+
+class TestDAGPBRS(unittest.TestCase):
+    def test_24_train_skeletons_and_strict_holdout_guard(self):
+        sks = dp.load_all_train_skeletons()
+        self.assertEqual(len(sks), 24)
+        self.assertEqual(tuple(sorted(sks.keys())), dp.TRAIN_LEVELS)
+        for h in dp.HOLDOUT_LEVELS:
+            with self.assertRaises(PermissionError):
+                dp.load_skeleton(h)
+            with self.assertRaises(PermissionError):
+                dp.DAGPBRS(h)
+
+    def test_zero_cycle_farming_gain(self):
+        for lv in (1, 4, 5, 6):
+            pbrs = dp.get_dag_pbrs(lv)
+            sc = pbrs.sidecar
+            fb0 = tuple(float(v) for v in sc["spawn"]["fb"])
+            wg0 = tuple(float(v) for v in sc["spawn"]["wg"])
+            s0 = dp.DAGState(fb_pos=fb0, wg_pos=wg0)
+            s1 = dp.DAGState(fb_pos=(fb0[0] + 64.0, fb0[1]), wg_pos=wg0)
+            s2 = dp.DAGState(fb_pos=(fb0[0] + 128.0, fb0[1]), wg_pos=(wg0[0] + 64.0, wg0[1]))
+            s3 = dp.DAGState(fb_pos=(fb0[0] + 64.0, fb0[1]), wg_pos=(wg0[0] + 32.0, wg0[1]))
+            res = pbrs.verify_zero_cycle_gain([s0, s1, s2, s3, s0])
+            self.assertTrue(res["zero_undiscounted_gain"], f"L{lv}: {res}")
+            self.assertTrue(res["nonpositive_discounted_net"], f"L{lv}: {res}")
+            self.assertLess(res["discounted_net_cycle_reward"], 0.0)
+
+    def test_altruism_compatibility_frontier_and_task_request(self):
+        # Level 4: once pulley is used, wg's frontier DAG node is group5_on (pusher for fb)
+        pbrs4 = dp.get_dag_pbrs(4)
+        cleared = frozenset({"pulley@80,890_used"})
+        s_far = dp.DAGState(fb_pos=(96.0, 864.0), wg_pos=(750.0, 412.0), cleared_nodes=cleared)
+        s_near = dp.DAGState(fb_pos=(96.0, 864.0), wg_pos=(1030.0, 412.0), cleared_nodes=cleared)
+        sg = pbrs4.role_subgoal("wg", s_far)
+        self.assertTrue(sg.is_altruistic)
+        self.assertEqual(sg.group, 5)
+        self.assertTrue(pbrs4.verify_altruism(s_far, s_near))
+
+        # Level 1: explicit TaskQueue HOLD request on group 5 draws wg toward pusher@352,480
+        pbrs1 = dp.get_dag_pbrs(1)
+        req = dp.HelpRequest(helper_role="wg", group=5, target_xy=(352.0, 480.0), is_hold=True)
+        a_far = dp.DAGState(fb_pos=(900.0, 444.0), wg_pos=(120.0, 444.0), active_requests=(req,))
+        a_near = dp.DAGState(fb_pos=(900.0, 444.0), wg_pos=(340.0, 444.0), active_requests=(req,))
+        self.assertTrue(pbrs1.verify_altruism(a_far, a_near))
+
+    def test_door_prog_symmetry_and_team_reward(self):
+        pbrs = dp.get_dag_pbrs(6)
+        s_base = dp.DAGState(fb_pos=(100.0, 800.0), wg_pos=(100.0, 700.0), door1_prog=0.0, door2_prog=0.0)
+        s_d1 = dp.DAGState(fb_pos=(100.0, 800.0), wg_pos=(100.0, 700.0), door1_prog=0.5, door2_prog=0.0)
+        s_d2 = dp.DAGState(fb_pos=(100.0, 800.0), wg_pos=(100.0, 700.0), door1_prog=0.0, door2_prog=0.5)
+        # Equal normalized door progress produces identical potential gain (zero Atlas offset bias)
+        self.assertAlmostEqual(pbrs.potential(s_d1) - pbrs.potential(s_base), pbrs.config.w_door * 0.5, places=6)
+        self.assertAlmostEqual(pbrs.potential(s_d2) - pbrs.potential(s_base), pbrs.config.w_door * 0.5, places=6)
+
+        rew_win = pbrs.team_reward(s_base, s_d1, won=True, died=False)
+        rew_die = pbrs.team_reward(s_base, s_base, won=False, died=True)
+        self.assertGreater(rew_win["r_team"], pbrs.config.r_win - 0.5)
+        self.assertLess(rew_die["r_team"], -pbrs.config.c_death + 0.5)
+
+
+# ------------------------------------------------------------------ 2. Information-Shielded Obs & Safety Mask
+
+class TestTeacherObs(unittest.TestCase):
+    def test_bit_identical_partner_coordinate_shielding(self):
+        """Perturbing occluded partner's private coordinates & flags MUST produce bit-identical s_t^i."""
+        base_mech = _make_sample_mech(fb_xy=(160.0, 860.0), wg_xy=(120.0, 730.0))
+        tq = to.TeacherTaskQueue()
+        tq.send_primitive("wg", to.COMM_ID_BY_NAME["HOLD"], step=2, group=5, target_xy=(352.0, 480.0))
+        tq.deliver(3)
+
+        for mech_mode in ("none", "mech1", "mech2"):
+            cc_a = cs.build_conflict_scenario(1, mechanism=mech_mode, tau_priv=0, theta="A", seed=1)
+            cc_b = cs.build_conflict_scenario(
+                1,
+                mechanism=mech_mode,
+                tau_priv=50,
+                delayed_role="wg",  # partner's private delay changes; fb must NOT see it!
+                theta="A",
+                seed=2,
+            )
+            obs_fb_base = to.build_actor_obs(1, "fb", base_mech, step=5, task_queue=tq, conflict_cfg=cc_a)
+            self.assertEqual(obs_fb_base.shape, (to.OBS_DIM_V2,))
+            self.assertEqual(obs_fb_base.dtype, np.float32)
+
+            for px, py, vx, vy, pj in (
+                (999.0, 120.0, -9.5, 14.0, True),
+                (50.0, 50.0, 8.2, -11.0, False),
+                (1180.0, 880.0, 0.0, 0.0, True),
+            ):
+                pert_mech = _make_sample_mech(
+                    fb_xy=(160.0, 860.0),
+                    wg_xy=(px, py),
+                    wg_vel=(vx, vy),
+                    wg_flags={"grounded": False, "prohibitJump": pj, "currentRunForce": 50.0, "facing": "right", "isOnIce": True},
+                )
+                obs_fb_pert = to.build_actor_obs(1, "fb", pert_mech, step=5, task_queue=tq, conflict_cfg=cc_b)
+                self.assertTrue(
+                    np.array_equal(obs_fb_base, obs_fb_pert),
+                    f"Partner perturbation leaked into fb obs under mechanism={mech_mode}!",
+                )
+
+        # Symmetrically verify Watergirl obs is bit-identical under Fireboy perturbations
+        obs_wg_a = to.build_actor_obs(1, "wg", _make_sample_mech(fb_xy=(100.0, 860.0), wg_xy=(220.0, 730.0)), step=4)
+        obs_wg_b = to.build_actor_obs(1, "wg", _make_sample_mech(fb_xy=(1100.0, 200.0), wg_xy=(220.0, 730.0), fb_vel=(-7.0, 9.0)), step=4)
+        self.assertTrue(np.array_equal(obs_wg_a, obs_wg_b))
+
+    def test_mech2_fog_radius_masks_remote_devices(self):
+        near_dev = {"id": "lever@200,860", "type": "lever", "x": 200.0, "y": 860.0, "state": 1, "g": 4}
+        far_dev = {"id": "pusher@992,352", "type": "pusher", "x": 992.0, "y": 352.0, "state": 1, "g": 5}
+        mech = _make_sample_mech(fb_xy=(160.0, 860.0), devices=[near_dev, far_dev], door2_prog=0.8)
+
+        cc_clear = cs.build_conflict_scenario(1, mechanism="none", seed=0)
+        cc_fog = cs.build_conflict_scenario(1, mechanism="mech2", fog_radius_tiles=6, theta="A", seed=0)
+
+        obs_clear = to.build_actor_obs(1, "fb", mech, step=5, conflict_cfg=cc_clear)
+        obs_fog = to.build_actor_obs(1, "fb", mech, step=5, conflict_cfg=cc_fog)
+
+        # Device 0 (near, dist=40px <= 192px) visible in both
+        self.assertTrue(np.allclose(obs_clear[218:225], obs_fog[218:225]))
+        # Device 1 (far, dist > 900px > 192px) visible in clear, strictly zeroed in fog
+        self.assertGreater(float(np.abs(obs_clear[225:232]).sum()), 0.0)
+        self.assertEqual(float(np.abs(obs_fog[225:232]).sum()), 0.0)
+        # Remote other door also masked in fog
+        self.assertGreater(obs_clear[19], 0.0)
+        self.assertEqual(obs_fog[19], 0.0)
+        self.assertEqual(obs_fog[382], 1.0)
+
+    def test_task_queue_lifecycle_and_sema_msg_compat(self):
+        tq = to.TeacherTaskQueue()
+        sc = se.load_sidecar(1)
+        tq.send_primitive("fb", to.COMM_ID_BY_NAME["HOLD"], step=10, group=5, target_xy=(352.0, 480.0))
+        self.assertEqual(len(tq.deliver(10)), 0)  # 1-step delivery delay
+        delivered = tq.deliver(11)
+        self.assertEqual(len(delivered), 1)
+        self.assertEqual(delivered[0]["event"], "enqueued")
+
+        s_wg = tq.summary_for("wg", 11)
+        self.assertTrue(s_wg["has_incoming"])
+        self.assertTrue(s_wg["incoming_is_hold"])
+        self.assertEqual(s_wg["incoming_group"], 5)
+
+        tq.send_primitive("wg", to.COMM_ID_BY_NAME["ACK"], step=11)
+        tq.deliver(12)
+        self.assertTrue(tq.summary_for("fb", 12)["outgoing_acked"])
+
+        tq.send_primitive("fb", to.COMM_ID_BY_NAME["RELEASE"], step=15)
+        tq.deliver(16)
+        self.assertEqual(len(tq.open_tasks), 0)
+
+        # Rendered message headers parse cleanly via mech_validator
+        for cid in range(1, to.N_COMM):
+            txt = tq.to_sema_msg_text(cid, group=5, target_xy=(352.0, 480.0), ref_id=1, sidecar=sc)
+            self.assertIsNotNone(txt)
+            parsed = mv.parse_msg_header(txt)
+            self.assertIsNotNone(parsed, f"Failed to parse {txt!r}")
+
+    def test_critic_state_64_dim_and_kinematic_safety_mask(self):
+        mech_a = _make_sample_mech(fb_xy=(120.0, 860.0), wg_xy=(120.0, 730.0))
+        mech_b = _make_sample_mech(fb_xy=(120.0, 860.0), wg_xy=(900.0, 200.0))
+        c_a = to.build_critic_state(1, mech_a, step=5)
+        c_b = to.build_critic_state(1, mech_b, step=5)
+        self.assertEqual(c_a.shape, (to.CRITIC_STATE_DIM,))
+        # Centralized Critic DOES see partner position changes
+        self.assertFalse(np.array_equal(c_a, c_b))
+
+        # Level 1 has a blue water pool on the bottom row (kills Fireboy); place fb right at left edge of water pool
+        pools = [p for p in to.sm.pools(1) if "fb" in p["deadly_to"]]
+        self.assertTrue(pools)
+        p0 = pools[0]
+        mask = to.compute_safety_mask_kinematic(1, "fb", x=p0["x0"] - 12.0, y=p0["y"] - 35.0, grounded=True)
+        self.assertEqual(mask.shape, (10,))
+        self.assertEqual(mask[2], 0.0, "RUN_R directly into deadly water pool should be masked out")
+        self.assertEqual(mask[0], 1.0, "IDLE safely before pool should remain allowed")
+
+
+# ------------------------------------------------------------------ 3. CTDE-MAPPO Trainer & TeacherPolicy
+
+class TestTrainTeacher(unittest.TestCase):
+    def test_oracle_mlp_weight_export_roundtrip_and_param_count(self):
+        actor = tt.OracleCommMLPActor(obs_dim=to.OBS_DIM_V2, hidden_dim=to.HIDDEN_DIM)
+        self.assertEqual(actor.num_parameters(), br.N_WEIGHTS_V2)
+        blob = actor.export_v8_weights()
+        self.assertEqual(blob.dtype, np.float32)
+        self.assertEqual(blob.shape, (br.N_WEIGHTS_V2,))
+
+        # Reload into fresh actor and verify exact forward equality
+        actor2 = tt.OracleCommMLPActor(obs_dim=to.OBS_DIM_V2, hidden_dim=to.HIDDEN_DIM)
+        actor2.load_v8_weights(blob)
+        x = torch.randn(4, to.OBS_DIM_V2)
+        with torch.no_grad():
+            y1 = actor.forward_raw(x)
+            y2 = actor2.forward_raw(x)
+        torch.testing.assert_close(y1, y2, atol=1e-6, rtol=1e-6)
+
+    def test_strong_no_comm_strictly_ignores_messages(self):
+        actor = tt.StrongNoCommGRUActor(obs_dim=to.OBS_DIM_V2)
+        actor.eval()
+        x1 = torch.randn(2, to.OBS_DIM_V2)
+        x2 = x1.clone()
+        x2[:, to.OBS_DIM_V1 : to.OBS_DIM_V1 + to.TASK_QUEUE_DIM] = 99.0  # flood TaskQueue dims
+        with torch.no_grad():
+            a1, c1, _ = actor(x1)
+            a2, c2, _ = actor(x2)
+        torch.testing.assert_close(a1, a2, atol=0.0, rtol=0.0)
+        self.assertTrue((c1.argmax(dim=-1) == 0).all())
+        self.assertTrue((c2.argmax(dim=-1) == 0).all())
+
+    def test_ctde_mappo_updates_both_modes_and_checkpoint_roundtrip(self):
+        for mode in ("oracle_comm", "strong_no_comm"):
+            trainer = tt.CTDEMAPPOTrainer(tt.MAPPOConfig(mode=mode, ppo_epochs=2, minibatch_size=16, device="cpu"))
+            batch = tt.collect_synthetic_rollout_batch(trainer, level=1, num_episodes=2, horizon=12, seed=7)
+            stats = trainer.update(batch)
+            self.assertTrue(np.isfinite(stats["policy_loss"]))
+            self.assertTrue(np.isfinite(stats["value_loss"]))
+            if mode == "strong_no_comm":
+                self.assertEqual(stats["comm_loss"], 0.0)
+
+            pol = trainer.policy(metadata={"test": mode})
+            with tempfile.TemporaryDirectory() as td:
+                ckpt = Path(td) / f"{mode}.pt"
+                pol.save_checkpoint(ckpt)
+                if mode == "oracle_comm":
+                    self.assertTrue(ckpt.with_suffix(".v8.bin").exists())
+                loaded = tt.TeacherPolicy.from_checkpoint(ckpt, device="cpu")
+                obs = np.random.default_rng(0).normal(size=to.OBS_DIM_V2).astype(np.float32)
+                d1 = pol.act(obs, greedy=True)
+                d2 = loaded.act(obs, greedy=True)
+                self.assertEqual(d1.action_id, d2.action_id)
+                self.assertEqual(d1.action_str, ccg10.ccg10_string(d1.action_id))
+                self.assertEqual(d1.comm_id, d2.comm_id)
+                if mode == "strong_no_comm":
+                    self.assertEqual(d2.comm_id, 0)
+                    self.assertEqual(d2.comm_name, "NONE")
+
+                # Safe exploration subset always includes greedy optimal action c*
+                sampled, c_star, dec = loaded.sample_safe_exploration(obs, delta_safe=0.5, temperature=0.5)
+                self.assertEqual(c_star, dec.action_id)
+                self.assertIn(sampled, loaded.safe_action_subset(obs, delta_safe=0.5))
+
+
+# ------------------------------------------------------------------ 4. Delta J_oracle Benchmark Tests
+
+class TestEvalOracleDelta(unittest.TestCase):
+    def test_delta_j_oracle_ccr_and_silent_controls_report(self):
+        levels = [1, 4, 5, 3, 6, 12, 26]
+
+        def mock_runner(lv: int, mech: str, policy_name: str, cc: cs.ConflictConfig, seed: int) -> eod.EpisodeOutcome:
+            if cs.is_independent_control(lv):
+                # Silent controls: both oracle and no_comm win equally, zero chatter
+                return eod.EpisodeOutcome(lv, mech, policy_name, seed, success=True, team_return=9.5, steps=80, messages_sent=0)
+            if policy_name == "oracle_comm":
+                return eod.EpisodeOutcome(lv, mech, policy_name, seed, success=True, team_return=9.0, steps=120, messages_sent=3)
+            if policy_name == "strong_no_comm":
+                win = (seed % 3 == 0)  # ~33% win rate -> Delta J_oracle = +0.667 >= 0.25
+                return eod.EpisodeOutcome(lv, mech, policy_name, seed, success=win, team_return=2.0 if win else -2.0, steps=200, messages_sent=0)
+            # Candidate policy captures 50% of headroom (2/3 wins -> CCR = 0.5)
+            win = (seed % 3 != 2)
+            return eod.EpisodeOutcome(lv, mech, policy_name, seed, success=win, team_return=5.5 if win else -1.0, steps=150, messages_sent=2)
+
+        report = eod.evaluate_with_runner(
+            levels,
+            mechanisms=("mech1", "mech2"),
+            runner=mock_runner,
+            seeds=(0, 1, 2),
+            candidate_names=("sema_v3",),
+        )
+        self.assertTrue(report["verdict"]["conflict_headroom_pass"])
+        self.assertTrue(report["verdict"]["silent_controls_pass"])
+        self.assertTrue(report["verdict"]["strong_no_comm_silent"])
+        self.assertAlmostEqual(report["by_mechanism"]["mech1"]["delta_j_oracle"], 2.0 / 3.0, places=5)
+        self.assertAlmostEqual(report["by_mechanism"]["mech1"]["candidates"]["sema_v3"]["ccr"], 0.5, places=5)
+        self.assertEqual(report["silent_controls"]["levels"], [3, 6, 12, 26])
+        self.assertEqual(report["silent_controls"]["mean_abs_delta_j"], 0.0)
+
+        with tempfile.TemporaryDirectory() as td:
+            jp, mp = eod.write_oracle_delta_report(report, td)
+            self.assertTrue(jp.exists() and mp.exists())
+            parsed = json.loads(jp.read_text(encoding="utf-8"))
+            self.assertEqual(parsed["verdict"], report["verdict"])
+            md = mp.read_text(encoding="utf-8")
+            self.assertIn("Delta J_oracle", md)
+            self.assertIn("CCR", md)
+            self.assertIn("Independent Silent Controls", md)
+
+
+# ------------------------------------------------------------------ 5. V8 Browser Integration Tests
+
+try:
+    import playwright  # noqa: F401
+    BROWSER_READY = br.GW.exists()
+except ImportError:
+    BROWSER_READY = False
+
+
+@unittest.skipUnless(BROWSER_READY, "needs playwright and third_party/GameScaling")
+class TestV8TeacherIntegration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.loop = asyncio.new_event_loop()
+        cls.pool = br.RolloutPool(1)
+        cls.loop.run_until_complete(cls.pool.__aenter__())
+        cls.loop.run_until_complete(cls.pool.load(0, 1))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.loop.run_until_complete(cls.pool.__aexit__(None, None, None))
+        cls.loop.close()
+
+    def go(self, coro):
+        return self.loop.run_until_complete(coro)
+
+    def test_pytorch_mlp_exact_match_v8_wasm_v1_and_v2(self):
+        """PyTorch OracleCommMLPActor forward pass matches V8 WASM __semaBatchRollout.forward() numerically."""
+        page = self.pool.pages[0]
+        rng = np.random.default_rng(42)
+        for obs_dim in (br.OBS_DIM, br.OBS_DIM_V2):
+            with self.subTest(obs_dim=obs_dim):
+                torch.manual_seed(obs_dim)
+                actor = tt.OracleCommMLPActor(obs_dim=obs_dim, hidden_dim=br.HIDDEN)
+                actor.eval()
+                blob = actor.export_v8_weights()
+                x_np = rng.normal(size=obs_dim).astype(np.float32)
+                with torch.no_grad():
+                    y_pt = actor.forward_raw(torch.from_numpy(x_np)).numpy()
+                b64 = base64.b64encode(blob.tobytes()).decode()
+                y_v8 = np.array(
+                    self.go(page.evaluate("([w, x]) => __semaBatchRollout.forward(w, new Float32Array(x))", [b64, x_np.tolist()])),
+                    dtype=np.float32,
+                )
+                np.testing.assert_allclose(y_v8, y_pt, rtol=1e-4, atol=1e-4)
+
+    def test_v8_observe_v2_information_shielding_and_mech_hooks(self):
+        """In-page observeV2 shields partner coords, enforces Mech I freeze, Mech II fog + phase flip, and TaskQueue."""
+        page = self.pool.pages[0]
+        # 1. Bit-identical partner coordinate shielding in live Box2D engine
+        a, b = self.go(
+            page.evaluate(
+                """() => {
+                  const N = __semaSnapshot, B = __semaBatchRollout;
+                  const g = window.__fbwg_game || (window.Phaser && window.Phaser.GAMES && window.Phaser.GAMES[0]);
+                  const s = g.state.getCurrentState();
+                  N.save("shield_t");
+                  const a = B.observeV2(0, { step: 5, maxSteps: 300 });
+                  const q = s.pers2.body.data;
+                  q.m_xf.p.x -= 8; q.m_xf.p.y -= 4; q.m_linearVelocity.x = 6; s.pers2.prohibitJump = true;
+                  const b = B.observeV2(0, { step: 5, maxSteps: 300 });
+                  N.load("shield_t"); N.drop("shield_t");
+                  return [a, b];
+                }"""
+            )
+        )
+        self.assertEqual(len(a), br.OBS_DIM_V2)
+        self.assertEqual(a, b)
+
+        # 2. V2 closed-loop rollout with TaskQueue + Mech I freeze delay
+        actor = tt.OracleCommMLPActor(obs_dim=br.OBS_DIM_V2)
+        with torch.no_grad():
+            # Deterministic actor outputting RUN_R (2) and NEED (1)
+            actor.fc3.weight.zero_()
+            actor.fc3.bias.zero_()
+            actor.fc3.bias[2] = 5.0
+            actor.fc3.bias[10 + 1] = 5.0
+        w = actor.export_v8_weights()
+        cc_m1 = cs.build_conflict_scenario(1, mechanism="mech1", tau_priv=5, delayed_role="fb", seed=0)
+        res = self.go(
+            self.pool.run_page(
+                0,
+                w,
+                {
+                    "episodes": [{"seed": 1, "conflict": cc_m1.to_js_config()}],
+                    "maxSteps": 10,
+                    "greedy": True,
+                    "obs": True,
+                    "obsVersion": 2,
+                    "comm": True,
+                    "dagNodes": br.serialize_dag_nodes(1),
+                },
+            )
+        )
+        self.assertEqual(res["obsVersion"], 2)
+        ep = br.decode(res["episodes"][0], obs_dim=br.OBS_DIM_V2)
+        self.assertEqual(ep["obs"].shape, (ep["steps"], 2, br.OBS_DIM_V2))
+        self.assertEqual(ep["commActions"].shape, (ep["steps"], 2))
+        # Mech I: fb frozen for steps 0..4 -> obs[t, 0, 383] == 1, wg NEVER sees fb's freeze (obs[t, 1, 383] == 0)
+        self.assertTrue((ep["obs"][:5, 0, 383] == 1.0).all())
+        self.assertTrue((ep["obs"][5:, 0, 383] == 0.0).all())
+        self.assertTrue((ep["obs"][:, 1, 383] == 0.0).all())
+        # fb stays horizontally frozen during steps 0..4, then moves right
+        self.assertLess(abs(float(ep["states"][4, 0] - ep["states"][0, 0])), 2.0)
+        self.assertGreater(float(ep["states"][-1, 0] - ep["states"][4, 0]), 50.0)
+        # TaskQueue delivered NEED messages in-page
+        self.assertGreater(len(ep["messages"]), 0)
+        self.assertEqual(ep["obs"][2, 1, 365], 1.0)  # wg has open incoming task from fb
+
+        # 3. Mech II fog-of-war + phase flip cleanly restores base snapshot
+        cc_m2 = cs.build_conflict_scenario(1, mechanism="mech2", theta="B", fog_radius_tiles=6, seed=0)
+        res2 = self.go(
+            self.pool.run_page(
+                0,
+                w,
+                {
+                    "episodes": [{"seed": 2, "conflict": cc_m2.to_js_config()}],
+                    "maxSteps": 5,
+                    "greedy": True,
+                    "obs": True,
+                    "obsVersion": 2,
+                    "comm": False,
+                },
+            )
+        )
+        ep2 = br.decode(res2["episodes"][0], obs_dim=br.OBS_DIM_V2)
+        self.assertTrue((ep2["obs"][:, :, 382] == 1.0).all())  # fog flag set
+        self.assertTrue((ep2["commActions"] == 0).all())  # comm=False forces NONE
+        self.assertEqual(float(np.abs(ep2["obs"][:, :, 358:374]).sum()), 0.0)  # TaskQueue zeroed
+
+    def test_browser_2step_safety_mask_preserves_snapshot(self):
+        page = self.pool.pages[0]
+        before = self.go(page.evaluate("() => __semaSnapshot.physics()"))
+        mask = self.go(to.compute_safety_mask_browser(page, "fb", partner_action=0, horizon=2))
+        after = self.go(page.evaluate("() => __semaSnapshot.physics()"))
+        self.assertEqual(mask.shape, (10,))
+        self.assertGreater(float(mask.sum()), 0.0)
+        self.assertEqual(before, after)
+
+
+if __name__ == "__main__":
+    unittest.main()

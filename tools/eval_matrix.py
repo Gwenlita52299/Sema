@@ -1,0 +1,679 @@
+"""SEMA v3.1 Stage 4 Full Oral Experiment Matrix Orchestrator & Statistical Report Generator.
+
+Implements docs/ARCHITECTURE_V3.md Section 7 Stage 4:
+  - 8 baselines:
+      1. `sema`                   (SEMA v3.1 CTDE-CCG + VoI_H* + Other-Play)
+      2. `no_comm`                (Standard No-Comm baseline)
+      3. `equal_compute_no_comm`  (Matched-token/compute No-Comm control)
+      4. `sham_comm`              (Permuted / shuffled sham messages control)
+      5. `frozen_comm_rule_rl`    (RL on actions only with frozen rule-based protocol)
+      6. `prompt_evolved`         (Prompt-engineered / zero-RL communication baseline)
+      7. `sft_dagger`             (Stage 2 SFT + 2-round snapshot-rewind DAgger before Stage 3 MARL)
+      8. `oracle_comm`            (Stage 0.5 Information-Shielded CCG-10 Privileged Teacher upper bound)
+  - 2 conflict mechanisms: Mech I (`mech1`, partner-occluded + private delay) & Mech II (`mech2`, fog-of-war + phase flip)
+  - 3 training seeds: (0, 1, 2)
+  - 8 zero-touch holdout levels: (10, 13, 14, 18, 22, 25, 29, 32)
+  - 3x3 cross-seed zero-shot pairing matrix (verifying no private-code degradation across seeds)
+  - `lambda_tok` rate-distortion Pareto frontier (`comm_tokens/ep` vs `success_rate` & `CCR`)
+  - `CCR` vs `Delta J_oracle` normalization against `strong_no_comm` & `oracle_comm`
+  - `mech_validator` false `DONE/RELEASE` (<5%) & silent-control `(3, 6, 12, 26)` chatter audit
+  - Paired bootstrap CIs and two-sided permutation significance tests vs `equal_compute_no_comm` & `frozen_comm_rule_rl`
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import random
+import statistics
+import sys
+from collections import defaultdict
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "tools") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tools"))
+
+import behavior_metrics as bm  # noqa: E402
+import conflict_scenarios as cs  # noqa: E402
+
+ORAL_BASELINES: tuple[str, ...] = (
+    "sema",
+    "no_comm",
+    "equal_compute_no_comm",
+    "sham_comm",
+    "frozen_comm_rule_rl",
+    "prompt_evolved",
+    "sft_dagger",
+    "oracle_comm",
+)
+
+CONFLICT_MECHANISMS: tuple[str, ...] = ("mech1", "mech2")
+DEFAULT_SEEDS: tuple[int, ...] = (0, 1, 2)
+HOLDOUT_LEVELS: tuple[int, ...] = cs.HOLDOUT_LEVELS
+INDEPENDENT_CONTROL_LEVELS: tuple[int, ...] = cs.INDEPENDENT_CONTROL_LEVELS
+DEFAULT_LAMBDA_TOK_GRID: tuple[float, ...] = (0.0, 0.002, 0.005, 0.01, 0.02, 0.05)
+
+
+# ------------------------------------------------------------------ Matrix Plan & Result Schemas
+
+@dataclass(frozen=True)
+class MatrixCellSpec:
+    baseline: str
+    mechanism: str
+    seed: int
+    level: int
+    allow_holdout: bool = True
+
+    def to_conflict_config(self) -> cs.ConflictConfig:
+        return cs.build_conflict_scenario(
+            self.level,
+            mechanism=self.mechanism,
+            seed=self.seed * 1000 + self.level,
+            allow_holdout=self.allow_holdout,
+        )
+
+
+@dataclass
+class EpisodeEvalRecord:
+    """Normalized per-episode record for Stage 4 aggregation & statistical tests."""
+    baseline: str
+    mechanism: str
+    seed: int
+    level: int
+    success: bool
+    steps: int
+    comm_tokens: int = 0
+    n_messages: int = 0
+    died: bool = False
+    false_done_release_count: int = 0
+    done_release_total: int = 0
+    grounding_pass_rate: float = 1.0
+    lambda_tok: float | None = None
+    seed_fb: int | None = None
+    seed_wg: int | None = None
+    episode_return: float | None = None
+    raw_episode: dict[str, Any] | None = None
+
+
+def build_oral_matrix_plan(
+    *,
+    baselines: Sequence[str] = ORAL_BASELINES,
+    mechanisms: Sequence[str] = CONFLICT_MECHANISMS,
+    seeds: Sequence[int] = DEFAULT_SEEDS,
+    levels: Sequence[int] = HOLDOUT_LEVELS,
+) -> list[MatrixCellSpec]:
+    """Generate the exact Stage 4 Oral experiment matrix: 8 baselines x 2 mechanisms x 3 seeds x 8 holdouts."""
+    for b in baselines:
+        if b not in ORAL_BASELINES:
+            raise ValueError(f"Unknown baseline {b!r}; expected one of {ORAL_BASELINES}")
+    for m in mechanisms:
+        if m not in cs.MECHANISMS:
+            raise ValueError(f"Unknown mechanism {m!r}; expected one of {cs.MECHANISMS}")
+    plan: list[MatrixCellSpec] = []
+    for b in baselines:
+        for m in mechanisms:
+            for s in seeds:
+                for lv in levels:
+                    plan.append(MatrixCellSpec(baseline=b, mechanism=m, seed=int(s), level=int(lv), allow_holdout=True))
+    return plan
+
+
+def build_cross_seed_plan(
+    *,
+    seeds: Sequence[int] = DEFAULT_SEEDS,
+    mechanisms: Sequence[str] = CONFLICT_MECHANISMS,
+    levels: Sequence[int] = HOLDOUT_LEVELS,
+) -> list[dict[str, Any]]:
+    """Generate all 3x3 cross-seed zero-shot pairing specs `(seed_fb, seed_wg)`."""
+    specs: list[dict[str, Any]] = []
+    for m in mechanisms:
+        for s_fb in seeds:
+            for s_wg in seeds:
+                for lv in levels:
+                    specs.append({
+                        "mechanism": m,
+                        "seed_fb": int(s_fb),
+                        "seed_wg": int(s_wg),
+                        "level": int(lv),
+                        "is_self_play": int(s_fb) == int(s_wg),
+                    })
+    return specs
+
+
+# ------------------------------------------------------------------ Statistics & CCR
+
+def paired_bootstrap_test(
+    xs: Sequence[float],
+    ys: Sequence[float],
+    *,
+    n_boot: int = 2000,
+    seed: int = 0,
+) -> dict[str, float]:
+    """Paired bootstrap 95% CI and two-sided paired sign-flip permutation p-value for `mean(xs - ys)`."""
+    if len(xs) != len(ys):
+        raise ValueError(f"Paired test requires equal lengths: {len(xs)} vs {len(ys)}")
+    n = len(xs)
+    if n == 0:
+        return {"mean_diff": 0.0, "ci_low": 0.0, "ci_high": 0.0, "p_value": 1.0, "n": 0}
+
+    diffs = [float(a) - float(b) for a, b in zip(xs, ys)]
+    obs = sum(diffs) / float(n)
+    rng = random.Random(seed)
+
+    # Bootstrap CI
+    boot_means: list[float] = []
+    for _ in range(n_boot):
+        s = sum(diffs[rng.randrange(n)] for _ in range(n)) / float(n)
+        boot_means.append(s)
+    boot_means.sort()
+    lo_idx = max(0, int(0.025 * n_boot))
+    hi_idx = min(n_boot - 1, int(0.975 * n_boot))
+
+    # Two-sided paired randomization test
+    extreme = 0
+    abs_obs = abs(obs)
+    for _ in range(n_boot):
+        s = sum(d if rng.getrandbits(1) else -d for d in diffs) / float(n)
+        if abs(s) >= abs_obs - 1e-12:
+            extreme += 1
+    p_val = (extreme + 1.0) / float(n_boot + 1.0)
+
+    return {
+        "mean_diff": round(obs, 4),
+        "ci_low": round(boot_means[lo_idx], 4),
+        "ci_high": round(boot_means[hi_idx], 4),
+        "p_value": round(p_val, 5),
+        "n": n,
+    }
+
+
+def compute_ccr_summary(
+    j_policy: float,
+    j_strong_no_comm: float,
+    j_oracle_comm: float,
+    *,
+    eps: float = 1e-6,
+) -> dict[str, float | None]:
+    """Compute `Delta J_oracle` and normalized capture rate `CCR(pi)` using `conflict_scenarios`."""
+    delta_j = cs.compute_delta_j_oracle(j_oracle_comm, j_strong_no_comm)
+    ccr = cs.compute_ccr(j_policy, j_strong_no_comm, j_oracle_comm, eps=eps)
+    return {
+        "j_policy": round(float(j_policy), 4),
+        "j_strong_no_comm": round(float(j_strong_no_comm), 4),
+        "j_oracle_comm": round(float(j_oracle_comm), 4),
+        "delta_j_oracle": round(float(delta_j), 4),
+        "ccr": round(float(ccr), 4) if ccr is not None else None,
+    }
+
+
+# ------------------------------------------------------------------ Stage 4 Aggregators
+
+def aggregate_main_matrix(
+    records: Sequence[EpisodeEvalRecord],
+    *,
+    oracle_baselines: dict[tuple[str, int], dict[str, float]] | None = None,
+    seeds: Sequence[int] = DEFAULT_SEEDS,
+) -> dict[str, Any]:
+    """Aggregate main `8 baselines x 2 mechanisms x 3 seeds x 8 holdouts` matrix with CCR and significance tests.
+
+    `oracle_baselines[(mechanism, level)]` may supply `{"j_oracle_comm": float, "j_strong_no_comm": float}`.
+    If omitted, `oracle_comm` and `equal_compute_no_comm` (or `no_comm`) records in `records` are used automatically.
+    """
+    by_bm: dict[tuple[str, str], list[EpisodeEvalRecord]] = defaultdict(list)
+    by_bmsl: dict[tuple[str, str, int, int], list[EpisodeEvalRecord]] = defaultdict(list)
+    for r in records:
+        by_bm[(r.baseline, r.mechanism)].append(r)
+        by_bmsl[(r.baseline, r.mechanism, r.seed, r.level)].append(r)
+
+    mechanisms = sorted({r.mechanism for r in records}) or list(CONFLICT_MECHANISMS)
+    baselines = [b for b in ORAL_BASELINES if any(r.baseline == b for r in records)]
+
+    # Determine per-mechanism oracle & strong-no-comm anchors
+    mech_anchors: dict[str, tuple[float, float]] = {}
+    for m in mechanisms:
+        if oracle_baselines:
+            rows = [v for (mk, _lv), v in oracle_baselines.items() if mk == m]
+            if rows:
+                j_ora = sum(v["j_oracle_comm"] for v in rows) / len(rows)
+                j_snc = sum(v["j_strong_no_comm"] for v in rows) / len(rows)
+                mech_anchors[m] = (j_snc, j_ora)
+                continue
+        ora_recs = by_bm.get(("oracle_comm", m), [])
+        snc_recs = by_bm.get(("equal_compute_no_comm", m), []) or by_bm.get(("no_comm", m), [])
+        j_ora = sum(1.0 if r.success else 0.0 for r in ora_recs) / max(1, len(ora_recs)) if ora_recs else 1.0
+        j_snc = sum(1.0 if r.success else 0.0 for r in snc_recs) / max(1, len(snc_recs)) if snc_recs else 0.0
+        mech_anchors[m] = (j_snc, j_ora)
+
+    cells: dict[str, dict[str, Any]] = {}
+    for m in mechanisms:
+        cells[m] = {}
+        j_snc, j_ora = mech_anchors[m]
+        for b in baselines:
+            recs = by_bm.get((b, m), [])
+            n = len(recs)
+            k = sum(1 for r in recs if r.success)
+            sr = k / float(n) if n > 0 else 0.0
+            ci_lo, ci_hi = bm.wilson(k, n)
+
+            # Per-seed means for seed-level mean ± std
+            seed_srs: list[float] = []
+            for s in seeds:
+                s_recs = [r for r in recs if r.seed == s]
+                if s_recs:
+                    seed_srs.append(sum(1.0 if r.success else 0.0 for r in s_recs) / len(s_recs))
+            seed_std = statistics.pstdev(seed_srs) if len(seed_srs) > 1 else 0.0
+
+            dr_tot = sum(r.done_release_total for r in recs)
+            dr_false = sum(r.false_done_release_count for r in recs)
+            false_dr_rate = (dr_false / float(dr_tot)) if dr_tot > 0 else 0.0
+            ccr_info = compute_ccr_summary(sr, j_snc, j_ora)
+
+            cells[m][b] = {
+                "n_episodes": n,
+                "successes": k,
+                "success_rate": round(sr, 4),
+                "seed_std": round(seed_std, 4),
+                "wilson_ci95": [round(ci_lo, 4), round(ci_hi, 4)],
+                "mean_steps": round(sum(r.steps for r in recs) / max(1, n), 1),
+                "mean_comm_tokens": round(sum(r.comm_tokens for r in recs) / max(1, n), 2),
+                "mean_messages": round(sum(r.n_messages for r in recs) / max(1, n), 2),
+                "death_rate": round(sum(1 for r in recs if r.died) / max(1, n), 4),
+                "false_done_release_rate": round(false_dr_rate, 4),
+                "done_release_total": dr_tot,
+                "delta_j_oracle": ccr_info["delta_j_oracle"],
+                "ccr": ccr_info["ccr"],
+            }
+
+    # Paired statistical significance: `sema` vs `equal_compute_no_comm` and `frozen_comm_rule_rl`
+    significance: dict[str, dict[str, Any]] = {}
+    for m in mechanisms:
+        significance[m] = {}
+        for comp in ("equal_compute_no_comm", "frozen_comm_rule_rl", "no_comm", "sham_comm", "sft_dagger"):
+            xs: list[float] = []
+            ys: list[float] = []
+            all_keys = sorted({(r.seed, r.level) for r in by_bm.get(("sema", m), [])})
+            for s, lv in all_keys:
+                rs_a = by_bmsl.get(("sema", m, s, lv), [])
+                rs_b = by_bmsl.get((comp, m, s, lv), [])
+                if rs_a and rs_b:
+                    xs.append(sum(1.0 if r.success else 0.0 for r in rs_a) / len(rs_a))
+                    ys.append(sum(1.0 if r.success else 0.0 for r in rs_b) / len(rs_b))
+            if xs:
+                res = paired_bootstrap_test(xs, ys, seed=0)
+                res["significant_p05"] = (res["mean_diff"] > 0.0) and (res["p_value"] < 0.05)
+                significance[m][f"sema_vs_{comp}"] = res
+
+    return {
+        "mechanisms": mechanisms,
+        "baselines": baselines,
+        "cells": cells,
+        "significance": significance,
+    }
+
+
+def build_cross_seed_matrix(
+    records: Sequence[EpisodeEvalRecord],
+    *,
+    seeds: Sequence[int] = DEFAULT_SEEDS,
+    max_allowed_drop: float = 0.05,
+) -> dict[str, Any]:
+    """Build 3x3 cross-seed zero-shot pairing matrix `[seed_fb][seed_wg]` and check no-degradation."""
+    by_pair: dict[tuple[int, int], list[EpisodeEvalRecord]] = defaultdict(list)
+    for r in records:
+        s_fb = r.seed_fb if r.seed_fb is not None else r.seed
+        s_wg = r.seed_wg if r.seed_wg is not None else r.seed
+        by_pair[(int(s_fb), int(s_wg))].append(r)
+
+    matrix: dict[str, dict[str, float | None]] = {}
+    diag_vals: list[float] = []
+    off_vals: list[float] = []
+
+    for s_fb in seeds:
+        row: dict[str, float | None] = {}
+        for s_wg in seeds:
+            recs = by_pair.get((int(s_fb), int(s_wg)), [])
+            if not recs:
+                row[str(s_wg)] = None
+                continue
+            sr = sum(1.0 if r.success else 0.0 for r in recs) / len(recs)
+            row[str(s_wg)] = round(sr, 4)
+            if int(s_fb) == int(s_wg):
+                diag_vals.append(sr)
+            else:
+                off_vals.append(sr)
+        matrix[str(s_fb)] = row
+
+    diag_mean = sum(diag_vals) / len(diag_vals) if diag_vals else 0.0
+    off_mean = sum(off_vals) / len(off_vals) if off_vals else 0.0
+    gap = diag_mean - off_mean
+
+    return {
+        "seeds": [int(s) for s in seeds],
+        "matrix": matrix,
+        "self_play_mean": round(diag_mean, 4),
+        "cross_seed_mean": round(off_mean, 4),
+        "generalization_gap": round(gap, 4),
+        "passes_no_degradation": gap <= max_allowed_drop,
+    }
+
+
+def build_rate_distortion_pareto(
+    records: Sequence[EpisodeEvalRecord],
+    *,
+    j_strong_no_comm: float = 0.0,
+    j_oracle_comm: float = 1.0,
+) -> dict[str, Any]:
+    """Compute `lambda_tok` rate-distortion curve (`comm_tokens/ep` vs `success_rate` & `CCR`)
+    and identify non-dominated Pareto-optimal points (minimizing comm_tokens, maximizing success_rate).
+    """
+    by_lam: dict[float, list[EpisodeEvalRecord]] = defaultdict(list)
+    for r in records:
+        if r.lambda_tok is not None:
+            by_lam[float(r.lambda_tok)].append(r)
+
+    points: list[dict[str, Any]] = []
+    for lam, recs in sorted(by_lam.items()):
+        n = len(recs)
+        sr = sum(1.0 if r.success else 0.0 for r in recs) / max(1, n)
+        toks = sum(r.comm_tokens for r in recs) / max(1, n)
+        msgs = sum(r.n_messages for r in recs) / max(1, n)
+        ccr_info = compute_ccr_summary(sr, j_strong_no_comm, j_oracle_comm)
+        points.append({
+            "lambda_tok": lam,
+            "n_episodes": n,
+            "mean_comm_tokens": round(toks, 2),
+            "mean_messages": round(msgs, 2),
+            "success_rate": round(sr, 4),
+            "ccr": ccr_info["ccr"],
+            "is_pareto_optimal": False,
+        })
+
+    # Sort by increasing token rate (cost); point is Pareto-optimal if no cheaper point has >= success_rate
+    by_cost = sorted(points, key=lambda p: (p["mean_comm_tokens"], -p["success_rate"]))
+    best_sr = -1.0
+    frontier: list[dict[str, Any]] = []
+    for pt in by_cost:
+        if pt["success_rate"] > best_sr + 1e-9:
+            pt["is_pareto_optimal"] = True
+            best_sr = pt["success_rate"]
+            frontier.append(pt)
+
+    return {
+        "points": sorted(points, key=lambda p: p["lambda_tok"]),
+        "pareto_frontier": frontier,
+        "n_pareto_optimal": len(frontier),
+    }
+
+
+def audit_grounding_and_silent_controls(
+    records: Sequence[EpisodeEvalRecord],
+    *,
+    silent_episodes: Sequence[dict[str, Any]] | None = None,
+    sidecar_loader: Callable[[int], dict] | None = None,
+) -> dict[str, Any]:
+    """Run Stage 4 truthfulness (`mech_validator` false DONE/RELEASE < 5%) and silent-control chatter audit."""
+    dr_total = 0
+    false_dr = 0
+    false_done = 0
+    false_release = 0
+    total_msgs = 0
+    valid_msgs = 0
+
+    raw_for_silent: list[dict[str, Any]] = list(silent_episodes or [])
+
+    for r in records:
+        if r.raw_episode is not None and r.raw_episode.get("steps_log"):
+            sc = sidecar_loader(r.level) if sidecar_loader is not None else None
+            aud = bm.mech_validator_audit(r.raw_episode, sidecar=sc)
+            dr_total += aud["done_release_total"]
+            false_dr += aud["false_done_release_count"]
+            false_done += aud["false_done_count"]
+            false_release += aud["false_release_count"]
+            total_msgs += aud["total_messages"]
+            valid_msgs += aud["valid_messages"]
+            if silent_episodes is None and r.level in INDEPENDENT_CONTROL_LEVELS:
+                raw_for_silent.append(r.raw_episode)
+        else:
+            dr_total += r.done_release_total
+            false_dr += r.false_done_release_count
+            total_msgs += r.n_messages
+            valid_msgs += int(round(r.n_messages * r.grounding_pass_rate))
+            if silent_episodes is None and r.level in INDEPENDENT_CONTROL_LEVELS:
+                raw_for_silent.append({
+                    "level": r.level,
+                    "n_messages": r.n_messages,
+                    "comm_tokens": r.comm_tokens,
+                })
+
+    false_dr_rate = (false_dr / float(dr_total)) if dr_total > 0 else 0.0
+    grounding_rate = (valid_msgs / float(total_msgs)) if total_msgs > 0 else 1.0
+    silent_audit = bm.silent_control_chatter_audit(raw_for_silent, silent_levels=INDEPENDENT_CONTROL_LEVELS)
+
+    return {
+        "total_messages": total_msgs,
+        "valid_messages": valid_msgs,
+        "grounding_pass_rate": round(grounding_rate, 4),
+        "done_release_total": dr_total,
+        "false_done_count": false_done,
+        "false_release_count": false_release,
+        "false_done_release_count": false_dr,
+        "false_done_release_rate": round(false_dr_rate, 4),
+        "passes_false_done_release_gate": false_dr_rate < bm.FALSE_DONE_RELEASE_LIMIT,
+        "silent_control_audit": silent_audit,
+    }
+
+
+# ------------------------------------------------------------------ Full Stage 4 Orchestrator & Report Generator
+
+def evaluate_oral_matrix(
+    main_records: Sequence[EpisodeEvalRecord],
+    *,
+    cross_seed_records: Sequence[EpisodeEvalRecord] | None = None,
+    pareto_records: Sequence[EpisodeEvalRecord] | None = None,
+    silent_episodes: Sequence[dict[str, Any]] | None = None,
+    oracle_baselines: dict[tuple[str, int], dict[str, float]] | None = None,
+    seeds: Sequence[int] = DEFAULT_SEEDS,
+) -> dict[str, Any]:
+    """Assemble the complete Stage 4 Oral summary dictionary and acceptance gate verdict."""
+    main = aggregate_main_matrix(main_records, oracle_baselines=oracle_baselines, seeds=seeds)
+    cross_seed = build_cross_seed_matrix(cross_seed_records or [], seeds=seeds) if cross_seed_records else None
+
+    # Use mech1 anchors for Pareto CCR when available
+    j_snc, j_ora = 0.0, 1.0
+    if "mech1" in main["cells"]:
+        j_snc = (main["cells"]["mech1"].get("equal_compute_no_comm") or {}).get("success_rate", 0.0)
+        j_ora = (main["cells"]["mech1"].get("oracle_comm") or {}).get("success_rate", 1.0)
+    pareto = (
+        build_rate_distortion_pareto(pareto_records, j_strong_no_comm=j_snc, j_oracle_comm=j_ora)
+        if pareto_records
+        else None
+    )
+
+    sema_records = [r for r in main_records if r.baseline == "sema"]
+    grounding = audit_grounding_and_silent_controls(sema_records, silent_episodes=silent_episodes)
+
+    # Acceptance gate checks from ARCHITECTURE_V3.md Section 7 Stage 4
+    sig_eq_ok = all(
+        (main["significance"].get(m, {}).get("sema_vs_equal_compute_no_comm") or {}).get("significant_p05", False)
+        for m in main["mechanisms"]
+    )
+    sig_rule_ok = all(
+        (main["significance"].get(m, {}).get("sema_vs_frozen_comm_rule_rl") or {}).get("significant_p05", False)
+        for m in main["mechanisms"]
+    )
+    cross_ok = True if cross_seed is None else bool(cross_seed["passes_no_degradation"])
+    false_dr_ok = bool(grounding["passes_false_done_release_gate"])
+    silent_ok = bool(grounding["silent_control_audit"]["passes_silent_chatter_gate"])
+
+    verdict = {
+        "beats_equal_compute_no_comm_sig": sig_eq_ok,
+        "beats_frozen_comm_rule_rl_sig": sig_rule_ok,
+        "cross_seed_no_degradation": cross_ok,
+        "false_done_release_under_5pct": false_dr_ok,
+        "silent_controls_near_zero_chatter": silent_ok,
+        "all_oral_gates_passed": all([sig_eq_ok, sig_rule_ok, cross_ok, false_dr_ok, silent_ok]),
+    }
+
+    return {
+        "holdout_levels": list(HOLDOUT_LEVELS),
+        "independent_control_levels": list(INDEPENDENT_CONTROL_LEVELS),
+        "main_matrix": main,
+        "cross_seed_matrix": cross_seed,
+        "rate_distortion_pareto": pareto,
+        "grounding_and_silent_audit": grounding,
+        "oral_gate_verdict": verdict,
+    }
+
+
+def generate_oral_report(summary: dict[str, Any]) -> str:
+    """Render publication-ready Markdown tables for the full Stage 4 Oral experiment matrix."""
+    lines: list[str] = [
+        "# SEMA v3.1 Stage 4 — Oral Experiment Matrix Report",
+        "",
+        f"Holdout levels (zero-touch): `{summary['holdout_levels']}` · "
+        f"Silent control levels: `{summary['independent_control_levels']}`",
+        "",
+    ]
+
+    main = summary["main_matrix"]
+    for m in main["mechanisms"]:
+        lines += [
+            f"## Main Holdout Matrix — `{m}`",
+            "",
+            "| Baseline | Success Rate (mean ± seed std) | 95% Wilson CI | Steps | Comm Tok/ep | Msgs/ep | ΔJ_oracle | CCR | False DONE/REL |",
+            "|---|---:|---|---:|---:|---:|---:|---:|---:|",
+        ]
+        for b in main["baselines"]:
+            c = main["cells"][m][b]
+            ccr_s = f"{c['ccr']:.1%}" if c["ccr"] is not None else "–"
+            lines.append(
+                f"| `{b}` | {c['success_rate']:.1%} ± {c['seed_std']:.1%} "
+                f"| [{c['wilson_ci95'][0]:.1%}, {c['wilson_ci95'][1]:.1%}] "
+                f"| {c['mean_steps']:.1f} | {c['mean_comm_tokens']:.1f} | {c['mean_messages']:.2f} "
+                f"| {c['delta_j_oracle']:+.1%} | {ccr_s} | {c['false_done_release_rate']:.1%} |"
+            )
+        lines.append("")
+        sig = main["significance"].get(m) or {}
+        if sig:
+            lines.append(f"**Paired significance (`{m}`)**:")
+            for k, v in sig.items():
+                lines.append(
+                    f"- `{k}`: diff={v['mean_diff']:+.3f} (95% CI [{v['ci_low']:+.3f}, {v['ci_high']:+.3f}]), "
+                    f"p={v['p_value']:.4f} ({'SIGNIFICANT' if v['significant_p05'] else 'n.s.'})"
+                )
+            lines.append("")
+
+    cs_mat = summary.get("cross_seed_matrix")
+    if cs_mat:
+        seeds = cs_mat["seeds"]
+        lines += [
+            "## 3×3 Cross-Seed Zero-Shot Pairing Matrix",
+            "",
+            "| fb \\ wg | " + " | ".join(f"seed {s}" for s in seeds) + " |",
+            "|---|" + "---:|" * len(seeds),
+        ]
+        for s_fb in seeds:
+            vals = [
+                f"{cs_mat['matrix'][str(s_fb)][str(s_wg)]:.1%}"
+                if cs_mat["matrix"][str(s_fb)][str(s_wg)] is not None else "–"
+                for s_wg in seeds
+            ]
+            lines.append(f"| seed {s_fb} | " + " | ".join(vals) + " |")
+        lines += [
+            "",
+            f"Self-play mean: **{cs_mat['self_play_mean']:.1%}** · "
+            f"Cross-seed zero-shot mean: **{cs_mat['cross_seed_mean']:.1%}** · "
+            f"Gap: **{cs_mat['generalization_gap']:+.1%}** "
+            f"({'PASS' if cs_mat['passes_no_degradation'] else 'FAIL'})",
+            "",
+        ]
+
+    pareto = summary.get("rate_distortion_pareto")
+    if pareto:
+        lines += [
+            "## Rate-Distortion Pareto Curve (`λ_tok` Sweep)",
+            "",
+            "| λ_tok | Comm Tokens/ep | Msgs/ep | Success Rate | CCR | Pareto Optimal |",
+            "|---:|---:|---:|---:|---:|:---:|",
+        ]
+        for pt in pareto["points"]:
+            ccr_s = f"{pt['ccr']:.1%}" if pt["ccr"] is not None else "–"
+            lines.append(
+                f"| {pt['lambda_tok']:.4f} | {pt['mean_comm_tokens']:.1f} | {pt['mean_messages']:.2f} "
+                f"| {pt['success_rate']:.1%} | {ccr_s} | {'YES' if pt['is_pareto_optimal'] else 'no'} |"
+            )
+        lines.append("")
+
+    aud = summary["grounding_and_silent_audit"]
+    sil = aud["silent_control_audit"]
+    v = summary["oral_gate_verdict"]
+    lines += [
+        "## Grounding & Silent-Control Audit",
+        "",
+        f"- Grounding pass rate: **{aud['grounding_pass_rate']:.1%}** ({aud['valid_messages']}/{aud['total_messages']})",
+        f"- False `DONE/RELEASE` rate: **{aud['false_done_release_rate']:.2%}** "
+        f"({aud['false_done_release_count']}/{aud['done_release_total']}, threshold < 5.0%: "
+        f"**{'PASS' if aud['passes_false_done_release_gate'] else 'FAIL'}**)",
+        f"- Independent silent controls `{sil['silent_levels']}`: **{sil['msgs_per_ep']:.2f} msgs/ep**, "
+        f"zero-msg episodes: **{sil['zero_msg_episode_rate']:.1%}** "
+        f"(**{'PASS' if sil['passes_silent_chatter_gate'] else 'FAIL'}**)",
+        "",
+        "## Oral Acceptance Gate Verdict",
+        "",
+        f"- Overall: **{'PASS' if v['all_oral_gates_passed'] else 'FAIL'}**",
+        f"- Beats `equal_compute_no_comm` (p < 0.05): `{v['beats_equal_compute_no_comm_sig']}`",
+        f"- Beats `frozen_comm_rule_rl` (p < 0.05): `{v['beats_frozen_comm_rule_rl_sig']}`",
+        f"- Cross-seed zero-shot no degradation: `{v['cross_seed_no_degradation']}`",
+        f"- False `DONE/RELEASE` < 5%: `{v['false_done_release_under_5pct']}`",
+        f"- Independent silent controls near-zero chatter: `{v['silent_controls_near_zero_chatter']}`",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def run_matrix_eval(
+    runner_fn: Callable[[MatrixCellSpec], EpisodeEvalRecord],
+    *,
+    baselines: Sequence[str] = ORAL_BASELINES,
+    mechanisms: Sequence[str] = CONFLICT_MECHANISMS,
+    seeds: Sequence[int] = DEFAULT_SEEDS,
+    levels: Sequence[int] = HOLDOUT_LEVELS,
+) -> list[EpisodeEvalRecord]:
+    """Execute a live or mocked evaluation across the full Oral matrix plan."""
+    plan = build_oral_matrix_plan(baselines=baselines, mechanisms=mechanisms, seeds=seeds, levels=levels)
+    return [runner_fn(spec) for spec in plan]
+
+
+def _load_records_json(path: Path) -> list[EpisodeEvalRecord]:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(raw, dict):
+        raw = raw.get("records", [])
+    return [EpisodeEvalRecord(**row) for row in raw]
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--records", type=Path, required=True, help="JSON file of EpisodeEvalRecord rows")
+    ap.add_argument("--cross-seed", type=Path, default=None, help="Optional JSON file of 3x3 cross-seed records")
+    ap.add_argument("--pareto", type=Path, default=None, help="Optional JSON file of lambda_tok sweep records")
+    ap.add_argument("--out-dir", type=Path, required=True, help="Directory to write oral_summary.json and oral_report.md")
+    args = ap.parse_args(argv)
+
+    main_recs = _load_records_json(args.records)
+    cs_recs = _load_records_json(args.cross_seed) if args.cross_seed else None
+    par_recs = _load_records_json(args.pareto) if args.pareto else None
+
+    summary = evaluate_oral_matrix(main_recs, cross_seed_records=cs_recs, pareto_records=par_recs)
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    (args.out_dir / "oral_summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False))
+    (args.out_dir / "oral_report.md").write_text(generate_oral_report(summary), encoding="utf-8")
+    print(f"wrote {args.out_dir / 'oral_report.md'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

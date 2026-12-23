@@ -7,10 +7,18 @@
 // success replayed open-loop died at step 16 / 21 on two runs). Here game time is virtual: performance.now(),
 // Date.now(), requestAnimationFrame and setTimeout / setInterval all run on a clock that only moves in 1/60 s frames
 // (the game gates the first ~2 s of input with a timer, so timers must be virtual too).
-//   - until fix() the page free-runs, one frame per ~16.7 ms of wall time, so the game can load and GameWorld's
-//     gameAPI (which polls with setTimeout) can initialise; the first frame after the level's startLevel() ran
-//     (levelStarted: box2d unpaused; it waits for audio decoding, which finishes at a wall-clock moment) is
-//     remembered as playableAt;
+//   - the page free-runs, one frame per ~16.7 ms of wall time, so the game can load and GameWorld's gameAPI (which
+//     polls with setTimeout) can initialise;
+//   - canonical start: loading ends at a wall-clock moment, but the level's startLevel() is held back and called at
+//     the end of frame START_FRAME, always the same virtual time. The frames until then are run at once, without
+//     rendering. Phaser floors the animation-frame time, so Box2D steps last 16 or 17 ms in a pattern that depends on
+//     the frame number, and fans push with sin(game time): both now repeat exactly from load to load. The game loop's
+//     leftover time and Math.random (seed_random.js) are reset at the same moment. A level that took longer than
+//     START_FRAME to load is started late and reported as canonical: false;
+//   - playableAt = the first frame with levelStarted and box2d unpaused (startLevel's 1600 + 400 ms timer). There the
+//     clock parks itself: no frame runs until Python takes over. Timers that page scripts called from Python set while
+//     it is parked (gameAPI.init) run on the wall clock, so awaiting them still works;
+//   - fixAtPlayable() takes over exactly at playableAt;
 //   - fix(align) stops free-running and, if fewer than `align` frames have passed since playableAt, runs frames until
 //     exactly `align` have, so every episode starts the same number of game frames after the level became playable
 //     whatever the loading time (lag_before_align > align means the page was too slow; the result says so);
@@ -25,7 +33,11 @@
   var vt = 1000;                                          // virtual performance.now()
   var DATE0 = 1767225600000;                              // virtual Date.now() at vt = 0 (fixed, 2026-01-01)
   var rafQ = [], rafId = 1, timers = [], timerId = 1, frames = 0, manual = false, playableAt = null;
-  var autoFreezeOnPlayable = false;
+  var autoFreezeOnPlayable = true;
+  var START_FRAME = 3600;                                 // 60 s of virtual time: far longer than any level loads
+  var WALL_ID = 1e9;                                      // ids of timers set while parked
+  var parked = false, inFrame = false, heldStart = null, startedAt = null;
+  var wallClear = window.clearTimeout.bind(window);
 
   performance.now = function () { return vt; };
   window.Date.now = function () { return DATE0 + vt; };
@@ -34,12 +46,16 @@
   window.cancelAnimationFrame = function (id) { rafQ = rafQ.filter(function (q) { return q.id !== id; }); };
 
   function addTimer(h, ms, args, every) {
+    if (parked && !inFrame && !every) return WALL_ID + wallTimeout(function () { run(h, args); }, ms);
     var id = timerId++;
     var d = Math.max(0, Number(ms) || 0);
     timers.push({ id: id, at: vt + d, h: h, args: args, every: every ? Math.max(d, 1) : 0 });
     return id;
   }
-  function clearTimer(id) { timers = timers.filter(function (t) { return t.id !== id; }); }
+  function clearTimer(id) {
+    if (id >= WALL_ID) { wallClear(id - WALL_ID); return; }
+    timers = timers.filter(function (t) { return t.id !== id; });
+  }
   window.setTimeout = function (h, ms) { return addTimer(h, ms, Array.prototype.slice.call(arguments, 2), false); };
   window.setInterval = function (h, ms) { return addTimer(h, ms, Array.prototype.slice.call(arguments, 2), true); };
   window.clearTimeout = clearTimer;
@@ -68,7 +84,35 @@
     } catch (e) { return false; }
   }
 
+  function hookStart() {                                  // hold the level's startLevel() back until START_FRAME
+    var g = gameRef(), sts = g && g.state && g.state.states;
+    if (!sts) return;
+    Object.keys(sts).forEach(function (k) {
+      var st = sts[k];
+      if (!st || typeof st.startLevel !== "function" || st.startLevel.__semaHeld) return;
+      var orig = st.startLevel;
+      st.startLevel = function () { heldStart = function () { orig.call(st); }; };
+      st.startLevel.__semaHeld = true;
+    });
+  }
+
+  function releaseStart() {
+    var g = gameRef(), start = heldStart;
+    heldStart = null;
+    startedAt = frames;
+    g._deltaTime = FRAME / 2;                             // half a frame left over: exactly one update per frame
+    g._spiraling = 0;
+    g._lastCount = 1;
+    if (window.__semaRng) window.__semaRng.setState(window.__semaSeed);
+    start();
+  }
+
   function frame() {
+    inFrame = true;
+    try { frameBody(); } finally { inFrame = false; }
+  }
+
+  function advance() {                                    // one frame of virtual time: the clock and the due timers
     vt += FRAME;
     frames += 1;
     for (var guard = 0; guard < 1000; guard++) {          // timers due by now, earliest first (zero-delay chains too)
@@ -78,21 +122,46 @@
       if (due.every) due.at += due.every; else clearTimer(due.id);
       run(due.h, due.args);
     }
+  }
+
+  function frameBody() {
+    advance();
+    if (startedAt === null) hookStart();
     var q = rafQ;
     rafQ = [];
     for (var j = 0; j < q.length; j++) run(q[j].cb, [vt]);
+    if (startedAt === null) hookStart();
+    if (heldStart && frames >= START_FRAME) releaseStart();
     if (playableAt === null && playable()) {
       playableAt = frames;
-      if (autoFreezeOnPlayable) manual = true;
+      if (autoFreezeOnPlayable && !manual) manual = parked = true;
     }
   }
 
   function tick() {
     if (manual) return;
     frame();
+    skipToStart();
     if (!manual) wallTimeout(tick, FRAME);
   }
   wallTimeout(tick, FRAME);
+
+  // One frame with `logic(vt)` in place of the queued animation-frame callback `loop` (the game's own loop):
+  // tools/recorder/batch_rollout.js runs the physics part of the game there. False = something else is queued too.
+  function frameWith(loop, logic) {
+    if (rafQ.length !== 1 || rafQ[0].cb !== loop) return false;
+    inFrame = true;
+    try {
+      advance();
+      rafQ[0].id = rafId++;                               // what running the callback and asking for the next one does
+      logic(vt);
+    } finally { inFrame = false; }
+    return true;
+  }
+
+  function skipToStart() {
+    if (heldStart && frames < START_FRAME) stepNoRender(START_FRAME - frames);
+  }
 
   function noop() {}
 
@@ -121,6 +190,7 @@
     playable: playable,
     fix: function (align) {
       manual = true;
+      parked = false;
       var lag = playableAt === null ? null : frames - playableAt;
       if (align && lag !== null) while (frames - playableAt < align) frame();
       return { frames: frames, vt: vt, playable_at: playableAt, lag_before_align: lag, align: align || null,
@@ -128,6 +198,8 @@
     },
     fixAtPlayable: function (maxFrames) {
       manual = true;
+      parked = false;
+      skipToStart();
       var limit = maxFrames || 600;
       var stepped = 0;
       while (playableAt === null && stepped < limit) {
@@ -136,10 +208,12 @@
       }
       var lag = playableAt === null ? null : frames - playableAt;
       return { frames: frames, vt: vt, playable_at: playableAt, lag_before_align: lag,
-               stepped: stepped, aligned: playableAt !== null && lag === 0 };
+               stepped: stepped, started_at: startedAt, canonical: startedAt === START_FRAME,
+               aligned: playableAt !== null && lag === 0 && startedAt === START_FRAME };
     },
     step: function (n) { for (var k = 0; k < (n || 1); k++) frame(); return { frames: frames, vt: vt }; },
     stepNoRender: stepNoRender,
+    frameWith: frameWith,
     getState: function () {
       return {
         vt: vt,

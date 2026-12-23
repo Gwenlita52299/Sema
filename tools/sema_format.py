@@ -1,22 +1,18 @@
-"""SEMA prompt / message / task-queue format, shared by the SFT builder, the trainer and the evaluator (Q41, Q42, Q74).
+"""SEMA v3.1 prompt / message / task-queue / dual-scale vision format.
 
-Everything a GameScaling-0.8B-S3 policy sees in SEMA is rendered here, so training and evaluation cannot drift apart:
+Shared by Stage 1 data generation, Stage 2 SFT/DAgger, Stage 3 MARL, and Stage 4 evaluation so
+training and evaluation cannot drift apart:
 
-  system prompt     GameWorld's layout as used in the zero-shot wasdmask runs (opening, **Game Rules**, **Role and
-                    Controls** with W/A/D for both roles, **Task Instruction**, **Output Format**, tail), with the task
-                    instruction set to "both reach their exits" and one neutral **Communication** section (Q26).
-  user turn         "current game screen" + frame, then -- only when there is something to show -- one text block with
-                    the open task list and the messages delivered this turn. A turn with neither is exactly the
-                    GameScaling training turn (Q41).
-  assistant turn    "<think>\\n<msg>HEADER: note</msg>\\n</think>\\n\\n<|action_start|>...<|action_end|>" when a message is
-                    sent, "<think>\\n\\n</think>\\n\\n<|action_start|>...<|action_end|>" otherwise; past turns keep only the
-                    <msg> (Q42).
-  message headers   NEED <color> <obstacle> @c,r | DO <press|pull|push> <color> <device> @c,r | DONE #n | ACK #n | POS c,r
-                    c,r = coarse map cell = game px // 128 (tile // 4, Q19/Q24). Free text after ": " (Q60).
-  TaskQueue         numbered asynchronous queue, delivery delay 1 step, capacity 4, both ends may DONE (Q41).
-  mirror            left-right augmentation: mirror_x (game px), mirror_action (A<->D, mouse X sign),
-                    mirror_image (flip the screenshot, keep the HUD timer/pause readable). The camera keeps the
-                    1248 px map centred, so flipping the screenshot is flipping the map about x = 624.
+  vision (v3.1)     Uniform dual-scale [Global_t, Ego_t] per turn (zero pixel overlay/ghost artifacts):
+                      - Global_t: de-letterboxed viewport resized to 448x320 (140 visual tokens)
+                      - Ego_t:    256x256 1:1 native pixel crop centered on ego (64 visual tokens)
+                      - history=1 -> 4 images per context (408 visual tokens, 100% KV-cache uniform)
+                      - Optional 704x320 side-by-side concat mode for Section 4.2 linear probe
+  CoT anchor (v3.1) Single-line `role@c,r [haz:...] aim:<subgoal>@c,r` (zero airborne `go:?`, c in [0,9], r in [0,7])
+  protocol (v3.1)   6 comm primitives: NONE / NEED / HOLD / READY / RELEASE / ACK + task #n
+                    with L0-L3 length-tiered `<msg>` formatting & parsing (plus legacy DO/DONE/POS support)
+  TaskQueue         Numbered asynchronous queue, delivery delay 1 step, capacity 4, active_task_ids()
+  mirror            Left-right augmentation: mirror_x, mirror_action, mirror_image, mirror_dual_frames
 """
 
 from __future__ import annotations
@@ -24,21 +20,53 @@ from __future__ import annotations
 import random
 import re
 from dataclasses import dataclass, field
+from typing import Any, Sequence
 
 CELL = 128                                  # px per coarse cell (4 tiles of 32 px)
+GRID_COLS = 10                              # c in [0, 9]
+GRID_ROWS = 8                               # r in [0, 7]
 MAX_OPEN = 4
 DELAY = 1
 ROLES = ("wg", "fb")
 NAME = {"wg": "Watergirl", "fb": "Fireboy"}
 THINK_EMPTY = "<think>\n\n</think>\n\n"
 USER_TURN_TEXT = "current game screen"
+
+# Legacy single-frame constants (preserved for backwards compatibility)
 IMAGE_HEIGHT = 480                          # SFT_RESIZE_HEIGHT of the zero-shot runs: 1280x720 -> 853x480
 COMPACT_HEIGHT = 288                        # Step 1: cropped 976x720 -> 390x288 (exact 18x24 grid = 108 vision tokens)
-MAP_W = 39 * 32                             # every Forest Temple map is 39 x 29 tiles of 32 px
+MAP_W = 39 * 32                             # every Forest Temple map is 39 x 29 tiles of 32 px (1248 px)
+MAP_H = 29 * 32                             # 928 px
 HUD_BOXES = ((500, 0, 780, 80), (1225, 0, 1280, 50), (0, 0, 55, 50))  # timer, pause, pause's mirror spot
 HUD_REF_W = 1280                            # HUD_BOXES are in 1280-px-wide screenshot coordinates
 VIEWPORT_BOX = (152, 0, 1128, 720)          # symmetric crop around x=640: removes 25.7% black bars & pause button
 VIEWPORT_REF = (1280, 720)                  # reference size for VIEWPORT_BOX
+
+# SEMA v3.1 uniform dual-scale foveated vision constants (ARCHITECTURE_V3.md §4.2)
+GLOBAL_SIZE: tuple[int, int] = (448, 320)   # 14 x 10 = 140 visual tokens
+EGO_SIZE: tuple[int, int] = (256, 256)      # 8 x 8 = 64 visual tokens (1:1 native pixel crop, no rescaling)
+CONCAT_SIZE: tuple[int, int] = (704, 320)   # 448 + 256 x 320 side-by-side single-image probe mode
+GLOBAL_VISUAL_TOKENS: int = 140
+EGO_VISUAL_TOKENS: int = 64
+DUAL_VISUAL_TOKENS_PER_TURN: int = GLOBAL_VISUAL_TOKENS + EGO_VISUAL_TOKENS  # 204
+DUAL_HISTORY_DEFAULT: int = 1               # history=1 -> 2 turns x 2 images = 4 images = 408 visual tokens
+DUAL_VISUAL_TOKENS_H1: int = DUAL_VISUAL_TOKENS_PER_TURN * (DUAL_HISTORY_DEFAULT + 1)  # 408
+VISION_MODES: tuple[str, ...] = ("legacy", "dual", "concat_704x320")
+
+# SEMA v3.1 6 communication primitives & L0-L3 length tiers
+COMM_PRIMITIVES: tuple[str, ...] = ("NONE", "NEED", "HOLD", "READY", "RELEASE", "ACK")
+COMM_PRIMITIVE_ID: dict[str, int] = {p: i for i, p in enumerate(COMM_PRIMITIVES)}
+MSG_TIERS: tuple[str, ...] = ("L0", "L1", "L2", "L3")
+
+# Stage 4 experimental conditions
+EXPERIMENTAL_CONDITIONS: tuple[str, ...] = (
+    "sema",
+    "no_comm",
+    "equal_compute_no_comm",
+    "sham_comm",
+    "frozen_rule",
+    "prompt_evolved",
+)
 
 # ------------------------------------------------------------------ system prompt
 
@@ -135,42 +163,106 @@ COMPACT_OUTPUT = (
     "<think>...</think><|action_start|>0 0 0 ; s1 ; s2 ; s3 ; s4 ; s5 ; s6<|action_end|>"
 )
 
+V3_VISION_NOTE = (
+    "Each turn provides two clean views of your character (partner hidden): "
+    "[Global] full map overview (448x320) and [Ego] 1:1 native local crop (256x256)."
+)
+V3_COT_NOTE = (
+    "Inside <think>, write a compact single-line anchor: "
+    "role@c,r [haz:...] aim:<subgoal>@c,r (c in 0..9, r in 0..7)."
+)
+V3_COMMUNICATION = (
+    "Teammate messages arrive next turn; open tasks and new messages follow the views. "
+    "Send at most one <msg>HEADER[: note]</msg> only when coordination is needed (stay silent when independent). "
+    "Primitives (c in 0..9, r in 0..7, #n = open task id): "
+    "NEED <color> <obj> @c,r | HOLD <color> <obj> @c,r | READY #n | RELEASE #n | ACK #n."
+)
+V3_EQUAL_COMPUTE_NOTE = (
+    "Communication is disabled. Use your <think> block for the same single-line spatial anchor "
+    "`role@c,r [haz:...] aim:<subgoal>@c,r` and internal planning, with no <msg> tags."
+)
+V3_PROMPT_EVOLVED_NOTE = (
+    "Coordination discipline: (1) Request NEED/HOLD only when physically blocked by a device on your partner's side; "
+    "(2) Immediately ACK #n before walking to help; (3) Keep holding momentary buttons after READY #n until your "
+    "partner sends RELEASE #n; (4) Never emit messages on independent sections or at the exit door."
+)
+
 
 def comm_enabled(comm: str | bool) -> bool:
     """Single source of truth for whether communication channel & prompt instructions are active."""
     if isinstance(comm, bool):
         return comm
-    if comm == "msg":
+    if comm in ("msg", "sema", "sham_comm", "frozen_rule", "prompt_evolved"):
         return True
-    if comm == "none":
+    if comm in ("none", "no_comm", "equal_compute_no_comm"):
         return False
     raise ValueError(f"unknown comm mode: {comm!r}")
 
 
-def system_prompt(role: str, level: int, comm: bool = True, style: str = "full") -> str:
+def system_prompt(
+    role: str,
+    level: int,
+    comm: bool = True,
+    style: str = "full",
+    *,
+    equal_compute: bool = False,
+    prompt_evolved: bool = False,
+) -> str:
     if style == "compact":
         parts = [COMPACT_ROLE[role], COMPACT_RULES.format(level=level)]
-        if comm:
+        if comm and not equal_compute:
             parts.append(COMPACT_COMMUNICATION)
+        elif equal_compute:
+            parts.append(V3_EQUAL_COMPUTE_NOTE)
+        if prompt_evolved:
+            parts.append(V3_PROMPT_EVOLVED_NOTE)
+        parts.append(COMPACT_OUTPUT)
+        return "\n".join(parts)
+    if style == "v3":
+        parts = [
+            COMPACT_ROLE[role],
+            COMPACT_RULES.format(level=level),
+            V3_VISION_NOTE,
+            V3_COT_NOTE,
+        ]
+        if comm and not equal_compute:
+            parts.append(V3_COMMUNICATION)
+        elif equal_compute:
+            parts.append(V3_EQUAL_COMPUTE_NOTE)
+        if prompt_evolved:
+            parts.append(V3_PROMPT_EVOLVED_NOTE)
         parts.append(COMPACT_OUTPUT)
         return "\n".join(parts)
     if style != "full":
         raise ValueError(f"unknown prompt style: {style!r}")
     parts = [OPENING, "", "**Game Rules**", GAME_RULES, "", "**Role and Controls**", ROLE_SECTION[role], "", CONTROLS,
              "", "**Task Instruction**", TASK.format(level=level), ""]
-    if comm:
+    if comm and not equal_compute:
         parts += ["**Communication**", COMMUNICATION, ""]
+    elif equal_compute:
+        parts += ["**Reasoning**", V3_EQUAL_COMPUTE_NOTE, ""]
+    if prompt_evolved:
+        parts += ["**Coordination Policy**", V3_PROMPT_EVOLVED_NOTE, ""]
     parts.append(OUTPUT_AND_TAIL)
     return "\n".join(parts)
 
 
-# ------------------------------------------------------------------ messages
+# ------------------------------------------------------------------ coordinates & grid bounds
+
+def clamp_cell(c: int, r: int) -> tuple[int, int]:
+    """Clamp coarse grid coordinates into generic bounds c in [0, 9], r in [0, 7]."""
+    return max(0, min(GRID_COLS - 1, int(c))), max(0, min(GRID_ROWS - 1, int(r)))
+
 
 def cell(x: float, y: float) -> tuple[int, int]:
     return int(x // CELL), int(y // CELL)
 
 
-# ------------------------------------------------------------------ left-right mirror augmentation
+def cell_clamped(x: float, y: float) -> tuple[int, int]:
+    return clamp_cell(int(x // CELL), int(y // CELL))
+
+
+# ------------------------------------------------------------------ left-right mirror & dual-scale vision
 
 ACTION_RE = re.compile(r"(<\|action_start\|>)(.*?)(<\|action_end\|>)", re.S)
 _AD = {"A": "D", "D": "A"}
@@ -179,6 +271,11 @@ _AD = {"A": "D", "D": "A"}
 def mirror_x(x: float) -> float:
     """Game-px x of the mirrored map (positions are object centres)."""
     return MAP_W - x
+
+
+def mirror_cell(c: int, r: int) -> tuple[int, int]:
+    """Mirror coarse cell column across the 10-column grid (c in [0, 9])."""
+    return clamp_cell((GRID_COLS - 1) - int(c), int(r))
 
 
 def mirror_action(text: str) -> str:
@@ -215,7 +312,7 @@ def crop_viewport(im):
 
 
 def preprocess_image(im, height: int = IMAGE_HEIGHT, crop: bool = False, mirror: bool = False):
-    """Shared image preprocessing for both training and evaluation: mirror -> crop -> resize."""
+    """Shared legacy image preprocessing for both training and evaluation: mirror -> crop -> resize."""
     from PIL import Image
     if mirror:
         im = mirror_image(im)
@@ -226,27 +323,161 @@ def preprocess_image(im, height: int = IMAGE_HEIGHT, crop: bool = False, mirror:
     return im
 
 
+def make_global_frame(im, mirror: bool = False, size: tuple[int, int] = GLOBAL_SIZE):
+    """SEMA v3.1 Global_t: de-letterboxed viewport resized to 448x320 (140 visual tokens, zero overlay)."""
+    from PIL import Image
+    if mirror:
+        im = mirror_image(im)
+    vp = crop_viewport(im)
+    if vp.size != size:
+        vp = vp.resize(size, Image.BILINEAR)
+    return vp
+
+
+def make_ego_crop(
+    im,
+    center_xy: tuple[float, float] | None = None,
+    *,
+    game_xy: tuple[float, float] | None = None,
+    size: int = EGO_SIZE[0],
+    mirror: bool = False,
+):
+    """SEMA v3.1 Ego_t: 256x256 1:1 native pixel crop centered on ego (64 visual tokens, zero rescaling)."""
+    from PIL import Image
+    if mirror:
+        im = mirror_image(im)
+    w, h = im.size
+    if center_xy is not None:
+        cx, cy = float(center_xy[0]), float(center_xy[1])
+        if mirror:
+            cx = w - cx
+    elif game_xy is not None:
+        gx, gy = float(game_xy[0]), float(game_xy[1])
+        if mirror:
+            gx = mirror_x(gx)
+        sx, sy = w / VIEWPORT_REF[0], h / VIEWPORT_REF[1]
+        vx0, vy0, vx1, vy1 = VIEWPORT_BOX[0] * sx, VIEWPORT_BOX[1] * sy, VIEWPORT_BOX[2] * sx, VIEWPORT_BOX[3] * sy
+        cx = vx0 + (gx / MAP_W) * (vx1 - vx0)
+        cy = vy0 + (gy / MAP_H) * (vy1 - vy0)
+    else:
+        cx, cy = w * 0.5, h * 0.5
+
+    sz = int(size)
+    if w >= sz and h >= sz:
+        x0 = max(0, min(w - sz, round(cx - sz * 0.5)))
+        y0 = max(0, min(h - sz, round(cy - sz * 0.5)))
+        return im.crop((x0, y0, x0 + sz, y0 + sz))
+
+    # Edge case: source smaller than crop size -> paste 1:1 into black canvas without rescaling
+    canvas = Image.new("RGB", (sz, sz), (0, 0, 0))
+    px = max(0, (sz - w) // 2)
+    py = max(0, (sz - h) // 2)
+    canvas.paste(im, (px, py))
+    return canvas
+
+
+def make_dual_frames(
+    im,
+    *,
+    center_xy: tuple[float, float] | None = None,
+    game_xy: tuple[float, float] | None = None,
+    mirror: bool = False,
+):
+    """Return uniform (Global_t 448x320, Ego_t 256x256 1:1 native crop) PIL images."""
+    return (
+        make_global_frame(im, mirror=mirror),
+        make_ego_crop(im, center_xy=center_xy, game_xy=game_xy, size=EGO_SIZE[0], mirror=mirror),
+    )
+
+
+def concat_dual_frame(global_im, ego_im):
+    """Concatenate Global_t (448x320) + Ego_t (256x256, 1:1 unscaled, vertically centered) into 704x320."""
+    from PIL import Image
+    if global_im.size != GLOBAL_SIZE:
+        global_im = global_im.resize(GLOBAL_SIZE, Image.BILINEAR)
+    gw, gh = GLOBAL_SIZE
+    ew, eh = ego_im.size
+    out = Image.new("RGB", (gw + ew, max(gh, eh)), (0, 0, 0))
+    out.paste(global_im, (0, 0))
+    out.paste(ego_im, (gw, max(0, (out.height - eh) // 2)))
+    return out
+
+
+# ------------------------------------------------------------------ messages (v3.1 + legacy)
+
 HEADER_RE = re.compile(
-    r"^(?:NEED (?P<n_color>[a-z]+) (?P<n_obj>[a-z]+) @(?P<n_c>\d+),(?P<n_r>\d+)"
-    r"|DO (?P<d_verb>press|pull|push) (?P<d_color>[a-z]+) (?P<d_dev>[a-z]+) @(?P<d_c>\d+),(?P<d_r>\d+)"
-    r"|DONE #(?P<done>\d+)|ACK #(?P<ack>\d+)|POS (?P<p_c>\d+),(?P<p_r>\d+))(?::\s*(?P<note>.*))?$")
+    r"^(?:"
+    r"(?P<nh_kind>NEED|HOLD)\s+(?P<nh_color>[a-z]+)\s+(?P<nh_obj>[a-z_]+)\s+@(?P<nh_c>\d+),(?P<nh_r>\d+)"
+    r"|DO\s+(?P<d_verb>press|pull|push)\s+(?P<d_color>[a-z]+)\s+(?P<d_dev>[a-z_]+)\s+@(?P<d_c>\d+),(?P<d_r>\d+)"
+    r"|(?P<ref_kind>READY|RELEASE|DONE|ACK)\s+#(?P<ref>\d+)"
+    r"|POS\s+(?P<p_c>\d+),(?P<p_r>\d+)"
+    r")(?::\s*(?P<note>.*))?$"
+)
 
 
-def parse_header(text: str) -> dict | None:
+def infer_msg_tier(note: str | None) -> str:
+    """Classify a message's optional note into L0 (bare), L1 (1-3 words), L2 (4-8 words), or L3 (>8 words)."""
+    if not note or not note.strip():
+        return "L0"
+    n_words = len(note.strip().split())
+    if n_words <= 3:
+        return "L1"
+    if n_words <= 8:
+        return "L2"
+    return "L3"
+
+
+def parse_header(text: str) -> dict[str, Any] | None:
+    """Parse a v3.1 (NEED/HOLD/READY/RELEASE/ACK) or legacy (DO/DONE/POS) message header."""
     m = HEADER_RE.match(text.strip())
     if not m:
         return None
     g = m.groupdict()
-    if g["n_color"]:
-        return {"type": "NEED", "header": f"NEED {g['n_color']} {g['n_obj']} @{g['n_c']},{g['n_r']}", "note": g["note"]}
+    note = g["note"]
+    tier = infer_msg_tier(note)
+    if g["nh_kind"]:
+        c, r = int(g["nh_c"]), int(g["nh_r"])
+        return {
+            "type": g["nh_kind"],
+            "color": g["nh_color"],
+            "obj": g["nh_obj"],
+            "cell": (c, r),
+            "in_bounds": (0 <= c < GRID_COLS and 0 <= r < GRID_ROWS),
+            "header": f"{g['nh_kind']} {g['nh_color']} {g['nh_obj']} @{c},{r}",
+            "note": note,
+            "tier": tier,
+        }
     if g["d_verb"]:
-        return {"type": "DO", "header": f"DO {g['d_verb']} {g['d_color']} {g['d_dev']} @{g['d_c']},{g['d_r']}",
-                "note": g["note"]}
-    if g["done"]:
-        return {"type": "DONE", "ref": int(g["done"]), "header": f"DONE #{g['done']}", "note": g["note"]}
-    if g["ack"]:
-        return {"type": "ACK", "ref": int(g["ack"]), "header": f"ACK #{g['ack']}", "note": g["note"]}
-    return {"type": "POS", "header": f"POS {g['p_c']},{g['p_r']}", "note": g["note"]}
+        c, r = int(g["d_c"]), int(g["d_r"])
+        return {
+            "type": "DO",
+            "verb": g["d_verb"],
+            "color": g["d_color"],
+            "obj": g["d_dev"],
+            "cell": (c, r),
+            "in_bounds": (0 <= c < GRID_COLS and 0 <= r < GRID_ROWS),
+            "header": f"DO {g['d_verb']} {g['d_color']} {g['d_dev']} @{c},{r}",
+            "note": note,
+            "tier": tier,
+        }
+    if g["ref_kind"]:
+        ref = int(g["ref"])
+        return {
+            "type": g["ref_kind"],
+            "ref": ref,
+            "header": f"{g['ref_kind']} #{ref}",
+            "note": note,
+            "tier": tier,
+        }
+    c, r = int(g["p_c"]), int(g["p_r"])
+    return {
+        "type": "POS",
+        "cell": (c, r),
+        "in_bounds": (0 <= c < GRID_COLS and 0 <= r < GRID_ROWS),
+        "header": f"POS {c},{r}",
+        "note": note,
+        "tier": tier,
+    }
 
 
 MSG_RE = re.compile(r"<msg>(.*?)</msg>", re.S)
@@ -259,12 +490,48 @@ def extract_msg(text: str) -> str | None:
     return ms[-1].strip() if ms else None
 
 
-# Free-text notes: ~20 trained variants per type plus held-out variants never used in SFT (Q51).
+# Tiered L1 / L2 / L3 notes for the 5 non-empty v3.1 communication primitives
+NOTES_V3: dict[str, dict[str, list[str]]] = {
+    "L1": {
+        "NEED": ["blocked", "stuck here", "open it", "need help", "cant pass"],
+        "HOLD": ["hold switch", "keep pressed", "hold button", "dont release", "stay on"],
+        "READY": ["open now", "holding", "go now", "all set", "in position"],
+        "RELEASE": ["crossed", "all clear", "let go", "past door", "done"],
+        "ACK": ["on it", "going", "copy", "coming", "got it"],
+    },
+    "L2": {
+        "NEED": ["blocked on my side, please open it", "stuck here until this mechanism moves", "need you to trigger this path"],
+        "HOLD": ["please hold this switch while I cross", "keep standing on the button for me", "hold it open until I say release"],
+        "READY": ["holding the switch now, cross when ready", "platform is open, you can move through", "on the button now, go ahead"],
+        "RELEASE": ["I made it across, you can release", "safely past the gate, stop holding now", "crossed the gap, free to leave switch"],
+        "ACK": ["acknowledged, heading to the switch right now", "got it, moving over to help you", "on my way to trigger that device"],
+    },
+    "L3": {
+        "NEED": ["my route is blocked by this mechanism and I cannot reach the trigger from my side, please activate it",
+                 "waiting right beside the closed path; once you activate the matching trigger I can proceed toward the exit"],
+        "HOLD": ["this is a momentary trigger that closes if released; please keep holding it down until I confirm crossing",
+                 "delayed on my side and approaching the gate; hold the button continuously until I send a release signal"],
+        "READY": ["I have reached the control and activated the group; holding steady now so take your time crossing safely",
+                  "the mechanism is now open and I will remain on the trigger until you confirm you have passed"],
+        "RELEASE": ["I have completely cleared the controlled gate and reached safe ground, so you can release the trigger now",
+                    "safely on the other side of the obstacle now; you are free to leave the switch and head for your exit"],
+        "ACK": ["received your request and detouring from my path to operate the requested control as quickly as possible",
+                "task acknowledged; navigating around nearby hazards to reach the trigger on my side now"],
+    },
+}
+
+# Legacy free-text notes (retained for backwards compatibility with render())
 NOTES = {
     "NEED": ["stuck here", "can't get past", "blocked, need it open", "this is in my way", "I can't cross yet",
              "need help here", "waiting for this to move", "can't go on", "path closed for me", "stuck until it opens",
              "it blocks me", "need this moved", "can't reach my door", "I'm blocked", "please help me pass",
              "no way through", "hold on, I'm stuck", "need a way across", "blocked on my side", "can't move on"],
+    "HOLD": ["hold it open", "keep holding", "don't let go yet", "stay on the button", "hold until I cross",
+             "keep it pressed", "hold for me", "wait for my release", "stay there a bit", "hold it steady"],
+    "READY": ["holding now", "it's open, go", "ready for you", "on the switch", "path open now",
+              "holding steady", "go ahead", "in place, cross", "ready now", "switched on"],
+    "RELEASE": ["crossed, let go", "past it now", "all clear, release", "I'm across", "free to move",
+                "cleared the door", "you can step off", "safe now", "done crossing", "release now"],
     "DO": ["so I can pass", "please, I'm stuck", "that opens my way", "I need it now", "then I can cross",
            "it moves my blocker", "go there please", "you can reach it", "it's on your side", "help me through",
            "that's the one", "do it when you can", "I'll wait here", "it clears my path", "need it to cross",
@@ -282,11 +549,63 @@ NOTES = {
 }
 HELDOUT_NOTES = {
     "NEED": ["kindly unblock this", "I'm trapped behind it", "can't proceed past this"],
+    "HOLD": ["maintain pressure until cleared", "keep the mechanism engaged", "stay put until my signal"],
+    "READY": ["mechanism engaged, proceed", "position secured, cross now", "control active for traversal"],
+    "RELEASE": ["traversal finished, disengage", "safely beyond obstacle", "cleared zone, release control"],
     "DO": ["would you operate it", "I'd need that switched", "can you trigger that one"],
     "DONE": ["passage should be free", "finished, it's clear", "task complete, proceed"],
     "ACK": ["acknowledged, en route", "I'll take care of it", "noted, moving"],
     "POS": ["I've arrived at the control", "positioned at the switch", "located by the mechanism"],
 }
+
+
+def format_msg_v3(
+    primitive: str,
+    *,
+    color: str | None = None,
+    obj: str | None = None,
+    cell_xy: tuple[int, int] | None = None,
+    ref: int | None = None,
+    tier: str = "L1",
+    note: str | None = None,
+    rng: random.Random | None = None,
+    heldout: bool = False,
+) -> str | None:
+    """Format a v3.1 length-tiered (L0-L3) message for one of the 6 comm primitives.
+
+    Returns None when primitive == 'NONE'. Enforces generic grid bounds c in [0,9], r in [0,7].
+    """
+    prim = str(primitive).upper()
+    if prim not in COMM_PRIMITIVES:
+        raise ValueError(f"primitive must be one of {COMM_PRIMITIVES}, got {primitive!r}")
+    if prim == "NONE":
+        return None
+    if tier not in MSG_TIERS:
+        raise ValueError(f"tier must be one of {MSG_TIERS}, got {tier!r}")
+
+    if prim in ("NEED", "HOLD"):
+        if not color or not obj or cell_xy is None:
+            raise ValueError(f"{prim} requires color, obj, and cell_xy=(c, r)")
+        c, r = clamp_cell(cell_xy[0], cell_xy[1])
+        header = f"{prim} {color.lower()} {obj.lower()} @{c},{r}"
+    else:
+        if ref is None or int(ref) < 1:
+            raise ValueError(f"{prim} requires positive task id ref >= 1, got {ref!r}")
+        header = f"{prim} #{int(ref)}"
+
+    if tier == "L0":
+        return header
+
+    if note is not None:
+        clean_note = " ".join(str(note).split())
+        return f"{header}: {clean_note}" if clean_note else header
+
+    r_gen = rng if rng is not None else random.Random(0)
+    if heldout and prim in HELDOUT_NOTES:
+        chosen = r_gen.choice(HELDOUT_NOTES[prim])
+    else:
+        chosen = r_gen.choice(NOTES_V3[tier][prim])
+    return f"{header}: {chosen}"
 
 
 def render(header: str, rng: random.Random | None, heldout: bool = False) -> str:
@@ -309,14 +628,63 @@ def assistant_text(action: str, msg: str | None, cot: str | None = None) -> str:
     return THINK_EMPTY + action
 
 
-# ------------------------------------------------------------------ Step 2: self-view spatial CoT
+# ------------------------------------------------------------------ Compact single-line CoT anchor (v3.1 + legacy)
 
 COT_HAZ_PX = 160                            # 5 tiles: announce nearest deadly pool on the same height band
+COT_V3_RE = re.compile(
+    r"(?P<role>wg|fb)@(?P<c>[0-9]),(?P<r>[0-7])"
+    r"(?:\s+(?:\[haz:(?P<haz_b>0|[LR][1-5])\]|haz:(?P<haz_p>0|[LR][1-5])))?"
+    r"\s+aim:(?P<subgoal>[a-z_][a-z0-9_/-]*)@(?P<ac>[0-9]),(?P<ar>[0-7])"
+)
 COT_RE = re.compile(
     r"(?P<role>wg|fb)@(?P<c>\d+),(?P<r>\d+)"
     r"(?:\s+haz:(?P<haz>0|[LR]\d+))?"
     r"\s+go:(?P<go>[^\s<]+)"
 )
+
+
+def format_cot_v3(
+    role: str,
+    pos_cell: tuple[int, int],
+    subgoal: str,
+    aim_cell: tuple[int, int],
+    haz: str | None = None,
+) -> str:
+    """Format the SEMA v3.1 compact single-line CoT anchor:
+        role@c,r [haz:...] aim:<subgoal>@c,r
+    Strictly forbids airborne `go:?` and enforces c in [0,9], r in [0,7].
+    """
+    if role not in ROLES:
+        raise ValueError(f"role must be one of {ROLES}, got {role!r}")
+    sg = str(subgoal).strip().lower()
+    if not sg or "?" in sg or any(ch.isspace() for ch in sg):
+        raise ValueError(f"subgoal must be a non-empty single token without '?', got {subgoal!r}")
+    c, r = clamp_cell(pos_cell[0], pos_cell[1])
+    ac, ar = clamp_cell(aim_cell[0], aim_cell[1])
+    parts = [f"{role}@{c},{r}"]
+    if haz is not None:
+        h = str(haz).strip()
+        if not re.fullmatch(r"0|[LR][1-5]", h):
+            raise ValueError(f"invalid haz tag {haz!r}; expected '0' or '[LR][1-5]'")
+        parts.append(f"[haz:{h}]")
+    parts.append(f"aim:{sg}@{ac},{ar}")
+    return " ".join(parts)
+
+
+def parse_cot_v3(text: str) -> dict[str, Any] | None:
+    """Parse v3.1 single-line CoT anchor `role@c,r [haz:...] aim:<subgoal>@c,r` before </think>."""
+    head = text[: text.rfind("</think>")] if "</think>" in text else text
+    m = COT_V3_RE.search(head)
+    if not m:
+        return None
+    haz = m.group("haz_b") if m.group("haz_b") is not None else m.group("haz_p")
+    return {
+        "role": m.group("role"),
+        "cell": (int(m.group("c")), int(m.group("r"))),
+        "haz": haz,
+        "subgoal": m.group("subgoal"),
+        "aim_cell": (int(m.group("ac")), int(m.group("ar"))),
+    }
 
 
 def nearest_deadly_pool(level: int, role: str, x: float, y: float, mirror: bool = False,
@@ -344,16 +712,57 @@ def nearest_deadly_pool(level: int, role: str, x: float, y: float, mirror: bool 
         return "0"
     if mirror:
         side = "L" if side == "R" else "R"
-    tiles = max(1, round(dist / sm.TILE))
+    tiles = max(1, min(5, round(dist / sm.TILE)))
     return f"{side}{tiles}"
 
 
+def spatial_cot_v3(
+    level: int,
+    role: str,
+    x: float,
+    y: float,
+    *,
+    subgoal: str | None = None,
+    aim_xy: tuple[float, float] | None = None,
+    mirror: bool = False,
+    opened=None,
+    state=None,
+) -> str:
+    """Build a guaranteed zero-`go:?` v3.1 single-line anchor `role@c,r [haz:...] aim:<subgoal>@c,r`."""
+    cx = mirror_x(x) if mirror else x
+    pos_c, pos_r = cell_clamped(cx, y)
+    haz = nearest_deadly_pool(level, role, x, y, mirror=mirror)
+    if subgoal is not None and aim_xy is not None:
+        ax = mirror_x(aim_xy[0]) if mirror else aim_xy[0]
+        return format_cot_v3(role, (pos_c, pos_r), subgoal, cell_clamped(ax, aim_xy[1]), haz=haz)
+
+    # Fallback using route_plan + exit coordinates (never emits go:? even while airborne!)
+    import route_plan as rp
+    from sidecar_events import load_sidecar
+    w = rp.waypoint(level, role, x, y, opened=opened, state=state)
+    if w is not None:
+        sg = str(w.get("goal") or "exit").replace(" ", "_").lower()
+        if "x" in w and "y" in w:
+            ax = mirror_x(w["x"]) if mirror else w["x"]
+            aim_cell = cell_clamped(ax, w["y"])
+        else:
+            sc = load_sidecar(level)
+            ex, ey = sc["exits"][role]
+            aim_cell = cell_clamped(mirror_x(ex) if mirror else ex, ey)
+        return format_cot_v3(role, (pos_c, pos_r), sg, aim_cell, haz=haz)
+
+    # Airborne / off-corridor fallback: anchor directly to role's exit cell (0% go:?)
+    sc = load_sidecar(level)
+    ex, ey = sc["exits"][role]
+    aim_cell = cell_clamped(mirror_x(ex) if mirror else ex, ey)
+    return format_cot_v3(role, (pos_c, pos_r), "exit", aim_cell, haz=haz)
+
+
 def spatial_cot(level: int, role: str, x: float, y: float, mirror: bool = False, opened=None,
-                state=None) -> str:
-    """Compact ~8-11 token self-view spatial summary inside <think> (no partner pos, no future info):
-        fb@3,6 haz:R2 go:R/jump   |   wg@6,5 go:L/walk:switch   |   wg@4,6 go:blocked
-        wg@8,3 go:hold:switch     |   fb@0,6 go:wait:pulley     |   wg@7,2 go:R/push
-    """
+                state=None, *, v3: bool = False) -> str:
+    """Compact self-view spatial summary inside <think>. Pass v3=True for v3.1 zero-`go:?` anchor."""
+    if v3:
+        return spatial_cot_v3(level, role, x, y, mirror=mirror, opened=opened, state=state)
     import route_plan as rp
     cx = mirror_x(x) if mirror else x
     c, r = cell(cx, y)
@@ -397,8 +806,11 @@ def spatial_cot(level: int, role: str, x: float, y: float, mirror: bool = False,
     return " ".join(parts)
 
 
-def parse_spatial_cot(text: str) -> dict | None:
-    """Parse a spatial_cot summary from a model output (before </think>) for held-out perception metrics."""
+def parse_spatial_cot(text: str) -> dict[str, Any] | None:
+    """Parse either a v3.1 `aim:...` anchor or a legacy `go:...` summary before </think>."""
+    v3 = parse_cot_v3(text)
+    if v3 is not None:
+        return v3
     head = text[: text.rfind("</think>")] if "</think>" in text else text
     m = COT_RE.search(head)
     if not m:
@@ -409,12 +821,16 @@ def parse_spatial_cot(text: str) -> dict | None:
             "haz": m.group("haz"), "go": go, "dir": gdir}
 
 
-def history_text(action: str, msg: str | None, with_action: bool = True) -> str:
-    """A past assistant turn as it appears in the context. with_action=False (SFT v3, against the copy-the-last-
-    action shortcut): only the think block with its <msg>, no action -- the policy must read motion off the frames."""
+def history_text(action: str, msg: str | None, with_action: bool = True, cot: str | None = None) -> str:
+    """A past assistant turn as it appears in the context. with_action=False (SFT v3): keeps think/<msg>, no action."""
     if with_action:
-        return assistant_text(action, msg)
-    return f"<think>\n<msg>{msg}</msg>\n</think>" if msg else "<think>\n\n</think>"
+        return assistant_text(action, msg, cot=cot)
+    body = []
+    if cot:
+        body.append(cot)
+    if msg:
+        body.append(f"<msg>{msg}</msg>")
+    return "<think>\n" + "\n".join(body) + "\n</think>" if body else "<think>\n\n</think>"
 
 
 def has_jump(action: str) -> bool:
@@ -432,15 +848,21 @@ def is_idle_action(action: str) -> bool:
 
 @dataclass
 class TaskQueue:
-    """Numbered asynchronous task queue (Q41). send() at step t is processed at delivery (t + DELAY); what a role
-    sees at step t is view(role, t)."""
+    """Numbered asynchronous task queue (Q41 + v3.1 NEED/HOLD/READY/RELEASE/ACK).
+
+    send() at step t is processed at delivery (t + DELAY); what a role sees at step t is view(role, t).
+    """
     capacity: int = MAX_OPEN
     delay: int = DELAY
-    open: dict[int, dict] = field(default_factory=dict)          # n -> {from, header, msg, step}
+    open: dict[int, dict] = field(default_factory=dict)          # n -> {from, kind, header, msg, step, acked, ready}
     next_id: int = 1
     pending: list[tuple[int, str, str]] = field(default_factory=list)   # (deliver_at, sender, msg)
     inbox: dict[tuple[str, int], list[str]] = field(default_factory=dict)  # (role, step) -> lines
     log: list[dict] = field(default_factory=list)
+
+    def active_task_ids(self) -> tuple[int, ...]:
+        """Currently open task IDs `#n` (safe to pass to test-time SemaGrammar)."""
+        return tuple(sorted(self.open.keys()))
 
     def send(self, sender: str, msg: str, t: int) -> None:
         self.pending.append((t + self.delay, sender, msg))
@@ -455,27 +877,65 @@ class TaskQueue:
             if h is None:
                 self.log.append({"t": t, "from": sender, "msg": msg, "event": "bad_header"})
                 continue
-            if h["type"] in ("NEED", "DO"):
+            htype = h["type"]
+            if htype in ("NEED", "HOLD", "DO"):
                 if len(self.open) >= self.capacity:
                     self.inbox.setdefault((sender, t), []).append(f"Queue full, not added: {h['header']}")
                     self.log.append({"t": t, "from": sender, "msg": msg, "event": "rejected"})
                     continue
                 n = self.next_id
                 self.next_id += 1
-                self.open[n] = {"from": sender, "header": h["header"], "msg": msg, "step": t}
+                self.open[n] = {
+                    "from": sender,
+                    "kind": htype,
+                    "header": h["header"],
+                    "msg": msg,
+                    "step": t,
+                    "acked": False,
+                    "ready": False,
+                    "cell": h.get("cell"),
+                    "color": h.get("color"),
+                    "obj": h.get("obj"),
+                }
                 self.inbox.setdefault((other, t), []).append(f"{NAME[sender]}: {msg}")
-                self.log.append({"t": t, "from": sender, "msg": msg, "event": "enqueued", "n": n})
-            elif h["type"] == "DONE":
-                ok = h["ref"] in self.open
+                self.log.append({"t": t, "from": sender, "msg": msg, "event": "enqueued", "n": n, "kind": htype})
+            elif htype in ("RELEASE", "DONE"):
+                ref = h["ref"]
+                ok = ref in self.open
                 if ok:
-                    del self.open[h["ref"]]
+                    del self.open[ref]
                 self.inbox.setdefault((other, t), []).append(f"{NAME[sender]}: {msg}")
-                self.log.append({"t": t, "from": sender, "msg": msg, "event": "done" if ok else "done_unknown",
-                                 "n": h["ref"]})
+                ev_name = "release" if htype == "RELEASE" else "done"
+                self.log.append({
+                    "t": t, "from": sender, "msg": msg,
+                    "event": ev_name if ok else f"{ev_name}_unknown",
+                    "n": ref,
+                })
+            elif htype == "READY":
+                ref = h["ref"]
+                ok = ref in self.open
+                if ok:
+                    self.open[ref]["ready"] = True
+                self.inbox.setdefault((other, t), []).append(f"{NAME[sender]}: {msg}")
+                self.log.append({
+                    "t": t, "from": sender, "msg": msg,
+                    "event": "ready" if ok else "ready_unknown",
+                    "n": ref,
+                })
+            elif htype == "ACK":
+                ref = h["ref"]
+                ok = ref in self.open
+                if ok:
+                    self.open[ref]["acked"] = True
+                self.inbox.setdefault((other, t), []).append(f"{NAME[sender]}: {msg}")
+                self.log.append({
+                    "t": t, "from": sender, "msg": msg,
+                    "event": "ack" if ok else "ack_unknown",
+                    "n": ref,
+                })
             else:
                 self.inbox.setdefault((other, t), []).append(f"{NAME[sender]}: {msg}")
-                self.log.append({"t": t, "from": sender, "msg": msg, "event": h["type"].lower(),
-                                 "n": h.get("ref")})
+                self.log.append({"t": t, "from": sender, "msg": msg, "event": htype.lower(), "n": h.get("ref")})
 
     def view(self, role: str, t: int) -> str:
         """Text block after the screen for `role` at step t; '' when there is nothing to show."""
@@ -483,20 +943,78 @@ class TaskQueue:
         if self.open:
             lines.append("Open tasks:")
             for n, task in sorted(self.open.items()):
-                lines.append(f"#{n} {task['header']} (from {'you' if task['from'] == role else NAME[task['from']]})")
+                status_tags = []
+                if task.get("acked"):
+                    status_tags.append("acked")
+                if task.get("ready"):
+                    status_tags.append("ready")
+                st_suf = f" [{','.join(status_tags)}]" if status_tags else ""
+                lines.append(
+                    f"#{n} {task['header']} (from {'you' if task['from'] == role else NAME[task['from']]}){st_suf}"
+                )
         new = self.inbox.get((role, t)) or []
         if new:
             lines.append("New messages:")
             lines += new
         return "\n".join(lines)
 
+    def state_summary(self) -> dict[str, Any]:
+        """Compact serializable summary of queue state for privileged critic / obs encoders."""
+        return {
+            "n_open": len(self.open),
+            "active_ids": list(self.active_task_ids()),
+            "tasks": [
+                {
+                    "id": n,
+                    "from": t["from"],
+                    "kind": t.get("kind", "NEED"),
+                    "cell": t.get("cell"),
+                    "acked": bool(t.get("acked", False)),
+                    "ready": bool(t.get("ready", False)),
+                    "step": t["step"],
+                }
+                for n, t in sorted(self.open.items())
+            ],
+        }
+
+
+# ------------------------------------------------------------------ chat turn builders
 
 def user_content(image, extra: str) -> list[dict]:
-    """HF processor content parts for one user turn (image is a path or PIL image)."""
-    parts = [{"type": "text", "text": USER_TURN_TEXT}, {"type": "image", "image": image}]
+    """HF processor content parts for one user turn.
+
+    Supports:
+      - single image (path or PIL Image) -> legacy 1-<image> turn
+      - 2-element sequence [global_img, ego_img] or dict {"global": ..., "ego": ...}
+        -> uniform v3.1 dual-image turn ([Global_t, Ego_t], 204 visual tokens)
+    """
+    parts: list[dict] = [{"type": "text", "text": USER_TURN_TEXT}]
+    if isinstance(image, dict) and "global" in image and "ego" in image:
+        parts.append({"type": "image", "image": image["global"]})
+        parts.append({"type": "image", "image": image["ego"]})
+    elif isinstance(image, (list, tuple)) and len(image) == 2:
+        parts.append({"type": "image", "image": image[0]})
+        parts.append({"type": "image", "image": image[1]})
+    else:
+        parts.append({"type": "image", "image": image})
     if extra:
         parts.append({"type": "text", "text": "\n" + extra})
     return parts
+
+
+def user_content_dual(
+    global_image,
+    ego_image,
+    extra: str = "",
+    *,
+    vision_mode: str = "dual",
+) -> list[dict]:
+    """Explicit HF processor content parts for v3.1 dual-scale turn (`dual` vs `concat_704x320`)."""
+    if vision_mode == "dual":
+        return user_content([global_image, ego_image], extra)
+    if vision_mode == "concat_704x320":
+        return user_content(concat_dual_frame(global_image, ego_image), extra)
+    raise ValueError(f"vision_mode must be 'dual' or 'concat_704x320', got {vision_mode!r}")
 
 
 def strip_msgs(s: dict) -> dict:
@@ -506,14 +1024,30 @@ def strip_msgs(s: dict) -> dict:
                 history=[dict(h, extra="", msg=None) for h in s["history"]])
 
 
+def _turn_images(turn: dict) -> Any:
+    if "global_image" in turn and "ego_image" in turn:
+        return [turn["global_image"], turn["ego_image"]]
+    if "images" in turn:
+        return turn["images"]
+    return turn["image"]
+
+
 def to_chat(s: dict, comm: bool | None = None) -> tuple[list[dict], str]:
     """Render one sample to (messages without final assistant turn, target assistant text)."""
     style = s.get("prompt_style", "full")
+    equal_compute = bool(s.get("equal_compute", False))
+    prompt_evolved = bool(s.get("prompt_evolved", False))
     use_comm = comm_enabled(s.get("comm_prompt", True)) if comm is None else comm_enabled(comm)
-    msgs = [{"role": "system", "content": system_prompt(s["role"], s["level"], use_comm, style=style)}]
+    msgs = [{
+        "role": "system",
+        "content": system_prompt(
+            s["role"], s["level"], use_comm, style=style,
+            equal_compute=equal_compute, prompt_evolved=prompt_evolved,
+        ),
+    }]
     with_action = s.get("hist_actions", "full") != "none"
     for h in s["history"]:
-        msgs.append({"role": "user", "content": user_content(h["image"], h["extra"])})
+        msgs.append({"role": "user", "content": user_content(_turn_images(h), h["extra"])})
         msgs.append({"role": "assistant", "content": history_text(h["action"], h["msg"], with_action)})
-    msgs.append({"role": "user", "content": user_content(s["current"]["image"], s["current"]["extra"])})
+    msgs.append({"role": "user", "content": user_content(_turn_images(s["current"]), s["current"]["extra"])})
     return msgs, assistant_text(s["action"], s["msg"], s.get("cot"))

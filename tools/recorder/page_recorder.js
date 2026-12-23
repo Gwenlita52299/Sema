@@ -1,10 +1,18 @@
-// SEMA demo recorder — page side. Injected with page.add_init_script (no third_party edits).
+// SEMA demo recorder & v3.1 dual-scale vision / conflict runtime — page side.
+// Injected with page.add_init_script (no third_party edits).
 //
 // Exposes window.__semaRec:
 //   start({intervalMs, jpegQuality, encode, size})  begin the 200 ms capture clock
-//   stop()                            stop it (raw key events keep being logged)
-//   drain()                           -> {events: [...], steps: [...]} since the last drain
-//   capture3(q, mode, size)           one synchronous full / hide_wg / hide_fb capture (spike + tests)
+//   stop()                                          stop it (raw key events keep being logged)
+//   drain()                                         -> {events: [...], steps: [...]} since the last drain
+//   capture3(q, mode, size)                         legacy synchronous full / hide_wg / hide_fb capture
+//   captureDual(opts) / captureDualScale(opts)      v3.1 uniform [Global_t (448x320), Ego_t (256x256 1:1)]
+//                                                   (+ optional 704x320 concat mode for §4.2 probe),
+//                                                   zero ghost/overlay artifacts, partner hidden, optional Mech II fog
+//   setConflictConfig(cfg) / getConflictConfig()    configure Mech I (private delay) & Mech II (fog + phase flip)
+//   isRoleFrozen(role, stepIdx)                     true while role is privately frozen (Mech I)
+//   applyPrivateFreeze(stepIdx)                     enforce Mech I freeze on Phaser cursors for frozen roles
+//   applyInitialPhaseFlip(cfg, force)               enforce Mech II theta in {"A","B"} initial group phase flip
 //
 // All timestamps are window.__realPerfNow() (unscaled performance.now from GameWorld's speed-control
 // script), falling back to performance.now. Keys and frames share this one clock.
@@ -14,9 +22,39 @@
 
   const now = () => (window.__realPerfNow ? window.__realPerfNow() : performance.now());
 
+  // Uniform v3.1 vision constants (ARCHITECTURE_V3.md §4.2)
+  const GLOBAL_W = 448;
+  const GLOBAL_H = 320;
+  const EGO_SIZE = 256;
+  const CONCAT_W = GLOBAL_W + EGO_SIZE; // 704
+  const CONCAT_H = GLOBAL_H;            // 320
+  const VIEWPORT_REF_W = 1280;
+  const VIEWPORT_REF_H = 720;
+  const VIEWPORT_BOX_REF = [152, 0, 976, 720]; // [x, y, w, h] symmetric de-letterbox crop
+  const DEFAULT_FOG_RADIUS_PX = 6 * 32;        // R = 6 tiles = 192 px
+  const DEFAULT_FOG_TYPES = new Set([
+    "platform", "bar", "door", "lever", "pusher", "button", "box", "ball", "pulley", "wind"
+  ]);
+
+  // Active conflict scenario runtime config (set via setConflictConfig)
+  let conflictCfg = {
+    level: null,
+    mechanism: "none",
+    occlude_partner: true,
+    private_delay_fb: 0,
+    private_delay_wg: 0,
+    delayed_role: null,
+    detour_variant: null,
+    fog_enabled: false,
+    fog_radius_tiles: 6,
+    fog_radius_px: DEFAULT_FOG_RADIUS_PX,
+    phase_theta: "A",
+    flip_groups: [],
+    group_phase_overrides: {},
+    fog_dynamic_types: Array.from(DEFAULT_FOG_TYPES),
+  };
+
   // ---------------------------------------------------------------- keys
-  // Raw keydown/keyup in capture phase, before Phaser sees them. Auto-repeat keydowns are kept but
-  // flagged; held-set logic downstream ignores them.
   const events = [];
   const held = new Set();
   let abortRequested = false;
@@ -33,7 +71,6 @@
   }
   window.addEventListener("keydown", onKey("down"), true);
   window.addEventListener("keyup", onKey("up"), true);
-  // Losing focus means the OS will not deliver keyups: log a synthetic release of everything held.
   window.addEventListener("blur", function () {
     const t = now();
     held.forEach(function (code) {
@@ -42,9 +79,7 @@
     held.clear();
   }, true);
 
-  // ---------------------------------------------------------------- frames
-  // game_api.js sets __fbwg_game by wrapping Phaser.Game, but after page.goto() it can be injected after the game
-  // was already constructed (race) and the key stays unset. Fall back to Phaser's own registry, as game_api does.
+  // ---------------------------------------------------------------- game refs
   function game() {
     if (window.__fbwg_game) return window.__fbwg_game;
     const P = window.Phaser;
@@ -55,9 +90,10 @@
   // Hide one character for one render. In dark levels the character also lights the darkness mask
   // (drawDarkMask), which would leak its position, so that mask is redrawn without it too.
   function withHidden(s, who, fn) {
+    if (!who) return fn();
     const pers = who === "fb" ? s.pers1 : s.pers2;
     const sprite = pers && pers.sprite;
-    if (!sprite) return fn();  // nothing to hide (character already gone)
+    if (!sprite) return fn();
     const vis = sprite.visible;
     const dark = s.darknessBmd && typeof s.updateDarkness === "function";
     const origMask = pers.drawDarkMask;
@@ -71,6 +107,53 @@
     }
   }
 
+  // Mech II: render-layer fog-of-war masking remote dynamic mechanism sprites beyond R = 6 tiles from ego.
+  // Zero pixel painting or ghost artifacts: strictly toggles sprite.visible and restores in finally.
+  function withMechanismFog(s, egoRole, cfg, fn) {
+    if (!cfg || !cfg.fog_enabled || !s || !Array.isArray(s.objects)) return fn();
+    const ego = egoRole === "fb" ? s.pers1 : s.pers2;
+    const egoSp = ego && ego.sprite;
+    if (!egoSp || typeof egoSp.x !== "number" || typeof egoSp.y !== "number") return fn();
+    const ex = egoSp.x, ey = egoSp.y;
+    const radiusPx = typeof cfg.fog_radius_px === "number"
+      ? cfg.fog_radius_px
+      : (cfg.fog_radius_tiles || 6) * 32;
+    const r2 = radiusPx * radiusPx;
+    const allowedTypes = Array.isArray(cfg.fog_dynamic_types) && cfg.fog_dynamic_types.length
+      ? new Set(cfg.fog_dynamic_types.map(function (x) { return String(x).toLowerCase(); }))
+      : DEFAULT_FOG_TYPES;
+
+    const saved = [];
+    function maybeHideSprite(sp) {
+      if (!sp || typeof sp.x !== "number" || typeof sp.y !== "number") return;
+      const dx = sp.x - ex, dy = sp.y - ey;
+      if (dx * dx + dy * dy > r2) {
+        saved.push([sp, sp.visible]);
+        sp.visible = false;
+      }
+    }
+
+    for (let i = 0; i < s.objects.length; i++) {
+      const o = s.objects[i];
+      if (!o || !o.options) continue;
+      const t = String(o.options.type || "").toLowerCase();
+      const isDyn = allowedTypes.has(t) || o.signal != null || o.joint != null;
+      if (!isDyn) continue;
+      if (o.sprite) maybeHideSprite(o.sprite);
+      if (o.platform1) maybeHideSprite(o.platform1);
+      if (o.platform2) maybeHideSprite(o.platform2);
+      if (o.leverSprite) maybeHideSprite(o.leverSprite);
+      if (o.baseSprite) maybeHideSprite(o.baseSprite);
+    }
+    try {
+      return fn();
+    } finally {
+      for (let i = saved.length - 1; i >= 0; i--) {
+        saved[i][0].visible = saved[i][1];
+      }
+    }
+  }
+
   function bounds(sprite) {
     try {
       const b = sprite.getBounds();
@@ -78,51 +161,230 @@
     } catch (_e) { return null; }
   }
 
-  // JPEG encoding runs in a worker so the game thread only snapshots. Two snapshot modes:
-  //   "bitmap": createImageBitmap(canvas) -- ~0.1 ms on the main thread, the GPU readback happens in the worker
-  //   "pixels": gl.readPixels into a buffer -- synchronous GPU readback on the main thread, CPU-only JPEG encode
-  // (canvas.toBlob is not an option: on a WebGL canvas it encodes on the main thread, hundreds of ms per call.)
-  const WORKER_SRC = `
-    // Frames are written at d.tw x d.th (the configured viewport, what GameWorld's screenshotter gives agents);
-    // a canvas of another size is scaled with nearest-neighbour, like its PIL NEAREST resize.
-    let oc = null, ctx = null, tmp = null, tctx = null;
-    function surface(w, h) {
-      if (!oc || oc.width !== w || oc.height !== h) {
-        oc = new OffscreenCanvas(w, h);
-        ctx = oc.getContext("2d", { willReadFrequently: true });
-        ctx.imageSmoothingEnabled = false;
+  // Compute clamped 1:1 native pixel crop [x0, y0, size, size] centered on ego in canvas pixel coordinates.
+  function egoCropRect(s, role, cw, ch, cropSize) {
+    const sz = cropSize || EGO_SIZE;
+    const pers = role === "fb" ? s.pers1 : s.pers2;
+    const sp = pers && pers.sprite;
+    let cx = cw / 2, cy = ch / 2;
+    if (sp) {
+      const b = bounds(sp);
+      if (b && isFinite(b[0]) && isFinite(b[1]) && b[2] >= 0 && b[3] >= 0) {
+        cx = b[0] + b[2] * 0.5;
+        cy = b[1] + b[3] * 0.5;
+      } else if (typeof sp.x === "number" && typeof sp.y === "number") {
+        // Fallback: map Forest Temple 1248x928 world coordinates into de-letterboxed viewport
+        const vx0 = Math.round(VIEWPORT_BOX_REF[0] * cw / VIEWPORT_REF_W);
+        const vw = Math.round(VIEWPORT_BOX_REF[2] * cw / VIEWPORT_REF_W);
+        cx = vx0 + (sp.x / 1248) * vw;
+        cy = (sp.y / 928) * ch;
       }
-      return ctx;
     }
-    function scratch(w, h) {
-      if (!tmp || tmp.width !== w || tmp.height !== h) {
-        tmp = new OffscreenCanvas(w, h);
-        tctx = tmp.getContext("2d", { willReadFrequently: true });
+    const maxX = Math.max(0, cw - sz);
+    const maxY = Math.max(0, ch - sz);
+    const x0 = Math.max(0, Math.min(maxX, Math.round(cx - sz * 0.5)));
+    const y0 = Math.max(0, Math.min(maxY, Math.round(cy - sz * 0.5)));
+    return [x0, y0, Math.min(sz, cw), Math.min(sz, ch)];
+  }
+
+  function viewportRect(cw, ch) {
+    const x0 = Math.round(VIEWPORT_BOX_REF[0] * cw / VIEWPORT_REF_W);
+    const y0 = Math.round(VIEWPORT_BOX_REF[1] * ch / VIEWPORT_REF_H);
+    const w = Math.min(cw - x0, Math.round(VIEWPORT_BOX_REF[2] * cw / VIEWPORT_REF_W));
+    const h = Math.min(ch - y0, Math.round(VIEWPORT_BOX_REF[3] * ch / VIEWPORT_REF_H));
+    return [x0, y0, w, h];
+  }
+
+  // ---------------------------------------------------------------- Mech I & Mech II runtime hooks
+
+  function setConflictConfig(cfg) {
+    const prev = Object.assign({}, conflictCfg);
+    if (!cfg || typeof cfg !== "object") {
+      conflictCfg = Object.assign({}, prev, {
+        mechanism: "none",
+        private_delay_fb: 0,
+        private_delay_wg: 0,
+        fog_enabled: false,
+        phase_theta: "A",
+        flip_groups: [],
+        group_phase_overrides: {},
+      });
+    } else {
+      const rTiles = cfg.fog_radius_tiles != null ? Number(cfg.fog_radius_tiles) : 6;
+      conflictCfg = {
+        level: cfg.level != null ? Number(cfg.level) : null,
+        mechanism: cfg.mechanism || "none",
+        occlude_partner: cfg.occlude_partner !== false,
+        private_delay_fb: Math.max(0, Number(cfg.private_delay_fb || 0)),
+        private_delay_wg: Math.max(0, Number(cfg.private_delay_wg || 0)),
+        delayed_role: cfg.delayed_role || null,
+        detour_variant: cfg.detour_variant || null,
+        fog_enabled: !!cfg.fog_enabled,
+        fog_radius_tiles: rTiles,
+        fog_radius_px: cfg.fog_radius_px != null ? Number(cfg.fog_radius_px) : rTiles * 32,
+        phase_theta: cfg.phase_theta || "A",
+        flip_groups: Array.isArray(cfg.flip_groups) ? cfg.flip_groups.map(Number) : [],
+        group_phase_overrides: cfg.group_phase_overrides && typeof cfg.group_phase_overrides === "object"
+          ? Object.assign({}, cfg.group_phase_overrides)
+          : {},
+        fog_dynamic_types: Array.isArray(cfg.fog_dynamic_types) && cfg.fog_dynamic_types.length
+          ? cfg.fog_dynamic_types.slice()
+          : Array.from(DEFAULT_FOG_TYPES),
+      };
+    }
+    return Object.assign({}, conflictCfg);
+  }
+
+  function isRoleFrozen(role, stepIdx) {
+    const t = Number(stepIdx || 0);
+    if (role === "fb") return t < (conflictCfg.private_delay_fb || 0);
+    if (role === "wg") return t < (conflictCfg.private_delay_wg || 0);
+    return false;
+  }
+
+  function applyPrivateFreeze(stepIdx) {
+    const s = level();
+    if (!s) return { fb: false, wg: false };
+    const frozen = { fb: isRoleFrozen("fb", stepIdx), wg: isRoleFrozen("wg", stepIdx) };
+    [["fb", s.pers1], ["wg", s.pers2]].forEach(function (pair) {
+      const role = pair[0], p = pair[1];
+      if (!frozen[role] || !p) return;
+      if (p.cursors) {
+        ["up", "left", "right", "down"].forEach(function (k) {
+          if (p.cursors[k]) p.cursors[k].isDown = false;
+        });
       }
-      return tctx;
+      if (typeof p.currentRunForce === "number") p.currentRunForce = 0;
+    });
+    return frozen;
+  }
+
+  function applyInitialPhaseFlip(cfgOverride, force) {
+    const cfg = cfgOverride ? setConflictConfig(cfgOverride) : conflictCfg;
+    const s = level();
+    if (!s || !Array.isArray(s.objects)) {
+      return { applied: false, reason: "no_level", theta: cfg.phase_theta, flipped_groups: [], touched_devices: 0 };
+    }
+    if (s.__semaPhaseFlipped && !force) {
+      return { applied: false, reason: "already_applied", theta: cfg.phase_theta,
+               flipped_groups: cfg.flip_groups.slice(), touched_devices: 0 };
+    }
+    const flipSet = new Set();
+    (cfg.flip_groups || []).forEach(function (g) { flipSet.add(String(g)); });
+    Object.keys(cfg.group_phase_overrides || {}).forEach(function (g) {
+      if (Number(cfg.group_phase_overrides[g]) === 1) flipSet.add(String(g));
+    });
+    if (cfg.phase_theta !== "B" || flipSet.size === 0) {
+      s.__semaPhaseFlipped = true;
+      return { applied: false, reason: "nominal_phase_A", theta: cfg.phase_theta,
+               flipped_groups: [], touched_devices: 0 };
+    }
+    let touched = 0;
+    for (let i = 0; i < s.objects.length; i++) {
+      const o = s.objects[i];
+      if (!o || !o.options || !o.options.properties) continue;
+      const gid = o.options.properties.group;
+      if (gid == null || !flipSet.has(String(gid))) continue;
+      const nextState = o.state ? 0 : 1;
+      try {
+        if (typeof o.setState === "function") {
+          o.setState(nextState);
+        } else if (typeof o.state === "number" || typeof o.state === "boolean") {
+          o.state = typeof o.state === "boolean" ? !!nextState : nextState;
+        }
+        if (typeof o.running === "boolean") o.running = !!nextState;
+        if (o.signal && typeof o.signal.dispatch === "function") {
+          o.signal.dispatch(nextState, o);
+        }
+        touched += 1;
+      } catch (_e) {}
+    }
+    s.__semaPhaseFlipped = true;
+    return {
+      applied: touched > 0,
+      theta: cfg.phase_theta,
+      flipped_groups: Array.from(flipSet),
+      touched_devices: touched,
+    };
+  }
+
+  // ---------------------------------------------------------------- JPEG worker
+  // Handles both legacy `capture3` (`d.items` with global `d.tw, d.th`) and v3.1 `captureDual`
+  // (`d.sources` + `d.outputs` supporting crop/resize and side-by-side 704x320 concat).
+  const WORKER_SRC = `
+    const surfaces = new Map();
+    function getCtx(w, h, smooth) {
+      const key = w + "x" + h;
+      let entry = surfaces.get(key);
+      if (!entry) {
+        const oc = new OffscreenCanvas(w, h);
+        const ctx = oc.getContext("2d", { willReadFrequently: true });
+        entry = { oc, ctx };
+        surfaces.set(key, entry);
+      }
+      entry.ctx.imageSmoothingEnabled = !!smooth;
+      if (smooth && "imageSmoothingQuality" in entry.ctx) entry.ctx.imageSmoothingQuality = "high";
+      return entry;
+    }
+    function toSourceCanvas(it) {
+      if (it.bitmap) return { src: it.bitmap, w: it.bitmap.width, h: it.bitmap.height, close: () => it.bitmap.close() };
+      const w = it.w, h = it.h, row = w * 4;
+      const src = new Uint8ClampedArray(it.px), img = new ImageData(w, h);
+      for (let y = 0; y < h; y++) img.data.set(src.subarray((h - 1 - y) * row, (h - y) * row), y * row);
+      const entry = getCtx(w, h, false);
+      entry.ctx.putImageData(img, 0, 0);
+      return { src: entry.oc, w: w, h: h, close: () => {} };
+    }
+    async function encodeCanvas(oc, q) {
+      const blob = await oc.convertToBlob({ type: "image/jpeg", quality: q });
+      return new FileReaderSync().readAsDataURL(blob).split(",", 2)[1];
     }
     onmessage = async function (e) {
       const d = e.data, out = {};
       try {
-        for (const k of Object.keys(d.items)) {
-          const it = d.items[k];
-          if (it.bitmap) {
-            const bm = it.bitmap, tw = d.tw || bm.width, th = d.th || bm.height;
-            surface(tw, th).drawImage(bm, 0, 0, tw, th);
-            bm.close();
-          } else {  // RGBA rows bottom-up (GL order) -> flip into ImageData
-            const w = it.w, h = it.h, tw = d.tw || w, th = d.th || h;
-            const row = w * 4, src = new Uint8ClampedArray(it.px), img = new ImageData(w, h);
-            for (let y = 0; y < h; y++) img.data.set(src.subarray((h - 1 - y) * row, (h - y) * row), y * row);
-            if (w === tw && h === th) {
-              surface(tw, th).putImageData(img, 0, 0);
-            } else {
-              scratch(w, h).putImageData(img, 0, 0);
-              surface(tw, th).drawImage(tmp, 0, 0, tw, th);
+        if (d.outputs) {
+          const srcs = {};
+          for (const k of Object.keys(d.sources)) srcs[k] = toSourceCanvas(d.sources[k]);
+          try {
+            for (const spec of d.outputs) {
+              if (spec.kind === "crop_resize") {
+                const s = srcs[spec.src];
+                const [sx, sy, sw, sh] = spec.crop;
+                const entry = getCtx(spec.dw, spec.dh, spec.smooth);
+                entry.ctx.fillStyle = "#000000";
+                entry.ctx.fillRect(0, 0, spec.dw, spec.dh);
+                entry.ctx.drawImage(s.src, sx, sy, sw, sh, 0, 0, spec.dw, spec.dh);
+                out[spec.name] = await encodeCanvas(entry.oc, d.q);
+              } else if (spec.kind === "concat_704x320") {
+                const s = srcs[spec.src];
+                const [gx, gy, gw, gh] = spec.globalCrop;
+                const [ex, ey, ew, eh] = spec.egoCrop;
+                const entry = getCtx(spec.dw, spec.dh, true);
+                entry.ctx.fillStyle = "#000000";
+                entry.ctx.fillRect(0, 0, spec.dw, spec.dh);
+                entry.ctx.imageSmoothingEnabled = true;
+                entry.ctx.drawImage(s.src, gx, gy, gw, gh, 0, 0, spec.globalW, spec.globalH);
+                // 1:1 native pixel ego crop placed on the right without rescaling
+                entry.ctx.imageSmoothingEnabled = false;
+                const yOff = Math.floor((spec.dh - eh) / 2);
+                entry.ctx.drawImage(s.src, ex, ey, ew, eh, spec.globalW, yOff, ew, eh);
+                out[spec.name] = await encodeCanvas(entry.oc, d.q);
+              }
             }
+          } finally {
+            for (const k of Object.keys(srcs)) srcs[k].close();
           }
-          const blob = await oc.convertToBlob({ type: "image/jpeg", quality: d.q });
-          out[k] = new FileReaderSync().readAsDataURL(blob).split(",", 2)[1];
+        } else {
+          // Legacy capture3 path
+          for (const k of Object.keys(d.items)) {
+            const it = d.items[k];
+            const s = toSourceCanvas(it);
+            const tw = d.tw || s.w, th = d.th || s.h;
+            const entry = getCtx(tw, th, false);
+            entry.ctx.drawImage(s.src, 0, 0, tw, th);
+            s.close();
+            out[k] = await encodeCanvas(entry.oc, d.q);
+          }
         }
         postMessage({ id: d.id, frames: out });
       } catch (err) { postMessage({ id: d.id, error: String(err) }); }
@@ -152,6 +414,14 @@
       encoder().postMessage({ id: id, items: items, q: q, tw: size && size[0], th: size && size[1] }, transfer);
     });
   }
+  function encodeDual(sources, outputs, q) {
+    const id = ++jobId;
+    const transfer = Object.values(sources).map(function (it) { return it.bitmap || it.px; });
+    return new Promise(function (resolve, reject) {
+      jobs.set(id, { resolve: resolve, reject: reject });
+      encoder().postMessage({ id: id, sources: sources, outputs: outputs, q: q }, transfer);
+    });
+  }
 
   function readPixels(g) {
     const gl = g.renderer.gl, w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
@@ -163,9 +433,7 @@
     return { px: px.buffer, w: w, h: h };
   }
 
-  // One JS task: snapshot full, hide WG + render + snapshot, hide FB + render + snapshot, then render the normal
-  // frame again so the canvas the player sees ends unchanged (the compositor only presents at task end -> no
-  // flicker). Both snapshot kinds copy the canvas at call time; encoding finishes later in the worker.
+  // Legacy capture3: snapshot full, hide_wg, hide_fb (respects Mech II fog if enabled on conflictCfg).
   function capture3(quality, mode, size) {
     const g = game(), s = level();
     if (!g || !s || !s.pers1 || !s.pers2) return null;
@@ -174,11 +442,13 @@
     const t0 = now();
     const snaps = {};
     const snap = function (k) { snaps[k] = pixels ? readPixels(g) : createImageBitmap(c); };
-    // The canvas already holds the game's last frame (update+render run in one rAF callback and
-    // preserveDrawingBuffer is on), so "full" needs no extra render.
     snap("full");
-    withHidden(s, "wg", function () { r.render(g.stage); snap("hide_wg"); });
-    withHidden(s, "fb", function () { r.render(g.stage); snap("hide_fb"); });
+    withHidden(s, "wg", function () {
+      withMechanismFog(s, "fb", conflictCfg, function () { r.render(g.stage); snap("hide_wg"); });
+    });
+    withHidden(s, "fb", function () {
+      withMechanismFog(s, "wg", conflictCfg, function () { r.render(g.stage); snap("hide_fb"); });
+    });
     r.render(g.stage);
     const t1 = now();
     const kinds = ["full", "hide_wg", "hide_fb"];
@@ -198,10 +468,95 @@
     };
   }
 
+  // SEMA v3.1 uniform dual-scale capture:
+  //   Global_t: de-letterboxed viewport resized to 448x320 (140 visual tokens)
+  //   Ego_t:    256x256 1:1 native pixel crop centered on ego (64 visual tokens, zero rescaling)
+  //   Optional: 704x320 side-by-side concat single-image mode (Section 4.2 linear probe)
+  function captureDual(opts) {
+    const g = game(), s = level();
+    if (!g || !s || !s.pers1 || !s.pers2) return null;
+    const o = opts || {};
+    const q = o.quality == null ? 0.90 : Number(o.quality);
+    const r = g.renderer, c = g.canvas;
+    const cw = c.width, ch = c.height;
+    const pixels = o.mode === "pixels" && !!r.gl;
+    const occlude = o.occlude !== undefined ? !!o.occlude : !!conflictCfg.occlude_partner;
+    const fogCfg = o.fog_config ? Object.assign({}, conflictCfg, o.fog_config) : conflictCfg;
+    const includeFull = !!o.includeFull;
+    const includeConcat = !!o.concat;
+    const includeSplit = o.split !== false;
+    const globalW = o.globalW || GLOBAL_W;
+    const globalH = o.globalH || GLOBAL_H;
+    const egoSize = o.egoSize || EGO_SIZE;
+
+    const vp = viewportRect(cw, ch);
+    const cropWg = egoCropRect(s, "wg", cw, ch, egoSize);
+    const cropFb = egoCropRect(s, "fb", cw, ch, egoSize);
+
+    const t0 = now();
+    const snaps = {};
+    const snap = function (k) { snaps[k] = pixels ? readPixels(g) : createImageBitmap(c); };
+    if (includeFull) snap("full");
+
+    // Watergirl view (hide Fireboy when occluded; apply Mech II fog around Watergirl)
+    withHidden(s, occlude ? "fb" : null, function () {
+      withMechanismFog(s, "wg", fogCfg, function () { r.render(g.stage); snap("wg"); });
+    });
+    // Fireboy view (hide Watergirl when occluded; apply Mech II fog around Fireboy)
+    withHidden(s, occlude ? "wg" : null, function () {
+      withMechanismFog(s, "fb", fogCfg, function () { r.render(g.stage); snap("fb"); });
+    });
+    r.render(g.stage);
+    const t1 = now();
+
+    const outputs = [];
+    if (includeFull) {
+      outputs.push({ name: "full", kind: "crop_resize", src: "full", crop: vp, dw: globalW, dh: globalH, smooth: true });
+    }
+    if (includeSplit) {
+      outputs.push({ name: "global_wg", kind: "crop_resize", src: "wg", crop: vp, dw: globalW, dh: globalH, smooth: true });
+      outputs.push({ name: "ego_wg", kind: "crop_resize", src: "wg", crop: cropWg, dw: egoSize, dh: egoSize, smooth: false });
+      outputs.push({ name: "global_fb", kind: "crop_resize", src: "fb", crop: vp, dw: globalW, dh: globalH, smooth: true });
+      outputs.push({ name: "ego_fb", kind: "crop_resize", src: "fb", crop: cropFb, dw: egoSize, dh: egoSize, smooth: false });
+    }
+    if (includeConcat) {
+      outputs.push({
+        name: "concat_wg", kind: "concat_704x320", src: "wg",
+        globalCrop: vp, egoCrop: cropWg, globalW: globalW, globalH: globalH,
+        dw: globalW + egoSize, dh: Math.max(globalH, egoSize),
+      });
+      outputs.push({
+        name: "concat_fb", kind: "concat_704x320", src: "fb",
+        globalCrop: vp, egoCrop: cropFb, globalW: globalW, globalH: globalH,
+        dw: globalW + egoSize, dh: Math.max(globalH, egoSize),
+      });
+    }
+
+    const srcKeys = Object.keys(snaps);
+    const frames = Promise.all(srcKeys.map(function (k) { return snaps[k]; })).then(function (vals) {
+      const sources = {};
+      srcKeys.forEach(function (k, i) { sources[k] = pixels ? vals[i] : { bitmap: vals[i] }; });
+      return encodeDual(sources, outputs, q);
+    });
+
+    return {
+      t: t0,
+      sync_ms: t1 - t0,
+      canvas: [cw, ch],
+      viewport: vp,
+      ego_crops: { wg: cropWg, fb: cropFb },
+      renderType: g.renderType,
+      mode: pixels ? "pixels" : "bitmap",
+      fog_enabled: !!fogCfg.fog_enabled,
+      sprite_bounds: { fb: bounds(s.pers1.sprite), wg: bounds(s.pers2.sprite) },
+      frames: frames,
+    };
+  }
+
   // ---------------------------------------------------------------- clock
   const steps = [];
   const ENCODE_TIMEOUT_MS = 10000;
-  let timer = null, running = false, stepIdx = 0, t0 = 0, cfg = null, lastFire = 0;
+  let timer = null, running = false, stepIdx = 0, t0 = 0, cfg = null;
 
   function getState() {
     try { return window.gameAPI && window.gameAPI.getState ? window.gameAPI.getState() : null; }
@@ -209,13 +564,11 @@
   }
   function getMechanisms() {
     try {
-      if (typeof window.__semaMechanisms === "function") return window.__semaMechanisms();  // mechanisms.js
+      if (typeof window.__semaMechanisms === "function") return window.__semaMechanisms();
       return window.gameAPI && window.gameAPI.getMechanisms ? window.gameAPI.getMechanisms() : null;
     } catch (_e) { return null; }
   }
 
-  // Exact death time: Character.kill() sets `dying` and schedules the death animation; the level only reports
-  // terminal ~2 s later (gameOver). Wrap the instance method (liquidTouched calls this.kill()).
   function hookKills(s) {
     [["fb", s && s.pers1], ["wg", s && s.pers2]].forEach(function (pair) {
       const who = pair[0], p = pair[1];
@@ -247,7 +600,7 @@
       step: stepIdx,
       t: cap ? cap.t : tFire,
       t_fire: tFire,
-      t_scheduled: t0 + stepIdx * cfg.intervalMs,  // grid time (shifted if the clock fell behind)
+      t_scheduled: t0 + stepIdx * cfg.intervalMs,
       sync_ms: cap ? cap.sync_ms : null,
       held_at_t: Array.from(held),
       dying: dyingFlags(lv),
@@ -263,31 +616,58 @@
     if (cap) {
       cap.frames.then(function (f) { if (rec.frames === null) rec.frames = f; },
                       function (e) { if (rec.frames === null) { rec.error = "encode: " + e; rec.frames = {}; } });
-      // never let one stuck encode block every later step in drain()
       setTimeout(function () {
         if (rec.frames === null) { rec.error = "encode timeout"; rec.frames = {}; }
       }, ENCODE_TIMEOUT_MS);
     } else {
       rec.frames = {};
     }
-    lastFire = tFire;
     stepIdx += 1;
-    // Self-correcting schedule on an absolute grid. If we fell behind (slow capture, tab stall), shift the grid
-    // instead of firing a burst of catch-up steps.
     let delay = t0 + stepIdx * cfg.intervalMs - now();
     if (delay < 0) { t0 -= delay; delay = 0; }
     timer = setTimeout(tick, delay);
   }
 
+  async function captureDualAsync(opts) {
+    const cap = captureDual(opts);
+    if (!cap) return null;
+    const f = await cap.frames;
+    return {
+      t: cap.t,
+      sync_ms: cap.sync_ms,
+      canvas: cap.canvas,
+      viewport: cap.viewport,
+      ego_crops: cap.ego_crops,
+      renderType: cap.renderType,
+      mode: cap.mode,
+      fog_enabled: cap.fog_enabled,
+      sprite_bounds: cap.sprite_bounds,
+      frames: f,
+    };
+  }
+
   window.__semaRec = {
-    version: "0.1",
+    version: "0.3-v3.1",
+    constants: {
+      GLOBAL_W: GLOBAL_W,
+      GLOBAL_H: GLOBAL_H,
+      EGO_SIZE: EGO_SIZE,
+      CONCAT_W: CONCAT_W,
+      CONCAT_H: CONCAT_H,
+      FOG_RADIUS_PX: DEFAULT_FOG_RADIUS_PX,
+    },
     setAbortCode: function (code) { abortCode = code; },
     abortRequested: function () { return abortRequested; },
+    setConflictConfig: setConflictConfig,
+    getConflictConfig: function () { return Object.assign({}, conflictCfg); },
+    isRoleFrozen: isRoleFrozen,
+    applyPrivateFreeze: applyPrivateFreeze,
+    applyInitialPhaseFlip: applyInitialPhaseFlip,
     start: function (opts) {
       cfg = Object.assign({ intervalMs: 200, jpegQuality: 0.90, encode: "bitmap" }, opts || {});
       hookKills(level());
       running = true; stepIdx = 0; abortRequested = false; t0 = now();
-      steps.length = 0;  // drop anything left from a previous run on this page
+      steps.length = 0;
       events.push({ t: t0, type: "rec_start", held: Array.from(held) });
       tick();
       return { t0: t0 };
@@ -299,7 +679,6 @@
       events.push({ t: t, type: "rec_stop", held: Array.from(held) });
       return { t: t, steps: stepIdx };
     },
-    // Return finished records (frames encoded) in order; leave pending ones for the next drain.
     drain: function () {
       const out = [];
       while (steps.length && steps[0].frames !== null) out.push(steps.shift());
@@ -312,10 +691,10 @@
       return { t: cap.t, sync_ms: cap.sync_ms, canvas: cap.canvas, renderType: cap.renderType, mode: cap.mode,
                sprite_bounds: cap.sprite_bounds, frames: f };
     },
+    captureDual: captureDualAsync,
+    captureDualScale: captureDualAsync,
     heldNow: function () { return Array.from(held); },
-    // For loops that drive the game without start()/tick() (tools/eval_sema.py): wrap Character.kill() on the
-    // current level (idempotent; must be re-armed after every level load) and report the exact `dying` flags.
     arm: function () { const lv = level(); hookKills(lv); return dyingFlags(lv); },
-    debug: function () { return { pendingEncodes: jobs.size, worker: !!worker, workerError: lastWorkerError }; },
+    debug: function () { return { pendingEncodes: jobs.size, worker: !!worker, workerError: lastWorkerError, conflictCfg: conflictCfg }; },
   };
 })();

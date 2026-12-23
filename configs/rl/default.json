@@ -40,7 +40,7 @@
  "beta_think": 0.02,
  "lambda_msg": 1.0,
  "norm_task_std": true,
- "silent_think_weight": 0.15,
+ "silent_think_weight": 1.0,
  "death_discount": 1.0,
  "level_ema_decay": 0.7,
  "level_min_prob": 0.02,

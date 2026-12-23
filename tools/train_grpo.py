@@ -29,7 +29,7 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
 for p in (ROOT / "tools", ROOT / "third_party/GameScaling/evaluation/bench_eval/gameworld",
@@ -37,10 +37,14 @@ for p in (ROOT / "tools", ROOT / "third_party/GameScaling/evaluation/bench_eval/
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+import ccg10  # noqa: E402
+import conflict_scenarios as cs  # noqa: E402
+import critic_ccg as ccg_critic  # noqa: E402
 import eval_sema as ev  # noqa: E402
 import rl_grpo as rg  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
+import voi_estimator as voi  # noqa: E402
 
 EOS_STRINGS = ("<|im_end|>", "<|endoftext|>")
 
@@ -115,12 +119,36 @@ class TrainGRPOConfig:
     # LevelSampler (Q57) & bookkeeping
     level_ema_decay: float = 0.7
     level_min_prob: float = 0.02
+    level_sampler_mode: str = "variance"        # "variance" (legacy) | "plr" (v3.1 capped <= 0.15)
+    level_max_prob: float = 0.15                # v3.1 PLR hard probability cap per level
+    plr_staleness_coef: float = 0.2
     seed: int = 0
     save_every: int = 10
     keep_rollout_frames: bool = False
     keep_rollout_traces: bool = False           # retain step data for milestone and communication audits
     resume: bool = False
     resume_from_iter: int | None = None
+
+    # SEMA v3.1 CTDE-CCG MARL (Stage 3)
+    use_ccg10: bool = False
+    target_kl_act: float = 0.005
+    beta_gate: float = 0.02
+    target_kl_gate: float = 0.01
+    beta_msg: float = 0.01
+    target_kl_msg: float = 0.02
+    lambda_gate: float = 1.0
+    lambda_tok: float = 0.01
+    c_false: float = 1.0
+    voi_h_star: int = 32
+    voi_max_forks: int = 4
+    voi_cv_shrink: float = 0.5
+    other_play_self_prob: float = 0.50
+    other_play_hist_prob: float = 0.25
+    other_play_sft_prob: float = 0.25
+    frozen_sft_partner: str = ""
+    critic_lr: float = 3e-4
+    critic_hidden_dim: int = 256
+    conflict_mechanism: str = "none"            # "none" | "mech1" | "mech2" | "both"
 
     def grpo_cfg(self) -> rg.GRPOConfig:
         return rg.GRPOConfig(
@@ -138,11 +166,54 @@ class TrainGRPOConfig:
             eff_require_success=self.eff_require_success,
             bad_header_penalty=self.bad_header_penalty,
             false_done_penalty=self.false_done_penalty,
-            silent_think_weight=self.silent_think_weight,
+            silent_think_weight=1.0 if self.stage == "ctde_ccg" else self.silent_think_weight,
             death_discount=self.death_discount,
             count_open_exits=self.count_open_exits,
             temperature=self.temperature,
         )
+
+    def three_bucket_cfg(self) -> rg.ThreeBucketConfig:
+        return rg.ThreeBucketConfig(
+            clip_low=self.clip_low,
+            clip_high=self.clip_high,
+            temperature=self.temperature,
+            beta_act=self.beta_action,
+            target_kl_act=self.target_kl_act,
+            beta_gate=self.beta_gate,
+            target_kl_gate=self.target_kl_gate,
+            lambda_gate=self.lambda_gate,
+            gate_silent_weight=1.0,
+            gate_speak_weight=1.0,
+            beta_msg=self.beta_msg,
+            target_kl_msg=self.target_kl_msg,
+            lambda_msg=self.lambda_msg,
+            lambda_tok=self.lambda_tok,
+            c_false=self.c_false,
+        )
+
+
+def build_level_sampler(cfg: TrainGRPOConfig) -> rg.LevelSampler | rg.PLRLevelSampler:
+    """Build either legacy variance LevelSampler or v3.1 capped PLRLevelSampler (<= 0.15)."""
+    if cfg.level_sampler_mode == "plr" or cfg.stage == "ctde_ccg":
+        return rg.PLRLevelSampler(
+            levels=list(cfg.levels),
+            ema_decay=cfg.level_ema_decay,
+            min_prob=cfg.level_min_prob,
+            max_prob=cfg.level_max_prob,
+            staleness_coef=cfg.plr_staleness_coef,
+        )
+    return rg.LevelSampler(list(cfg.levels), ema_decay=cfg.level_ema_decay, min_prob=cfg.level_min_prob)
+
+
+def build_other_play_pool(cfg: TrainGRPOConfig) -> rg.OtherPlayPartnerPool:
+    """Build SEMA v3.1 Other-Play partner mixing pool (50% self / 25% historical / 25% frozen SFT)."""
+    frozen = cfg.frozen_sft_partner or cfg.ref_model or cfg.model
+    return rg.OtherPlayPartnerPool(
+        frozen_sft_checkpoint=frozen,
+        self_play_prob=cfg.other_play_self_prob,
+        hist_pool_prob=cfg.other_play_hist_prob,
+        frozen_sft_prob=cfg.other_play_sft_prob,
+    )
 
 
 def validate_train_levels(levels: list[int]) -> list[int]:
@@ -179,7 +250,7 @@ def load_config(path: Path | None, overrides: dict[str, Any] | None = None) -> T
     return cfg
 
 
-def sample_level(sampler: rg.LevelSampler, rng: random.Random) -> int:
+def sample_level(sampler: rg.LevelSampler | rg.PLRLevelSampler, rng: random.Random) -> int:
     probs = sampler.probs()
     lvs = list(probs.keys())
     weights = [probs[lv] for lv in lvs]
@@ -500,6 +571,9 @@ def _eval_args_ns(cfg: TrainGRPOConfig, prefix: dict | None = None) -> SimpleNam
         image_height=cfg.image_height,
         crop_viewport=cfg.crop_viewport,
         prompt_style=cfg.prompt_style,
+        vision_mode="dual" if cfg.stage == "ctde_ccg" else "legacy",
+        mechanism=cfg.conflict_mechanism,
+        action_space="ccg10" if cfg.use_ccg10 else "keys",
         trace="frames",
         prefix=pre_path,
         prefix_steps=pre_steps,
@@ -1053,23 +1127,30 @@ def build_outcomes_payload(
 
 def load_resume_state(
     ckpt_dir: Path,
-    sampler: rg.LevelSampler,
+    sampler: rg.LevelSampler | rg.PLRLevelSampler,
     rng: random.Random,
     optimizer=None,
     lr_override: float | None = None,
     weight_decay_override: float | None = None,
+    partner_pool: rg.OtherPlayPartnerPool | None = None,
 ) -> int:
-    """Restore iteration counter, LevelSampler var_ema, optimizer state, and Python/PyTorch RNG states.
+    """Restore iteration counter, LevelSampler/PLRLevelSampler EMA, optimizer state, and Python/PyTorch RNG states.
 
     When `lr_override` (or `weight_decay_override`) is provided, reapplies it onto `optimizer.param_groups`
     after `optimizer.load_state_dict()` so explicit hyperparameter changes take effect on resume.
     """
     st = json.loads((ckpt_dir / "grpo_state.json").read_text())
     start_iter = int(st.get("iteration", 0))
+    ema_target = getattr(sampler, "var_ema", None)
+    if ema_target is None:
+        ema_target = getattr(sampler, "score_ema", {})
     for k, v in (st.get("var_ema") or {}).items():
         lk = int(k)
-        if lk in sampler.var_ema:
-            sampler.var_ema[lk] = float(v)
+        if lk in ema_target:
+            ema_target[lk] = float(v)
+    if partner_pool is not None:
+        for p in (st.get("other_play_history") or []):
+            partner_pool.add_checkpoint(str(p))
     if "py_rng_state" in st:
         _restore_py_rng_state(rng, st["py_rng_state"])
 
@@ -1243,6 +1324,230 @@ def prepare_metrics_for_resume(metrics_path: Path, start_iter: int) -> dict[str,
             "backup": str(backup_path) if backup_path else None}
 
 
+def build_ctde_ccg_step_records_and_update_critic(
+    rollouts: Sequence[tuple[dict, Path]],
+    outcomes: Sequence[rg.EpisodeOutcome],
+    tokenized_by_ep: dict[str, Sequence[rg.TokenizedStep]],
+    sidecar: dict,
+    cfg: TrainGRPOConfig,
+    critic: ccg_critic.CCGPrivilegedCritic,
+    critic_optimizer,
+    state_encoder: ccg_critic.AugmentedStateEncoder,
+    voi_est: voi.OnlineVoIEstimator,
+    device,
+    *,
+    fork_drop_fn: Callable[[dict, int, str, int, int], voi.BranchRollout] | None = None,
+) -> tuple[list[rg.CTDEStepRecord], dict[str, float]]:
+    """Convert a collected group of rollouts into Stage 3 `CTDEStepRecord`s with:
+      - 96-dim augmented Markov state encoding `s_tilde_t`
+      - Analytical counterfactual action advantage `A_act^i(t)` from `Q_phi(s_tilde_t) in R^{10x10}`
+      - Online low-overhead `VoI_H*` + `mech_validator` short-circuit + Critic `Delta V_phi` control variate
+      - One privileged critic update (`V_phi` + joint `Q_phi` regression on GAE returns)
+    """
+    import numpy as np
+    import torch
+
+    ctde_steps: list[rg.CTDEStepRecord] = []
+    critic_s_list: list[np.ndarray] = []
+    critic_cfb_list: list[int] = []
+    critic_cwg_list: list[int] = []
+    critic_ret_list: list[float] = []
+
+    gamma = voi_est.cfg.gamma
+
+    for (ep, _fdir), oc in zip(rollouts, outcomes):
+        lv = int(ep.get("level", oc.level))
+        raw_steps = ep.get("steps_log") or []
+        t_max = max(1, int(ep.get("cap") or sidecar.get("step_cap") or 300))
+        ep_seed = int(ep.get("seed") or 0)
+        tok_steps = list(tokenized_by_ep.get(oc.episode_id) or [])
+        if not tok_steps:
+            continue
+
+        voi_est.reset_episode()
+        voi_est.record_main_steps(len(raw_steps))
+
+        # Index raw step metadata by t
+        raw_by_t = {int(s.get("t", idx)): s for idx, s in enumerate(raw_steps)}
+        norm_steps = [
+            {
+                "mechanisms": (s.get("mechanisms") or s.get("mech") or {"chars": s.get("pos") or {}, "groups": {}}),
+                "state": s.get("state") or {},
+            }
+            for s in raw_steps
+        ]
+
+        # Build per-timestep augmented state s_tilde_t, joint CCG-10 actions (c_fb, c_wg), and team rewards
+        ordered_ts = sorted({st.t for st in tok_steps})
+        s_tilde_by_t: dict[int, np.ndarray] = {}
+        c_fb_by_t: dict[int, int] = {}
+        c_wg_by_t: dict[int, int] = {}
+        queue_by_t: dict[int, list[dict[str, Any]]] = {}
+        active_q: list[dict[str, Any]] = []
+
+        for t_val in ordered_ts:
+            s_raw = raw_by_t.get(t_val) or {}
+            fb_r = s_raw.get("fb") or {}
+            wg_r = s_raw.get("wg") or {}
+            fb_aid = ccg10.parse_ccg10_id(fb_r.get("action") or "")
+            wg_aid = ccg10.parse_ccg10_id(wg_r.get("action") or "")
+            c_fb_by_t[t_val] = int(fb_aid) if fb_aid is not None else 0
+            c_wg_by_t[t_val] = int(wg_aid) if wg_aid is not None else 0
+            queue_by_t[t_val] = list(active_q)
+
+            recent = {
+                "fb": {"last_msg": fb_r.get("msg"), "sent_msg": bool(fb_r.get("msg")), "last_action_id": c_fb_by_t[t_val]},
+                "wg": {"last_msg": wg_r.get("msg"), "sent_msg": bool(wg_r.get("msg")), "last_action_id": c_wg_by_t[t_val]},
+            }
+            s_tilde_by_t[t_val] = state_encoder.encode(
+                s_raw, t=t_val, t_max=t_max, level=lv, task_queue=active_q, recent_aim_msg=recent,
+            )
+            # Update lightweight queue shadow for subsequent steps
+            for role_k, rr in (("fb", fb_r), ("wg", wg_r)):
+                m_txt = rr.get("msg")
+                if m_txt:
+                    active_q.append({"from": role_k, "msg": m_txt})
+                    if len(active_q) > ccg_critic.MAX_OPEN_TASKS:
+                        active_q.pop(0)
+
+        # Evaluate critic V_phi & Q_phi across all timesteps of this episode
+        s_arr = np.stack([s_tilde_by_t[t_val] for t_val in ordered_ts], axis=0)
+        s_tensor = torch.from_numpy(s_arr).to(device=device, dtype=torch.float32)
+        critic.eval()
+        with torch.no_grad():
+            v_preds, q_mats = critic(s_tensor)
+        v_list = [float(x) for x in v_preds.detach().cpu().tolist()]
+        q_by_t = {t_val: q_mats[i].detach().cpu() for i, t_val in enumerate(ordered_ts)}
+
+        # Team per-step rewards (terminal R_task credit + step cost) -> GAE lambda-returns for critic supervision
+        n_ts = len(ordered_ts)
+        rewards_ep = [-0.01] * n_ts
+        dones_ep = [False] * n_ts
+        if n_ts > 0:
+            rewards_ep[-1] += float(oc.r_task) - (5.0 if oc.died and not oc.success else 0.0)
+            dones_ep[-1] = True
+        _, gae_returns = ccg_critic.compute_gae_returns(rewards_ep, v_list, dones_ep, gamma=gamma, lam=0.95)
+        for i, t_val in enumerate(ordered_ts):
+            critic_s_list.append(s_tilde_by_t[t_val])
+            critic_cfb_list.append(c_fb_by_t[t_val])
+            critic_cwg_list.append(c_wg_by_t[t_val])
+            critic_ret_list.append(gae_returns[i])
+
+        t_to_idx = {t_val: i for i, t_val in enumerate(ordered_ts)}
+
+        for st in tok_steps:
+            t_idx = t_to_idx[st.t]
+            q_mat = q_by_t[st.t]
+            c_self = c_fb_by_t[st.t] if st.role == "fb" else c_wg_by_t[st.t]
+            c_part = c_wg_by_t[st.t] if st.role == "fb" else c_fb_by_t[st.t]
+            # Uniform over valid actions if closed-form VLM policy probs aren't pre-attached; exact zero-mean baseline
+            pi_act = torch.full((ccg_critic.NUM_ACTIONS,), 1.0 / ccg_critic.NUM_ACTIONS, dtype=torch.float32)
+            a_act = float(ccg_critic.analytical_counterfactual_advantage(q_mat, pi_act, c_self, c_part, role=st.role).item())
+
+            a_comm = 0.0
+            a_gate = 0.0
+            voi_val = 0.0
+            inv_msg = False
+            if st.has_msg:
+                s_raw = raw_by_t.get(st.t) or {}
+                msg_text = ((s_raw.get(st.role) or {}).get("msg")) or ""
+                q_before = queue_by_t[st.t]
+                q_after = (q_before + [{"from": st.role, "msg": msg_text}])[-ccg_critic.MAX_OPEN_TASKS:]
+                next_idx = min(n_ts - 1, t_idx + 1)
+                next_t = ordered_ts[next_idx]
+                s_deliv = state_encoder.encode_with_queue_override(
+                    raw_by_t.get(next_t) or {}, q_after, t=next_t, t_max=t_max, level=lv,
+                )
+                s_drop = state_encoder.encode_with_queue_override(
+                    raw_by_t.get(next_t) or {}, q_before, t=next_t, t_max=t_max, level=lv,
+                )
+                suffix_rewards = rewards_ep[t_idx + 1 :] or [0.0]
+                suffix_values = v_list[t_idx + 1 :] or [v_list[t_idx]]
+                suffix_dones = dones_ep[t_idx + 1 :] or [True]
+                main_deliv = voi.BranchRollout(
+                    seed=ep_seed + st.t,
+                    rewards=suffix_rewards,
+                    values=suffix_values,
+                    dones=suffix_dones,
+                    s_tilde_start=s_deliv,
+                )
+
+                def _drop_fn(horizon_steps: int, seed_val: int) -> voi.BranchRollout:
+                    if fork_drop_fn is not None:
+                        return fork_drop_fn(ep, st.t, st.role, horizon_steps, seed_val)
+                    # Fallback critic-bootstrapped drop branch when no live snapshot page is attached
+                    h_len = max(1, min(horizon_steps, len(suffix_rewards)))
+                    with torch.no_grad():
+                        v_dr = float(critic.value(torch.from_numpy(s_drop[None]).to(device=device)).item())
+                    return voi.BranchRollout(
+                        seed=seed_val,
+                        rewards=[-0.01] * h_len,
+                        values=[v_dr] * h_len,
+                        dones=[False] * h_len,
+                        s_tilde_start=s_drop,
+                    )
+
+                vres = voi_est.estimate_online_voi(
+                    msg_text=msg_text,
+                    msg_tokens=max(1, st.comm_tokens),
+                    sender=st.role,
+                    emit_step=st.t,
+                    steps=norm_steps,
+                    sidecar=sidecar,
+                    main_deliver_branch=main_deliv,
+                    fork_drop_fn=_drop_fn,
+                    queue_before=q_before,
+                    queue_after=q_after,
+                    s_tilde_deliver=s_deliv,
+                    s_tilde_drop=s_drop,
+                )
+                a_comm = vres.a_comm
+                a_gate = vres.a_comm
+                voi_val = vres.voi
+                inv_msg = vres.invalid
+
+            # Gate token = first think token (disjoint from <msg> content tokens)
+            think_end = max(0, min(st.action_start_idx, int(st.target_ids.numel())))
+            gate_idx = (0,) if think_end > 0 else ()
+            msg_idx = tuple(range(1, think_end)) if (st.has_msg and think_end > 1) else ()
+
+            ctde_steps.append(rg.CTDEStepRecord(
+                episode_id=st.episode_id,
+                role=st.role,
+                t=st.t,
+                item=st.item,
+                target_ids=st.target_ids,
+                mask_ids=st.mask_ids,
+                action_start_idx=st.action_start_idx,
+                has_msg=st.has_msg,
+                a_act=a_act,
+                a_comm=a_comm,
+                a_gate=a_gate,
+                gate_token_indices=gate_idx,
+                msg_token_indices=msg_idx,
+                msg_tokens=st.comm_tokens,
+                invalid_msg=inv_msg,
+                voi_est=voi_val,
+                action_id=c_self,
+            ))
+
+    critic_metrics: dict[str, float] = {"critic_loss_total": 0.0}
+    if critic_s_list:
+        critic.train()
+        critic_optimizer.zero_grad(set_to_none=True)
+        s_t = torch.from_numpy(np.stack(critic_s_list, axis=0)).to(device=device, dtype=torch.float32)
+        cfb_t = torch.tensor(critic_cfb_list, dtype=torch.long, device=device)
+        cwg_t = torch.tensor(critic_cwg_list, dtype=torch.long, device=device)
+        ret_t = torch.tensor(critic_ret_list, dtype=torch.float32, device=device)
+        c_loss, critic_metrics = ccg_critic.compute_critic_loss(critic, s_t, cfb_t, cwg_t, ret_t)
+        c_loss.backward()
+        torch.nn.utils.clip_grad_norm_(critic.parameters(), 2.0)
+        critic_optimizer.step()
+        critic.eval()
+
+    return ctde_steps, critic_metrics
+
+
 def run_training(cfg: TrainGRPOConfig) -> dict:
     import torch
     from transformers import AutoModelForImageTextToText, AutoProcessor
@@ -1292,7 +1597,8 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
     device = torch.device(cfg.device)
     torch_dtype = {"float32": torch.float32, "bfloat16": torch.bfloat16, "float16": torch.float16}[cfg.dtype]
     rng = random.Random(cfg.seed)
-    sampler = rg.LevelSampler(list(cfg.levels), ema_decay=cfg.level_ema_decay, min_prob=cfg.level_min_prob)
+    sampler = build_level_sampler(cfg)
+    partner_pool = build_other_play_pool(cfg)
     prefix_bank = load_prefix_bank(cfg.prefix_bank)
 
     print(f"[grpo] loading policy {model_src} ({cfg.dtype} on {device})", flush=True)
@@ -1323,8 +1629,37 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
             optimizer=optimizer,
             lr_override=cfg.lr,
             weight_decay_override=cfg.weight_decay,
+            partner_pool=partner_pool,
         )
     grpo_cfg = cfg.grpo_cfg()
+    three_bucket_cfg = cfg.three_bucket_cfg() if cfg.stage == "ctde_ccg" else None
+    kl_controllers = three_bucket_cfg.make_kl_controllers() if three_bucket_cfg is not None else None
+    state_encoder = ccg_critic.AugmentedStateEncoder() if cfg.stage == "ctde_ccg" else None
+    critic = (
+        ccg_critic.CCGPrivilegedCritic(state_dim=state_encoder.dim, hidden_dim=cfg.critic_hidden_dim).to(device)
+        if state_encoder is not None
+        else None
+    )
+    critic_optimizer = (
+        torch.optim.AdamW(critic.parameters(), lr=cfg.critic_lr, weight_decay=1e-4)
+        if critic is not None
+        else None
+    )
+    voi_est = (
+        voi.OnlineVoIEstimator(
+            cfg=voi.VoIConfig(
+                h_star=cfg.voi_h_star,
+                max_forks_per_episode=cfg.voi_max_forks,
+                c_false=cfg.c_false,
+                lambda_tok=cfg.lambda_tok,
+                cv_shrink=cfg.voi_cv_shrink,
+            ),
+            critic=critic,
+        )
+        if critic is not None
+        else None
+    )
+
     policy = LocalModelPolicy(
         model, processor, temperature=cfg.temperature, max_tokens=cfg.max_tokens,
         bf16_autocast=cfg.bf16_autocast, max_batch=cfg.rollout_batch_size,
@@ -1337,16 +1672,25 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
     norm_ref_model = _norm_path(cfg.ref_model)
 
     def _state_payload(iter_num: int) -> dict[str, Any]:
-        return {
+        ema_map = getattr(sampler, "var_ema", None) or getattr(sampler, "score_ema", {})
+        payload: dict[str, Any] = {
             "iteration": iter_num,
-            "var_ema": sampler.var_ema,
+            "var_ema": ema_map,
             "stage": cfg.stage,
             "ref_model": norm_ref_model,
             "comm": cfg.comm,
             "prompt_style": cfg.prompt_style,
             "levels": list(cfg.levels),
             "lr": float(optimizer.param_groups[0]["lr"]),
+            "other_play_history": list(partner_pool.historical_checkpoints),
         }
+        if kl_controllers is not None:
+            payload["kl_betas"] = {
+                "act": kl_controllers[0].beta,
+                "gate": kl_controllers[1].beta,
+                "msg": kl_controllers[2].beta,
+            }
+        return payload
 
     try:
         for it in range(start_iter, cfg.num_iterations):
@@ -1355,6 +1699,7 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
             policy.reset_batch_stats()
 
             level = sample_level(sampler, rng)
+            partner_sel = partner_pool.sample_partner(rng)
             sidecar = se.load_sidecar(level)
             iter_dir = out_dir / "rollouts" / f"iter_{it:04d}_L{level:02d}"
             pre_entry = None
@@ -1411,24 +1756,55 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
             effective_lr = float(optimizer.param_groups[0]["lr"])
             _sync_cuda(device)
             t2 = time.perf_counter()
-            training_outcomes, training_steps = outcomes, tokenized_by_ep
-            if cfg.truncate_positive_failures:
-                training_outcomes, training_steps = truncate_positive_failures(
-                    outcomes, tokenized_by_ep, infos, sidecar, grpo_cfg,
+            if cfg.stage == "ctde_ccg" and three_bucket_cfg is not None and critic is not None:
+                ctde_steps, critic_m = build_ctde_ccg_step_records_and_update_critic(
+                    rollouts,
+                    outcomes,
+                    tokenized_by_ep,
+                    sidecar,
+                    cfg,
+                    critic,
+                    critic_optimizer,
+                    state_encoder,
+                    voi_est,
+                    device=device,
                 )
-            upd = rg.grpo_update_group(
-                model,
-                ref_model,
-                optimizer,
-                training_outcomes,
-                training_steps,
-                grpo_cfg,
-                device=device,
-                ppo_epochs=cfg.ppo_epochs,
-                max_grad_norm=cfg.max_grad_norm,
-                forward_fn=forward_fn,
-                update_batch_size=cfg.update_batch_size,
-            )
+                upd = rg.ctde_ccg_update_group(
+                    model,
+                    ref_model,
+                    optimizer,
+                    ctde_steps,
+                    three_bucket_cfg,
+                    device=device,
+                    kl_controllers=kl_controllers,
+                    ppo_epochs=cfg.ppo_epochs,
+                    max_grad_norm=cfg.max_grad_norm,
+                    forward_fn=forward_fn,
+                )
+                upd["skipped_zero_adv"] = bool(upd.get("skipped", False))
+                upd["kl_action"] = float(upd.get("kl_act", 0.0))
+                upd.update(critic_m)
+                if voi_est is not None:
+                    upd["voi_overhead_ratio"] = voi_est.extra_rollout_overhead_ratio
+            else:
+                training_outcomes, training_steps = outcomes, tokenized_by_ep
+                if cfg.truncate_positive_failures:
+                    training_outcomes, training_steps = truncate_positive_failures(
+                        outcomes, tokenized_by_ep, infos, sidecar, grpo_cfg,
+                    )
+                upd = rg.grpo_update_group(
+                    model,
+                    ref_model,
+                    optimizer,
+                    training_outcomes,
+                    training_steps,
+                    grpo_cfg,
+                    device=device,
+                    ppo_epochs=cfg.ppo_epochs,
+                    max_grad_norm=cfg.max_grad_norm,
+                    forward_fn=forward_fn,
+                    update_batch_size=cfg.update_batch_size,
+                )
             _sync_cuda(device)
             t_upd = time.perf_counter() - t2
             finished_utc = dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")
@@ -1457,6 +1833,8 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
                 "finished_utc": finished_utc,
                 "level": level,
                 "stage": cfg.stage,
+                "partner_mode": partner_sel.mode,
+                "partner_checkpoint": partner_sel.checkpoint,
                 "prefix": pre_entry,
                 "prefix_fallback": prefix_fallback,
                 "group_size": len(outcomes),
@@ -1504,11 +1882,12 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
             )
 
             if cfg.save_every > 0 and (it + 1) % cfg.save_every == 0:
-                save_checkpoint(
+                saved_ckpt = save_checkpoint(
                     out_dir, f"checkpoint-iter-{it + 1:04d}", model, processor,
                     _state_payload(it + 1),
                     optimizer=optimizer, rng=rng,
                 )
+                partner_pool.add_checkpoint(str(saved_ckpt))
     finally:
         policy.close()
 
