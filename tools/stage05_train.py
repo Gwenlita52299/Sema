@@ -200,7 +200,7 @@ class Shaping:
             for c, role in enumerate(("fb", "wg")):
                 if at and k:
                     # As far as the next moment that has not happened, or at which it would let the partner down.
-                    stop = next((e[0] for e in self.sync if e[0] > at[c] and (
+                    stop = next((e[0] for e in self.sync if e[0] >= at[c] and (
                         e in todo[0] or e in todo[1] or (e[4] in (c, None) and (e[1] is None or not e[3]) and at[1 - c] < e[0] - self.LEAD))),
                         len(self.route))
                     lo, hi = at[c] + 1, min(at[c] + self.AHEAD, stop, len(self.route) - 1) + 1
