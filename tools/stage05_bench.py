@@ -2,7 +2,7 @@
 
   .venv/bin/python tools/stage05_bench.py --teachers checkpoints/stage05 --out experiments/stage05 [--jobs 4]
 
-For every training level: policy played as chosen in model selection (greedy or temperature 0.5), start positions jittered by up to 16 px, seeds that neither training nor model
+For every training level: policy played as chosen in model selection (greedy, temperature 0.5 or 1), start positions jittered by up to 16 px, seeds that neither training nor model
 selection has seen, the same episodes for every family (paired).
   J                 win rate within the horizon of the level
   strong no-comm    per level, whichever of no_comm_gru / no_comm_mlp scored higher in model selection (on other seeds, so the

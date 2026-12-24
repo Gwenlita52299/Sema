@@ -47,7 +47,9 @@ REFS = ROOT / "configs" / "stage0" / "ref_actions.json"
 FAMILIES = ("oracle_comm", "no_comm_gru", "no_comm_mlp")
 SKILL, FIRST_LEVEL = "skill", 6                            # the skill of level 6, learned from nothing, is where the other levels start
 MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))      # scenarios of the training episodes that start at the beginning
-TEMPERATURES = (0.0, 0.5)                                  # how a teacher is played, chosen in model selection: greedy or sharpened sampling
+# How a teacher is played, chosen in model selection: greedy, sharpened, or as trained. Waiting learned as "leave with a small
+# probability per step" lasts forever once it is sharpened, so without the last one a no-comm teacher can score 0 for no reason.
+TEMPERATURES = (0.0, 0.5, 1.0)
 JITTER_PX = 16                                             # start positions vary by up to this much (5.3 uses the same)
 EVAL_SEED0 = 1_000_000                                     # model selection; the benchmark uses seeds from 2_000_000
 SHORT = 48                                                 # steps of a practice episode along the route
@@ -659,6 +661,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                        "sec": {k: round(float(x)) for k, x in zip(("play", "reward", "learn"), clock)}}
                 hist.append(row)
                 log(json.dumps(row))
+                torch.save(learner.state(), path.with_suffix(".last.pt"))
                 if score >= best:
                     best = score
                     learner.policy(level=level, family=family, win=win, temperature=temp, steps=steps, horizon=env.H, seed=seed,
