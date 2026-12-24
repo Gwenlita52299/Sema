@@ -633,7 +633,7 @@ def generate_oral_report(summary: dict[str, Any]) -> str:
         f"**{'PASS' if aud['passes_false_done_release_gate'] else 'FAIL'}**)",
         f"- Independent silent controls `{sil['silent_levels']}`: **{sil['msgs_per_ep']:.2f} msgs/ep**, "
         f"zero-msg episodes: **{sil['zero_msg_episode_rate']:.1%}** "
-        f"(**{'PASS' if sil['passes_silent_chatter_gate'] else 'FAIL'}**)",
+        f"({sil['n_episodes']} episodes: **{'PASS' if v['silent_controls_near_zero_chatter'] else 'FAIL' if sil['n_episodes'] else 'not measured'}**)",
         "",
         "## Oral Acceptance Gate Verdict",
         "",
@@ -648,8 +648,9 @@ def generate_oral_report(summary: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def plot_rate_distortion(pareto: dict[str, Any], path: Path, note: str = "") -> None:
-    """Success rate over message tokens per episode, one point per lambda_tok; the line joins the Pareto-optimal ones."""
+def plot_rate_distortion(pareto: dict[str, Any], path: Path, levels: Sequence[int]) -> None:
+    """Success rate over message tokens per episode, one point per lambda_tok; the line joins the Pareto-optimal ones.
+    A picture travels without its report, so it says itself when it is no Stage 4 result."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -671,7 +672,7 @@ def plot_rate_distortion(pareto: dict[str, Any], path: Path, note: str = "") -> 
     ax.margins(x=0.12)
     ax.set_xlabel("Message tokens per episode", color=soft)
     ax.set_ylabel("Success rate (%)", color=soft)
-    ax.set_title("Rate-distortion over λ_tok (filled: Pareto-optimal)" + (f"\n{note}" if note.isascii() and note else ""),
+    ax.set_title("Rate-distortion over λ_tok (filled: Pareto-optimal)" + ("" if sorted(levels) == sorted(HOLDOUT_LEVELS) else f"\nLevels {sorted(levels)}, not the holdout levels: no Stage 4 result"),
                  loc="left", color=ink, fontsize=11)
     ax.grid(axis="y", color="#e4e3df", lw=0.8)
     ax.tick_params(colors=soft, length=0)
@@ -722,7 +723,7 @@ def main(argv: list[str] | None = None) -> int:
     (args.out_dir / "oral_summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False))
     (args.out_dir / "oral_report.md").write_text(generate_oral_report(summary), encoding="utf-8")
     if summary["rate_distortion_pareto"]:
-        plot_rate_distortion(summary["rate_distortion_pareto"], args.out_dir / "rate_distortion.png", args.note)
+        plot_rate_distortion(summary["rate_distortion_pareto"], args.out_dir / "rate_distortion.png", {r.level for r in par_recs})
     print(f"wrote {args.out_dir / 'oral_report.md'}")
     return 0
 

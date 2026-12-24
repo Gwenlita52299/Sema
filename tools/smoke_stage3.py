@@ -108,9 +108,9 @@ def fixed_batch(run: Path) -> None:
     # One step to a chunk. In a longer one a step sees every turn before it, but the policy is asked with one turn of history.
     single = [{**c, "chunk_id": f"{c['chunk_id']}/{s['t']}", "chunk_size": 1, "prefix_steps": [before], "steps": [s], "t_start": s["t"],
                "t_end": s["t"]} for c in (ask, other) for before, s in zip(c["prefix_steps"][-1:] + c["steps"], c["steps"])]
-    # The tiny model learns the answers but hardly looks at the prompt: it says one of them at random. With few of them it
-    # asks often enough, and sometimes where asking is right.
-    few = [next(c for c in single if (c["steps"][0]["msg"] or "").startswith(kind)) for kind in ("NEED", "ACK")] + [single[-1]]
+    # The tiny model learns the answers but hardly looks at the prompt: it says one of them at random. So it gets two, asking
+    # and saying nothing: it asks often enough that some requests come where asking is right, and those are forked.
+    few = [next(c for c in single if (c["steps"][0]["msg"] or "").startswith("NEED")), single[-1]]
     for name, cs_ in (("fixed_batch", single), ("tiny_batch", few)):
         (run / f"{name}.jsonl").write_text("".join(json.dumps(c, ensure_ascii=False) + "\n" for c in cs_), encoding="utf-8")
     for c in (ask, other):
@@ -188,6 +188,34 @@ def episodes_of(rl: Path) -> list[dict[str, Any]]:
     return [json.loads(f.read_text(encoding="utf-8")) for f in sorted((rl / "rollouts").glob("iter_*/L*_g*.json"))]
 
 
+def check_buckets(rl: Path, eps: list[dict[str, Any]]) -> tuple[int, int, int]:
+    """Hold the three buckets of every answer the learner sampled against its text. (answers, that spoke, that do not match)"""
+    import ccg10
+    import rl_grpo as rg
+    import sema_format as sf
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(max(rl.glob("checkpoint-iter-*")))
+    grammar, end = ccg10.build_gate(tok, "required")
+    n = spoke = wrong = 0
+    for e in eps:
+        for step in e["steps_log"]:
+            for role in ("fb", "wg"):
+                ids = step[role].get("token_ids")
+                if ids is None or step.get("partner") == role:
+                    continue
+                gate, msg = rg.comm_token_indices(ids, tok)
+                start, allowed = rg._label_ccg10_tokens(ids, grammar, end)
+                act = [j for j, c in enumerate(allowed) if c is not None and len(c) > 1]
+                said = sf.extract_msg(tok.decode(ids)) or ""
+                ok = not (set(gate) & set(msg) or set(act) & (set(gate) | set(msg))) and all(j >= start for j in act)
+                ok &= len(gate) == (1 if said or end in ids else 0) and (not gate or tok.decode([ids[gate[0]]]).startswith("<"))
+                ok &= tok.decode([ids[j] for j in msg]).strip().startswith(said) and bool(msg) == bool(said)
+                ok &= len(act) in ((1, 2) if step[role]["action"] and not step[role]["no_action"] else (0, 1, 2))
+                n, spoke, wrong = n + 1, spoke + bool(said), wrong + (not ok)
+    return n, spoke, wrong
+
+
 def check_rl(rl: Path, start: Path) -> tuple[bool, str]:
     ms, eps = read_jsonl(rl / "metrics.jsonl"), episodes_of(rl)
     msgs = [m for e in eps for m in e["critic"]["messages"]]
@@ -200,9 +228,11 @@ def check_rl(rl: Path, start: Path) -> tuple[bool, str]:
     buckets = [sum(m[f"{b}_tokens"] for m in ms) for b in ("act", "gate", "msg")]
     ok = (finite and changed > 0 and bool(forks) and same and all(buckets) and [m["partner_mode"] for m in ms] == PARTNERS[:len(ms)]
           and buckets[1] + sum(m["no_action_steps"] for m in ms) >= sum(m["n_steps"] for m in ms))
+    answers, spoke, wrong = check_buckets(rl, eps)
+    ok = ok and wrong == 0 and 0 < spoke < answers
     voi = "、".join(f"{m['voi']:+.4f}" for m in forks[:4])
     return ok, (f"{len(ms)} 次迭代，搭档 {[m['partner_mode'] for m in ms]}；{len(msgs)} 条消息，{len(forks)} 条做了真实分叉（VoI {voi}），"
-                f"分叉重放与主轨迹{'一致' if same else '**不一致**'}；动作/门控/内容 token {[int(b) for b in buckets]}；"
+                f"分叉重放与主轨迹{'一致' if same else '**不一致**'}；动作/门控/内容 token {[int(b) for b in buckets]}，{answers} 条回答（{spoke} 条发言）逐条对照原文，{wrong} 条不符；"
                 f"{changed}/{n} 个张量有变化，最大 {size:.2e}；重算 logprob 最大差 {replay:.1e}；"
                 f"没有动作的回答 {sum(e['errors'].get('no_action', 0) for e in eps)} 次")
 

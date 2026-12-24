@@ -97,6 +97,7 @@ def test_what_was_not_measured_has_not_passed(tmp_path):
     assert not v["cross_seed_no_degradation"] and not v["silent_controls_near_zero_chatter"] and not v["all_oral_gates_passed"]
     assert set(s["not_measured"]) == {"cross_seed", "rate_distortion", "silent_controls"}
     text = em.generate_oral_report(s)
+    assert "0 episodes: **not measured**" in text
     assert "no Stage 4 result" in text and "Main Matrix" in text and "a test" in text
 
 
@@ -147,5 +148,5 @@ def test_equal_compute_is_paired_by_request():
 def test_the_curve_is_drawn(tmp_path):
     recs = [em.EpisodeEvalRecord("sema", "mech1", 0, 5, success=s, steps=3, comm_tokens=c, lambda_tok=x)
             for x, c, s in ((0.0, 40, True), (0.01, 12, True), (0.05, 2, False))]
-    em.plot_rate_distortion(em.build_rate_distortion_pareto(recs), tmp_path / "c.png")
+    em.plot_rate_distortion(em.build_rate_distortion_pareto(recs), tmp_path / "c.png", [5])
     assert (tmp_path / "c.png").stat().st_size > 5000
