@@ -68,9 +68,12 @@ class Shaping:
     along the winning reference runs that one summed to as little as -18.8 (level 15), and because its tile-graph distance
     points the wrong way at lifts (level 1: the lift counts as farther from the exit than the floor beside it). Per step:
       + BETA for every point of the character's reference route reached for the first time. The route is where the character was
-        in the reference run (positions, never keys). It can be picked up again at most AHEAD points further on, and nobody is
-        paid for being more than LEAD points ahead of the partner or for going on without having worked the lever that was its to work, so leaving a partner behind who needs a button held
-        earns nothing. OWN of it goes to the character, the rest to the partner.
+        in the reference run (positions, never keys). It can be picked up again at most AHEAD points further on, and it
+        does not go on past a moment of find_sync() that has not happened yet, nor past one at which the character would let the
+        partner down (lets go of a button, sends the lift up) while that one is more than LEAD points behind it. Everywhere else
+        each goes at its own pace: a general limit on being ahead taught them to wait for each other where nothing depends on it,
+        by looking at far-away doors, and in fog they then waited for ever.
+        OWN of it goes to the character, the rest to the partner.
       + weight of every skeleton node cleared for the first time, exits aside; + W_DOOR x change of the door progress, of
         which three quarters are for the door that is less open
       - change of W_STRAY x how far the character is from the last point of its route it reached (0 to 1, at 4 tiles). Standing
@@ -196,8 +199,11 @@ class Shaping:
                     mine.pop(0)
             for c, role in enumerate(("fb", "wg")):
                 if at and k:
-                    lo, hi = at[c] + 1, min(at[c] + self.AHEAD, at[1 - c] + self.LEAD, len(self.route) - 1,
-                                             todo[c][0][0] if todo[c] else len(self.route)) + 1
+                    # As far as the next moment that has not happened, or at which it would let the partner down.
+                    stop = next((e[0] for e in self.sync if e[0] > at[c] and (
+                        e in todo[0] or e in todo[1] or (e[4] in (c, None) and (e[1] is None or not e[3]) and at[1 - c] < e[0] - self.LEAD))),
+                        len(self.route))
+                    lo, hi = at[c] + 1, min(at[c] + self.AHEAD, stop, len(self.route) - 1) + 1
                     if hi > lo:
                         q = self.route[lo:hi, 2 * c:2 * c + 2]
                         hit = np.flatnonzero((q[:, 0] - r[4 * c]) ** 2 + (q[:, 1] - r[4 * c + 1]) ** 2 <= self.REACH_PX ** 2)
