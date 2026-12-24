@@ -98,7 +98,7 @@ class Shaping:
         self.travel0 = None                                # pulley positions at the start of the level
         self.gates = None                                  # [t] groups that are open along the reference run
         self.route = None                                  # [t][fb x, y, wg x, y] along the reference run
-        self.devices, self.sync = devices, []              # see find_sync()
+        self.devices, self.sync, self.stay = devices, [], []       # see find_sync()
         self.cache: dict = {}
         sp = self.p.sidecar["spawn"]
         self.spawn = np.array([sp["fb"][0], sp["fb"][1], 0, 0, sp["wg"][0], sp["wg"][1], 0, 0, 0, 0], np.float32)
@@ -121,6 +121,11 @@ class Shaping:
             if len(moved):
                 self.sync.append((int(moved[0]) + 1, None, i, True, None))
         self.sync.sort(key=lambda e: e[0])
+        self.stay = []                                     # per moment and character: until when it stayed around that place
+        for t, *_ in self.sync:
+            gone = [np.flatnonzero(np.hypot(*(self.route[t:, 2 * c:2 * c + 2] - self.route[t, 2 * c:2 * c + 2]).T) > 2 * self.REACH_PX)
+                    for c in (0, 1)]
+            self.stay.append([t + int(g[0]) if len(g) else len(self.route) for g in gone])
 
     def _dist(self, role: str, x: float, y: float, cleared: frozenset, on: frozenset) -> tuple[str, float | None]:
         """(current subgoal, tiles to it along the graph; None where the graph has no node)"""
@@ -158,10 +163,10 @@ class Shaping:
         at = [(start or {}).get("t0", 0)] * 2 if self.route is not None else None       # points of the route reached
         base0 = self.BETA * sum(at) if at else 0.0
         stray = np.zeros((T + 1, 2), np.float32)
-        # What a truthful speaker says (docs 3, 5.2), from where it is itself: READY / RELEASE when it is where the reference had
-        # it at the next synchronisation point and that has not happened yet; NEED when a gate in sight is not as its route needs.
+        # What a truthful speaker says (docs 3, 5.2), from where it is itself: READY / RELEASE while it is where the reference
+        # had it at a synchronisation point of the other (whether that has happened it cannot see in fog, so it does not matter);
+        # NEED when a gate in sight is not as its route needs.
         say, own = np.zeros((T + 1, 2), np.int64), list(at or (0, 0))
-        nxt = sum(e[0] <= own[0] for e in self.sync)
         sets, opened, exits = [], [], [self.p._exits["fb"], self.p._exits["wg"]]
         base, frontier, last, gained = 0.0, 0.0, None, np.zeros((T + 1, 2), np.float32)
         for k in range(T + 1):
@@ -203,14 +208,11 @@ class Shaping:
                     hit = np.flatnonzero((q[:, 0] - r[4 * c]) ** 2 + (q[:, 1] - r[4 * c + 1]) ** 2 <= self.REACH_PX ** 2)
                     own[c] += int(hit[-1]) + 1 if len(hit) else 0
             if at:
-                while nxt < len(self.sync):
-                    t_e, g, i, state, _ = self.sync[nxt]
-                    if not ((g in on) == state if i is None else self.pulleys[i] in used or max(own) > t_e + self.AHEAD):
-                        break
-                    nxt += 1
                 for c in (0, 1):
-                    if nxt < len(self.sync) and self.sync[nxt][4] != c and own[c] >= self.sync[nxt][0] - 2:
-                        say[k, c] = 3 if self.sync[nxt][3] else 4
+                    for (t_e, _g, _i, state, who), stay in zip(self.sync, self.stay):
+                        x, y = self.route[t_e, 2 * c:2 * c + 2]
+                        if who != c and t_e - 2 <= own[c] <= stay[c] and math.hypot(x - r[4 * c], y - r[4 * c + 1]) <= self.REACH_PX:
+                            say[k, c] = 3 if state else 4
                     for d in self.devices if flipped else ():
                         if d["g"] in flipped and not d["trig"] and (d["g"] in on) != (d["g"] in self.gates[own[c]]) and \
                                 math.hypot(d["x"] - r[4 * c], d["y"] - r[4 * c + 1]) <= conflict.fog_radius_px:
