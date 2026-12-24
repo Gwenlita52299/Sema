@@ -1,0 +1,136 @@
+"""Stage 0.5 kernel & reward checks: in-page GRU, per-episode snapshot starts, Mech II phase flip, winning runs pay."""
+from __future__ import annotations
+
+import asyncio
+import sys
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+
+try:
+    import torch
+    import batch_rollout as br
+    import conflict_scenarios as cs
+    import stage05_train as s5
+    READY = (br.GW / "games" / "benchmark" / "12_fireboy-and-watergirl" / "index.html").exists()
+except ImportError:
+    READY = False
+
+GATES_JS = """(conf) => { const g = window.__fbwg_game || Phaser.GAMES[0], s = g.state.getCurrentState(), out = [];
+  const look = () => out.push(s.objects.map(o => [o.options.type, String((o.options.properties || {}).group), +o.state || 0,
+    o.joint && o.joint.GetJointTranslation ? o.joint.GetJointTranslation() : 0, o.signal != null]));
+  look();
+  window.__semaBatchRollout(null, {episodes: [{seed: 0, conflict: conf, actions: Array(25).fill([0, 0])}], obsVersion: 2, comm: false,
+    onFrame: (t, f) => { if (t === 24 && f === 11) look(); }});
+  look(); return out; }"""
+
+
+@unittest.skipUnless(READY, "needs third_party games, torch and a browser")
+class Stage05Kernel(unittest.TestCase):
+    def run_env(self, level, fn):
+        async def go():
+            env = s5.LevelEnv(level, points=6)
+            async with env:
+                return await fn(env)
+        return asyncio.run(go())
+
+    def test_gru_forward_equals_torch_over_whole_episodes(self):
+        async def fn(env):
+            L = s5.Learner("no_comm_gru", seed=3)
+            eps = await env.play(L.actor.export_v8_weights(), [s5.scenario(5, m, 7)[0] for m in ("mech1", "mech2")], comm=False)
+            for ep in eps:                                 # two episodes: the hidden state starts at zero in each
+                self.assertGreater(ep["steps"], 50)
+                self.assertFalse(ep["obs"][:, :, 358:374].any(), "message channel must be empty")
+                with torch.no_grad():
+                    logits = L.actor(torch.from_numpy(ep["obs"].copy()).transpose(0, 1))[0]
+                lp = torch.log_softmax(logits, -1).gather(-1, torch.from_numpy(ep["actions"].astype(np.int64)).T[..., None])[..., 0].T
+                self.assertLess(float((lp - torch.from_numpy(ep["logp"].copy())).abs().max()), 1e-4)
+        self.run_env(5, fn)
+
+    def test_exploration_mixture_reports_its_own_probability(self):
+        async def fn(env):
+            L = s5.Learner("no_comm_mlp", seed=3)
+            ep = (await env.play(L.weights(), [{"seed": 5, "explore": [40, 0.5], "maxLen": 60}], comm=False))[0]
+            with torch.no_grad():
+                p = torch.softmax(L.policy().actor(torch.from_numpy(ep["obs"].copy()))[0], -1)
+            p = p.gather(-1, torch.from_numpy(ep["actions"].astype(np.int64))[..., None])[..., 0].numpy()
+            p[:40] = 0.5 * p[:40] + 0.05
+            self.assertLess(float(np.abs(np.log(p) - ep["logp"]).max()), 1e-4)
+        self.run_env(5, fn)
+
+    def test_an_episode_going_nowhere_is_stopped_early(self):
+        async def fn(env):
+            idle, ref = await env.play(None, [{"seed": 0, "stall": 20, "actions": [[0, 0]] * 100},
+                                              {"seed": 0, "stall": 40, "actions": env.ref["actions"]}], comm=False)
+            self.assertEqual(idle["outcome"], "timeout")
+            self.assertLess(idle["steps"], 30)
+            self.assertEqual((ref["outcome"], ref["steps"]), ("success", env.ref["steps"]))
+        self.run_env(5, fn)
+
+    def test_scaled_training_input_is_folded_into_the_exported_network(self):
+        x = torch.rand(5, 384)
+        for fam in s5.FAMILIES:
+            L = s5.Learner(fam, seed=1)
+            pol = L.policy()
+            with torch.no_grad():
+                a, b = L.actor((x - L.c) * L.k)[0], pol.actor(x)[0]
+                self.assertLess(float((a - b).abs().max()), 1e-4)
+                s = torch.rand(4, 64)
+                self.assertLess(float((L.V(s).sum(1) * L.var ** 0.5 + 2 * L.mean - pol.critic(s)).abs().max()), 1e-5)
+
+    def test_starts_along_the_reference_and_reward_of_winning(self):
+        async def fn(env):
+            n = env.ref["steps"]
+            for st in env.starts:
+                ep = (await env.play(None, [{"seed": 0, "from": st["key"], "t0": st["t0"],
+                                             "actions": env.ref["actions"][st["t0"]:]}], comm=False))[0]
+                self.assertEqual((ep["outcome"], ep["steps"]), ("success", n - st["t0"]))
+                self.assertAlmostEqual(float(ep["obs"][0, 0, 11]), 1 - st["t0"] / env.H, places=5)
+            full = (await env.play(None, [{"seed": 0, "actions": env.ref["actions"]}], comm=False))[0]
+            idle = (await env.play(None, [{"seed": 0, "actions": [[0, 0]] * 200}], comm=False))[0]
+            value = lambda ep: float(np.sum(env.shape.trace(ep)["r"].sum(1) * env.gamma ** np.arange(ep["steps"])))  # noqa: E731
+            self.assertGreater(value(full), value(idle) + 3)
+        self.run_env(7, fn)                                # the old reward gave this winning run -4.4
+
+    def test_phase_flip_moves_the_gate_and_leaves_the_trigger(self):
+        async def fn(env):
+            page = env.pool.pages[0]
+            flipped = cs.build_conflict_scenario(5, "mech2", theta="B").to_js_config()
+            nominal = cs.build_conflict_scenario(5, "mech2", theta="A").to_js_config()
+            before, after, restored = await page.evaluate(GATES_JS, flipped)
+            groups = [str(g) for g in flipped["flip_groups"]]
+            self.assertTrue(groups)
+            moved = 0
+            for b, a, r in zip(before, after, restored):
+                self.assertEqual(b, r, "the call must return to its start state")
+                if a[1] not in groups:
+                    continue
+                if a[4]:
+                    self.assertEqual(a[2], b[2], "a lever or button must look untouched")
+                else:
+                    self.assertEqual((b[2], a[2]), (0, 1))
+                    moved += abs(a[3] - b[3]) > 0.5
+            self.assertGreater(moved, 0)
+            _, a2, _ = await page.evaluate(GATES_JS, nominal)
+            self.assertEqual([x[2] for x in a2], [x[2] for x in before])
+        self.run_env(5, fn)
+
+    def test_a_door_sinking_in_the_winning_frame_is_still_a_win(self):
+        """The engine sets `ended` when both doors are up; the kernel used to ask for both doors up afterwards as well, missed
+        such wins and ran into the next screen of the game."""
+        js = """(acts) => { const g = window.__fbwg_game || Phaser.GAMES[0], s = g.state.getCurrentState();
+          const r = window.__semaBatchRollout(null, {episodes: [{seed: 0, actions: acts}], maxSteps: 600, obsVersion: 2, comm: false,
+            onFrame: () => { if (s.ended) s.door1.isUp = false; }}).episodes[0];
+          return [r.outcome, r.steps]; }"""
+
+        async def fn(env):
+            self.assertEqual(await env.pool.pages[0].evaluate(js, env.ref["actions"]), ["success", env.ref["steps"]])
+        self.run_env(12, fn)
+
+
+if __name__ == "__main__":
+    unittest.main()

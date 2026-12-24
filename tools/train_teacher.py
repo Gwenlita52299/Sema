@@ -189,6 +189,18 @@ class StrongNoCommGRUActor(nn.Module):
         nn.init.orthogonal_(self.act_head.weight, gain=0.1)
         nn.init.zeros_(self.act_head.bias)
 
+    def export_v8_weights(self) -> np.ndarray:
+        """Flat `float32` weights for the in-page GRU of `batch_rollout.js` (`loadGru`)."""
+        def flat(*ts: torch.Tensor) -> list[np.ndarray]:
+            return [t.detach().to(device="cpu", dtype=torch.float32).numpy() for t in ts]
+        g, parts = self.gru, []
+        for w, b in ((self.enc[0].weight, self.enc[0].bias), (self.enc[2].weight, self.enc[2].bias),
+                     (g.weight_ih_l0, g.bias_ih_l0), (g.weight_hh_l0, g.bias_hh_l0),
+                     (self.act_head.weight, self.act_head.bias)):
+            w_np, b_np = flat(w, b)
+            parts += [w_np.T.reshape(-1), b_np.reshape(-1)]
+        return np.concatenate(parts).astype("<f4")
+
     def init_hidden(self, batch_size: int = 1, device: torch.device | None = None) -> torch.Tensor:
         dev = device or next(self.parameters()).device
         return torch.zeros(1, batch_size, self.gru_hidden, device=dev, dtype=torch.float32)
@@ -325,8 +337,6 @@ class TeacherPolicy:
         return None
 
     def export_v8_weights(self) -> np.ndarray:
-        if not isinstance(self.actor, OracleCommMLPActor):
-            raise TypeError(f"export_v8_weights() requires OracleCommMLPActor, not {type(self.actor).__name__}")
         return self.actor.export_v8_weights()
 
     def save_checkpoint(self, path: str | Path, *, export_blob: bool = True, extra_meta: dict[str, Any] | None = None) -> Path:
@@ -946,12 +956,9 @@ async def collect_v8_rollouts(
     mechanism: str = "mech1",
     seed: int = 0,
 ) -> TrajectoryBatch:
-    """Collect a batch of in-page V8 rollouts using `oracle_comm` MLP weights."""
+    """Collect a batch of in-page V8 rollouts in the real physics, for either teacher mode."""
     for lv in levels:
         dp.assert_train_level(lv)
-    if not isinstance(trainer.actor, OracleCommMLPActor):
-        raise TypeError("In-page V8 rollout requires OracleCommMLPActor (`oracle_comm` mode)")
-
     weights = trainer.actor.export_v8_weights()
     n_pages = min(pool.n, len(levels))
     cfgs: list[dict[str, Any]] = []
@@ -973,7 +980,7 @@ async def collect_v8_rollouts(
             "maxSteps": int(max_steps),
             "obs": True,
             "obsVersion": 2 if trainer.cfg.obs_dim == to.OBS_DIM_V2 else 1,
-            "comm": True,
+            "comm": trainer.cfg.mode == "oracle_comm",
             "dagNodes": br.serialize_dag_nodes(lv),
         })
 
@@ -1141,7 +1148,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     trainer = CTDEMAPPOTrainer(cfg)
 
     history: list[dict[str, float]] = []
-    if args.dry_run or args.mode == "strong_no_comm":
+    if args.dry_run:
         for u in range(args.updates):
             lv = args.levels[u % len(args.levels)]
             batch = collect_synthetic_rollout_batch(

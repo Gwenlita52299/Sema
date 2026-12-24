@@ -119,6 +119,9 @@ def aggregate_oracle_delta(
     for (lv, mech), by_pol in sorted(grouped.items()):
         or_eps = by_pol.get("oracle_comm", [])
         nc_eps = by_pol.get("strong_no_comm", [])
+        if not or_eps or not nc_eps:
+            raise ValueError(f"level {lv} {mech}: Delta J_oracle needs episodes of both oracle_comm and strong_no_comm "
+                             f"(got {len(or_eps)} and {len(nc_eps)}); a policy that was not run is not a policy that scores 0")
         j_or = _mean([_obj(e) for e in or_eps])
         j_nc = _mean([_obj(e) for e in nc_eps])
         delta_j = cs.compute_delta_j_oracle(j_or, j_nc)
@@ -349,7 +352,7 @@ def evaluate_with_runner(
 
 async def evaluate_oracle_v8_browser(
     pool: br.RolloutPool,
-    oracle_policy: tt.TeacherPolicy,
+    policy: tt.TeacherPolicy,
     levels: Sequence[int],
     mechanisms: Sequence[str] = ("mech1", "mech2"),
     *,
@@ -358,9 +361,9 @@ async def evaluate_oracle_v8_browser(
     greedy: bool = True,
     allow_holdout: bool = False,
 ) -> list[EpisodeOutcome]:
-    """Fast in-page V8 evaluation for `oracle_comm` MLP weights across levels & conflict mechanisms."""
-    weights = oracle_policy.export_v8_weights()
-    obs_ver = 2 if oracle_policy.obs_dim == to.OBS_DIM_V2 else 1
+    """Fast in-page V8 evaluation of either teacher (`policy.mode`) across levels & conflict mechanisms."""
+    weights = policy.export_v8_weights()
+    obs_ver = 2 if policy.obs_dim == to.OBS_DIM_V2 else 1
     outcomes: list[EpisodeOutcome] = []
     for lv in levels:
         cs.assert_not_holdout(lv, allow_holdout=allow_holdout)
@@ -389,7 +392,7 @@ async def evaluate_oracle_v8_browser(
                     "greedy": bool(greedy),
                     "obs": False,
                     "obsVersion": obs_ver,
-                    "comm": True,
+                    "comm": policy.comm_enabled,
                     "dagNodes": dag_nodes,
                 },
             )
@@ -398,7 +401,7 @@ async def evaluate_oracle_v8_browser(
                     EpisodeOutcome(
                         level=int(lv),
                         mechanism=str(mech),
-                        policy_name="oracle_comm",
+                        policy_name=policy.mode,
                         seed=int(seed),
                         success=(ep["outcome"] == "success"),
                         team_return=10.0 if ep["outcome"] == "success" else (-5.0 if ep["outcome"] == "death" else 0.0),
@@ -416,6 +419,7 @@ async def evaluate_oracle_v8_browser(
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--oracle-ckpt", type=Path, required=True, help="Path to oracle_comm teacher checkpoint (.pt)")
+    ap.add_argument("--no-comm-ckpt", type=Path, required=True, help="Path to strong_no_comm teacher checkpoint (.pt)")
     ap.add_argument("--levels", type=int, nargs="+", default=list(DEFAULT_CONFLICT_LEVELS) + list(DEFAULT_SILENT_CONTROLS))
     ap.add_argument("--mechanisms", nargs="+", default=["mech1", "mech2"], choices=cs.MECHANISMS)
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
@@ -425,19 +429,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--allow-holdout", action="store_true")
     args = ap.parse_args(argv)
 
-    oracle = tt.TeacherPolicy.from_checkpoint(args.oracle_ckpt, device="cpu")
+    policies = [tt.TeacherPolicy.from_checkpoint(p, device="cpu") for p in (args.oracle_ckpt, args.no_comm_ckpt)]
+    if [p.mode for p in policies] != ["oracle_comm", "strong_no_comm"]:
+        ap.error(f"expected an oracle_comm and a strong_no_comm checkpoint, got {[p.mode for p in policies]}")
 
     async def _run() -> list[EpisodeOutcome]:
         async with br.RolloutPool(pages=1) as pool:
-            return await evaluate_oracle_v8_browser(
+            return [o for p in policies for o in await evaluate_oracle_v8_browser(
                 pool,
-                oracle,
+                p,
                 args.levels,
                 args.mechanisms,
                 seeds=args.seeds,
                 max_steps=args.max_steps,
                 allow_holdout=args.allow_holdout,
-            )
+            )]
 
     outcomes = asyncio.run(_run())
     report = aggregate_oracle_delta(outcomes, metric=args.metric)

@@ -234,7 +234,7 @@
   }
 
   function finished(s) {
-    return !!((s.ended && s.door1 && s.door1.isUp && s.door2 && s.door2.isUp) || s.pers1.dying || s.pers2.dying);
+    return !!(s.ended || s.pers1.dying || s.pers2.dying);
   }
 
   var masked = false;

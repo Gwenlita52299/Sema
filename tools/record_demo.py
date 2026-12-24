@@ -30,6 +30,7 @@ import base64
 import datetime as dt
 import json
 import logging
+import os
 import statistics
 import sys
 import time
@@ -153,6 +154,20 @@ def make_manager(url: str, seed: int | None, width: int, height: int):
     from env.browser_manager import BrowserConfig, BrowserGameManager
 
     class RecorderBrowser(BrowserGameManager):
+        async def _launch_browser(self) -> None:
+            """SEMA_CHROMIUM=<path>: use this Chromium instead of the build bundled with the pinned playwright."""
+            exe = os.environ.get("SEMA_CHROMIUM")
+            if not exe:
+                return await super()._launch_browser()
+            from playwright.async_api import async_playwright
+
+            self._playwright = await async_playwright().start()
+            self.browser = await self._playwright.chromium.launch(
+                headless=self.config.headless, executable_path=exe, args=self._browser_launch_args())
+            self.context = await self.browser.new_context(
+                viewport={"width": self.config.width, "height": self.config.height}, service_workers="block")
+            self.page = await self.context.new_page()
+
         async def _install_page_scripts(self) -> None:
             await super()._install_page_scripts()
             await self.page.add_init_script(MECH_JS.read_text(encoding="utf-8"))
