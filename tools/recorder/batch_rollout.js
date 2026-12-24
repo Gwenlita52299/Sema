@@ -56,13 +56,15 @@
     var leb = function (n) { var o = []; do { var b = n & 127; n >>>= 7; o.push(n ? b | 128 : b); } while (n); return o; };
     var sec = function (id, body) { return [id].concat(leb(body.length), body); };
     var str = function (s) { return leb(s.length).concat(s.split("").map(function (c) { return c.charCodeAt(0); })); };
-    var I32 = 0x7f, V128 = 0x7b, get = function (i) { return [0x20, i]; }, set = function (i) { return [0x21, i]; };
+    var I32 = 0x7f, F32 = 0x7d, V128 = 0x7b, get = function (i) { return [0x20, i]; }, set = function (i) { return [0x21, i]; };
     var c32 = function (n) { return [0x41].concat(n < 64 ? [n] : [n & 127 | 128, n >> 7]); };        // 0 <= n < 8192
-    var add = [0x6a], mul = [0x6c], ltu = [0x49], vload = function (o) { return [0xfd, 0, 4].concat(leb(o)); };
+    var add = [0x6a], mul = [0x6c], ltu = [0x49], eqz = [0x45], shl = [0x74];
+    var vload = function (o) { return [0xfd, 0, 4].concat(leb(o)); };
     var vstore = function (o) { return [0xfd, 11, 4].concat(leb(o)); };
     var fadd = [0xfd, 0xe4, 1], fmul = [0xfd, 0xe6, 1], fmax = [0xfd, 0xe9, 1], splat = [0xfd, 0x13];
+    var call = function (i) { return [0x10, i]; };
     var cat = function () { return Array.prototype.concat.apply([], arguments); };
-    // layer(x, w, nIn, y, nOut): y[j] += sum_i x[i] * w[i][j]; inputs that are 0 are skipped; nOut a multiple of 16
+    // 0: layer(x, w, nIn, y, nOut): y[j] += sum_i x[i] * w[i][j]; inputs that are 0 are skipped; nOut a multiple of 16
     var X = 0, W = 1, NI = 2, Y = 3, NO = 4, XE = 5, YE = 6, P = 7, ROW = 8, V = 9;
     var body = [];
     [0, 16, 32, 48].forEach(function (o) {
@@ -78,15 +80,126 @@
         [0x0b],
         get(X), c32(4), add, set(X), get(X), get(XE), ltu, [0x0d, 0],
       [0x0b], [0x0b]);
-    // relu(y, n): n a multiple of 4
+    // 1: relu(y, n): n a multiple of 4
     var relu = cat([1, 1, I32], get(0), get(1), c32(4), mul, add, set(2),
       [0x03, 0x40], get(0), get(0), vload(0), [0x43, 0, 0, 0, 0], splat, fmax, vstore(0),
       get(0), c32(16), add, set(0), get(0), get(2), ltu, [0x0d, 0], [0x0b], [0x0b]);
+    // 2: layer2(x0, x1, wp, nIn, y0, y1, nOut, pOff, pA, pB): register-tiled, compact-nonzero, bit-exact batch=2
+    //    wp is tile-packed [nOut/16][nIn][16]; 8 v128 accumulators stay in registers across all active inputs i.
+    var X0 = 0, X1 = 1, WP = 2, NI2 = 3, Y0 = 4, Y1 = 5, NO2 = 6, POFF = 7, PA = 8, PB = 9;
+    var IDX = 10, CNT = 11, OFF4 = 12, TSTR = 13, Y0E = 14, K = 15, WROW = 16;
+    var FA = 17, FB = 18;
+    var Y00 = 19, Y01 = 20, Y02 = 21, Y03 = 22, Y10 = 23, Y11 = 24, Y12 = 25, Y13 = 26, VA = 27, VB = 28, WV = 29;
+    var rOnly0 = [], rOnly1 = [], rBoth = [];
+    [0, 16, 32, 48].forEach(function (o, idx) {
+      var r0 = Y00 + idx, r1 = Y10 + idx;
+      rOnly0 = cat(rOnly0, get(r0), get(WROW), vload(o), get(VA), fmul, fadd, set(r0));
+      rOnly1 = cat(rOnly1, get(r1), get(WROW), vload(o), get(VB), fmul, fadd, set(r1));
+      rBoth = cat(rBoth,
+        get(WROW), vload(o), set(WV),
+        get(r0), get(WV), get(VA), fmul, fadd, set(r0),
+        get(r1), get(WV), get(VB), fmul, fadd, set(r1));
+    });
+    var loadAcc = [], storeAcc = [];
+    [0, 16, 32, 48].forEach(function (o, idx) {
+      loadAcc = cat(loadAcc, get(Y0), vload(o), set(Y00 + idx), get(Y1), vload(o), set(Y10 + idx));
+      storeAcc = cat(storeAcc, get(Y0), get(Y00 + idx), vstore(o), get(Y1), get(Y10 + idx), vstore(o));
+    });
+    var layer2 = cat([3, 7, I32, 2, F32, 11, V128],
+      // Phase 1: compact active inputs (x0[i] != 0 || x1[i] != 0) in exact order i = 0..nIn-1
+      c32(0), set(IDX), c32(0), set(CNT),
+      [0x03, 0x40],
+        get(IDX), c32(2), shl, set(OFF4),
+        get(X0), get(OFF4), add, [0x2a, 2, 0], set(FA),
+        get(X1), get(OFF4), add, [0x2a, 2, 0], set(FB),
+        get(FA), [0x43, 0, 0, 0, 0], [0x5b],
+        [0x04, 0x40],
+          get(FB), [0x43, 0, 0, 0, 0], [0x5b],
+          [0x04, 0x40],                                    // both 0: skip
+          [0x05],
+            get(POFF), get(CNT), add, get(IDX), c32(6), shl, [0x36, 2, 0],
+            get(PA), get(CNT), add, get(FA), [0x38, 2, 0],
+            get(PB), get(CNT), add, get(FB), [0x38, 2, 0],
+            get(CNT), c32(4), add, set(CNT),
+          [0x0b],
+        [0x05],
+          get(POFF), get(CNT), add, get(IDX), c32(6), shl, [0x36, 2, 0],
+          get(PA), get(CNT), add, get(FA), [0x38, 2, 0],
+          get(PB), get(CNT), add, get(FB), [0x38, 2, 0],
+          get(CNT), c32(4), add, set(CNT),
+        [0x0b],
+        get(IDX), c32(1), add, set(IDX), get(IDX), get(NI2), ltu, [0x0d, 0],
+      [0x0b],
+      // Phase 2: if cnt > 0, tile over outputs (16 floats per tile) keeping 8 v128 accumulators in registers
+      get(CNT), eqz,
+      [0x04, 0x40],
+      [0x05],
+        get(NI2), c32(6), shl, set(TSTR),                  // tileStride = nIn * 64 bytes
+        get(Y0), get(NO2), c32(2), shl, add, set(Y0E),
+        [0x03, 0x40],                                      // loop over output tiles
+          loadAcc,
+          c32(0), set(K),
+          [0x03, 0x40],                                    // loop over active inputs k = 0..cnt-4 step 4
+            get(WP), get(POFF), get(K), add, [0x28, 2, 0], add, set(WROW),
+            get(PA), get(K), add, [0x2a, 2, 0], set(FA),
+            get(PB), get(K), add, [0x2a, 2, 0], set(FB),
+            get(FA), [0x43, 0, 0, 0, 0], [0x5b],
+            [0x04, 0x40], get(FB), splat, set(VB), rOnly1,
+            [0x05],
+              get(FB), [0x43, 0, 0, 0, 0], [0x5b],
+              [0x04, 0x40], get(FA), splat, set(VA), rOnly0,
+              [0x05], get(FA), splat, set(VA), get(FB), splat, set(VB), rBoth,
+              [0x0b],
+            [0x0b],
+            get(K), c32(4), add, set(K), get(K), get(CNT), ltu, [0x0d, 0],
+          [0x0b],
+          storeAcc,
+          get(WP), get(TSTR), add, set(WP),
+          get(Y0), c32(64), add, set(Y0),
+          get(Y1), c32(64), add, set(Y1),
+          get(Y0), get(Y0E), ltu, [0x0d, 0],
+        [0x0b],
+      [0x0b], [0x0b]);
+    // 3: copy(dst, src, n): n a multiple of 4 floats
+    var copy = cat([1, 1, I32], get(0), get(2), c32(4), mul, add, set(3),
+      [0x03, 0x40], get(0), get(1), vload(0), vstore(0),
+      get(0), c32(16), add, set(0), get(1), c32(16), add, set(1), get(0), get(3), ltu, [0x0d, 0], [0x0b], [0x0b]);
+    // 4: mlp2(x0, x1, wp1, b1, h10, h11, wp2, b2, h20, h21, wp3, b3, y0, y1, nIn, pOff, pA, pB)
+    var mlp2 = cat([0],
+      get(4), get(3), c32(HIDDEN), call(3), get(5), get(3), c32(HIDDEN), call(3),
+      get(0), get(1), get(2), get(14), get(4), get(5), c32(HIDDEN), get(15), get(16), get(17), call(2),
+      get(4), c32(HIDDEN), call(1), get(5), c32(HIDDEN), call(1),
+      get(8), get(7), c32(HIDDEN), call(3), get(9), get(7), c32(HIDDEN), call(3),
+      get(4), get(5), get(6), c32(HIDDEN), get(8), get(9), c32(HIDDEN), get(15), get(16), get(17), call(2),
+      get(8), c32(HIDDEN), call(1), get(9), c32(HIDDEN), call(1),
+      get(12), get(11), c32(OUT), call(3), get(13), get(11), c32(OUT), call(3),
+      get(8), get(9), get(10), c32(HIDDEN), get(12), get(13), c32(OUT), get(15), get(16), get(17), call(2),
+      [0x0b]);
+    var t2 = [0x60, 10], t4 = [0x60, 18];
+    for (var ti = 0; ti < 10; ti++) t2.push(I32);
+    t2.push(0);
+    for (var tj = 0; tj < 18; tj++) t4.push(I32);
+    t4.push(0);
     return new Uint8Array(cat([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0],
-      sec(1, cat([2, 0x60, 5, I32, I32, I32, I32, I32, 0], [0x60, 2, I32, I32, 0])),
-      sec(3, [2, 0, 1]), sec(5, [1, 0, 16]),               // 16 pages = 1 MiB
-      sec(7, cat([3], str("mem"), [2, 0], str("layer"), [0, 0], str("relu"), [0, 1])),
-      sec(10, cat([2], leb(layer.length), layer, leb(relu.length), relu))));
+      sec(1, cat([5,
+        0x60, 5, I32, I32, I32, I32, I32, 0,
+        0x60, 2, I32, I32, 0], t2, [0x60, 3, I32, I32, I32, 0], t4)),
+      sec(3, [5, 0, 1, 2, 3, 4]), sec(5, [1, 0, 32]),     // 32 pages = 2 MiB (holds unpacked + tile-packed weights)
+      sec(7, cat([6], str("mem"), [2, 0], str("layer"), [0, 0], str("relu"), [0, 1],
+                      str("layer2"), [0, 2], str("copy"), [0, 3], str("mlp2"), [0, 4])),
+      sec(10, cat([5], leb(layer.length), layer, leb(relu.length), relu, leb(layer2.length), layer2,
+                       leb(copy.length), copy, leb(mlp2.length), mlp2))));
+  }
+
+  function packTiles(src, dst, nIn, nOut) {                // [nIn][nOut] -> [nOut/16][nIn][16] for register-tiled WASM SIMD
+    var nTiles = nOut >> 4;
+    for (var t = 0; t < nTiles; t++) {
+      var oBase = t << 4, dBase = t * nIn * 16;
+      for (var i = 0; i < nIn; i++) {
+        var s = i * nOut + oBase, d = dBase + (i << 4);
+        for (var j = 0; j < 16; j++) dst[d + j] = src[s + j];
+      }
+    }
   }
 
   function toFloats(w) {
@@ -113,21 +226,32 @@
       var view = function (p, cnt) { return new Float32Array(buf, p, cnt); };
       n = nets[inDim] = { ex: ex, inDim: inDim };
       [["w1", inDim * HIDDEN], ["b1", HIDDEN], ["w2", HIDDEN * HIDDEN], ["b2", HIDDEN], ["w3", HIDDEN * OUT], ["b3", OUT],
-       ["x", inDim], ["h1", HIDDEN], ["h2", HIDDEN], ["y", OUT]].forEach(function (d) {
+       ["wp1", inDim * HIDDEN], ["wp2", HIDDEN * HIDDEN], ["wp3", HIDDEN * OUT],
+       ["nzOff", inDim], ["nzA", inDim], ["nzB", inDim],
+       ["x", inDim], ["x1", inDim], ["h1", HIDDEN], ["h1b", HIDDEN], ["h2", HIDDEN], ["h2b", HIDDEN], ["y", OUT], ["yb", OUT]].forEach(function (d) {
         var p = alloc(d[1]);
         n[d[0]] = view(p, d[1]); n["p_" + d[0]] = p;
       });
     }
     var o = 0;
     ["w1", "b1", "w2", "b2", "w3", "b3"].forEach(function (k) { n[k].set(w.subarray(o, o + n[k].length)); o += n[k].length; });
+    packTiles(n.w1, n.wp1, inDim, HIDDEN);
+    packTiles(n.w2, n.wp2, HIDDEN, HIDDEN);
+    packTiles(n.w3, n.wp3, HIDDEN, OUT);
     return n;
   }
 
-  function forward(n) {                                    // n.x -> n.y
+  function forward(n) {                                    // n.x -> n.y (batch=1)
     n.h1.set(n.b1); n.ex.layer(n.p_x, n.p_w1, n.inDim, n.p_h1, HIDDEN); n.ex.relu(n.p_h1, HIDDEN);
     n.h2.set(n.b2); n.ex.layer(n.p_h1, n.p_w2, HIDDEN, n.p_h2, HIDDEN); n.ex.relu(n.p_h2, HIDDEN);
     n.y.set(n.b3); n.ex.layer(n.p_h2, n.p_w3, HIDDEN, n.p_y, OUT);
     return n.y;
+  }
+
+  function forward2(n) {                                   // (n.x, n.x1) -> (n.y, n.yb) bit-exact register-tiled batch=2
+    n.ex.mlp2(n.p_x, n.p_x1, n.p_wp1, n.p_b1, n.p_h1, n.p_h1b,
+              n.p_wp2, n.p_b2, n.p_h2, n.p_h2b,
+              n.p_wp3, n.p_b3, n.p_y, n.p_yb, n.inDim, n.p_nzOff, n.p_nzA, n.p_nzB);
   }
 
   // ---------------------------------------------------------------- level
@@ -158,37 +282,71 @@
   }
 
   var level = null;                                        // tables of the current level start
+  function makeQuietPart() {
+    return { visible: true, rotation: 0, renderOrderID: 0, frameName: "", scale: { set: silent }, animations: { play: silent, stop: silent } };
+  }
+  function makeQuietParts() {
+    return { head: makeQuietPart(), legs: makeQuietPart(), ice: makeQuietPart() };
+  }
   function prepare(g, s) {
     if (level && level.s === s) return level;
     var solid = new Float32Array(MAP_W * MAP_H), liquid = new Uint8Array(MAP_W * MAP_H);
+    var liqFb = new Int8Array(MAP_W * MAP_H), liqWg = new Int8Array(MAP_W * MAP_H);
     for (var y = 0; y < MAP_H; y++) for (var x = 0; x < MAP_W; x++) {
-      var t = s.ground.getTileAt(x, y), k = t && t.properties ? t.properties.type : undefined;
-      if (k === 0) solid[y * MAP_W + x] = 1;
-      else if (k >= 1 && k <= 4) solid[y * MAP_W + x] = 0.5;
-      else if (k >= 5 && k <= 7) { liquid[y * MAP_W + x] = k; solid[y * MAP_W + x] = 1; }
-      else if (k !== undefined && k !== -1) solid[y * MAP_W + x] = 1;       // ice, snow
+      var t = s.ground.getTileAt(x, y), k = t && t.properties ? t.properties.type : undefined, idx = y * MAP_W + x;
+      if (k === 0) solid[idx] = 1;
+      else if (k >= 1 && k <= 4) solid[idx] = 0.5;
+      else if (k >= 5 && k <= 7) {
+        liquid[idx] = k; solid[idx] = 1;
+        liqFb[idx] = k === 6 ? -1 : 1;
+        liqWg[idx] = k === 5 ? -1 : 1;
+      }
+      else if (k !== undefined && k !== -1) solid[idx] = 1;       // ice, snow
     }
     if (s.objects.length > MAX_DEV) throw new Error("[SemaRollout] more than " + MAX_DEV + " devices");
     var devices = s.objects.map(function (o) {
       var pr = o.options.properties || {};
       var gRaw = pr.group !== undefined && pr.group !== null ? parseInt(pr.group, 10) : null;
+      var p1 = o.platform1 && o.platform1.body && o.platform1.body.data;
+      var p2 = o.platform2 && o.platform2.body && o.platform2.body.data;
+      var tKind = (p1 && p2) ? 1 : (o.joint && o.joint.GetJointTranslation ? 2 : 0);
       return { o: o, typeName: o.options.type || "", type: (TYPE[o.options.type] || 0) / 8, body: bodyOf(o), joint: o.joint,
-               p1: o.platform1 && o.platform1.body && o.platform1.body.data, p2: o.platform2 && o.platform2.body && o.platform2.body.data,
+               p1: p1, p2: p2, travelKind: tKind,
                x: o.options.x, y: o.options.y, groupInt: isNaN(gRaw) ? null : gRaw, group: (parseInt(pr.group, 10) || 0) / 8 };
     });
-    var synced = [];                                       // sprites that follow a body
-    for (var b = g.physics.box2d.world.m_bodyList; b; b = b.m_next) if (b.parent && b.parent.sprite) synced.push(b.parent.sprite);
+    var devObjs = devices.map(function (d) { return d.o; });
+    var synced = [], hasPreSolve = false, hasPostSolve = false;
+    for (var b = g.physics.box2d.world.m_bodyList; b; b = b.m_next) {
+      if (b.m_type !== 0 && b.parent && b.parent.sprite) synced.push(b.parent.sprite);
+      var bp = b.parent;
+      if (bp) {
+        for (var pk in bp._bodyPresolveCallbacks) { hasPreSolve = true; break; }
+        if (!hasPreSolve) for (var pk2 in bp._fixturePresolveCallbacks) { hasPreSolve = true; break; }
+        if (!hasPreSolve) for (var pk3 in bp._categoryPresolveCallbacks) { hasPreSolve = true; break; }
+        for (var qk in bp._bodyPostsolveCallbacks) { hasPostSolve = true; break; }
+        if (!hasPostSolve) for (var qk2 in bp._fixturePostsolveCallbacks) { hasPostSolve = true; break; }
+        if (!hasPostSolve) for (var qk3 in bp._categoryPostsolveCallbacks) { hasPostSolve = true; break; }
+      }
+    }
     var doors = [s.door1, s.door2].map(function (d) {
       var f = d.sprite.animations._outputFrames;
-      return { d: d, base: f[0], span: f.length - 1 };
+      return { d: d, sp: d.sprite, base: f[0], span: f.length - 1 };
     });
-    level = { s: s, solid: solid, liquid: liquid, devices: devices, synced: synced, doors: doors, order: updateOrder(s) };
+    var quietSounds = {}, qInst = { isPlaying: true, stopInstance: silent, stop: silent, volume: 0 };
+    var qPlayInst = function () { return qInst; };
+    for (var sk in s.sounds) quietSounds[sk] = { play: silent, stop: silent, playInstance: qPlayInst, volume: 0, loop: false };
+    level = { s: s, solid: solid, liquid: liquid, liqFb: liqFb, liqWg: liqWg,
+              devices: devices, devObjs: devObjs, was: new Int32Array(devices.length),
+              synced: synced, doors: doors, order: updateOrder(s),
+              hasPreSolve: hasPreSolve, hasPostSolve: hasPostSolve,
+              quietSounds: quietSounds, quietParts0: makeQuietParts(), quietParts1: makeQuietParts() };
+    level.frame = makeFrame(g, level);
     return level;
   }
 
   function doorProg(d) { return Math.max(0, Math.min(1, ((d.d.currentFrac || 0) - d.base) / d.span)); }
 
-  function observe(x, lv, role, left) {                    // role 0 = Fireboy (door1), 1 = Watergirl (door2)
+  function observe(x, lv, role, left, skipZeroTail) {      // role 0 = Fireboy (door1), 1 = Watergirl (door2)
     var s = lv.s, p = role === 0 ? s.pers1 : s.pers2, b = p.body.data, px = -b.m_xf.p.x * TILE, py = -b.m_xf.p.y * TILE, i, k;
     var v = b.m_linearVelocity;
     x[0] = px / 1248; x[1] = py / 928; x[2] = -v.x / 10; x[3] = -v.y / 16;
@@ -196,28 +354,41 @@
     x[7] = p.isOnLiquid ? 1 : 0; x[8] = p.isOnIce ? 1 : 0; x[9] = role === 0 ? 1 : 0;
     x[10] = p.facing === "left" ? -1 : p.facing === "right" ? 1 : 0; x[11] = left;
     var own = lv.doors[role], other = lv.doors[1 - role];
-    x[12] = (own.d.sprite.x - px) / 1248; x[13] = (own.d.sprite.y - py) / 928;
+    x[12] = (own.sp.x - px) / 1248; x[13] = (own.sp.y - py) / 928;
     x[14] = own.d.isOpen ? 1 : 0; x[15] = own.d.isUp ? 1 : 0; x[16] = doorProg(own);
     x[17] = other.d.isOpen ? 1 : 0; x[18] = other.d.isUp ? 1 : 0; x[19] = doorProg(other);
-    var cx = Math.floor(px / TILE), cy = Math.floor(py / TILE), safe = role === 0 ? 6 : 5;
+    var cx = Math.floor(px / TILE), cy = Math.floor(py / TILE);
+    var solid = lv.solid, liq = role === 0 ? lv.liqFb : lv.liqWg;
     i = 20;
-    for (var r = cy - 4; r <= cy + 4; r++) for (var c = cx - 5; c <= cx + 5; c++, i++) {
-      if (r < 0 || c < 0 || r >= MAP_H || c >= MAP_W) { x[i] = 1; x[i + 99] = 0; continue; }
-      k = r * MAP_W + c;
-      x[i] = lv.solid[k];
-      x[i + 99] = lv.liquid[k] === 0 ? 0 : lv.liquid[k] === safe ? -1 : 1;
+    if (cx >= 5 && cx < MAP_W - 5 && cy >= 4 && cy < MAP_H - 4) {
+      var rStart = (cy - 4) * MAP_W + (cx - 5);
+      for (var dr = 0; dr < 9; dr++, rStart += MAP_W) {
+        for (var dc = 0; dc < 11; dc++, i++) {
+          k = rStart + dc;
+          x[i] = solid[k];
+          x[i + 99] = liq[k];
+        }
+      }
+    } else {
+      for (var r = cy - 4; r <= cy + 4; r++) for (var c = cx - 5; c <= cx + 5; c++, i++) {
+        if (r < 0 || c < 0 || r >= MAP_H || c >= MAP_W) { x[i] = 1; x[i + 99] = 0; continue; }
+        k = r * MAP_W + c;
+        x[i] = solid[k];
+        x[i + 99] = liq[k];
+      }
     }
+    var devs = lv.devices, nDev = devs.length;
     i = 218;
-    for (var n = 0; n < lv.devices.length; n++, i += 7) {
-      var d = lv.devices[n], db = d.body, dx = d.x, dy = d.y;
+    for (var n = 0; n < nDev; n++, i += 7) {
+      var d = devs[n], db = d.body, dx = d.x, dy = d.y;
       if (db) { dx = -db.m_xf.p.x * TILE; dy = -db.m_xf.p.y * TILE; }
       x[i] = d.type; x[i + 1] = (dx - px) / 1248; x[i + 2] = (dy - py) / 928;
       x[i + 3] = +d.o.state || 0;
-      x[i + 4] = d.p1 && d.p2 ? (d.p2.m_xf.p.y - d.p1.m_xf.p.y) * TILE / 928
-        : d.joint && d.joint.GetJointTranslation ? d.joint.GetJointTranslation() : 0;
+      x[i + 4] = d.travelKind === 1 ? (d.p2.m_xf.p.y - d.p1.m_xf.p.y) * TILE / 928
+        : d.travelKind === 2 ? d.joint.GetJointTranslation() : 0;
       x[i + 5] = db ? db.m_sweep.a / Math.PI : 0; x[i + 6] = d.group;
     }
-    for (; i < OBS_DIM; i++) x[i] = 0;
+    if (!skipZeroTail) { for (; i < OBS_DIM; i++) x[i] = 0; }
   }
 
   // ---------------------------------------------------------------- v2 TaskQueue, Mech I/II & Information-Shielded obs (384-dim)
@@ -465,41 +636,281 @@
     return (sa.m_type === 2 && faceApart(sa, u, vb, nb, w, reach)) || (sb.m_type === 2 && faceApart(sb, w, va, na, u, reach));
   }
 
-  var engineTOI = null;
-  function solveTOI(st) {                                  // b2World.SolveTOI when no contact can touch, else the engine's
-    var B = window.box2d, BF = B.b2BodyFlag, CF = B.b2ContactFlag, first = this.m_contactManager.m_contactList, c, b;
+  // Cached Box2D integer flag constants & scratch objects (populated once in shortcuts())
+  var BF_AWAKE = 0, BF_ISLAND = 0, BF_BULLET = 0, BF_ACTIVE = 0, BF_AUTOSLEEP = 0;
+  var CF_ENABLED = 0, CF_ISLAND = 0, CF_TOI = 0, CF_FILTER = 0, CF_TOUCHING = 0;
+  var WF_NEW_FIXTURE = 0, WF_LOCKED = 0, WF_CLEAR_FORCES = 0;
+  var TOI_TOUCHING = 0, TOI_LIMIT = 1, STEP_OBJ = null, TEST_OVERLAP_SHAPE = null;
+  var MAX_TRANS = 0, MAX_TRANS_SQ = 0, MAX_ROT = 0, MAX_ROT_SQ = 0;
+  var LIN_SLEEP_SQ = 0, ANG_SLEEP_SQ = 0, TIME_TO_SLEEP = 0, MAX_FLOAT = 0;
+  var ISLAND_SOLVER_DATA = null, ISLAND_CS_DEF = null, ISLAND_CS = null;
+  var HAS_PRESOLVE = true, HAS_POSTSOLVE = true;
+  var DISP_SCRATCH = { x: 0, y: 0 };
+
+  function syncFixtures() {                                // b2Body.SynchronizeFixtures, bit-exact with inlined AABB & fat-box check
+    var sw = this.m_sweep, xf = this.m_xf, bp = this.m_world.m_contactManager.m_broadPhase;
+    var a0 = sw.a0, a1 = sw.a, c0x = sw.c0.x, c0y = sw.c0.y, c1x = sw.c.x, c1y = sw.c.y;
+    var same = a0 === a1 && c0x === c1x && c0y === c1y;
+    var q1c = xf.q.c, q1s = xf.q.s, p1x = xf.p.x, p1y = xf.p.y;
+    var q0c = q1c, q0s = q1s, p0x = p1x, p0y = p1y;
+    if (!same) {
+      if (a0 !== a1) {
+        if (a0 === 0) { q0c = 1; q0s = 0; } else { q0c = Math.cos(a0); q0s = Math.sin(a0); }
+      }
+      var lc = sw.localCenter;
+      p0x = c0x - (q0c * lc.x - q0s * lc.y);
+      p0y = c0y - (q0s * lc.x + q0c * lc.y);
+    }
+    var xf1 = null;
+    for (var f = this.m_fixtureList; f; f = f.m_next) {
+      if (f.m_proxyCount !== 1) {
+        if (f.m_proxyCount === 0) continue;
+        if (!xf1) { xf1 = origSyncFix.s_xf1; xf1.q.c = q0c; xf1.q.s = q0s; xf1.p.x = p0x; xf1.p.y = p0y; }
+        f.Synchronize(bp, xf1, xf);
+        continue;
+      }
+      var e = f.m_proxies[0], sh = f.m_shape, st = sh.m_type, r = sh.m_radius;
+      var lx, ly, ux, uy, vx, vy, tx, ty;
+      if (st === 2) {                                      // b2PolygonShape
+        var vs = sh.m_vertices, cnt = sh.m_count, v0 = vs[0];
+        lx = ux = q1c * v0.x - q1s * v0.y + p1x;
+        ly = uy = q1s * v0.x + q1c * v0.y + p1y;
+        for (var i = 1; i < cnt; ++i) {
+          vx = vs[i].x; vy = vs[i].y;
+          tx = q1c * vx - q1s * vy + p1x; ty = q1s * vx + q1c * vy + p1y;
+          if (tx < lx) lx = tx; else if (tx > ux) ux = tx;
+          if (ty < ly) ly = ty; else if (ty > uy) uy = ty;
+        }
+        if (!same) {
+          var l0x, l0y, u0x, u0y;
+          l0x = u0x = q0c * v0.x - q0s * v0.y + p0x;
+          l0y = u0y = q0s * v0.x + q0c * v0.y + p0y;
+          for (var j = 1; j < cnt; ++j) {
+            vx = vs[j].x; vy = vs[j].y;
+            tx = q0c * vx - q0s * vy + p0x; ty = q0s * vx + q0c * vy + p0y;
+            if (tx < l0x) l0x = tx; else if (tx > u0x) u0x = tx;
+            if (ty < l0y) l0y = ty; else if (ty > u0y) u0y = ty;
+          }
+          if (l0x < lx) lx = l0x;
+          if (l0y < ly) ly = l0y;
+          if (u0x > ux) ux = u0x;
+          if (u0y > uy) uy = u0y;
+        }
+        lx -= r; ly -= r; ux += r; uy += r;
+      } else if (st === 0) {                               // b2CircleShape
+        var mp = sh.m_p;
+        tx = q1c * mp.x - q1s * mp.y + p1x; ty = q1s * mp.x + q1c * mp.y + p1y;
+        lx = tx - r; ly = ty - r; ux = tx + r; uy = ty + r;
+        if (!same) {
+          var t0x = q0c * mp.x - q0s * mp.y + p0x, t0y = q0s * mp.x + q0c * mp.y + p0y;
+          var a0l = t0x - r, a0b = t0y - r, a0u = t0x + r, a0t = t0y + r;
+          if (a0l < lx) lx = a0l;
+          if (a0b < ly) ly = a0b;
+          if (a0u > ux) ux = a0u;
+          if (a0t > uy) uy = a0t;
+        }
+      } else {
+        if (!xf1) { xf1 = origSyncFix.s_xf1; xf1.q.c = q0c; xf1.q.s = q0s; xf1.p.x = p0x; xf1.p.y = p0y; }
+        f.Synchronize(bp, xf1, xf);
+        continue;
+      }
+      var ea = e.aabb, elo = ea.lowerBound, ehi = ea.upperBound;
+      elo.x = lx; elo.y = ly; ehi.x = ux; ehi.y = uy;
+      var fat = e.proxy.aabb, flo = fat.lowerBound, fhi = fat.upperBound;
+      if (flo.x <= lx && flo.y <= ly && ux <= fhi.x && uy <= fhi.y) continue;
+      DISP_SCRATCH.x = p1x - p0x; DISP_SCRATCH.y = p1y - p0y;
+      bp.MoveProxy(e.proxy, ea, DISP_SCRATCH);
+    }
+  }
+
+  function circleSetupProxy(proxy) {                       // zero-alloc b2CircleShape.SetupDistanceProxy
+    var v = this._v1;
+    if (!v) v = this._v1 = [this.m_p]; else v[0] = this.m_p;
+    proxy.m_vertices = v; proxy.m_count = 1; proxy.m_radius = this.m_radius;
+  }
+
+  function contactUpdate(listener) {                       // b2Contact.Update without getter overhead
+    var oldM = this.m_manifold;
+    var curM = this.m_oldManifold;
+    this.m_oldManifold = oldM;
+    this.m_manifold = curM;
+    this.m_flags |= CF_ENABLED;
+    var touching = false;
+    var wasTouching = (this.m_flags & CF_TOUCHING) === CF_TOUCHING;
+    var fA = this.m_fixtureA, fB = this.m_fixtureB;
+    var sensor = fA.m_isSensor || fB.m_isSensor;
+    var bA = fA.m_body, bB = fB.m_body;
+    var xfA = bA.m_xf, xfB = bB.m_xf;
+    if (sensor) {
+      curM.pointCount = 0;
+      var eaA = fA.m_proxies[this.m_indexA].aabb, eaB = fB.m_proxies[this.m_indexB].aabb;
+      if (eaB.lowerBound.x - eaA.upperBound.x > 1e-5 || eaB.lowerBound.y - eaA.upperBound.y > 1e-5 ||
+          eaA.lowerBound.x - eaB.upperBound.x > 1e-5 || eaA.lowerBound.y - eaB.upperBound.y > 1e-5) {
+        touching = false;
+      } else {
+        touching = TEST_OVERLAP_SHAPE(fA.m_shape, this.m_indexA, fB.m_shape, this.m_indexB, xfA, xfB);
+      }
+    } else {
+      this.Evaluate(curM, xfA, xfB);
+      var pc = curM.pointCount;
+      touching = pc > 0;
+      var oldPc = oldM.pointCount, pts = curM.points, oldPts = oldM.points;
+      for (var i = 0; i < pc; ++i) {
+        var mp2 = pts[i];
+        mp2.normalImpulse = 0; mp2.tangentImpulse = 0;
+        var key = mp2.id.key;
+        for (var j = 0; j < oldPc; ++j) {
+          var mp1 = oldPts[j];
+          if (mp1.id.key === key) {
+            mp2.normalImpulse = mp1.normalImpulse;
+            mp2.tangentImpulse = mp1.tangentImpulse;
+            break;
+          }
+        }
+      }
+      if (touching !== wasTouching) { bA.SetAwake(true); bB.SetAwake(true); }
+    }
+    if (touching) this.m_flags |= CF_TOUCHING; else this.m_flags &= ~CF_TOUCHING;
+    if (listener) {
+      if (!wasTouching && touching) listener.BeginContact(this);
+      if (wasTouching && !touching) listener.EndContact(this);
+      if (HAS_PRESOLVE && !sensor && touching) listener.PreSolve(this, oldM);
+    }
+  }
+
+  function islandSolve(prof, st, gravity, allowSleep) {    // b2Island.Solve: skips contactSolver when 0 contacts & Report when no PostSolve
+    var f = st.dt, gx = gravity.x, gy = gravity.y, nB = this.m_bodyCount, nC = this.m_contactCount, nJ = this.m_jointCount;
+    var bodies = this.m_bodies, positions = this.m_positions, velocities = this.m_velocities, joints = this.m_joints, g, p;
+    for (g = 0; g < nB; ++g) {
+      var h = bodies[g], sw = h.m_sweep, lv = h.m_linearVelocity;
+      var pos = positions[g], vel = velocities[g], pc = pos.c, vv = vel.v;
+      var cx = sw.c.x, cy = sw.c.y, a = sw.a, vx = lv.x, vy = lv.y, w = h.m_angularVelocity;
+      sw.c0.x = cx; sw.c0.y = cy; sw.a0 = a;
+      if (h.m_type === 2) {
+        var gs = h.m_gravityScale, im = h.m_invMass, hf = h.m_force;
+        vx += f * (gs * gx + im * hf.x);
+        vy += f * (gs * gy + im * hf.y);
+        w += f * h.m_invI * h.m_torque;
+        var ld = 1 / (1 + f * h.m_linearDamping), ad = 1 / (1 + f * h.m_angularDamping);
+        vx *= ld; vy *= ld; w *= ad;
+      }
+      pc.x = cx; pc.y = cy; pos.a = a; vv.x = vx; vv.y = vy; vel.w = w;
+    }
+    var m = ISLAND_SOLVER_DATA;
+    m.step.Copy(st); m.positions = positions; m.velocities = velocities;
+    var cs = null;
+    if (nC > 0) {
+      var def = ISLAND_CS_DEF;
+      def.step.Copy(st); def.contacts = this.m_contacts; def.count = nC;
+      def.positions = positions; def.velocities = velocities; def.allocator = this.m_allocator;
+      cs = ISLAND_CS.Initialize(def);
+      cs.InitializeVelocityConstraints();
+      if (st.warmStarting) cs.WarmStart();
+    }
+    for (g = 0; g < nJ; ++g) joints[g].InitVelocityConstraints(m);
+    for (g = 0; g < st.velocityIterations; ++g) {
+      for (p = 0; p < nJ; ++p) joints[p].SolveVelocityConstraints(m);
+      if (cs !== null) cs.SolveVelocityConstraints();
+    }
+    if (cs !== null) cs.StoreImpulses();
+    for (g = 0; g < nB; ++g) {
+      var pos2 = positions[g], vel2 = velocities[g], pc2 = pos2.c, vv2 = vel2.v;
+      var vx2 = vv2.x, vy2 = vv2.y, w2 = vel2.w;
+      var qx = f * vx2, qy = f * vy2, q2 = qx * qx + qy * qy;
+      if (q2 > MAX_TRANS_SQ) {
+        var r = MAX_TRANS / Math.sqrt(q2);
+        vx2 *= r; vy2 *= r; vv2.x = vx2; vv2.y = vy2;
+      }
+      var rot = f * w2;
+      if (rot * rot > MAX_ROT_SQ) {
+        var rr = MAX_ROT / (rot < 0 ? -rot : rot);
+        w2 *= rr; vel2.w = w2;
+      }
+      pc2.x += f * vx2; pc2.y += f * vy2; pos2.a += f * w2;
+    }
+    var posSolved = false;
+    for (g = 0; g < st.positionIterations; ++g) {
+      var cOk = cs !== null ? cs.SolvePositionConstraints() : true, jOk = true;
+      for (p = 0; p < nJ; ++p) { var ok = joints[p].SolvePositionConstraints(m); jOk = jOk && ok; }
+      if (cOk && jOk) { posSolved = true; break; }
+    }
+    for (g = 0; g < nB; ++g) {
+      var x = bodies[g], pos3 = positions[g], vel3 = velocities[g], sw3 = x.m_sweep, xf3 = x.m_xf;
+      var nx = pos3.c.x, ny = pos3.c.y, na = pos3.a;
+      sw3.c.x = nx; sw3.c.y = ny; sw3.a = na;
+      x.m_linearVelocity.x = vel3.v.x; x.m_linearVelocity.y = vel3.v.y; x.m_angularVelocity = vel3.w;
+      var q3 = xf3.q;
+      if (q3.angle !== na) { q3.angle = na; q3.s = Math.sin(na); q3.c = Math.cos(na); }
+      var lc3 = sw3.localCenter;
+      xf3.p.x = nx - (q3.c * lc3.x - q3.s * lc3.y);
+      xf3.p.y = ny - (q3.s * lc3.x + q3.c * lc3.y);
+    }
+    if (HAS_POSTSOLVE && cs !== null) this.Report(cs.m_velocityConstraints);
+    if (allowSleep) {
+      var minSleep = MAX_FLOAT;
+      for (g = 0; g < nB; ++g) {
+        var b = bodies[g];
+        if (b.m_type === 0) continue;
+        var bvx = b.m_linearVelocity.x, bvy = b.m_linearVelocity.y, bw = b.m_angularVelocity;
+        if (!(b.m_flags & BF_AUTOSLEEP) || bw * bw > ANG_SLEEP_SQ || bvx * bvx + bvy * bvy > LIN_SLEEP_SQ) {
+          b.m_sleepTime = 0; minSleep = 0;
+        } else {
+          b.m_sleepTime += f;
+          if (b.m_sleepTime < minSleep) minSleep = b.m_sleepTime;
+        }
+      }
+      if (minSleep >= TIME_TO_SLEEP && posSolved) {
+        for (g = 0; g < nB; ++g) bodies[g].SetAwake(false);
+      }
+    }
+  }
+
+  var engineTOI = null, origSyncFix = null;
+  function solveTOI(st) {                                  // b2World.SolveTOI: per-contact fast filter; falls back only on real TOI impact
+    var first = this.m_contactManager.m_contactList, c, b;
     if (!this.m_stepComplete) return engineTOI.call(this, st);
+    var toiIn = engineTOI.s_toi_input, toiOut = engineTOI.s_toi_output;
     for (c = first; c; c = c.m_next) {
       var a = c.m_fixtureA, d = c.m_fixtureB;
-      if (!(c.m_flags & CF.e_enabledFlag) || a.m_isSensor || d.m_isSensor) continue;
+      if (!(c.m_flags & CF_ENABLED) || a.m_isSensor || d.m_isSensor) continue;
       var p = a.m_body, q = d.m_body;
-      if (!(p.m_type !== 0 && p.m_flags & BF.e_awakeFlag) && !(q.m_type !== 0 && q.m_flags & BF.e_awakeFlag)) continue;
-      if (p.m_type === 2 && !(p.m_flags & BF.e_bulletFlag) && q.m_type === 2 && !(q.m_flags & BF.e_bulletFlag)) continue;
-      if (!cannotTouch(c)) return engineTOI.call(this, st);
+      if (!(p.m_type !== 0 && (p.m_flags & BF_AWAKE)) && !(q.m_type !== 0 && (q.m_flags & BF_AWAKE))) continue;
+      if (p.m_type === 2 && !(p.m_flags & BF_BULLET) && q.m_type === 2 && !(q.m_flags & BF_BULLET)) continue;
+      if (cannotTouch(c)) continue;
+      if (p.m_sweep.alpha0 !== 0 || q.m_sweep.alpha0 !== 0) return engineTOI.call(this, st);
+      toiIn.proxyA.SetShape(a.m_shape, c.m_indexA);
+      toiIn.proxyB.SetShape(d.m_shape, c.m_indexB);
+      toiIn.sweepA.Copy(p.m_sweep);
+      toiIn.sweepB.Copy(q.m_sweep);
+      toiIn.tMax = 1;
+      fastTOI(toiOut, toiIn);
+      if (toiOut.state === TOI_TOUCHING && toiOut.t < TOI_LIMIT) return engineTOI.call(this, st);
     }
-    for (b = this.m_bodyList; b; b = b.m_next) if (b.m_type !== 0) { b.m_flags &= ~BF.e_islandFlag; b.m_sweep.alpha0 = 0; }
-    for (c = first; c; c = c.m_next) { c.m_flags &= ~(CF.e_toiFlag | CF.e_islandFlag); c.m_toiCount = 0; c.m_toi = 1; }
+    var nIsland = ~BF_ISLAND, nToiIsland = ~(CF_TOI | CF_ISLAND);
+    for (b = this.m_bodyList; b; b = b.m_next) if (b.m_type !== 0) { b.m_flags &= nIsland; b.m_sweep.alpha0 = 0; }
+    for (c = first; c; c = c.m_next) { c.m_flags &= nToiIsland; c.m_toiCount = 0; c.m_toi = 1; }
   }
 
   function collide() {                                     // b2ContactManager.Collide
-    var B = window.box2d, BF = B.b2BodyFlag, CF = B.b2ContactFlag, c = this.m_contactList;
+    var c = this.m_contactList, listener = this.m_contactListener, filter = this.m_contactFilter;
+    var nFilter = ~CF_FILTER;
     while (c) {
       var A = c.m_fixtureA, D = c.m_fixtureB, p = A.m_body, q = D.m_body, next;
-      if (c.m_flags & CF.e_filterFlag) {
-        if (q.ShouldCollide(p) === false || (this.m_contactFilter && this.m_contactFilter.ShouldCollide(A, D) === false)) {
+      if (c.m_flags & CF_FILTER) {
+        if (q.ShouldCollide(p) === false || (filter && filter.ShouldCollide(A, D) === false)) {
           next = c.m_next; this.Destroy(c); c = next;
           continue;
         }
-        c.m_flags &= ~CF.e_filterFlag;
+        c.m_flags &= nFilter;
       }
-      if ((p.m_flags & BF.e_awakeFlag && p.m_type !== 0) || (q.m_flags & BF.e_awakeFlag && q.m_type !== 0)) {
+      if (((p.m_flags & BF_AWAKE) && p.m_type !== 0) || ((q.m_flags & BF_AWAKE) && q.m_type !== 0)) {
         var x = A.m_proxies[c.m_indexA].proxy.aabb, y = D.m_proxies[c.m_indexB].proxy.aabb;
         if (y.lowerBound.x - x.upperBound.x > 0 || y.lowerBound.y - x.upperBound.y > 0 ||
             x.lowerBound.x - y.upperBound.x > 0 || x.lowerBound.y - y.upperBound.y > 0) {
           next = c.m_next; this.Destroy(c); c = next;
           continue;
         }
-        c.Update(this.m_contactListener);
+        c.Update(listener);
       }
       c = c.m_next;
     }
@@ -508,50 +919,50 @@
   var moving = [], pairs = [], nPairs = 0, stack = [], profile = null;
 
   function step(dt, velocityIterations, positionIterations) {             // b2World.Step
-    var B = window.box2d, W = B.b2WorldFlag, cm = this.m_contactManager;
-    if (this.m_flags & W.e_newFixture) { cm.FindNewContacts(); this.m_flags &= ~W.e_newFixture; }
-    this.m_flags |= W.e_locked;
-    var st = B.b2World.prototype.Step.s_step;
+    var cm = this.m_contactManager;
+    if (this.m_flags & WF_NEW_FIXTURE) { cm.FindNewContacts(); this.m_flags &= ~WF_NEW_FIXTURE; }
+    this.m_flags |= WF_LOCKED;
+    var st = STEP_OBJ;
     st.dt = dt; st.velocityIterations = velocityIterations; st.positionIterations = positionIterations;
     st.inv_dt = dt > 0 ? 1 / dt : 0; st.dtRatio = this.m_inv_dt0 * dt; st.warmStarting = this.m_warmStarting;
     cm.Collide();
     if (this.m_stepComplete && st.dt > 0) this.Solve(st);
     if (this.m_continuousPhysics && st.dt > 0) this.SolveTOI(st);
     if (st.dt > 0) this.m_inv_dt0 = st.inv_dt;
-    if (this.m_flags & W.e_clearForces) {
+    if (this.m_flags & WF_CLEAR_FORCES) {
       for (var b = this.m_bodyList; b; b = b.m_next) if (b.m_type !== 0) {
         var f = b.m_force;
         f.x = 0; f.y = 0; b.m_torque = 0;
       }
     }
-    this.m_flags &= ~W.e_locked;
+    this.m_flags &= ~WF_LOCKED;
   }
 
   function solve(st) {                                     // b2World.Solve
-    var B = window.box2d, BF = B.b2BodyFlag, CF = B.b2ContactFlag, cm = this.m_contactManager;
-    var island = BF.e_islandFlag, cIsland = CF.e_islandFlag, i, n = 0, b, c, j, k, o;
+    var cm = this.m_contactManager;
+    var island = BF_ISLAND, cIsland = CF_ISLAND, nIsland = ~island, nCIsland = ~cIsland;
+    var i, n = 0, b, c, j, k, o;
     for (var ctl = this.m_controllerList; ctl; ctl = ctl.m_next) ctl.Step(st);
     var I = this.m_island;
     I.Initialize(this.m_bodyCount, cm.m_contactCount, this.m_jointCount, null, cm.m_contactListener);
-    for (b = this.m_bodyList; b; b = b.m_next) if (b.m_type !== 0) { b.m_flags &= ~island; moving[n++] = b; }
-    for (c = cm.m_contactList; c; c = c.m_next) c.m_flags &= ~cIsland;
+    for (b = this.m_bodyList; b; b = b.m_next) if (b.m_type !== 0) { b.m_flags &= nIsland; moving[n++] = b; }
+    for (c = cm.m_contactList; c; c = c.m_next) c.m_flags &= nCIsland;
     for (j = this.m_jointList; j; j = j.m_next) j.m_islandFlag = false;
-    if (!profile) profile = new B.b2Profile();
     for (i = 0; i < n; i++) {
       var seed = moving[i], top = 0;
-      if (seed.m_flags & island || !(seed.m_flags & BF.e_awakeFlag) || !(seed.m_flags & BF.e_activeFlag)) continue;
+      if ((seed.m_flags & island) || !(seed.m_flags & BF_AWAKE) || !(seed.m_flags & BF_ACTIVE)) continue;
       I.Clear();
       stack[top++] = seed;
       seed.m_flags |= island;
       while (top > 0) {
         b = stack[--top];
         I.AddBody(b);
-        b.SetAwake(true);
+        if (!(b.m_flags & BF_AWAKE)) { b.m_flags |= BF_AWAKE; b.m_sleepTime = 0; }
         if (b.m_type === 0) continue;
         for (k = b.m_contactList; k; k = k.next) {
           c = k.contact;
           var fl = c.m_flags;
-          if (fl & cIsland || !(fl & CF.e_enabledFlag) || !(fl & CF.e_touchingFlag)) continue;
+          if ((fl & cIsland) || !(fl & CF_ENABLED) || !(fl & CF_TOUCHING)) continue;
           if (c.m_fixtureA.m_isSensor || c.m_fixtureB.m_isSensor) continue;
           I.AddContact(c);
           c.m_flags |= cIsland;
@@ -561,7 +972,7 @@
         for (k = b.m_jointList; k; k = k.next) {
           if (k.joint.m_islandFlag === true) continue;
           o = k.other;
-          if (!(o.m_flags & BF.e_activeFlag)) continue;
+          if (!(o.m_flags & BF_ACTIVE)) continue;
           I.AddJoint(k.joint);
           k.joint.m_islandFlag = true;
           if (!(o.m_flags & island)) { stack[top++] = o; o.m_flags |= island; }
@@ -570,7 +981,7 @@
       I.Solve(profile, st, this.m_gravity, this.m_allowSleep);
       for (var r = 0; r < I.m_bodyCount; ++r) {
         b = I.m_bodies[r];
-        if (b.m_type === 0) b.m_flags &= ~island;
+        if (b.m_type === 0) b.m_flags &= nIsland;
       }
     }
     for (i = 0; i < n; i++) if (moving[i].m_flags & island) moving[i].SynchronizeFixtures();
@@ -606,14 +1017,43 @@
       }
     }
     this.m_moveCount = 0;
-    for (i = 0; i < nPairs; i++) cm.AddPair(pairs[i].a.userData, pairs[i].b.userData);
+    for (i = 0; i < nPairs; i++) {
+      var pa = pairs[i].a.userData, pb = pairs[i].b.userData;
+      var fa = pa.fixture, fb = pb.fixture, ba = fa.m_body, bb = fb.m_body;
+      if (ba === bb) continue;
+      var ia = pa.childIndex, ib = pb.childIndex, dup = false;
+      for (var k2 = bb.m_contactList; k2; k2 = k2.next) {
+        if (k2.other === ba) {
+          var kc = k2.contact, ca = kc.m_fixtureA, cb = kc.m_fixtureB, cia = kc.m_indexA, cib = kc.m_indexB;
+          if ((ca === fa && cb === fb && cia === ia && cib === ib) ||
+              (ca === fb && cb === fa && cia === ib && cib === ia)) { dup = true; break; }
+        }
+      }
+      if (!dup) cm.AddPair(pa, pb);
+    }
   }
 
-  var fastTOI = null;
-  function shortcuts() {                                   // puts them in force; returns the undo
+  var fastTOI = null, quietTimerCtor = null, quietReset = function () { return this; }, quietMs = function () { return 0; };
+  function shortcuts(lv) {                                 // puts them in force ONCE per rollout; returns the undo
     var B = window.box2d, toi = B.b2TimeOfImpact, Timer = B.b2Timer, proto = Timer.prototype;
     var reset = proto.Reset, ms = proto.GetMilliseconds;
     if (B.b2_linearSlop !== SLOP) throw new Error("[SemaRollout] unexpected b2_linearSlop");
+    var BF = B.b2BodyFlag, CF = B.b2ContactFlag, WF = B.b2WorldFlag;
+    BF_AWAKE = BF.e_awakeFlag; BF_ISLAND = BF.e_islandFlag; BF_BULLET = BF.e_bulletFlag; BF_ACTIVE = BF.e_activeFlag; BF_AUTOSLEEP = BF.e_autoSleepFlag;
+    CF_ENABLED = CF.e_enabledFlag; CF_ISLAND = CF.e_islandFlag; CF_TOI = CF.e_toiFlag; CF_FILTER = CF.e_filterFlag; CF_TOUCHING = CF.e_touchingFlag;
+    WF_NEW_FIXTURE = WF.e_newFixture; WF_LOCKED = WF.e_locked; WF_CLEAR_FORCES = WF.e_clearForces;
+    TOI_TOUCHING = B.b2TOIOutputState.e_touching;
+    TOI_LIMIT = 1 - 10 * B.b2_epsilon;
+    TEST_OVERLAP_SHAPE = B.b2TestOverlapShape;
+    MAX_TRANS = B.b2_maxTranslation; MAX_TRANS_SQ = B.b2_maxTranslationSquared;
+    MAX_ROT = B.b2_maxRotation; MAX_ROT_SQ = B.b2_maxRotationSquared;
+    LIN_SLEEP_SQ = B.b2_linearSleepTolerance * B.b2_linearSleepTolerance;
+    ANG_SLEEP_SQ = B.b2_angularSleepTolerance * B.b2_angularSleepTolerance;
+    TIME_TO_SLEEP = B.b2_timeToSleep; MAX_FLOAT = B.b2_maxFloat;
+    ISLAND_SOLVER_DATA = B.b2Island.s_solverData; ISLAND_CS_DEF = B.b2Island.s_contactSolverDef; ISLAND_CS = B.b2Island.s_contactSolver;
+    HAS_PRESOLVE = lv ? lv.hasPreSolve : true;
+    HAS_POSTSOLVE = lv ? lv.hasPostSolve : true;
+    if (!profile) profile = new B.b2Profile();
     if (!fastTOI) {
       var SEPARATED = B.b2TOIOutputState.e_separated;
       fastTOI = function (out, input) {
@@ -621,26 +1061,37 @@
       };
       for (var k in toi) fastTOI[k] = toi[k];              // its scratch objects
     }
-    var Quiet = function () {};
-    Quiet.prototype = proto;
-    B.b2Timer = Quiet; B.b2TimeOfImpact = fastTOI;
+    if (!quietTimerCtor) {
+      quietTimerCtor = function () {};
+      quietTimerCtor.prototype = proto;
+    }
+    B.b2Timer = quietTimerCtor; B.b2TimeOfImpact = fastTOI;
     var W = B.b2World.prototype, P = B.b2BroadPhase.prototype, M = B.b2ContactManager.prototype;
-    var was = [W.Step, W.Solve, P.UpdatePairs, W.SolveTOI, M.Collide];
-    if (was[0].s_step) step.s_step = was[0].s_step;
+    var BD = B.b2Body.prototype, CT = B.b2Contact.prototype, CS = B.b2CircleShape.prototype, IS = B.b2Island.prototype;
+    var was = [W.Step, W.Solve, P.UpdatePairs, W.SolveTOI, M.Collide, BD.SynchronizeFixtures, CT.Update, CS.SetupDistanceProxy, IS.Solve];
+    if (was[0].s_step) { step.s_step = was[0].s_step; STEP_OBJ = was[0].s_step; }
+    else STEP_OBJ = step.s_step;
     engineTOI = was[3];
     for (var s in engineTOI) solveTOI[s] = engineTOI[s];   // the engine finds its scratch objects through the prototype
+    origSyncFix = was[5];
+    if (origSyncFix.s_xf1) syncFixtures.s_xf1 = origSyncFix.s_xf1;
     W.Step = step; W.Solve = solve; P.UpdatePairs = updatePairs; W.SolveTOI = solveTOI; M.Collide = collide;
-    proto.Reset = function () { return this; };
-    proto.GetMilliseconds = function () { return 0; };
+    BD.SynchronizeFixtures = syncFixtures; CT.Update = contactUpdate; CS.SetupDistanceProxy = circleSetupProxy; IS.Solve = islandSolve;
+    proto.Reset = quietReset;
+    proto.GetMilliseconds = quietMs;
     return function () {
       W.Step = was[0]; W.Solve = was[1]; P.UpdatePairs = was[2]; W.SolveTOI = was[3]; M.Collide = was[4];
+      BD.SynchronizeFixtures = was[5]; CT.Update = was[6]; CS.SetupDistanceProxy = was[7]; IS.Solve = was[8];
       B.b2Timer = Timer; B.b2TimeOfImpact = toi; proto.Reset = reset; proto.GetMilliseconds = ms;
     };
   }
 
   // V8 keeps an object with this many properties as a hash table; as the prototype of something it is laid out like any
   // other object, and the engine reads box2d.<name> hundreds of times per frame. No property changes.
+  var laidOut = false;
   function layOut(o) {
+    if (laidOut) return;
+    laidOut = true;
     function F() {}
     F.prototype = o;
     var x = new F();
@@ -648,27 +1099,9 @@
   }
 
   function silent() {}
-  function silence(g, s) {                                 // nothing seen or heard during a rollout; returns the undo
-    var real = s.sounds, quiet = {}, inst = { isPlaying: true, stopInstance: silent, stop: silent, volume: 0 };
-    for (var k in real) quiet[k] = { play: silent, stop: silent, playInstance: function () { return inst; }, volume: 0, loop: false };
-    s.sounds = quiet;
-    var part = function () {
-      return { visible: true, rotation: 0, renderOrderID: 0, frameName: "", scale: { set: silent }, animations: { play: silent, stop: silent } };
-    };
-    var parts = [s.pers1, s.pers2].map(function (p) {
-      var was = p.bodyParts;
-      p.bodyParts = { head: part(), legs: part(), ice: part() };
-      return was;
-    });
-    var log = console.log;
-    console.log = silent;
-    return function () {
-      s.sounds = real; s.pers1.bodyParts = parts[0]; s.pers2.bodyParts = parts[1]; console.log = log;
-    };
-  }
 
   function makeFrame(g, lv) {
-    var t = g.time, box = g.physics.box2d, order = lv.order, n = order.length, loop = g.raf._onLoop, clock = window.__semaClock;
+    var t = g.time, box = g.physics.box2d, world = box.world, order = lv.order, n = order.length, loop = g.raf._onLoop, clock = window.__semaClock;
     function logic(vt) {                                   // Phaser.Game.update + updateLogic, the parts that matter
       t.update(Math.floor(vt));
       var unit = 1e3 * t.slowMotion / t.desiredFps;
@@ -678,7 +1111,10 @@
         g._lastCount = 1;
         box.preUpdate();
         for (var i = 0; i < n; i++) order[i].update();
-        box.update();
+        if (!box.paused) {
+          var dt = t.elapsed / 1e3;
+          world.Step(dt < 0.04 ? dt : 0.04, box.velocityIterations, box.positionIterations);
+        }
       } else g._lastCount = 0;
     }
     return function () {
@@ -734,6 +1170,223 @@
   }
   function choose(y, greedy, rand, out) { chooseRange(y, 0, N_ACT, greedy, rand, out); }
 
+  function chooseActionOnly(y, greedy, rand) {             // bit-exact action selection without logp when !record
+    var best = 0, i, sum = 0, bVal = y[0];
+    for (i = 1; i < N_ACT; i++) if (y[i] > bVal) { bVal = y[i]; best = i; }
+    if (greedy) return best;
+    for (i = 0; i < N_ACT; i++) sum += probs[i] = Math.exp(y[i] - bVal);
+    var u = rand() * sum;
+    for (i = 0; i < N_ACT - 1 && (u -= probs[i]) >= 0; i++);
+    return i;
+  }
+
+  // Dedicated zero-branch v1 fast path: hoisted shortcuts/silence/frame, WASM batch=2 forward2, zero per-step allocs.
+  function runV1(s, lv, snaps, start, n, cfg, eps, maxSteps, minSteps) {
+    var done = [], total = 0, frames = 0, pick = [0, 0], NS = STATE_FIELDS.length;
+    var actions = new Uint8Array(maxSteps * 2), logp = new Float32Array(maxSteps * 2), states = new Float32Array(maxSteps * NS);
+    var wantObs = !!cfg.obs, obs = wantObs ? new Float32Array(maxSteps * 2 * OBS_DIM) : null;
+    var scratch0 = n ? n.x : new Float32Array(OBS_DIM), scratch1 = n ? n.x1 : new Float32Array(OBS_DIM);
+    scratch0.fill(0); scratch1.fill(0);
+    var frame = lv.frame, pers1 = s.pers1, pers2 = s.pers2, b1 = pers1.body.data, b2 = pers2.body.data;
+    var cur1 = pers1.cursors, cur2 = pers2.cursors, d0 = lv.doors[0], d1 = lv.doors[1];
+    var devObjs = lv.devObjs, nDev = devObjs.length, was = lv.was;
+    var qSounds = lv.quietSounds, qP0 = lv.quietParts0, qP1 = lv.quietParts1;
+    var onFrame = cfg.onFrame || null, greedy = !!cfg.greedy, keepAll = !!cfg.keepAll, fromCfg = !!cfg.from;
+    var invMax = 1 / maxSteps;
+    for (var e = 0; e < eps.length || total < minSteps; e++) {
+      var ep = eps[e % eps.length], seed = (ep.seed | 0) + Math.imul(Math.floor(e / eps.length), 7919), rand = rng(seed);
+      if (e > 0 || fromCfg) {
+        snaps.restore(start);
+        s.sounds = qSounds; pers1.bodyParts = qP0; pers2.bodyParts = qP1;
+      }
+      var record = e < eps.length || keepAll, outcome = null, endFrame = null, events = record ? [] : null, T = 0;
+      if (record) for (var di = 0; di < nDev; di++) was[di] = +devObjs[di].state || 0;
+      var forced = ep.actions || null, limit = forced ? Math.min(maxSteps, forced.length) : maxSteps;
+      for (; T < limit && !outcome; T++) {
+        var a0, a1;
+        if (forced) {
+          if (wantObs) {
+            var leftF = 1 - T * invMax;
+            observe(scratch0, lv, 0, leftF, true); observe(scratch1, lv, 1, leftF, true);
+            obs.set(scratch0, (T * 2) * OBS_DIM); obs.set(scratch1, (T * 2 + 1) * OBS_DIM);
+          }
+          a0 = forced[T][0]; a1 = forced[T][1];
+          if (record) { actions[T * 2] = a0; actions[T * 2 + 1] = a1; logp[T * 2] = 0; logp[T * 2 + 1] = 0; }
+        } else if (n) {
+          var leftN = 1 - T * invMax;
+          observe(scratch0, lv, 0, leftN, true);
+          observe(scratch1, lv, 1, leftN, true);
+          if (wantObs) { obs.set(scratch0, (T * 2) * OBS_DIM); obs.set(scratch1, (T * 2 + 1) * OBS_DIM); }
+          forward2(n);
+          if (record) {
+            choose(n.y, greedy, rand, pick); a0 = pick[0]; actions[T * 2] = a0; logp[T * 2] = pick[1];
+            choose(n.yb, greedy, rand, pick); a1 = pick[0]; actions[T * 2 + 1] = a1; logp[T * 2 + 1] = pick[1];
+          } else {
+            a0 = chooseActionOnly(n.y, greedy, rand);
+            a1 = chooseActionOnly(n.yb, greedy, rand);
+          }
+        } else {
+          if (wantObs) {
+            var leftR = 1 - T * invMax;
+            observe(scratch0, lv, 0, leftR, true); observe(scratch1, lv, 1, leftR, true);
+            obs.set(scratch0, (T * 2) * OBS_DIM); obs.set(scratch1, (T * 2 + 1) * OBS_DIM);
+          }
+          a0 = Math.floor(rand() * N_ACT); a1 = Math.floor(rand() * N_ACT);
+          if (record) {
+            actions[T * 2] = a0; actions[T * 2 + 1] = a1;
+            logp[T * 2] = -Math.log(N_ACT); logp[T * 2 + 1] = -Math.log(N_ACT);
+          }
+        }
+        var ka = ACTIONS[a0], kb = ACTIONS[a1];
+        for (var f = 0; f < 12; f++) {
+          if ((f & 1) === 0) {
+            var sl = f >> 1, ba = ka[sl], bb = kb[sl];
+            cur1.up.isDown = (ba & U) !== 0; cur1.left.isDown = (ba & L) !== 0; cur1.right.isDown = (ba & R) !== 0;
+            cur2.up.isDown = (bb & U) !== 0; cur2.left.isDown = (bb & L) !== 0; cur2.right.isDown = (bb & R) !== 0;
+          }
+          frame();
+          if (onFrame) onFrame(T, f);
+          if (record) {
+            for (var d = 0; d < nDev; d++) {
+              var stNow = +devObjs[d].state || 0;
+              if (stNow !== was[d]) events.push([T, f, d, was[d] = stNow]);
+            }
+          }
+          if (!outcome) {
+            if (pers1.dying || pers2.dying) { outcome = "death"; endFrame = f; }
+            else if (s.ended && d0.d.isUp && d1.d.isUp) { outcome = "success"; endFrame = f; }
+          }
+        }
+        sync(lv);
+        if (record) {
+          var k = T * NS;
+          states[k] = -b1.m_xf.p.x * TILE; states[k + 1] = -b1.m_xf.p.y * TILE;
+          states[k + 2] = -b1.m_linearVelocity.x; states[k + 3] = -b1.m_linearVelocity.y;
+          states[k + 4] = -b2.m_xf.p.x * TILE; states[k + 5] = -b2.m_xf.p.y * TILE;
+          states[k + 6] = -b2.m_linearVelocity.x; states[k + 7] = -b2.m_linearVelocity.y;
+          states[k + 8] = doorProg(d0); states[k + 9] = doorProg(d1);
+        }
+      }
+      total += T; frames += T * 12;
+      if (record) {
+        var rec = { seed: seed, outcome: outcome || "timeout", steps: T, endFrame: endFrame, actions: base64(actions.subarray(0, T * 2)),
+                    logp: base64(logp.subarray(0, T * 2)), states: base64(states.subarray(0, T * NS)), events: events };
+        if (wantObs) rec.obs = base64(obs.subarray(0, T * 2 * OBS_DIM));
+        done.push(rec);
+      }
+    }
+    return { v: 1, obsVersion: OBS_VERSION, steps: total, frames: frames, played: e, episodes: done };
+  }
+
+  // v2 / comm / Mech I & II rollout path: hoisted shortcuts/silence/frame, WASM batch=2 forward2, zero per-step allocs.
+  function runV2(s, lv, snaps, start, n, cfg, eps, maxSteps, minSteps, obsVer, curObsDim, commMode, trackComm, dagNodes) {
+    var done = [], total = 0, frames = 0, pick = [0, 0], cPick = [0, 0], NS = STATE_FIELDS.length;
+    var actions = new Uint8Array(maxSteps * 2), logp = new Float32Array(maxSteps * 2), states = new Float32Array(maxSteps * NS);
+    var commActions = trackComm ? new Uint8Array(maxSteps * 2) : null;
+    var commLogp = trackComm ? new Float32Array(maxSteps * 2) : null;
+    var wantObs = !!cfg.obs, obs = wantObs ? new Float32Array(maxSteps * 2 * curObsDim) : null;
+    var scratch0 = n ? n.x : new Float32Array(curObsDim), scratch1 = n ? n.x1 : new Float32Array(curObsDim);
+    scratch0.fill(0); scratch1.fill(0);
+    var frame = lv.frame, pers1 = s.pers1, pers2 = s.pers2, b1 = pers1.body.data, b2 = pers2.body.data;
+    var cur1 = pers1.cursors, cur2 = pers2.cursors, d0 = lv.doors[0], d1 = lv.doors[1];
+    var devObjs = lv.devObjs, nDev = devObjs.length, was = lv.was;
+    var qSounds = lv.quietSounds, qP0 = lv.quietParts0, qP1 = lv.quietParts1;
+    var onFrame = cfg.onFrame || null, greedy = !!cfg.greedy, keepAll = !!cfg.keepAll, fromCfg = !!cfg.from;
+    for (var e = 0; e < eps.length || total < minSteps; e++) {
+      var ep = eps[e % eps.length], seed = (ep.seed | 0) + Math.imul(Math.floor(e / eps.length), 7919), rand = rng(seed);
+      var conflict = ep.conflict || cfg.conflict || null;
+      if (e > 0 || fromCfg) {
+        snaps.restore(start);
+        s.sounds = qSounds; pers1.bodyParts = qP0; pers2.bodyParts = qP1;
+      }
+      if (conflict || ep.jitter) applyConflictStart(lv, conflict, ep.jitter);
+      var q = trackComm ? makeTaskQueue() : null;
+      var delayFb = conflict ? (conflict.private_delay_fb || 0) : 0;
+      var delayWg = conflict ? (conflict.private_delay_wg || 0) : 0;
+      var fogR = (conflict && conflict.fog_enabled) ? (conflict.fog_radius_px || (conflict.fog_radius_tiles || 6) * TILE) : 0;
+      var record = e < eps.length || keepAll, outcome = null, endFrame = null, events = record ? [] : null, T = 0;
+      if (record) for (var di = 0; di < nDev; di++) was[di] = +devObjs[di].state || 0;
+      var forced = ep.actions || null, forcedComm = ep.commActions || null;
+      var limit = forced ? Math.min(maxSteps, forced.length) : maxSteps;
+      for (; T < limit && !outcome; T++) {
+        if (q && commMode) queueDeliver(q, T);
+        if (n || wantObs) {
+          if (obsVer === 2) {
+            observeV2(scratch0, lv, 0, T, maxSteps, q, conflict, commMode, dagNodes);
+            observeV2(scratch1, lv, 1, T, maxSteps, q, conflict, commMode, dagNodes);
+          } else {
+            observe(scratch0, lv, 0, 1 - T / maxSteps, true);
+            observe(scratch1, lv, 1, 1 - T / maxSteps, true);
+          }
+          if (wantObs) { obs.set(scratch0, (T * 2) * curObsDim); obs.set(scratch1, (T * 2 + 1) * curObsDim); }
+        }
+        if (n) forward2(n);
+        var a0, a1;
+        for (var role = 0; role < 2; role++) {
+          var yOut = n ? (role === 0 ? n.y : n.yb) : null;
+          if (yOut) choose(yOut, greedy, rand, pick);
+          else { pick[0] = Math.floor(rand() * N_ACT); pick[1] = -Math.log(N_ACT); }
+          if (forced) { pick[0] = forced[T][role]; pick[1] = 0; }
+          if (role === 0) a0 = pick[0]; else a1 = pick[0];
+          if (record) { actions[T * 2 + role] = pick[0]; logp[T * 2 + role] = pick[1]; }
+          if (trackComm) {
+            if (!commMode) { cPick[0] = 0; cPick[1] = 0; }
+            else if (forcedComm) { cPick[0] = forcedComm[T][role]; cPick[1] = 0; }
+            else if (yOut) chooseRange(yOut, N_ACT, N_COMM, greedy, rand, cPick);
+            else { cPick[0] = 0; cPick[1] = 0; }
+            if (record) { commActions[T * 2 + role] = cPick[0]; commLogp[T * 2 + role] = cPick[1]; }
+            if (commMode && cPick[0] > 0) {
+              var tgt = (cPick[0] === 1 || cPick[0] === 2) ? nearestGroupTarget(lv, role, fogR) : { group: null, tx: 0, ty: 0 };
+              queueSend(q, role, cPick[0], T, tgt.group, tgt.tx, tgt.ty);
+            }
+          }
+        }
+        var ka = ACTIONS[T < delayFb ? 0 : a0], kb = ACTIONS[T < delayWg ? 0 : a1];
+        for (var f = 0; f < 12; f++) {
+          if ((f & 1) === 0) {
+            var sl = f >> 1, ba = ka[sl], bb = kb[sl];
+            cur1.up.isDown = (ba & U) !== 0; cur1.left.isDown = (ba & L) !== 0; cur1.right.isDown = (ba & R) !== 0;
+            cur2.up.isDown = (bb & U) !== 0; cur2.left.isDown = (bb & L) !== 0; cur2.right.isDown = (bb & R) !== 0;
+          }
+          frame();
+          if (onFrame) onFrame(T, f);
+          if (record) {
+            for (var d = 0; d < nDev; d++) {
+              var stNow = +devObjs[d].state || 0;
+              if (stNow !== was[d]) events.push([T, f, d, was[d] = stNow]);
+            }
+          }
+          if (!outcome) {
+            if (pers1.dying || pers2.dying) { outcome = "death"; endFrame = f; }
+            else if (s.ended && d0.d.isUp && d1.d.isUp) { outcome = "success"; endFrame = f; }
+          }
+        }
+        sync(lv);
+        if (record) {
+          var k = T * NS;
+          states[k] = -b1.m_xf.p.x * TILE; states[k + 1] = -b1.m_xf.p.y * TILE;
+          states[k + 2] = -b1.m_linearVelocity.x; states[k + 3] = -b1.m_linearVelocity.y;
+          states[k + 4] = -b2.m_xf.p.x * TILE; states[k + 5] = -b2.m_xf.p.y * TILE;
+          states[k + 6] = -b2.m_linearVelocity.x; states[k + 7] = -b2.m_linearVelocity.y;
+          states[k + 8] = doorProg(d0); states[k + 9] = doorProg(d1);
+        }
+      }
+      total += T; frames += T * 12;
+      if (record) {
+        var rec = { seed: seed, outcome: outcome || "timeout", steps: T, endFrame: endFrame, actions: base64(actions.subarray(0, T * 2)),
+                    logp: base64(logp.subarray(0, T * 2)), states: base64(states.subarray(0, T * NS)), events: events };
+        if (wantObs) rec.obs = base64(obs.subarray(0, T * 2 * curObsDim));
+        if (trackComm) {
+          rec.commActions = base64(commActions.subarray(0, T * 2));
+          rec.commLogp = base64(commLogp.subarray(0, T * 2));
+          rec.messages = q.messages;
+        }
+        done.push(rec);
+      }
+    }
+    return { v: 1, obsVersion: obsVer, steps: total, frames: frames, played: e, episodes: done };
+  }
+
   function rollout(weights, cfg) {
     var g = gameRef(), snaps = window.__semaSnapshot, s = g && g.state.getCurrentState();
     if (!s || !s.pers1 || !window.__semaClock) throw new Error("[SemaRollout] no level with a fixed clock");
@@ -747,90 +1400,28 @@
     var commMode = cfg.comm !== undefined ? !!cfg.comm : (obsVer === 2);
     var trackComm = obsVer === 2 || cfg.comm !== undefined;
     var dagNodes = cfg.dagNodes || null;
+    // Capture start snapshot BEFORE binding quiet stubs so originals are preserved inside start
     var start = cfg.from ? snaps.get(cfg.from) : snaps.capture();
     if (!start) throw new Error("[SemaRollout] unknown snapshot " + cfg.from);
-    var done = [], total = 0, frames = 0, pick = [0, 0], cPick = [0, 0], NS = STATE_FIELDS.length;
-    var actions = new Uint8Array(maxSteps * 2), logp = new Float32Array(maxSteps * 2), states = new Float32Array(maxSteps * NS);
-    var commActions = trackComm ? new Uint8Array(maxSteps * 2) : null;
-    var commLogp = trackComm ? new Float32Array(maxSteps * 2) : null;
-    var obs = cfg.obs ? new Float32Array(maxSteps * 2 * curObsDim) : null, scratch = new Float32Array(curObsDim);
-    for (var e = 0; e < eps.length || total < minSteps; e++) {
-      var ep = eps[e % eps.length], seed = (ep.seed | 0) + Math.imul(Math.floor(e / eps.length), 7919), rand = rng(seed);
-      var conflict = ep.conflict || cfg.conflict || null;
-      if (e > 0 || cfg.from) snaps.restore(start);
-      if (conflict || ep.jitter) applyConflictStart(lv, conflict, ep.jitter);
-      var q = trackComm ? makeTaskQueue() : null;
-      var delayFb = conflict ? (conflict.private_delay_fb || 0) : 0;
-      var delayWg = conflict ? (conflict.private_delay_wg || 0) : 0;
-      var fogR = (conflict && conflict.fog_enabled) ? (conflict.fog_radius_px || (conflict.fog_radius_tiles || 6) * TILE) : 0;
-      var undo = silence(g, s), normal = shortcuts(), frame = makeFrame(g, lv), outcome = null, endFrame = null, events = [];
-      var was = lv.devices.map(function (d) { return d.o.state; }), T = 0;
-      var forced = ep.actions || null, forcedComm = ep.commActions || null;
-      var limit = forced ? Math.min(maxSteps, forced.length) : maxSteps;
-      try {
-        for (; T < limit && !outcome; T++) {
-          if (q && commMode) queueDeliver(q, T);
-          for (var role = 0; role < 2; role++) {
-            if (n || obs) {
-              var x = n ? n.x : scratch;
-              if (obsVer === 2) observeV2(x, lv, role, T, maxSteps, q, conflict, commMode, dagNodes);
-              else observe(x, lv, role, 1 - T / maxSteps);
-              if (obs) obs.set(x, (T * 2 + role) * curObsDim);
-            }
-            var yOut = n ? forward(n) : null;
-            if (yOut) choose(yOut, cfg.greedy, rand, pick);
-            else { pick[0] = Math.floor(rand() * N_ACT); pick[1] = -Math.log(N_ACT); }
-            if (forced) { pick[0] = forced[T][role]; pick[1] = 0; }
-            actions[T * 2 + role] = pick[0]; logp[T * 2 + role] = pick[1];
-            if (trackComm) {
-              if (!commMode) { cPick[0] = 0; cPick[1] = 0; }
-              else if (forcedComm) { cPick[0] = forcedComm[T][role]; cPick[1] = 0; }
-              else if (yOut) chooseRange(yOut, N_ACT, N_COMM, cfg.greedy, rand, cPick);
-              else { cPick[0] = 0; cPick[1] = 0; }
-              commActions[T * 2 + role] = cPick[0]; commLogp[T * 2 + role] = cPick[1];
-              if (commMode && cPick[0] > 0) {
-                var tgt = (cPick[0] === 1 || cPick[0] === 2) ? nearestGroupTarget(lv, role, fogR) : { group: null, tx: 0, ty: 0 };
-                queueSend(q, role, cPick[0], T, tgt.group, tgt.tx, tgt.ty);
-              }
-            }
-          }
-          // Mech I private start freeze delay: frozen character executes IDLE while T < delay
-          var effA = T < delayFb ? 0 : actions[T * 2];
-          var effB = T < delayWg ? 0 : actions[T * 2 + 1];
-          var ka = ACTIONS[effA], kb = ACTIONS[effB];
-          for (var f = 0; f < SLOTS * FRAMES_PER_SLOT; f++) {
-            if (f % FRAMES_PER_SLOT === 0) {
-              setKeys(s.pers1.cursors, ka[f / FRAMES_PER_SLOT]); setKeys(s.pers2.cursors, kb[f / FRAMES_PER_SLOT]);
-            }
-            frame();
-            if (cfg.onFrame) cfg.onFrame(T, f);
-            for (var d = 0; d < was.length; d++) if (lv.devices[d].o.state !== was[d]) events.push([T, f, d, +(was[d] = lv.devices[d].o.state)]);
-            if (!outcome && (outcome = terminal(s))) endFrame = f;
-          }
-          sync(lv);
-          var k = T * NS, ch = [s.pers1.body.data, s.pers2.body.data];
-          for (var c = 0; c < 2; c++) {
-            states[k++] = -ch[c].m_xf.p.x * TILE; states[k++] = -ch[c].m_xf.p.y * TILE;
-            states[k++] = -ch[c].m_linearVelocity.x; states[k++] = -ch[c].m_linearVelocity.y;
-          }
-          states[k++] = doorProg(lv.doors[0]); states[k++] = doorProg(lv.doors[1]);
-        }
-      } finally { normal(); undo(); }
-      total += T; frames += T * SLOTS * FRAMES_PER_SLOT;
-      if (e < eps.length || cfg.keepAll) {
-        var rec = { seed: seed, outcome: outcome || "timeout", steps: T, endFrame: endFrame, actions: base64(actions.subarray(0, T * 2)),
-                    logp: base64(logp.subarray(0, T * 2)), states: base64(states.subarray(0, T * NS)), events: events };
-        if (obs) rec.obs = base64(obs.subarray(0, T * 2 * curObsDim));
-        if (trackComm) {
-          rec.commActions = base64(commActions.subarray(0, T * 2));
-          rec.commLogp = base64(commLogp.subarray(0, T * 2));
-          rec.messages = q.messages;
-        }
-        done.push(rec);
-      }
+    var hasEpSpecial = false;
+    for (var ei = 0; ei < eps.length; ei++) {
+      if (eps[ei].conflict || eps[ei].jitter || eps[ei].commActions) { hasEpSpecial = true; break; }
     }
-    if (!cfg.keepEnd) snaps.restore(start);
-    return { v: 1, obsVersion: obsVer, steps: total, frames: frames, played: e, episodes: done };
+    var realSounds = s.sounds, realParts0 = s.pers1.bodyParts, realParts1 = s.pers2.bodyParts, realLog = console.log;
+    var normal = shortcuts(lv);
+    console.log = silent;
+    s.sounds = lv.quietSounds; s.pers1.bodyParts = lv.quietParts0; s.pers2.bodyParts = lv.quietParts1;
+    try {
+      if (obsVer === 1 && !trackComm && !cfg.conflict && !hasEpSpecial) {
+        return runV1(s, lv, snaps, start, n, cfg, eps, maxSteps, minSteps);
+      }
+      return runV2(s, lv, snaps, start, n, cfg, eps, maxSteps, minSteps, obsVer, curObsDim, commMode, trackComm, dagNodes);
+    } finally {
+      normal();
+      console.log = realLog;
+      s.sounds = realSounds; s.pers1.bodyParts = realParts0; s.pers2.bodyParts = realParts1;
+      if (!cfg.keepEnd) snaps.restore(start);
+    }
   }
 
   window.__semaBatchRollout = rollout;
@@ -857,5 +1448,12 @@
     var n = loadNet(weights);
     n.x.set(toFloats(x));
     return Array.from(forward(n));
+  };
+  window.__semaBatchRollout.forward2 = function (weights, x0, x1) {     // batch=2 bit-exact forward (supports v1 & v2)
+    var n = loadNet(weights);
+    n.x.set(toFloats(x0));
+    n.x1.set(toFloats(x1));
+    forward2(n);
+    return [Array.from(n.y), Array.from(n.yb)];
   };
 })();

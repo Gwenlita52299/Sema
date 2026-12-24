@@ -434,6 +434,54 @@ class TestV8TeacherIntegration(unittest.TestCase):
                 )
                 np.testing.assert_allclose(y_v8, y_pt, rtol=1e-4, atol=1e-4)
 
+    def test_wasm_batch2_bit_exact_vs_two_batch1_and_pytorch(self):
+        """WASM batch=2 `forward2(w, x0, x1)` MUST be bit-for-bit identical to two batch=1 calls (and match PyTorch)."""
+        page = self.pool.pages[0]
+        rng = np.random.default_rng(123)
+        for obs_dim in (br.OBS_DIM, br.OBS_DIM_V2):
+            with self.subTest(obs_dim=obs_dim):
+                torch.manual_seed(obs_dim + 7)
+                actor = tt.OracleCommMLPActor(obs_dim=obs_dim, hidden_dim=br.HIDDEN)
+                actor.eval()
+                blob = actor.export_v8_weights()
+                b64 = base64.b64encode(blob.tobytes()).decode()
+
+                # Exercise all 4 zero/nonzero combinations plus signed -0.0
+                x0 = rng.normal(size=obs_dim).astype(np.float32)
+                x1 = rng.normal(size=obs_dim).astype(np.float32)
+                x0[0::4] = 0.0
+                x1[0::4] = 0.0
+                x0[1::4] = -0.0
+                x1[2::4] = 0.0
+
+                y0_b1, y1_b1, y_b2 = self.go(
+                    page.evaluate(
+                        """([w, x0, x1]) => {
+                          const B = __semaBatchRollout;
+                          const a = B.forward(w, new Float32Array(x0));
+                          const b = B.forward(w, new Float32Array(x1));
+                          const c = B.forward2(w, new Float32Array(x0), new Float32Array(x1));
+                          return [a, b, c];
+                        }""",
+                        [b64, x0.tolist(), x1.tolist()],
+                    )
+                )
+                a1 = np.array(y0_b1, dtype=np.float32)
+                b1 = np.array(y1_b1, dtype=np.float32)
+                a2 = np.array(y_b2[0], dtype=np.float32)
+                b2 = np.array(y_b2[1], dtype=np.float32)
+
+                # Strict bit-for-bit equality (0 differing bits!)
+                self.assertTrue(np.array_equal(a2.view(np.uint32), a1.view(np.uint32)), f"y0 bit mismatch: {a2} vs {a1}")
+                self.assertTrue(np.array_equal(b2.view(np.uint32), b1.view(np.uint32)), f"y1 bit mismatch: {b2} vs {b1}")
+
+                # Also verify numerical agreement with PyTorch
+                with torch.no_grad():
+                    pt0 = actor.forward_raw(torch.from_numpy(x0)).numpy()
+                    pt1 = actor.forward_raw(torch.from_numpy(x1)).numpy()
+                np.testing.assert_allclose(a2, pt0, rtol=1e-4, atol=1e-4)
+                np.testing.assert_allclose(b2, pt1, rtol=1e-4, atol=1e-4)
+
     def test_v8_observe_v2_information_shielding_and_mech_hooks(self):
         """In-page observeV2 shields partner coords, enforces Mech I freeze, Mech II fog + phase flip, and TaskQueue."""
         page = self.pool.pages[0]
