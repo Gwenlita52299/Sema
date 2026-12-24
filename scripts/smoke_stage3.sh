@@ -13,7 +13,7 @@
 #   --run DIR               默认 results/smoke_stage3/<device>-<scale>
 #   --fresh                 清空本次运行目录重来；不加则从断点续跑
 #
-# 前提：scripts/setup_workspace.sh 跑过一次。只用训练关，不碰 8 个留出关。
+# 前提：scripts/setup_workspace.sh 跑过一次（早先跑过的再跑一次，新增了 matplotlib）。只用训练关，不碰 8 个留出关。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

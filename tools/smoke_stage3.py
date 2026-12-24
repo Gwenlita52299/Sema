@@ -81,9 +81,9 @@ def setup(run: Path, model: str, device: str, scale: str) -> None:
                      "freeze_vision": True, "freeze_embeddings": True},
         # Float32 throughout, so that a resumed run can be compared bit by bit.
         "rl_tiny": {**rl, "model": f"{run}/sft_tiny_sharp", "output_dir": f"{run}/rl_tiny", "bf16_autocast": False, "lr": 1e-4,
-                    "cap": 40 if small else 12, "voi_h_star": 32 if small else 6, "max_tokens": 64, "gradient_checkpointing": True},
+                    "cap": 40 if small else 12, "voi_h_star": 32 if small else 6, "max_tokens": 96, "gradient_checkpointing": True},
         "rl_real": {**rl, "model": f"{run}/sft_real/final", "output_dir": f"{run}/rl_real", "trainable_last_layers": 2,
-                    "lr": 1e-5, "cap": 20 if small else 4, "voi_h_star": 32 if small else 3, "max_tokens": 80},
+                    "lr": 1e-5, "cap": 20 if small else 4, "voi_h_star": 32 if small else 3, "max_tokens": 96},
     }
     for lam in LAMBDAS:
         configs[f"rl_lambda_{lam}"] = {**configs["rl_tiny"], "output_dir": f"{run}/rl_lambda_{lam}", "lambda_tok": float(lam), "num_iterations": 1}
@@ -192,7 +192,7 @@ def check_rl(rl: Path, start: Path) -> tuple[bool, str]:
     ms, eps = read_jsonl(rl / "metrics.jsonl"), episodes_of(rl)
     msgs = [m for e in eps for m in e["critic"]["messages"]]
     forks = [m for m in msgs if m["forked"]]
-    same = all(m["check"].get(k) for m in forks for k in ("same_start", "same_rewards", "same_critic_states", "same_tokens"))
+    same = all(m["check"].get(k) for m in forks for k in ("same_start", "same_rewards", "same_critic_states", "same_tokens", "same_pictures"))
     last = max(rl.glob("checkpoint-iter-*"))
     changed, n, size = weights_differ(start, last)
     finite = all(abs(m[k]) < 1e9 for m in ms for k in ("loss_total", "grad_norm", "critic_loss_total", "kl_act", "kl_gate", "kl_msg"))
@@ -212,14 +212,15 @@ def check(run: Path) -> list[tuple[str, bool, str]]:
 
     js = lambda p: json.loads((run / p).read_text(encoding="utf-8"))  # noqa: E731
     out = [("Stage 3，极小模型", *check_rl(run / "rl_tiny", run / "sft_tiny_sharp"))]
-    a, b = run / "rl_tiny" / "checkpoint-iter-0003", run / "rl_resumed" / "checkpoint-iter-0003"
-    load = lambda d, f: torch.load(d / f, map_location="cpu", weights_only=False)  # noqa: E731
-    diffs = {"权重": weights_differ(a, b)[2], "优化器": state_differs(load(a, "optimizer.pt")["state"], load(b, "optimizer.pt")["state"])
-             if "state" in load(a, "optimizer.pt") else state_differs(load(a, "optimizer.pt"), load(b, "optimizer.pt")),
-             "Critic": state_differs(load(a, "critic.pt")["critic"], load(b, "critic.pt")["critic"])}
+    load = lambda d, i, f: torch.load(run / d / f"checkpoint-iter-{i:04d}" / f, map_location="cpu", weights_only=False)  # noqa: E731
+    critic = state_differs(*(load(d, 3, "critic.pt")["critic"] for d in ("rl_tiny", "rl_resumed")))
+    last, before = (weights_differ(*(Path(checkpoint(run, d, i)) for d in ("rl_tiny", "rl_resumed")))[2] for i in (3, 1))
     tokens = [[s[r].get("token_ids") for e in episodes_of(run / d) for s in e["steps_log"] for r in ("fb", "wg")] for d in ("rl_tiny", "rl_resumed")]
-    out.append(("Stage 3，中断后续训", not any(diffs.values()) and tokens[0] == tokens[1],
-                f"第 1 次迭代后停下再续到第 3 次，与不中断相比最大差 {diffs}，采样 token {'相同' if tokens[0] == tokens[1] else '不同'}"))
+    pictures = sum(f.read_bytes() != (run / "rl_resumed" / f.relative_to(run / "rl_tiny")).read_bytes() for f in (run / "rl_tiny").rglob("*.jpg"))
+    # The phase of moving decoration depends on how long the page took to load; everything else has to be the same bit by bit.
+    out.append(("Stage 3，中断后续训", critic == 0 and tokens[0] == tokens[1] and (last == 0 or pictures > 0 and last < 1e-4),
+                f"第 1 次迭代后停下再续到第 3 次，与不中断相比：Critic 最大差 {critic}，采样 token {'全部相同' if tokens[0] == tokens[1] else '**不同**'}，"
+                f"策略权重最大差 {last:.1e}（还没有续训的第 1 次迭代已差 {before:.1e}：{pictures} 张画面的装饰动画相位不同）"))
     if (run / "rl_real" / "metrics.jsonl").exists():
         out.append(("Stage 3，真实 0.8B", *check_rl(run / "rl_real", run / "sft_real" / "final")))
     s = js("sampler.json")

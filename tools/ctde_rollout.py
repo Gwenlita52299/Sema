@@ -189,6 +189,7 @@ class Episode:
             start = plan[0]["ask"]
             reference = vo.teacher_decider(env, *live_env.ref_comm_teacher(env), 0.0)
         play = Play(vo.Track(env, start + self.cap, cfg.terminal_potential))
+        self.shown = []                                    # the pictures of every step, to compare forks with
         recs: list[dict[str, Any]] = []
         log: list[dict[str, Any]] = []
         states: list[np.ndarray] = []
@@ -204,6 +205,8 @@ class Episode:
                 states.append(play.track.encode(rec, play.queue, t))
             before = {r: dict(play.track.recent[r]) for r in ROLES}
             turns, frames = self.both(play, t, reference if replay else None)
+            if cfg.verify_forks:
+                self.shown.append(frames)
             row = {"t": t, **self._trace(rec), **{r: turns[r].log for r in ROLES}}
             if replay:
                 row["replay"] = True
@@ -289,7 +292,7 @@ class Episode:
     # ------------------------------------------------------------ what a message was worth
 
     def _branch(self, play: Play, t0: int, tau: int, seed: int, group: str | None, critic: Any, device: Any
-                ) -> tuple[ve.BranchRollout, list[dict[str, Any]]]:
+                , shown: list | None = None) -> tuple[ve.BranchRollout, list[dict[str, Any]]]:
         """`tau` steps from the current state of the game, at the start of step t0."""
         rewards, dones, states, meta, log = [], [], [], [], []
         rec = self.env.get_step_record()
@@ -299,7 +302,9 @@ class Episode:
         for t in range(t0, t0 + tau):
             if t > t0:
                 play.queue.deliver(t)
-            turns, _ = self.both(play, t)
+            turns, frames = self.both(play, t)
+            if shown is not None:
+                shown.append(frames)
             rec = self.env.step(turns["fb"].action_id, turns["wg"].action_id)
             rewards.append(play.track.moved(rec))
             term = rec["mechanisms"].get("terminal")
@@ -339,9 +344,10 @@ class Episode:
                 # The same fork with the message has to be the episode over again: same start, same random numbers.
                 self.env.load_snapshot(key)
                 same_start = self.env.get_step_record() == recs[s.t + 1]
-                again, ids = self._branch(s.play.fork(), s.t + 1, tau, seed, s.group, critic, device)
+                shown: list[dict[str, Any]] = []
+                again, ids = self._branch(s.play.fork(), s.t + 1, tau, seed, s.group, critic, device, shown)
                 m = len(again.rewards)
-                check.update(steps=m, same_start=same_start, same_rewards=again.rewards == rewards[i:i + m],
+                check.update(steps=m, same_start=same_start, same_pictures=shown == self.shown[s.t + 1:s.t + 1 + m], same_rewards=again.rewards == rewards[i:i + m],
                              same_critic_states=bool(np.array_equal([again.s_tilde_start, *again.s_tilde_steps], states[i:i + m + 1])),
                              same_tokens=ids == [{r: x[r]["token_ids"] for r in ROLES} for x in log[s.t + 1:s.t + 1 + m]])
             self.env.load_snapshot(key)

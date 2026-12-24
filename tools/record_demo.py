@@ -414,10 +414,14 @@ def occlusion_check(full, hide_wg, hide_fb, bounds, pad=48, thr=40, min_changed=
 # ------------------------------------------------------------------ main
 
 def free_port(start: int = 8101, end: int = 8200) -> int:
-    """First port in [start, end) nobody listens on (an old game server may still hold 8101)."""
+    """A port in [start, end) nobody listens on.
+
+    Tried in random order: the server binds it only later, and two programs started together would both be given the first one.
+    """
+    import random
     import socket
 
-    for port in range(start, end):
+    for port in random.SystemRandom().sample(range(start, end), end - start):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             try:
                 sock.bind(("127.0.0.1", port))
