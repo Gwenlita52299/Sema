@@ -62,6 +62,15 @@ class Stage05Kernel(unittest.TestCase):
             self.assertLess(float(np.abs(np.log(p) - ep["logp"]).max()), 1e-4)
         self.run_env(5, fn)
 
+    def test_an_episode_going_nowhere_is_stopped_early(self):
+        async def fn(env):
+            idle, ref = await env.play(None, [{"seed": 0, "stall": 20, "actions": [[0, 0]] * 100},
+                                              {"seed": 0, "stall": 40, "actions": env.ref["actions"]}], comm=False)
+            self.assertEqual(idle["outcome"], "timeout")
+            self.assertLess(idle["steps"], 30)
+            self.assertEqual((ref["outcome"], ref["steps"]), ("success", env.ref["steps"]))
+        self.run_env(5, fn)
+
     def test_scaled_training_input_is_folded_into_the_exported_network(self):
         x = torch.rand(5, 384)
         for fam in s5.FAMILIES:

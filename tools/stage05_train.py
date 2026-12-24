@@ -1,9 +1,12 @@
 """SEMA v3.1 Stage 0.5: train one privileged CCG-10 teacher on one level in the real Box2D kernel (docs/ARCHITECTURE_V3.md 5.2).
 
-  .venv/bin/python tools/stage05_train.py --level 5 --family oracle_comm --out checkpoints/stage05
-  .venv/bin/python tools/stage05_train.py --all --jobs 4 --out checkpoints/stage05          every level x family, in a queue
+  .venv/bin/python tools/stage05_train.py --all --jobs 4 --out checkpoints/stage05          everything, in a queue (resumable)
+  .venv/bin/python tools/stage05_train.py --level 5 --family skill --out checkpoints/stage05                  one run
+  .venv/bin/python tools/stage05_train.py --level 5 --family oracle_comm --out checkpoints/stage05 --init checkpoints/stage05/skill/level_05.raw.pt
 
-Families (same reward, curriculum, scenario mix, step budget and stopping rule; only the policy class differs):
+Two phases per level. "skill": the MLP without messages learns the level with its nominal physics (some practice in fog). The three families then all
+start from that one policy and learn the hidden conflicts, so a difference between them is not one of luck in learning to
+jump. Same reward, scenario mix, step budget and stopping rule; only the policy class differs:
   oracle_comm   3-layer MLP, message primitives delivered through the TaskQueue
   no_comm_gru   GRU over the whole history + elapsed time, no messages ("strong no-comm" of 4.1)
   no_comm_mlp   the network of oracle_comm with the channel cut: separates the value of messages from that of the network
@@ -11,7 +14,8 @@ Delta J_oracle is taken against the better of the two no-comm families (tools/st
 
 What the teacher is given beyond docs/ARCHITECTURE_V3.md 5.2, and must be reported with the results:
   - Start states. Part of the training episodes begin at snapshots along the reference run of configs/stage0/ref_actions.json
-    ("backplay"). Only the states are used; no recorded action is ever a target or an input of the policy.
+    ("backplay"), and the reward pays for getting on along the positions of that run (Shaping). Only the states are used; no
+    recorded action is ever a target or an input of the policy.
   - Horizon. A level gets max(300, 1.5 x reference length) decision steps; four references alone take 311-438.
 Holdout levels are refused.
 """
@@ -41,9 +45,13 @@ import train_teacher as tt  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 REFS = ROOT / "configs" / "stage0" / "ref_actions.json"
 FAMILIES = ("oracle_comm", "no_comm_gru", "no_comm_mlp")
+SKILL, FIRST_LEVEL = "skill", 6                            # the skill of level 6, learned from nothing, is where the other levels start
 MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))      # scenarios of the training episodes that start at the beginning
+TEMPERATURES = (0.0, 0.5)                                  # how a teacher is played, chosen in model selection: greedy or sharpened sampling
 JITTER_PX = 16                                             # start positions vary by up to this much (5.3 uses the same)
 EVAL_SEED0 = 1_000_000                                     # model selection; the benchmark uses seeds from 2_000_000
+EARLY_BATCH = 1500                                         # decision steps per update until the level is won from its beginning
+SHORT = 48                                                 # steps of a practice episode along the route
 QUANT = 8                                                  # px; positions are rounded to this in the distance cache
 
 
@@ -55,18 +63,21 @@ def horizon(level: int, refs: dict | None = None) -> int:
 class Shaping:
     """Reward and centralized critic state, computed for whole episodes.
 
-    Subgoals, milestones and graph distances are those of tools/dag_pbrs.py; the reward built from them is not its potential
-    difference. Along the winning reference runs that one summed to as little as -18.8 (level 15): (gamma - 1) * Phi charges
-    for every step at high progress, a jump over a pool falls back to the straight-line distance (100 -> 12 -> 97 tiles),
-    and reaching a subgoal is punished by the distance to the next one. Here instead, per step:
-      + ALPHA per tile that a character gets closer to its current subgoal than ever before in this episode (standing only)
-      + weight of every skeleton node cleared for the first time; + W_DOOR x change of the door progress
-      + R_WIN / - C_DEATH at the end, - C_STEP always
-    Every term but the last two is bounded by the level, so nothing can be farmed. Credit: a character's own progress goes to
-    that character, everything else to both in equal halves; the two add up to the team reward. Group state is that of the doors and
+    The skeleton (milestones, subgoals) is that of tools/dag_pbrs.py; the reward is not its potential difference, because
+    along the winning reference runs that one summed to as little as -18.8 (level 15), and because its tile-graph distance
+    points the wrong way at lifts (level 1: the lift counts as farther from the exit than the floor beside it). Per step:
+      + BETA for every point of the character's reference route reached for the first time. The route is where the character was
+        in the reference run (positions, never keys). It can be picked up again at most AHEAD points further on, and nobody is
+        paid for being more than LEAD points ahead of the partner, so leaving a partner behind who needs a button held
+        earns nothing. OWN of it goes to the character, the rest to the partner.
+      + weight of every skeleton node cleared for the first time, exits aside; + W_DOOR x change of the door progress, of
+        which three quarters are for the door that is less open
+      + R_WIN / - C_DEATH at the end, - C_STEP always; these and the line before in equal halves
+    Every term but the last line is bounded by the level, so nothing can be farmed. Group state is that of the doors and
     platforms (what is open), including its value at the start; pulley nodes are cleared when the pulley has moved.
     """
-    ALPHA, W_DOOR, R_WIN, C_DEATH, C_STEP = 0.05, 1.0, 10.0, 2.0, 0.01
+    BETA, OWN, W_DOOR, R_WIN, C_DEATH, C_STEP = 0.05, 0.7, 1.0, 10.0, 2.0, 0.01
+    REACH_PX, AHEAD, LEAD = 48, 20, 12
 
     def __init__(self, level: int, devices: list, gamma: float):
         self.level, self.gamma = level, gamma
@@ -81,6 +92,7 @@ class Shaping:
             cand = [(math.hypot(d["x"] - x, d["y"] - y), i) for i, d in enumerate(devices) if d["type"] == "pulley"]
             self.pulleys[min(cand)[1]] = nid
         self.travel0 = None                                # pulley positions at the start of the level
+        self.route = None                                  # [t][fb x, y, wg x, y] along the reference run
         self.cache: dict = {}
         sp = self.p.sidecar["spawn"]
         self.spawn = np.array([sp["fb"][0], sp["fb"][1], 0, 0, sp["wg"][0], sp["wg"][1], 0, 0, 0, 0], np.float32)
@@ -119,8 +131,9 @@ class Shaping:
         phi, prog, dist = np.zeros(T + 1, np.float32), np.zeros((T + 1, 2), np.float32), np.zeros((T + 1, 2), np.float32)
         groups = np.zeros((T + 1, 8), np.float32)
         ground = np.vstack([ep["obs"][:, :, 4], np.zeros((1, 2), np.float32)]) > 0
-        closest: dict = {}                                 # (role, subgoal) -> smallest distance so far
-        held = [0.0, 0.0]
+        held = [0.0, 0.0]                                  # distance to the subgoal, for the critic
+        at = [(start or {}).get("t0", 0)] * 2 if self.route is not None else None       # points of the route reached
+        base0 = self.BETA * sum(at) if at else 0.0
         sets, exits = [], [self.p._exits["fb"], self.p._exits["wg"]]
         base, frontier, last, gained = 0.0, 0.0, None, np.zeros((T + 1, 2), np.float32)
         for k in range(T + 1):
@@ -138,20 +151,24 @@ class Shaping:
             key = (on, used, near, r[8] >= 0.99, r[9] >= 0.99)
             if key != last:                                # nothing else can clear a node
                 cleared, last = self._clear(cleared, r, on, used), key
-                base = sum(w(n) for n in cleared)
+                base = sum(w(n) for n in cleared if not n.startswith("exit_"))
                 frontier = min(1.0, len(self.p.frontier_nodes(cleared)) / 4)
             for c, role in enumerate(("fb", "wg")):
-                if k and not ground[k, c]:
-                    continue
-                goal, d = self._dist(role, r[4 * c], r[4 * c + 1], cleared, on)
-                if d is None:
-                    continue
-                held[c], near_yet = d, closest.get((c, goal))
-                if near_yet is None or d < near_yet:
-                    gained[k, c] = 0.0 if near_yet is None else self.ALPHA * (near_yet - d)
-                    closest[c, goal] = d
+                if at and k:
+                    lo, hi = at[c] + 1, min(at[c] + self.AHEAD, at[1 - c] + self.LEAD, len(self.route) - 1) + 1
+                    if hi > lo:
+                        q = self.route[lo:hi, 2 * c:2 * c + 2]
+                        hit = np.flatnonzero((q[:, 0] - r[4 * c]) ** 2 + (q[:, 1] - r[4 * c + 1]) ** 2 <= self.REACH_PX ** 2)
+                        if len(hit):
+                            n = int(hit[-1]) + 1
+                            at[c] += n
+                            gained[k, c] += self.OWN * self.BETA * n
+                            gained[k, 1 - c] += (1 - self.OWN) * self.BETA * n
+                if ground[k, c] or not k:
+                    d = self._dist(role, r[4 * c], r[4 * c + 1], cleared, on)[1]
+                    held[c] = held[c] if d is None else d
             dist[k] = held
-            phi[k] = base + self.W_DOOR * (r[8] + r[9])
+            phi[k] = base + self.W_DOOR * (1.5 * min(r[8], r[9]) + 0.5 * max(r[8], r[9]))
             prog[k] = len(cleared) / n_nodes, frontier
             for g in on:
                 if g < 8:
@@ -160,8 +177,9 @@ class Shaping:
         both = phi[1:] - phi[:-1] - self.C_STEP
         both[-1] += {"success": self.R_WIN, "death": -self.C_DEATH}.get(ep["outcome"], 0.0)
         rew = gained[1:] + 0.5 * both[:, None]
-        phi = phi + gained.cumsum(0).sum(1)
-        return {"r": rew, "phi": phi, "prog": prog, "dist": dist, "groups": groups, "rows": rows, "cleared": sets}
+        phi = phi + base0 + gained.cumsum(0).sum(1)
+        return {"r": rew, "phi": phi, "prog": prog, "dist": dist, "groups": groups, "rows": rows, "cleared": sets,
+                "route": min(at) if at else 0}
 
     def critic(self, ep: dict, tr: dict, conflict, H: int) -> np.ndarray:
         """The 64 numbers of teacher_obs.build_critic_state for the states 0..T-1, before each decision."""
@@ -226,6 +244,7 @@ class LevelEnv:
         if ep["outcome"] != "success":
             raise RuntimeError(f"level {self.level}: the reference run no longer wins: {ep['outcome']}")
         self.shape.travel0 = ep["travel"][0]
+        self.shape.route = np.vstack([self.shape.spawn[None], ep["states"]])[:, [0, 1, 4, 5]]
         tr = self.shape.trace(ep)
         page = self.pool.pages[0]
         await page.evaluate("() => window.__semaSnapshot.save('level_start')")
@@ -304,6 +323,21 @@ class Learner:
         self.lr, self.mean, self.var, self.count = lr, 0.0, 1.0, 1e-4       # running statistics of the returns
         self.gen = np.random.default_rng(seed)
 
+    def state(self) -> dict:
+        """Everything another run can start from (before merging, with both value heads)."""
+        return {"actor": self.actor.state_dict(), "critic": self.critic.state_dict(), "norm": (self.mean, self.var)}
+
+    def load(self, path: Path) -> None:
+        """Continue from another run. A recurrent actor cannot take over an MLP's weights: see distill()."""
+        st = torch.load(path, map_location="cpu", weights_only=False)
+        if not self.gru:
+            self.actor.load_state_dict(st["actor"])
+        if self.comm:                                        # the skill never used this head; begin by being mostly silent
+            with torch.no_grad():
+                self.actor.fc3.bias[to.N_ACTIONS] += 3
+        self.critic.load_state_dict(st["critic"])
+        self.mean, self.var = st["norm"]
+
     def policy(self, **meta) -> tt.TeacherPolicy:
         """With the critic in reward units (it is trained on normalised returns)."""
         critic, std = tt.CentralizedCritic(), math.sqrt(self.var)
@@ -320,7 +354,7 @@ class Learner:
         return merged(self.actor, self.k, self.c).export_v8_weights()
 
     def update(self, eps: list[dict], *, gamma: float, lam: float = 0.95, epochs: int = 8, minibatch: int = 512,
-               clip: float = 0.2, ent: float = 0.004) -> dict:
+               clip: float = 0.2, ent: float = 0.01) -> dict:
         std = math.sqrt(self.var)
         with torch.no_grad():
             sizes = [len(e["r"]) for e in eps]
@@ -402,63 +436,124 @@ class Learner:
         return {"ent": round(float(s[0]), 3), "vloss": round(float(s[1]), 3), "kl": round(float(s[2]), 4)}
 
 
-async def evaluate(env: LevelEnv, weights, comm: bool, n: dict[str, int], seed0: int) -> dict[str, list[dict]]:
-    out = {}
+def at_temperature(actor: nn.Module, temperature: float) -> np.ndarray:
+    """Weights of the actor whose logits are divided by the temperature (0: unchanged, to be played greedily)."""
+    if temperature:
+        actor = copy.deepcopy(actor)
+        head = actor.act_head if isinstance(actor, tt.StrongNoCommGRUActor) else actor.fc3
+        with torch.no_grad():
+            head.weight /= temperature
+            head.bias /= temperature
+    return actor.export_v8_weights()
+
+
+async def evaluate(env: LevelEnv, actor: nn.Module, comm: bool, n: dict[str, int], seed0: int, temperature: float) -> dict[str, list[dict]]:
+    out, weights = {}, at_temperature(actor, temperature)
     for mech, k in n.items():
         sets = eval_set(env.level, mech, k, seed0)
-        eps = await env.play(weights, [e for e, _ in sets], comm=comm, greedy=True, obs=False)
+        eps = await env.play(weights, [e for e, _ in sets], comm=comm, greedy=not temperature, obs=False)
         out[mech] = [{"seed": c.seed, "win": e["outcome"] == "success", "outcome": e["outcome"], "steps": e["steps"],
                       "tau_fb": c.private_delay_fb, "tau_wg": c.private_delay_wg, "theta": c.phase_theta,
                       "msgs": len(e.get("messages") or ())} for e, (_, c) in zip(eps, sets)]
     return out
 
 
-async def train(level: int, family: str, out: Path, *, max_steps: float, seed: int, batch: int, backplay: bool = True,
+async def distill(learner: Learner, env: LevelEnv, path: Path, rng: np.random.Generator, rounds: int = 6, batch: int = 10_000) -> None:
+    """The recurrent actor learns to act like the skill it cannot copy: first on the skill's episodes, then on its own."""
+    skill, data = Learner(SKILL), []
+    skill.load(path)
+    opt = torch.optim.Adam(learner.actor.parameters(), 1e-3)
+    for i in range(rounds):
+        cfgs = []
+        for _ in range(batch // 300):
+            s = int(rng.integers(1, 2**30))
+            cfgs.append(dict(scenario(env.level, rng.choice([m for m, _ in MIX]), s % EVAL_SEED0)[0], seed=s, stall=80))
+            for _ in range(2):
+                st = env.starts[rng.integers(len(env.starts))]
+                cfgs.append({"seed": s, "from": st["key"], "t0": st["t0"] + int(rng.integers(0, 40)), "maxLen": SHORT})
+        for ep in await env.play((skill if i < 2 else learner).weights(), cfgs, comm=False):
+            x = (torch.from_numpy(ep["obs"].copy()) - learner.c) * learner.k
+            with torch.no_grad():
+                data.append((x, torch.softmax(skill.actor(x)[0], -1)))
+        for _ in range(2 if i < rounds - 1 else 4):
+            order = learner.gen.permutation(len(data))
+            for part in np.array_split(order, max(1, len(data) // 16)):
+                T = max(len(data[j][0]) for j in part)
+                x, y, m = torch.zeros(len(part), 2, T, br.OBS_DIM_V2), torch.zeros(len(part), 2, T, to.N_ACTIONS), torch.zeros(len(part), 2, T)
+                for b, j in enumerate(part):
+                    n = len(data[j][0])
+                    x[b, :, :n], y[b, :, :n], m[b, :, :n] = data[j][0].transpose(0, 1), data[j][1].transpose(0, 1), 1
+                lp = torch.log_softmax(learner.actor(x.flatten(0, 1))[0].view(len(part), 2, T, -1), -1)
+                loss = -((y * lp).sum(-1) * m).sum() / m.sum()
+                opt.zero_grad(set_to_none=True)
+                loss.backward()
+                nn.utils.clip_grad_norm_(learner.actor.parameters(), 0.5)
+                opt.step()
+
+
+async def train(level: int, family: str, out: Path, *, max_steps: float, seed: int, batch: int, backplay: bool = True, init: Path | None = None,
                 target: float = 0.98, log=print) -> dict:
     torch.set_num_threads(1)
     rng = np.random.default_rng([seed, level])
-    learner, t_start = Learner(family, seed), time.time()
+    tune = family != SKILL
+    learner, t_start = Learner(family, seed, lr=3e-4 if tune else 5e-4), time.time()
+    mix, n_eval = (MIX, {"none": 8, "mech1": 24, "mech2": 16}) if tune else ((("none", 1.0),), {"none": 16})
+    if init:
+        learner.load(init)
     path = out / family / f"level_{level:02d}.pt"
     path.parent.mkdir(parents=True, exist_ok=True)
     env = LevelEnv(level)
     async with env:
         starts = env.starts if backplay else []
-        rate = np.zeros(len(starts))                       # success from each start state, running average
-        first, mean_len, steps, it, best, streak, hist = 0.0, 150.0, 0, 0, -1.0, 0, []
-        next_eval, eval_every, clock = 150_000, 150_000, np.zeros(3)
+        pace = np.zeros(len(starts))                       # per start state: route covered / route that the reference covers
+        first, mean_len, steps, it, best, streak, hist = 0.5 if tune and init else 0.0, 150.0, 0, 0, -1.0, 0, []
+        if learner.gru and init:
+            await distill(learner, env, init, rng)
+        next_eval, eval_every, clock = 200_000, 200_000, np.zeros(3)
         while True:
-            weak = np.flatnonzero(rate < 0.3)                # from the end of the level backwards; the last of them is the frontier
-            p_first = 1.0 if not starts else 0.1 if len(weak) and weak[-1] > 1 and first < 0.05 else 0.4 + 0.5 * first
+            early = bool(starts) and first < 0.05            # cannot play the level in one go yet
+            p_first = 1.0 if not starts else 0.15 + 0.75 * first
             cfgs, info = [], []
-            for _ in range(int(np.clip(batch / mean_len, 8, 96))):
+            for _ in range(int(np.clip((EARLY_BATCH if early else batch) / mean_len, 8, 96))):
                 s = int(rng.integers(1, 2**30))
                 if rng.random() < p_first:
-                    e, cc = scenario(level, rng.choice([m for m, _ in MIX], p=[p for _, p in MIX]), s % EVAL_SEED0)
-                    e["seed"] = s
+                    e, cc = scenario(level, rng.choice([m for m, _ in mix], p=[p for _, p in mix]), s % EVAL_SEED0)
+                    e.update(seed=s, stall=80)
                     cfgs.append(e), info.append((None, cc))
                 else:
-                    edge = len(weak) > 0 and rng.random() < 0.6
-                    w = (rate * (1 - rate) + 0.05) * (np.arange(len(starts)) >= (weak[-1] if len(weak) else 0))
-                    k = max(0, int(weak[-1] - rng.integers(0, 2))) if edge else int(rng.choice(len(starts), p=w / w.sum()))
+                    w = (1.1 - pace) ** 2                           # practise all of the route at once, more where it goes badly
+                    k = int(rng.choice(len(starts), p=w / w.sum()))
                     left = env.ref["steps"] - starts[k]["t0"]
-                    cfgs.append({"seed": s, "from": starts[k]["key"], "t0": starts[k]["t0"], "maxLen": int(1.3 * left) + 30})
-                    if edge and rng.random() < 0.5:
-                        cfgs[-1]["explore"] = [3 * env.every, 0.3]
-                    info.append((k, None))
+                    # The clock must not tell the place: a slower run gets here later than the reference did.
+                    late = int(rng.integers(0, max(1, min(80, env.H - starts[k]["t0"] - left - 20))))
+                    cfgs.append({"seed": s, "from": starts[k]["key"], "t0": starts[k]["t0"] + late,
+                                 "maxLen": SHORT if rng.random() < 0.8 else int(1.3 * left) + 30})
+                    if rng.random() < 0.5 * (1 - pace[k]):
+                        cfgs[-1]["explore"] = [12, 0.25]
+                    if rng.random() < 0.5:                   # practice in fog, and for the families also with inverted gates
+                        fog = cs.build_conflict_scenario(level, "mech2", theta=rng.choice(["A", "B"]) if tune else "A", seed=s % EVAL_SEED0)
+                        cfgs[-1]["conflict"] = fog.to_js_config()
+                        if fog.phase_theta == "B":
+                            cfgs[-1]["maxLen"] = min(cfgs[-1]["maxLen"], 2 * SHORT)
+                    else:
+                        fog = None
+                    info.append((k, fog))
             weights, t0 = learner.weights(), time.time()
             eps = await env.play(weights, cfgs, comm=learner.comm)
             t1 = time.time()
             batch_eps = []
-            for ep, c, (k, cc) in zip(eps, cfgs, info):
+            for ep, (k, cc) in zip(eps, info):
                 T, won = ep["steps"], ep["outcome"] == "success"
                 tr = env.shape.trace(ep, starts[k] if k is not None else None)
                 live = np.ones((T, 2), np.float32)
-                if cc is not None:
+                if k is None:
                     live[:cc.private_delay_fb, 0] = 0        # a frozen character's action does nothing
                     live[:cc.private_delay_wg, 1] = 0
                     first += 0.02 * (won - first)
-                elif "explore" not in c:
-                    rate[k] += 0.1 * (won - rate[k])
+                elif cc is None or cc.phase_theta == "A":
+                    a, L = starts[k]["t0"], env.ref["steps"]
+                    pace[k] += 0.2 * (min(1.0, 1.0 if won else (tr["route"] - a) / min(T, 0.8 * SHORT, L - a)
+                                          if ep["outcome"] != "death" else 0.5 * (tr["route"] - a) / min(SHORT, L - a)) - pace[k])
                 batch_eps.append({"obs": ep["obs"], "act": ep["actions"].astype(np.int64), "com": ep["commActions"].astype(np.int64),
                                   "lpa": ep["logp"], "lpc": ep["commLogp"], "live": live, "r": tr["r"],
                                   "s": env.shape.critic(ep, tr, cc, env.H),
@@ -469,26 +564,29 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
             for g, lr in zip(learner.opt.param_groups, (learner.lr, 1e-3)):
                 g["lr"] = lr * (1 - 0.8 * frac)
             t2 = time.time()
-            st = learner.update(batch_eps, gamma=env.gamma, ent=0.004 * (1 - 0.8 * frac))
+            st = learner.update(batch_eps, gamma=env.gamma, ent=0.01 * (1 - 0.8 * max(frac, first)))
             it += 1
             clock += [t1 - t0, t2 - t1, time.time() - t2]
             if steps >= next_eval or steps >= max_steps:
                 next_eval += eval_every
-                weights = learner.weights()
-                res = await evaluate(env, weights, learner.comm, {"none": 8, "mech1": 24, "mech2": 16}, EVAL_SEED0)
-                win = {m: float(np.mean([e["win"] for e in r])) for m, r in res.items()}
-                score = float(np.mean(list(win.values())))
+                score = -1.0
+                for tp in TEMPERATURES:
+                    res = await evaluate(env, merged(learner.actor, learner.k, learner.c), learner.comm, n_eval, EVAL_SEED0, tp)
+                    w = {m: float(np.mean([e["win"] for e in r])) for m, r in res.items()}
+                    if np.mean(list(w.values())) > score:
+                        score, win, temp = float(np.mean(list(w.values()))), w, tp
                 row = {"level": level, "family": family, "steps": steps, "min": round((time.time() - t_start) / 60, 1),
-                       "win": {m: round(x, 2) for m, x in win.items()}, "first": round(first, 2),
-                       "rate": round(float(rate.mean()), 2) if len(rate) else None,
-                       "edge": int(env.starts[weak[-1]]["t0"]) if len(weak) else 0, **st,
+                       "win": {m: round(x, 2) for m, x in win.items()}, "temp": temp, "first": round(first, 2),
+                       "pace": round(float(pace.mean()), 2) if len(pace) else None,
+                       "ok": round(float((pace > 0.6).mean()), 2) if len(pace) else None, **st,
                        "sec": {k: round(float(x)) for k, x in zip(("play", "reward", "learn"), clock)}}
                 hist.append(row)
                 log(json.dumps(row))
                 if score >= best:
                     best = score
-                    learner.policy(level=level, family=family, win=win, steps=steps, horizon=env.H, seed=seed,
+                    learner.policy(level=level, family=family, win=win, temperature=temp, steps=steps, horizon=env.H, seed=seed,
                                    backplay=backplay).save_checkpoint(path, export_blob=False)
+                    torch.save(learner.state(), path.with_suffix(".raw.pt"))
                 streak = streak + 1 if min(win.values()) >= target else 0
                 path.with_suffix(".json").write_text(json.dumps({"best": best, "history": hist}, indent=1))
                 if streak >= 2 or steps >= max_steps:
@@ -497,19 +595,33 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
 
 
 def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
-    """Each (level, family) in its own process, n at a time; finished ones are skipped, so it can be started again."""
+    """Each (level, family) in its own process, n at a time; finished ones are skipped, so it can be started again. A job waits
+    until the one it starts from is done."""
+    raw = lambda lv: args.out / SKILL / f"level_{lv:02d}.raw.pt"  # noqa: E731
+    done = lambda j: (args.out / j[1] / f"level_{j[0]:02d}.done").exists()  # noqa: E731
     running: list[tuple[subprocess.Popen, tuple]] = []
-    failed = []
-    todo = [j for j in jobs if not (args.out / j[1] / f"level_{j[0]:02d}.done").exists()]
+    failed: list[tuple] = []
+    todo = [j for j in jobs if not done(j)]
     print(f"{len(todo)} of {len(jobs)} runs to do", flush=True)
+
+    def base(j: tuple) -> tuple | None:
+        return (j[0], SKILL) if j[1] != SKILL else (FIRST_LEVEL, SKILL) if j[0] != FIRST_LEVEL else None
+
     while todo or running:
-        while todo and len(running) < n:
-            lv, fam = j = todo.pop(0)
+        ready = [j for j in todo if base(j) is None or done(base(j))]
+        while ready and len(running) < n:
+            lv, fam = j = ready.pop(0)
+            todo.remove(j)
             logf = args.out / fam / f"level_{lv:02d}.log"
             logf.parent.mkdir(parents=True, exist_ok=True)
             cmd = [sys.executable, __file__, "--level", str(lv), "--family", fam, "--out", str(args.out), "--steps", str(args.steps),
-                   "--seed", str(args.seed), "--batch", str(args.batch)] + (["--no-backplay"] if args.no_backplay else [])
+                   "--tune-steps", str(args.tune_steps), "--seed", str(args.seed), "--batch", str(args.batch)]
+            cmd += ["--init", str(raw(base(j)[0]))] if base(j) else []
             running.append((subprocess.Popen(cmd, stdout=logf.open("w"), stderr=subprocess.STDOUT), j))
+        if not running:
+            print("cannot start, what they build on is missing:", todo, flush=True)
+            failed += todo
+            break
         time.sleep(2)
         for p, j in list(running):
             if p.poll() is not None:
@@ -525,20 +637,23 @@ def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--level", type=int)
-    ap.add_argument("--family", choices=FAMILIES, default="oracle_comm")
+    ap.add_argument("--family", choices=(SKILL, *FAMILIES), default=SKILL)
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--levels", type=int, nargs="*", default=list(dp.TRAIN_LEVELS))
     ap.add_argument("--families", nargs="*", choices=FAMILIES, default=list(FAMILIES))
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--out", type=Path, default=ROOT / "checkpoints" / "stage05")
-    ap.add_argument("--steps", type=float, default=3e6, help="budget of decision steps per level and family")
+    ap.add_argument("--steps", type=float, default=4e6, help="budget of decision steps for the skill of a level")
+    ap.add_argument("--tune-steps", type=float, default=1.2e6, help="budget of each family after that")
     ap.add_argument("--batch", type=int, default=4000, help="decision steps per update")
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--no-backplay", action="store_true", help="all episodes start at the beginning (ablation)")
+    ap.add_argument("--no-backplay", action="store_true", help="one run only: all episodes start at the beginning (ablation)")
+    ap.add_argument("--init", type=Path, help="start from this .raw.pt of the same family")
     a = ap.parse_args()
     if a.all:
-        return queue([(lv, f) for lv in a.levels for f in a.families], a.jobs, a)
-    res = asyncio.run(train(a.level, a.family, a.out, max_steps=a.steps, seed=a.seed, batch=a.batch, backplay=not a.no_backplay,
+        skills = sorted(a.levels, key=lambda lv: lv != FIRST_LEVEL)
+        return queue([(lv, SKILL) for lv in skills] + [(lv, f) for f in a.families for lv in a.levels], a.jobs, a)
+    res = asyncio.run(train(a.level, a.family, a.out, max_steps=a.steps if a.family == SKILL else a.tune_steps, seed=a.seed, batch=a.batch, backplay=not a.no_backplay, init=a.init,
                             log=lambda s: print(s, flush=True)))
     (a.out / a.family / f"level_{a.level:02d}.done").write_text(json.dumps(res))
     return 0

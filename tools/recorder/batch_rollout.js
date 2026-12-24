@@ -13,7 +13,8 @@
 //       onFrame(step, frame): called after every frame (tests)}
 //       Per episode also: conflict (conflict_scenarios.py), jitter [fb, wg] px, from = snapshot name with t0 = decision steps
 //       played before it (counts for the time left, delays and messages), maxLen = stop after so many steps, explore [n, eps] =
-//       in the first n steps a uniformly random action with probability eps (logp is that of the mixture).
+//       in the first n steps a uniformly random action with probability eps (logp is that of the mixture),
+//       stall = stop when for so many steps neither character has come to a 64 px cell that is new to it.
 //       travel = true: also dev0 (device states at the start), t0 and travel Float32 [T][devices] (pulley difference/928, joint travel/5, else state); privileged.
 // result: {v, obsVersion, steps, frames, episodes: [{seed, outcome, steps, endFrame, actions, logp, states, events, obs?}]}
 //   outcome "success" | "death" | "timeout"; the episode ends with the step in which the engine reports it (both doors up
@@ -1363,7 +1364,15 @@
       var dev0 = record && travel ? Array.from(was) : null;
       var forced = ep.actions || null, forcedComm = ep.commActions || null;
       var limit = Math.min(maxSteps - t0, forced ? forced.length : maxSteps, ep.maxLen || maxSteps);
+      var seen = ep.stall ? {} : null, lastNew = 0;
       for (; T < limit && !outcome; T++) {
+        if (seen) {
+          for (var sr = 0; sr < 2; sr++) {
+            var sp = (sr === 0 ? b1 : b2).m_xf.p, cell = sr + ":" + Math.floor(sp.x * TILE / 64) + ":" + Math.floor(sp.y * TILE / 64);
+            if (!seen[cell]) { seen[cell] = true; lastNew = T; }
+          }
+          if (T - lastNew > ep.stall) break;
+        }
         if (q && commMode) queueDeliver(q, T + t0);
         if (n || wantObs) {
           if (obsVer === 2) {

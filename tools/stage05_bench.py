@@ -2,7 +2,7 @@
 
   .venv/bin/python tools/stage05_bench.py --teachers checkpoints/stage05 --out experiments/stage05 [--jobs 4]
 
-For every training level: greedy policy, start positions jittered by up to 16 px, seeds that neither training nor model
+For every training level: policy played as chosen in model selection (greedy or temperature 0.5), start positions jittered by up to 16 px, seeds that neither training nor model
 selection has seen, the same episodes for every family (paired).
   J                 win rate within the horizon of the level
   strong no-comm    per level, whichever of no_comm_gru / no_comm_mlp scored higher in model selection (on other seeds, so the
@@ -48,12 +48,12 @@ async def run_level(level: int, teachers: Path) -> dict:
             if not path.exists():
                 continue
             pol = tt.TeacherPolicy.from_checkpoint(path, device="cpu")
-            comm, w = fam == "oracle_comm", pol.export_v8_weights()
+            comm, temp = fam == "oracle_comm", float(pol.metadata["temperature"])
             sel = json.loads(path.with_suffix(".json").read_text())
-            out["families"][fam] = {"selection": sel["best"], "steps": sel["history"][-1]["steps"],
-                                    "episodes": await s5.evaluate(env, w, comm, N_EPISODES, TEST_SEED0)}
+            out["families"][fam] = {"selection": sel["best"], "steps": sel["history"][-1]["steps"], "temperature": temp,
+                                    "episodes": await s5.evaluate(env, pol.actor, comm, N_EPISODES, TEST_SEED0, temp)}
             if comm:
-                out["families"]["cut"] = {"episodes": await s5.evaluate(env, w, False, N_EPISODES, TEST_SEED0)}
+                out["families"]["cut"] = {"episodes": await s5.evaluate(env, pol.actor, False, N_EPISODES, TEST_SEED0, temp)}
     return out
 
 
@@ -108,7 +108,7 @@ def summarise(levels: list[dict], solved_at: float = 0.9) -> dict:
 
 
 def markdown(rep: dict) -> str:
-    o = ["# Stage 0.5: teachers and Delta J_oracle", "", "J = win rate (greedy, held-out seeds). See tools/stage05_bench.py for definitions.",
+    o = ["# Stage 0.5: teachers and Delta J_oracle", "", "J = win rate (held-out seeds). See tools/stage05_bench.py for definitions.",
          "", "| gate (ARCHITECTURE_V3 §7) | result |", "|---|---|"]
     o += [f"| {k} | {'PASS' if v else 'FAIL'} |" for k, v in rep["gates"].items()]
     o += ["", "| set | levels | oracle | strong no-comm | ΔJ_oracle | 95% CI | oracle, messages cut | msgs/ep |", "|---|--:|--:|--:|--:|---|--:|--:|"]
