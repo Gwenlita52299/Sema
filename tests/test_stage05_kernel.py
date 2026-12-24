@@ -110,6 +110,19 @@ class Stage05Kernel(unittest.TestCase):
             self.assertLessEqual(env.shape.trace(ep)["route"], t_lever)
         self.run_env(9, fn)
 
+    def test_practice_in_fog_starts_with_what_was_seen_on_the_way(self):
+        """Level 4: the first observation of a practice episode is the one that the way from the beginning has there."""
+        async def fn(env):
+            _, cc = s5.scenario(4, "fog", 0)
+            acts, fog = env.ref["actions"], cc.to_js_config()
+            way = (await env.play(None, [{"seed": 0, "actions": acts, "conflict": fog}], comm=False))[0]
+            ks = range(0, len(env.starts), 5)
+            eps = await env.play(None, [{"seed": 0, "from": env.starts[k]["key"], "t0": env.starts[k]["t0"], "conflict": fog,
+                                         "known": env.known(k, cc), "actions": acts[env.starts[k]["t0"]:][:1]} for k in ks], comm=False)
+            for k, e in zip(ks, eps):
+                np.testing.assert_allclose(e["obs"][0], way["obs"][env.starts[k]["t0"]], atol=1e-3)
+        self.run_env(4, fn)
+
     def test_a_pause_keeps_one_character_still(self):
         async def fn(env):
             w = s5.Learner("no_comm_mlp").weights()

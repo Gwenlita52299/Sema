@@ -1373,7 +1373,15 @@
       var dev0 = record && travel ? Array.from(was) : null;
       var forced = ep.actions || null, forcedComm = ep.commActions || null;
       var limit = Math.min(maxSteps - t0, forced ? forced.length : maxSteps, ep.maxLen || maxSteps);
-      var mem0 = { on: {}, recv: {} }, mem1 = { on: {}, recv: {} };
+      // An episode that starts on the way (from) can say what each character has seen and heard by then: known =
+      // {memory: [{on, recv}, {on, recv}], heard: [[comm id, steps ago] or null, ...]}. rec.memory is such a memory.
+      var known = ep.known || {}, mem0 = { on: {}, recv: {} }, mem1 = { on: {}, recv: {} };
+      if (known.memory) [mem0, mem1].forEach(function (m, i) {
+        Object.assign(m.on, known.memory[i].on); Object.assign(m.recv, known.memory[i].recv);
+      });
+      if (known.heard && q && commMode) known.heard.forEach(function (h, i) {
+        if (h) q.lastRecv[i] = { commId: h[0], step: t0 - h[1], group: null, tx: 0, ty: 0 };
+      });
       var seen = ep.stall ? {} : null, lastNew = 0;
       for (; T < limit && !outcome; T++) {
         if (seen) {
@@ -1472,6 +1480,7 @@
           rec.commLogp = base64(commLogp.subarray(0, T * 2));
           rec.messages = q.messages;
         }
+        if (obsVer === 2) rec.memory = [mem0, mem1];
         done.push(rec);
       }
     }

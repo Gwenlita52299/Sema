@@ -316,13 +316,33 @@ class LevelEnv:
         tr = self.shape.trace(ep)
         self.shape.gates = tr["open"]
         self.shape.find_sync(ep, tr["open"])
+        say = self.shape.trace(ep)["say"]
+        fog = scenario(self.level, "fog", 0)[0]["conflict"]
         page = self.pool.pages[0]
         await page.evaluate("() => window.__semaSnapshot.save('level_start')")
         for t in range(self.every, ep["steps"] - 3, self.every):
             await page.evaluate(SAVE_JS, [self.ref["actions"][t - self.every:t], self.H, f"ref{t}"])
-            self.starts.append({"key": f"ref{t}", "t0": t, "row": ep["states"][t - 1], "cleared": tr["cleared"][t]})
+            self.starts.append({"key": f"ref{t}", "t0": t, "row": ep["states"][t - 1], "cleared": tr["cleared"][t],
+                                "heard": [next(([int(say[u, 1 - c]), t - u - 1] for u in range(t - 1, -1, -1) if say[u, 1 - c]), None)
+                                          for c in (0, 1)]})
         await page.evaluate("() => { window.__semaSnapshot.load('level_start'); }")
+        # What each character has seen by then when it comes from the beginning in fog. Without it, practice in fog showed other
+        # waypoints than the real way there does (level 7: at 54 of 92 starts), and nobody found on after it.
+        for k in range(0, len(self.starts), 24):
+            part = self.starts[k:k + 24]
+            seen = await self.play(None, [{"seed": 0, "actions": self.ref["actions"][:st["t0"]], "conflict": fog} for st in part], comm=False)
+            for st, e in zip(part, seen):
+                st["memory"] = e["memory"]
         return self
+
+    def known(self, k: int, conflict) -> dict:
+        """What the characters bring along to start k: see `known` in batch_rollout.js."""
+        st = self.starts[k]
+        out: dict = {"heard": st["heard"]}
+        if conflict is not None:
+            flip = {str(g) for g in conflict.flip_groups} if conflict.phase_theta == "B" else set()
+            out["memory"] = [{"on": m["on"], "recv": {g: 1 - v if g in flip else v for g, v in m["recv"].items()}} for m in st["memory"]]
+        return out
 
     async def __aexit__(self, *exc) -> None:
         await self.pool.__aexit__(*exc)
@@ -621,6 +641,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                             cfgs[-1]["maxLen"] = min(cfgs[-1]["maxLen"], 2 * SHORT)
                     else:
                         fog = None
+                    cfgs[-1]["known"] = env.known(k, fog)
                     info.append((k, fog))
             weights, t0 = learner.weights(), time.time()
             eps = await env.play(weights, cfgs, comm=learner.comm)
