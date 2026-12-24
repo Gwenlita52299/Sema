@@ -72,6 +72,8 @@ class Shaping:
         earns nothing. OWN of it goes to the character, the rest to the partner.
       + weight of every skeleton node cleared for the first time, exits aside; + W_DOOR x change of the door progress, of
         which three quarters are for the door that is less open
+      - change of W_STRAY x how far the character is from the last point of its route it reached (0 to 1, at 4 tiles). Standing
+        on a button for the partner is a stretch of the route where that point does not move. A difference, as the next line
       + with inverted gates (theta = B): change of W_GATE x number of them that are as the route needs them at the point reached.
         The route alone is silent about putting a gate right, which is what theta = B is about. A difference: it cannot be farmed
       + R_WIN / - C_DEATH at the end, - C_STEP always; these and the line before in equal halves
@@ -79,7 +81,7 @@ class Shaping:
     platforms (what is open), including its value at the start; pulley nodes are cleared when the pulley has moved.
     """
     BETA, OWN, W_DOOR, R_WIN, C_DEATH, C_STEP = 0.05, 0.7, 1.0, 10.0, 2.0, 0.01
-    W_GATE = 1.0
+    W_GATE, W_STRAY = 1.0, 0.5
     REACH_PX, AHEAD, LEAD = 48, 20, 12
 
     def __init__(self, level: int, devices: list, gamma: float):
@@ -139,6 +141,7 @@ class Shaping:
         held = [0.0, 0.0]                                  # distance to the subgoal, for the critic
         at = [(start or {}).get("t0", 0)] * 2 if self.route is not None else None       # points of the route reached
         base0 = self.BETA * sum(at) if at else 0.0
+        stray = np.zeros((T + 1, 2), np.float32)
         sets, opened, exits = [], [], [self.p._exits["fb"], self.p._exits["wg"]]
         base, frontier, last, gained = 0.0, 0.0, None, np.zeros((T + 1, 2), np.float32)
         for k in range(T + 1):
@@ -169,6 +172,9 @@ class Shaping:
                             at[c] += n
                             gained[k, c] += self.OWN * self.BETA * n
                             gained[k, 1 - c] += (1 - self.OWN) * self.BETA * n
+                if at:
+                    q = self.route[at[c], 2 * c:2 * c + 2]
+                    stray[k, c] = self.W_STRAY * min(1.0, math.hypot(q[0] - r[4 * c], q[1] - r[4 * c + 1]) / 128)
                 if ground[k, c] or not k:
                     d = self._dist(role, r[4 * c], r[4 * c + 1], cleared, on)[1]
                     held[c] = held[c] if d is None else d
@@ -185,8 +191,8 @@ class Shaping:
             sets.append(cleared)
         both = phi[1:] - phi[:-1] - self.C_STEP
         both[-1] += {"success": self.R_WIN, "death": -self.C_DEATH}.get(ep["outcome"], 0.0)
-        rew = gained[1:] + 0.5 * both[:, None]
-        phi = phi + base0 + gained.cumsum(0).sum(1)
+        rew = gained[1:] + 0.5 * both[:, None] - (stray[1:] - stray[:-1])
+        phi = phi + base0 + gained.cumsum(0).sum(1) - stray.sum(1)
         return {"r": rew, "phi": phi, "prog": prog, "dist": dist, "groups": groups, "rows": rows, "cleared": sets,
                 "route": min(at) if at else 0, "open": opened}
 
@@ -365,7 +371,7 @@ class Learner:
         return merged(self.actor, self.k, self.c).export_v8_weights()
 
     def update(self, eps: list[dict], *, gamma: float, lam: float = 0.95, epochs: int = 8, minibatch: int = 512,
-               clip: float = 0.2, ent: float = 0.01) -> dict:
+               clip: float = 0.2, ent: float = 0.005) -> dict:
         std = math.sqrt(self.var)
         with torch.no_grad():
             sizes = [len(e["r"]) for e in eps]
@@ -575,7 +581,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
             for g, lr in zip(learner.opt.param_groups, (learner.lr, 1e-3)):
                 g["lr"] = lr * (1 - 0.8 * frac)
             t2 = time.time()
-            st = learner.update(batch_eps, gamma=env.gamma, ent=0.01 * (1 - 0.8 * max(frac, first)))
+            st = learner.update(batch_eps, gamma=env.gamma, ent=0.005 * (1 - 0.8 * max(frac, first)))
             it += 1
             clock += [t1 - t0, t2 - t1, time.time() - t2]
             if steps >= next_eval or steps >= max_steps:
