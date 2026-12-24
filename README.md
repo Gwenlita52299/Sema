@@ -26,3 +26,19 @@ End-to-end emergent and structured multi-agent communication for visual-keyboard
 ```bash
 bash scripts/setup_workspace.sh
 ```
+
+## Generating data on the real game
+
+`tools/live_env.py` puts the real game (headless Chromium, Stage 0 kernel) behind the synchronous environment interface that
+Stage 1 and Stage 2 use. Training levels only.
+
+```bash
+# Stage 1: teacher trajectories and message twins. Started again with the same settings, it continues where it stopped.
+python tools/gen_teacher_data.py --teacher-ckpt <oracle_comm checkpoint> --pages 16 --out results/sft/v3_stage1
+
+# The same pipeline without a teacher, on the Stage 0 reference episodes. A test, not training data.
+python tools/gen_teacher_data.py --smoke-ref --levels 6 12 --pages 2 --target-steps 200 --target-twins 0 --out results/sft/smoke
+
+# Stage 2: a served model plays, the teacher takes over 10-15 steps before each failure.
+python tools/dagger_rewind.py --round 1 --teacher-ckpt <checkpoint> --base-url http://127.0.0.1:8088/v1 --out results/sft/v3_dagger_r1
+```

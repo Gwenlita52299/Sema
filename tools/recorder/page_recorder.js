@@ -468,6 +468,32 @@
     };
   }
 
+  // The engine shows another animation frame by changing the sprite's Texture object in place, and snapshot.js keeps
+  // textures by reference: after a restore the physics is back but levers, platforms, doors and characters are still
+  // drawn as in the state that was left. sprite._frame is restored, so apply it again. No effect without a restore.
+  // A restore also turns cached bitmaps off, which changes the edges of the texts in level 1: never draw from them here.
+  function syncTextures(o) {
+    if (o._cacheAsBitmap === true) {
+      o._cacheAsBitmap = false;
+      o.updateTransform();                                 // what is inside a cached bitmap was not kept up to date
+    }
+    if (o._frame && o.texture && typeof o.setFrame === "function") o.setFrame(o._frame);
+    const kids = o.children;
+    if (kids) for (let i = 0; i < kids.length; i++) syncTextures(kids[i]);
+  }
+
+  // Translucent parts of the interface blend with what the canvas held before, so without clearing the same state
+  // gives slightly different pixels every time (twin branches are compared by image hash).
+  function cleanRender(g) {
+    const gl = g.renderer.gl;
+    if (gl) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    g.renderer.render(g.stage);
+  }
+
   // SEMA v3.1 uniform dual-scale capture:
   //   Global_t: de-letterboxed viewport resized to 448x320 (140 visual tokens)
   //   Ego_t:    256x256 1:1 native pixel crop centered on ego (64 visual tokens, zero rescaling)
@@ -496,17 +522,18 @@
     const t0 = now();
     const snaps = {};
     const snap = function (k) { snaps[k] = pixels ? readPixels(g) : createImageBitmap(c); };
-    if (includeFull) snap("full");
+    syncTextures(g.stage);
+    if (includeFull) { cleanRender(g); snap("full"); }
 
     // Watergirl view (hide Fireboy when occluded; apply Mech II fog around Watergirl)
     withHidden(s, occlude ? "fb" : null, function () {
-      withMechanismFog(s, "wg", fogCfg, function () { r.render(g.stage); snap("wg"); });
+      withMechanismFog(s, "wg", fogCfg, function () { cleanRender(g); snap("wg"); });
     });
     // Fireboy view (hide Watergirl when occluded; apply Mech II fog around Fireboy)
     withHidden(s, occlude ? "wg" : null, function () {
-      withMechanismFog(s, "fb", fogCfg, function () { r.render(g.stage); snap("fb"); });
+      withMechanismFog(s, "fb", fogCfg, function () { cleanRender(g); snap("fb"); });
     });
-    r.render(g.stage);
+    cleanRender(g);
     const t1 = now();
 
     const outputs = [];

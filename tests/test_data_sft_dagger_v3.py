@@ -705,6 +705,87 @@ def test_dagger_rewind_takeover_and_shard_merge(tmp_path):
     assert summary["holdout_touched"] == 0
 
 
+def _idle_vlm(role, rec, q, t):
+    return 0, None
+
+
+def _right_teacher(role, rec, q, t):
+    return {"action_probs": [0.91 if a == 2 else 0.01 for a in range(10)], "comm_id": 0}
+
+
+def test_dagger_goes_on_from_the_teachers_state(tmp_path):
+    """A second failure right after a takeover must not rewind into the branch that was given up."""
+    seen_open = []
+
+    def vlm(role, rec, q, t):
+        seen_open.append((t, len(q.open)))
+        return 0, "NEED red platform @3,3" if (t, role) == (0, "fb") else None
+
+    cfg = dr.DaggerConfig(levels=(5,), recovery_steps=28, max_vlm_steps=80, max_rewinds_per_ep=2)
+    res = dr.run_dagger_episode(
+        MockSnapshotEnv(5), vlm, _right_teacher, episode="ep", sidecar=_make_level5_sidecar(), frames_dir=tmp_path,
+        cfg=cfg, seed=7, dag_dist_fn=lambda lv, r, rec: 999.0,        # off the corridor all the time: fails every 5 steps
+        conflict=cs.ConflictConfig(level=5, mechanism="mech1", private_delay_fb=25, delayed_role="fb"))
+    first, second = res["segments"]
+    assert (first.trigger.t, first.rewind_to_t, first.teacher_steps) == (5, 0, 28)
+    assert (second.trigger.t, second.rewind_to_t) == (33, 28)
+    ids = [s["id"] for s in res["recovery_samples"]]
+    assert len(set(ids)) == len(ids) == 2 * 2 * 28
+    assert {s["conflict"]["tau_priv"] for s in res["recovery_samples"]} == {25}
+    assert dict(seen_open)[4] == 1 and dict(seen_open)[28] == 0      # the queue goes back with the game
+
+
+def test_dagger_success_of_the_teacher_is_not_the_vlms(tmp_path):
+    env = MockSnapshotEnv(5)
+    step, n = env.step, [0]
+
+    def step_to_success(a_fb, a_wg):
+        n[0] += 1
+        rec = step(a_fb, a_wg)
+        if n[0] >= 15:
+            rec = {**rec, "mechanisms": {**rec["mechanisms"], "terminal": "success"}}
+        return rec
+
+    env.step = step_to_success
+    res = dr.run_dagger_episode(
+        env, _idle_vlm, _right_teacher, episode="ep", sidecar=_make_level5_sidecar(), frames_dir=tmp_path,
+        cfg=dr.DaggerConfig(levels=(5,)), seed=7, dag_dist_fn=lambda lv, r, rec: 999.0)
+    assert res["segments"][0].teacher_outcome == "success"
+    assert (res["vlm_outcome"], n[0]) == ("dag_corridor_deviation", 15)
+
+
+def test_dagger_private_freeze_is_not_a_stall():
+    det = dr.FailureDetector(5, sidecar=_make_level5_sidecar(), dag_dist_fn=lambda lv, r, rec: 0.0, private_delay={"fb": 50, "wg": 50})
+    rec = MockSnapshotEnv(5).get_step_record()
+    fired = [t for t in range(1, 90) if det.update(t, rec) is not None]
+    assert fired[0] == 50 + dr.DEFAULT_STALL_STEPS + 1
+
+
+def test_teacher_messages_reach_the_teachers_queue():
+    """Primitive -> text -> what the partner's observation is built from, with group and exact position kept."""
+    sc = se.load_sidecar(5)
+    comm = gtd.TeacherComm(5, sc)
+    lever = next(d for d in sc["devices"] if d["id"] == "lever@424,320")
+    rec = {"mechanisms": {"chars": {"fb": {"x": 430.0, "y": 330.0}, "wg": {"x": 900.0, "y": 800.0}},
+                          "devices": [{"g": d.get("group"), "x": d["x"], "y": d["y"]} for d in sc["devices"]]}}
+    q = sf.TaskQueue()
+    header, info = comm.header("fb", 1, rec, q)
+    assert header.startswith("NEED ") and header.endswith("platform @4,3")
+    assert info == {"group": lever["group"]}
+    assert comm.header("fb", 5, rec, q) == (None, None)               # nothing of the partner's to acknowledge
+    q.send("fb", header + ": please", 3)
+    q.deliver(4)
+    got = comm.queue(q).summary_for("wg", 6)
+    assert (got["last_comm_id"], got["last_age"], got["incoming_group"]) == (1, 2, lever["group"])
+    assert got["incoming_target_xy"] == (lever["x"], lever["y"])
+    assert comm.header("wg", 5, rec, q)[0] == "ACK #1" and comm.header("fb", 4, rec, q)[0] == "RELEASE #1"
+    # A message it did not write (the VLM's): looked up in the sidecar.
+    other = gtd.TeacherComm(5, sc).queue(q).summary_for("wg", 6)
+    assert other["incoming_group"] == lever["group"]
+    page = comm.page_queue(q)
+    assert page["open"][0]["sender"] == 0 and page["lastRecv"] == [None, {"commId": 1, "step": 4}]
+
+
 # ------------------------------------------------------------------ 4. SFT eval & counterfactual Delta P tests
 
 def test_sft_eval_closed_form_ccg10_and_grounding():

@@ -28,6 +28,7 @@ import json
 import math
 import random
 import sys
+import threading
 from collections import deque
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -249,7 +250,9 @@ class FailureDetector:
         stall_steps: int = DEFAULT_STALL_STEPS,
         stall_eps_px: float = DEFAULT_STALL_EPS_PX,
         dag_dist_fn: Callable[[int, str, dict[str, Any]], float | None] | None = None,
+        private_delay: dict[str, int] | None = None,
     ):
+        self.private_delay = dict(private_delay or {})     # Mech I: steps during which a role cannot move at all
         self.level = gtd.assert_train_level(level)
         self.sidecar = sidecar if sidecar is not None else se.load_sidecar(self.level)
         self.softlock = sl.SoftlockWatch(list(self.sidecar.get("softlocks") or []))
@@ -316,14 +319,14 @@ class FailureDetector:
             else:
                 self._corridor_run[r] = 0
 
-        # 4. Stall > 25 steps without help request (ignoring characters already at exit door)
+        # 4. Stall > 25 steps without help request (ignoring characters frozen by Mech I or already at exit door)
         for r in ("fb", "wg"):
             msg = msgs.get(r)
             if msg:
                 parsed = mv.parse_msg_header(msg)
                 if parsed and parsed["type"] in ("NEED", "HOLD", "DO"):
                     self._help_sent_since_move[r] = True
-            if gtd._is_at_exit_door(r, step_rec, self.sidecar):
+            if t <= self.private_delay.get(r, 0) or gtd._is_at_exit_door(r, step_rec, self.sidecar):
                 self._stall_run[r] = 0
                 self._anchor_pos[r] = mv._char_pos(step_rec, r)
                 continue
@@ -360,6 +363,9 @@ class RecoverySegment:
     teacher_outcome: str       # "recovered" | "success" | "death"
     samples: list[dict[str, Any]]
     invalid_msgs_suppressed: int
+    # What the episode continues with: the game is in the state the teacher left, not the one the VLM failed in.
+    queue: sf.TaskQueue = field(default_factory=sf.TaskQueue, repr=False)
+    hist_by_role: dict[str, list[dict[str, Any]]] = field(default_factory=lambda: {"fb": [], "wg": []}, repr=False)
 
 
 def run_teacher_takeover(
@@ -374,6 +380,7 @@ def run_teacher_takeover(
     frames_dir: Path,
     seed: int,
     comm_header_fn: Callable[[str, int, dict[str, Any], sf.TaskQueue, dict[str, Any]], tuple[str | None, dict[str, Any] | None]] | None = None,
+    conflict: dict[str, Any] | None = None,
 ) -> RecoverySegment | None:
     """Restore `snap_{t - rewind_steps}`, run native CCG-10 privileged teacher for `recovery_steps`,
     validate with `mech_validator.py`, and return the validated recovery segment."""
@@ -475,6 +482,7 @@ def run_teacher_takeover(
                 msg=final_msg,
                 msg_tier=final_tier,
                 comm_primitive=final_prim,
+                conflict=conflict,
                 key=True,
                 response=bool(extra),
                 is_silent_negative=is_silent_neg,
@@ -544,6 +552,8 @@ def run_teacher_takeover(
         teacher_outcome=teacher_outcome,
         samples=kept_samples,
         invalid_msgs_suppressed=invalid_suppressed,
+        queue=q,
+        hist_by_role=hist_by_role,
     )
 
 
@@ -559,6 +569,7 @@ def run_dagger_episode(
     seed: int,
     dag_dist_fn: Callable[[int, str, dict[str, Any]], float | None] | None = None,
     comm_header_fn: Callable[[str, int, dict[str, Any], sf.TaskQueue, dict[str, Any]], tuple[str | None, dict[str, Any] | None]] | None = None,
+    conflict: cs.ConflictConfig | None = None,
 ) -> dict[str, Any]:
     """Run one VLM episode with a 20-step snapshot ring buffer and trigger-based teacher takeover."""
     cfg.validate()
@@ -572,13 +583,15 @@ def run_dagger_episode(
         stall_steps=cfg.stall_steps,
         stall_eps_px=cfg.stall_eps_px,
         dag_dist_fn=dag_dist_fn,
+        private_delay={r: conflict.effective_private_delay(r) for r in ("fb", "wg")} if conflict is not None else None,
     )
     q = sf.TaskQueue()
     hist_by_role: dict[str, list[dict[str, Any]]] = {"fb": [], "wg": []}
     segments: list[RecoverySegment] = []
     outcome = "timeout"
 
-    for t in range(cfg.max_vlm_steps):
+    t = 0
+    while t < cfg.max_vlm_steps:
         q.deliver(t)
         rec = env.get_step_record()
         ring.push(t, q, hist_by_role, rec)
@@ -617,14 +630,23 @@ def run_dagger_episode(
                 env, ring, teacher_fn, trig,
                 cfg=cfg, episode=episode, sidecar=sidecar,
                 frames_dir=frames_dir / "recovery", seed=seed + len(segments) * 1009,
-                comm_header_fn=comm_header_fn,
+                comm_header_fn=comm_header_fn, conflict=gtd.conflict_meta(conflict) if conflict is not None else None,
             )
             if seg is not None:
                 segments.append(seg)
+                if seg.teacher_outcome != "recovered":     # the level is over, and it was not the VLM that ended it
+                    outcome = trig.trigger_type
+                    break
+                # Go on from the teacher's last state. The ring still holds the abandoned branch: a later trigger must
+                # not rewind into it. t never goes back, so that ids and frame names stay unique.
+                ring.clear()
+                q, hist_by_role = seg.queue, seg.hist_by_role
+                t = max(t, seg.rewind_to_t + seg.teacher_steps - 1)
             if len(segments) >= cfg.max_rewinds_per_ep or trig.trigger_type in ("pool_death", "softlock"):
                 outcome = trig.trigger_type
                 break
             detector.reset()
+        t += 1
 
     all_recovery = [s for seg in segments for s in seg.samples]
     return {
@@ -707,6 +729,95 @@ def merge_recovery_shards(
     return summary
 
 
+def collect_recoveries(
+    cfg: DaggerConfig,
+    make_teacher: "gtd.TeacherFactory",
+    make_vlm: Callable[[Any, int], Callable[..., tuple[int, str | None]]],
+    *,
+    pages: int = 8,
+    max_episodes: int = 2000,
+    headless: bool = True,
+) -> dict[str, Any]:
+    """Let the VLM play training levels in the real game and collect the teacher's recoveries from its failures.
+
+    `make_vlm(env, seed)` gives the `vlm_fn` of one episode. Conflict scenarios and start jitter are drawn as in Stage 1.
+    Writes `dagger_r<round>.jsonl` (appended after every episode), `episodes.jsonl` and `summary.json`; stops at
+    `cfg.target_recovery_steps` recovery steps or after `max_episodes`.
+    """
+    import batch_rollout as br
+    import live_env
+
+    cfg.validate()
+    out = ROOT / cfg.output_dir
+    shard, log = out / f"dagger_r{cfg.round_idx}.jsonl", out / "episodes.jsonl"
+    if shard.exists() or log.exists():
+        raise SystemExit(f"{out} already holds a DAgger run; choose another --out")
+    out.mkdir(parents=True, exist_ok=True)
+    scenario = gtd.DataGenConfig(levels=cfg.levels)
+    rows: list[dict[str, Any]] = []
+
+    def jobs():
+        for n in range(max_episodes):
+            lv = cfg.levels[n % len(cfg.levels)]
+            yield {"episode": f"L{lv:02d}_r{cfg.round_idx}_s{cfg.seed}_{n:06d}", "level": lv, "n": n}
+
+    def play(i: int, job: dict[str, Any]) -> dict[str, Any]:
+        lv = job["level"]
+        rng = random.Random(f"dagger{cfg.round_idx}/{cfg.seed}/{job['n']}")
+        conflict = gtd.sample_conflict_config(lv, scenario, rng)
+        jitter = tuple(rng.uniform(-scenario.jitter_px, scenario.jitter_px) for _ in range(2))
+        env = pool.open(i, lv, br.level_seed(lv), conflict=conflict, jitter_px=jitter)
+        teacher_fn, header_fn = make_teacher(env, conflict)
+        seed = rng.randrange(2**31)
+        return run_dagger_episode(
+            env, make_vlm(env, seed), teacher_fn, episode=job["episode"], sidecar=se.load_sidecar(lv),
+            frames_dir=out / "frames" / job["episode"], cfg=cfg, seed=seed, comm_header_fn=header_fn, conflict=conflict)
+
+    def on_result(job: dict[str, Any], res: dict[str, Any]) -> bool:
+        used = [s for s in res["segments"] if s.samples]
+        rows.append({
+            "episode": res["episode"], "level": res["level"], "vlm_outcome": res["vlm_outcome"],
+            "triggers": [t["trigger_type"] for t in res["triggers"]],
+            "teacher_outcomes": [s.teacher_outcome for s in res["segments"]],
+            "recovery_steps": sum(s.teacher_steps for s in used), "samples": len(res["recovery_samples"]),
+        })
+        with shard.open("a", encoding="utf-8") as f:
+            f.writelines(json.dumps(s, ensure_ascii=False) + "\n" for s in res["recovery_samples"])
+        with log.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rows[-1]) + "\n")
+        steps = sum(r["recovery_steps"] for r in rows)
+        print(f"{job['episode']} {res['vlm_outcome']} {rows[-1]['triggers']} | {steps}/{cfg.target_recovery_steps} recovery steps",
+              flush=True)
+        return steps >= cfg.target_recovery_steps
+
+    with live_env.LivePool(pages, headless=headless) as pool:
+        failed = pool.run(jobs(), play, on_result)
+
+    def count(xs) -> dict[str, int]:
+        d: dict[str, int] = {}
+        for x in xs:
+            d[x] = d.get(x, 0) + 1
+        return d
+
+    summary = {
+        "round": cfg.round_idx,
+        "episodes": len(rows),
+        "failed_loads": failed,
+        "vlm_outcomes": count(r["vlm_outcome"] for r in rows),
+        "triggers": count(t for r in rows for t in r["triggers"]),
+        "teacher_outcomes": count(t for r in rows for t in r["teacher_outcomes"]),
+        "recovery_steps": sum(r["recovery_steps"] for r in rows),
+        "target_recovery_steps": cfg.target_recovery_steps,
+        "samples": sum(r["samples"] for r in rows),
+        "levels": sorted({r["level"] for r in rows}),
+        "holdout_touched": 0,
+        "shard": str(shard),
+        "config": asdict(cfg),
+    }
+    (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    return summary
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--round", type=int, choices=(1, 2), default=1)
@@ -719,6 +830,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base-jsonl", type=Path, help="existing SFT jsonl for shard merge")
     ap.add_argument("--merge-shards", type=Path, nargs="*", help="recovery shard jsonls to merge")
     ap.add_argument("--out", type=Path, default=Path("results/sft/v3_dagger_r1"))
+    ap.add_argument("--teacher-ckpt", type=Path, help="Stage 0.5 oracle_comm teacher checkpoint")
+    ap.add_argument("--device", default="cpu", help="device of the teacher network")
+    ap.add_argument("--base-url", default="http://127.0.0.1:8088/v1", help="server of the VLM being corrected")
+    ap.add_argument("--model", default="/model")
+    ap.add_argument("--temperature", type=float, default=1.0)
+    ap.add_argument("--max-tokens", type=int, default=256)
+    ap.add_argument("--hist-actions", choices=["full", "none"], default="full",
+                    help="past actions in the VLM's context; as in its SFT data")
+    ap.add_argument("--prompt-style", choices=["full", "compact", "v3"], default="full", help="as in its SFT data")
+    ap.add_argument("--pages", type=int, default=8)
+    ap.add_argument("--max-episodes", type=int, default=2000)
+    ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
 
@@ -730,6 +853,7 @@ def main(argv: list[str] | None = None) -> int:
         recovery_steps=a.recovery_steps,
         stall_steps=a.stall_steps,
         corridor_threshold_px=a.corridor_thresh,
+        seed=a.seed,
         output_dir=str(a.out),
     )
     cfg.validate()
@@ -740,7 +864,22 @@ def main(argv: list[str] | None = None) -> int:
     if a.dry_run:
         print(json.dumps({"status": "ok", "dry_run": True, "config": asdict(cfg)}, indent=2))
         return 0
-    print(f"DAgger Round {cfg.round_idx} validated on {len(cfg.levels)} train levels -> {cfg.output_dir}", flush=True)
+    if not a.teacher_ckpt:
+        raise SystemExit("--teacher-ckpt is required unless --dry-run or --merge-shards is used")
+    import eval_sema as es
+    import live_env
+
+    http = threading.local()                               # one HTTP session per page thread
+
+    def make_vlm(env: Any, seed: int):
+        if not hasattr(http, "policy"):
+            http.policy = es.HttpPolicy(a.base_url, a.model, a.temperature, a.max_tokens, action_space="ccg10")
+        return live_env.VLMPolicy(env, http.policy, seed=seed, hist_actions=a.hist_actions == "full",
+                                  prompt_style=a.prompt_style)
+
+    make_teacher = gtd.load_teacher(a.teacher_ckpt, device=a.device, max_steps=cfg.max_vlm_steps)
+    summary = collect_recoveries(cfg, make_teacher, make_vlm, pages=a.pages, max_episodes=a.max_episodes)
+    print(json.dumps(summary, indent=2))
     return 0
 
 
