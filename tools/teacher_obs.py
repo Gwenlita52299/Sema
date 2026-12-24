@@ -361,13 +361,19 @@ def _visible_groups_from_mech(
     mech: dict[str, Any],
     own_pos: tuple[float, float],
     conflict_cfg: cs.ConflictConfig | None,
+    memory: dict[str, dict[int, bool]] | None = None,
 ) -> frozenset[int]:
-    """Return active mechanism group IDs that are observable from `own_pos` (respects Mech II fog)."""
+    """Return active mechanism group IDs that are observable from `own_pos` (respects Mech II fog).
+
+    `memory` (start with `{}`; one per character and episode) keeps every group as this character last saw it. Without it a
+    lever pulled a moment ago counts as not pulled as soon as the fog hides it. `observeV2` in the kernel does the same.
+    """
     if conflict_cfg is None or not conflict_cfg.fog_enabled:
         raw_g = mech.get("groups") or {}
         return frozenset(int(g) for g, v in raw_g.items() if int(v) != 0)
-    vis: set[int] = set()
-    recv: dict[int, bool] = {}   # a door in view says whether the group is open; its lever does not (Mech II, theta = B)
+    memory = {} if memory is None else memory
+    trig, last_trig = {}, memory.setdefault("on", {})
+    recv = memory.setdefault("recv", {})   # a door in view says whether the group is open; its lever does not (Mech II, theta = B)
     for dev in mech.get("devices") or ():
         if dev.get("g") is None:
             continue
@@ -378,9 +384,10 @@ def _visible_groups_from_mech(
             on = int(dev.get("state", 0)) != 0
             if not dev.get("trig") and "state" in dev:
                 recv[int(dev["g"])] = on
-            elif on:
-                vis.add(int(dev["g"]))
-    return frozenset({g for g in vis if recv.get(g, True)} | {g for g, on in recv.items() if on})
+            else:
+                trig[int(dev["g"])] = trig.get(int(dev["g"]), False) or on
+    last_trig.update(trig)
+    return frozenset(g for g, on in {**last_trig, **recv}.items() if on)
 
 
 def build_actor_obs(
@@ -396,6 +403,7 @@ def build_actor_obs(
     dag_pbrs_obj: dp.DAGPBRS | None = None,
     visible_cleared: frozenset[str] | None = None,
     version: int = 2,
+    group_memory: dict[str, dict[int, bool]] | None = None,
 ) -> np.ndarray:
     """Build Information-Shielded Decentralized Actor Observation `s_t^i`.
 
@@ -416,6 +424,8 @@ def build_actor_obs(
         dag_pbrs_obj: Optional `DAGPBRS` instance (loaded automatically on train levels if omitted).
         visible_cleared: Optional set of cleared DAG nodes observable by `role` (partner-pos-free).
         version: `1` for Stage 0 358-dim layout, `2` (default) for full 384-dim layout.
+        group_memory: Pass the same dict (first `{}`) at every step of an episode for this role: what it last saw of each
+            mechanism group under fog. The Stage 0.5 teachers are trained with it.
     """
     if role not in ("fb", "wg"):
         raise ValueError(f"role must be 'fb' or 'wg', got {role!r}")
@@ -550,7 +560,7 @@ def build_actor_obs(
     x[358:374] = encode_task_queue(q_summary, (px, py), comm_enabled=comm_enabled)
 
     # 374..383: Current DAG stage waypoint & ego context (strictly partner-pos-free!)
-    vis_groups = _visible_groups_from_mech(mech, (px, py), conflict_cfg)
+    vis_groups = _visible_groups_from_mech(mech, (px, py), conflict_cfg, group_memory)
     pbrs = dag_pbrs_obj
     if pbrs is None and level in dp.TRAIN_LEVELS:
         pbrs = dp.get_dag_pbrs(level)

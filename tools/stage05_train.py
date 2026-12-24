@@ -4,7 +4,7 @@
   .venv/bin/python tools/stage05_train.py --level 5 --family skill --out checkpoints/stage05                  one run
   .venv/bin/python tools/stage05_train.py --level 5 --family oracle_comm --out checkpoints/stage05 --init checkpoints/stage05/skill/level_05.raw.pt
 
-Two phases per level. "skill": the MLP without messages learns the level with its nominal physics, half of the time in fog. The three families then all
+Two phases per level. "skill": the MLP without messages learns the level with its nominal physics, some of the time in fog. The three families then all
 start from that one policy and learn the hidden conflicts, so a difference between them is not one of luck in learning to
 jump. Same reward, scenario mix, step budget and stopping rule; only the policy class differs:
   oracle_comm   3-layer MLP, message primitives delivered through the TaskQueue
@@ -50,7 +50,6 @@ MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))      # scenarios of the tr
 TEMPERATURES = (0.0, 0.5)                                  # how a teacher is played, chosen in model selection: greedy or sharpened sampling
 JITTER_PX = 16                                             # start positions vary by up to this much (5.3 uses the same)
 EVAL_SEED0 = 1_000_000                                     # model selection; the benchmark uses seeds from 2_000_000
-EARLY_BATCH = 1500                                         # decision steps per update until the level is won from its beginning
 SHORT = 48                                                 # steps of a practice episode along the route
 QUANT = 8                                                  # px; positions are rounded to this in the distance cache
 
@@ -514,7 +513,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
     rng = np.random.default_rng([seed, level])
     tune = family != SKILL
     learner, t_start = Learner(family, seed, lr=3e-4 if tune else 5e-4), time.time()
-    mix, n_eval = (MIX, {"none": 8, "mech1": 24, "mech2": 16}) if tune else ((("none", 0.5), ("fog", 0.5)), {"none": 16, "fog": 16})
+    mix, n_eval = (MIX, {"none": 8, "mech1": 24, "mech2": 16}) if tune else ((("none", 0.75), ("fog", 0.25)), {"none": 16, "fog": 8})
     if init:
         learner.load(init)
     path = out / family / f"level_{level:02d}.pt"
@@ -528,10 +527,9 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
             await distill(learner, env, init, rng)
         next_eval, eval_every, clock = 200_000, 200_000, np.zeros(3)
         while True:
-            early = bool(starts) and first < 0.05            # cannot play the level in one go yet
             p_first = 1.0 if not starts else 0.15 + 0.75 * first
             cfgs, info = [], []
-            for _ in range(int(np.clip((EARLY_BATCH if early else batch) / mean_len, 8, 96))):
+            for _ in range(int(np.clip(batch / mean_len, 8, 96))):
                 s = int(rng.integers(1, 2**30))
                 if rng.random() < p_first:
                     e, cc = scenario(level, rng.choice([m for m, _ in mix], p=[p for _, p in mix]), s % EVAL_SEED0)
@@ -590,8 +588,10 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                 for tp in TEMPERATURES:
                     res = await evaluate(env, merged(learner.actor, learner.k, learner.c), learner.comm, n_eval, EVAL_SEED0, tp)
                     w = {m: float(np.mean([e["win"] for e in r])) for m, r in res.items()}
-                    if np.mean(list(w.values())) > score:
-                        score, win, temp = float(np.mean(list(w.values()))), w, tp
+                    # Fog can need messages, which the skill does not have: there it only breaks ties.
+                    sc = float(np.mean(list(w.values()))) if tune else w["none"] + 0.1 * w["fog"]
+                    if sc > score:
+                        score, win, temp = sc, w, tp
                 row = {"level": level, "family": family, "steps": steps, "min": round((time.time() - t_start) / 60, 1),
                        "win": {m: round(x, 2) for m, x in win.items()}, "temp": temp, "first": round(first, 2),
                        "pace": round(float(pace.mean()), 2) if len(pace) else None,
@@ -604,7 +604,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                     learner.policy(level=level, family=family, win=win, temperature=temp, steps=steps, horizon=env.H, seed=seed,
                                    backplay=backplay).save_checkpoint(path, export_blob=False)
                     torch.save(learner.state(), path.with_suffix(".raw.pt"))
-                streak = streak + 1 if min(win.values()) >= target else 0
+                streak = streak + 1 if (min(win.values()) if tune else win["none"]) >= target else 0
                 path.with_suffix(".json").write_text(json.dumps({"best": best, "history": hist}, indent=1))
                 if streak >= 2 or steps >= max_steps:
                     break
@@ -669,7 +669,9 @@ def main() -> int:
     a = ap.parse_args()
     if a.all:
         skills = sorted(a.levels, key=lambda lv: lv != FIRST_LEVEL)
-        return queue([(lv, SKILL) for lv in skills] + [(lv, f) for f in a.families for lv in a.levels], a.jobs, a)
+        late = [f for f in a.families if f == "no_comm_mlp"]     # the ablation comes last
+        return queue([(lv, f) for lv in skills for f in (SKILL, *(f for f in a.families if f not in late))]
+                     + [(lv, f) for f in late for lv in skills], a.jobs, a)
     res = asyncio.run(train(a.level, a.family, a.out, max_steps=a.steps if a.family == SKILL else a.tune_steps, seed=a.seed, batch=a.batch, backplay=not a.no_backplay, init=a.init,
                             log=lambda s: print(s, flush=True)))
     (a.out / a.family / f"level_{a.level:02d}.done").write_text(json.dumps(res))
