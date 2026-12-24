@@ -62,6 +62,23 @@ class Stage05Kernel(unittest.TestCase):
             self.assertLess(float(np.abs(np.log(p) - ep["logp"]).max()), 1e-4)
         self.run_env(5, fn)
 
+    def test_what_was_seen_before_the_fog_hid_it_is_remembered(self):
+        """Level 4: the lever is pulled around step 85 and then left behind. The stage fraction (dim 377) must not fall back to
+        "nothing done", and may not know more than the episode without fog."""
+        async def fn(env):
+            fog = s5.scenario(4, "fog", 0)[1].to_js_config()
+            clear, foggy = await env.play(None, [{"seed": 0, "actions": env.ref["actions"]},
+                                                 {"seed": 0, "actions": env.ref["actions"], "conflict": fog}], comm=False)
+            self.assertTrue(np.array_equal(clear["states"], foggy["states"]))
+            self.assertGreater(clear["obs"][-1, 0, 377], 0)
+            for role in (0, 1):
+                seen = foggy["obs"][:, role, 377]
+                self.assertEqual(seen[0], 0)
+            fb = foggy["obs"][:, 0, 377]
+            first = int(np.flatnonzero(fb > 0)[0])
+            self.assertTrue((fb[first:] > 0).all())
+        self.run_env(4, fn)
+
     def test_an_episode_going_nowhere_is_stopped_early(self):
         async def fn(env):
             idle, ref = await env.play(None, [{"seed": 0, "stall": 20, "actions": [[0, 0]] * 100},

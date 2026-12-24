@@ -225,6 +225,15 @@ class TestTeacherObs(unittest.TestCase):
         # Device 1 (far, dist > 900px > 192px) visible in clear, strictly zeroed in fog
         self.assertGreater(float(np.abs(obs_clear[225:232]).sum()), 0.0)
         self.assertEqual(float(np.abs(obs_fog[225:232]).sum()), 0.0)
+        # With a memory: what was seen stays known when the fog hides it, what was never seen stays unknown
+        memory: dict = {}
+        see = lambda xy, on, mem: to._visible_groups_from_mech(  # noqa: E731
+            {"devices": [{"g": 4, "x": 300.0, "y": 640.0, "state": on, "trig": True}]}, xy, cc_fog, mem)
+        self.assertEqual(see((900.0, 100.0), 1, memory), frozenset())
+        self.assertEqual(see((310.0, 640.0), 1, memory), frozenset({4}))
+        self.assertEqual(see((900.0, 100.0), 1, memory), frozenset({4}))
+        self.assertEqual(see((900.0, 100.0), 1, None), frozenset())
+        self.assertEqual(see((310.0, 640.0), 0, memory), frozenset())
         # Remote other door also masked in fog
         self.assertGreater(obs_clear[19], 0.0)
         self.assertEqual(obs_fog[19], 0.0)

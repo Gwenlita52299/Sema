@@ -515,7 +515,9 @@
     if (turned.length) window.__semaInvertGroups(lv.s, turned);
   }
 
-  function observeV2(x, lv, role, step, maxSteps, q, conflict, commEnabled, dagNodes) {
+  function observeV2(x, lv, role, step, maxSteps, q, conflict, commEnabled, dagNodes, memory) {
+    // memory = {on, recv}: groups as this character last saw them, kept by the caller for one episode and one character.
+    // Without it a lever pulled a moment ago counts as not pulled as soon as the fog hides it.
     observe(x, lv, role, 1 - step / maxSteps);
     var s = lv.s, p = role === 0 ? s.pers1 : s.pers2, b = p.body.data, px = -b.m_xf.p.x * TILE, py = -b.m_xf.p.y * TILE;
     var fogOn = !!(conflict && conflict.fog_enabled);
@@ -565,15 +567,17 @@
     if (inc) {
       wpX = inc.tx; wpY = inc.ty; wpKind = inc.commId === 2 ? 2 : 1;
     } else if (dagNodes && dagNodes.length) {
-      var visOn = {}, visRecv = {}, cleared = {}, totalMs = 0, clearedMs = 0;
+      var visOn = memory ? memory.on : {}, visRecv = memory ? memory.recv : {}, cleared = {}, totalMs = 0, clearedMs = 0;
+      var trigOn = {};
       for (var di = 0; di < lv.devices.length; di++) {
         var dv = lv.devices[di];
         if (dv.groupInt === null) continue;
         var dvb = dv.body, dvx = dvb ? -dvb.m_xf.p.x * TILE : dv.x, dvy = dvb ? -dvb.m_xf.p.y * TILE : dv.y;
         if (fogOn && Math.hypot(dvx - px, dvy - py) > fogR) continue;
         if (dv.o.signal == null) visRecv[dv.groupInt] = +dv.o.state ? 1 : 0;
-        else if (+dv.o.state) visOn[dv.groupInt] = 1;
+        else trigOn[dv.groupInt] = trigOn[dv.groupInt] || (+dv.o.state ? 1 : 0);
       }
+      for (var tg in trigOn) visOn[tg] = trigOn[tg];       // one group can have several buttons
       for (var vg in visRecv) visOn[vg] = visRecv[vg];     // what is open counts, not the position of its lever
       for (var ni = 0; ni < dagNodes.length; ni++) {
         var nd = dagNodes[ni];
@@ -1364,6 +1368,7 @@
       var dev0 = record && travel ? Array.from(was) : null;
       var forced = ep.actions || null, forcedComm = ep.commActions || null;
       var limit = Math.min(maxSteps - t0, forced ? forced.length : maxSteps, ep.maxLen || maxSteps);
+      var mem0 = { on: {}, recv: {} }, mem1 = { on: {}, recv: {} };
       var seen = ep.stall ? {} : null, lastNew = 0;
       for (; T < limit && !outcome; T++) {
         if (seen) {
@@ -1376,8 +1381,8 @@
         if (q && commMode) queueDeliver(q, T + t0);
         if (n || wantObs) {
           if (obsVer === 2) {
-            observeV2(scratch0, lv, 0, T + t0, maxSteps, q, conflict, commMode, dagNodes);
-            observeV2(scratch1, lv, 1, T + t0, maxSteps, q, conflict, commMode, dagNodes);
+            observeV2(scratch0, lv, 0, T + t0, maxSteps, q, conflict, commMode, dagNodes, mem0);
+            observeV2(scratch1, lv, 1, T + t0, maxSteps, q, conflict, commMode, dagNodes, mem1);
           } else {
             observe(scratch0, lv, 0, 1 - (T + t0) / maxSteps, true);
             observe(scratch1, lv, 1, 1 - (T + t0) / maxSteps, true);

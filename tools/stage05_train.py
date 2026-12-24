@@ -4,7 +4,7 @@
   .venv/bin/python tools/stage05_train.py --level 5 --family skill --out checkpoints/stage05                  one run
   .venv/bin/python tools/stage05_train.py --level 5 --family oracle_comm --out checkpoints/stage05 --init checkpoints/stage05/skill/level_05.raw.pt
 
-Two phases per level. "skill": the MLP without messages learns the level with its nominal physics, half of the time in fog. The three families then all
+Two phases per level. "skill": the MLP without messages learns the level with its nominal physics, some of the time in fog. The three families then all
 start from that one policy and learn the hidden conflicts, so a difference between them is not one of luck in learning to
 jump. Same reward, scenario mix, step budget and stopping rule; only the policy class differs:
   oracle_comm   3-layer MLP, message primitives delivered through the TaskQueue
@@ -50,7 +50,6 @@ MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))      # scenarios of the tr
 TEMPERATURES = (0.0, 0.5)                                  # how a teacher is played, chosen in model selection: greedy or sharpened sampling
 JITTER_PX = 16                                             # start positions vary by up to this much (5.3 uses the same)
 EVAL_SEED0 = 1_000_000                                     # model selection; the benchmark uses seeds from 2_000_000
-EARLY_BATCH = 1500                                         # decision steps per update until the level is won from its beginning
 SHORT = 48                                                 # steps of a practice episode along the route
 QUANT = 8                                                  # px; positions are rounded to this in the distance cache
 
@@ -72,6 +71,8 @@ class Shaping:
         earns nothing. OWN of it goes to the character, the rest to the partner.
       + weight of every skeleton node cleared for the first time, exits aside; + W_DOOR x change of the door progress, of
         which three quarters are for the door that is less open
+      - change of W_STRAY x how far the character is from the last point of its route it reached (0 to 1, at 4 tiles). Standing
+        on a button for the partner is a stretch of the route where that point does not move. A difference, as the next line
       + with inverted gates (theta = B): change of W_GATE x number of them that are as the route needs them at the point reached.
         The route alone is silent about putting a gate right, which is what theta = B is about. A difference: it cannot be farmed
       + R_WIN / - C_DEATH at the end, - C_STEP always; these and the line before in equal halves
@@ -79,7 +80,7 @@ class Shaping:
     platforms (what is open), including its value at the start; pulley nodes are cleared when the pulley has moved.
     """
     BETA, OWN, W_DOOR, R_WIN, C_DEATH, C_STEP = 0.05, 0.7, 1.0, 10.0, 2.0, 0.01
-    W_GATE = 1.0
+    W_GATE, W_STRAY = 1.0, 0.5
     REACH_PX, AHEAD, LEAD = 48, 20, 12
 
     def __init__(self, level: int, devices: list, gamma: float):
@@ -139,6 +140,7 @@ class Shaping:
         held = [0.0, 0.0]                                  # distance to the subgoal, for the critic
         at = [(start or {}).get("t0", 0)] * 2 if self.route is not None else None       # points of the route reached
         base0 = self.BETA * sum(at) if at else 0.0
+        stray = np.zeros((T + 1, 2), np.float32)
         sets, opened, exits = [], [], [self.p._exits["fb"], self.p._exits["wg"]]
         base, frontier, last, gained = 0.0, 0.0, None, np.zeros((T + 1, 2), np.float32)
         for k in range(T + 1):
@@ -169,6 +171,9 @@ class Shaping:
                             at[c] += n
                             gained[k, c] += self.OWN * self.BETA * n
                             gained[k, 1 - c] += (1 - self.OWN) * self.BETA * n
+                if at:
+                    q = self.route[at[c], 2 * c:2 * c + 2]
+                    stray[k, c] = self.W_STRAY * min(1.0, math.hypot(q[0] - r[4 * c], q[1] - r[4 * c + 1]) / 128)
                 if ground[k, c] or not k:
                     d = self._dist(role, r[4 * c], r[4 * c + 1], cleared, on)[1]
                     held[c] = held[c] if d is None else d
@@ -185,8 +190,8 @@ class Shaping:
             sets.append(cleared)
         both = phi[1:] - phi[:-1] - self.C_STEP
         both[-1] += {"success": self.R_WIN, "death": -self.C_DEATH}.get(ep["outcome"], 0.0)
-        rew = gained[1:] + 0.5 * both[:, None]
-        phi = phi + base0 + gained.cumsum(0).sum(1)
+        rew = gained[1:] + 0.5 * both[:, None] - (stray[1:] - stray[:-1])
+        phi = phi + base0 + gained.cumsum(0).sum(1) - stray.sum(1)
         return {"r": rew, "phi": phi, "prog": prog, "dist": dist, "groups": groups, "rows": rows, "cleared": sets,
                 "route": min(at) if at else 0, "open": opened}
 
@@ -365,7 +370,7 @@ class Learner:
         return merged(self.actor, self.k, self.c).export_v8_weights()
 
     def update(self, eps: list[dict], *, gamma: float, lam: float = 0.95, epochs: int = 8, minibatch: int = 512,
-               clip: float = 0.2, ent: float = 0.01) -> dict:
+               clip: float = 0.2, ent: float = 0.005) -> dict:
         std = math.sqrt(self.var)
         with torch.no_grad():
             sizes = [len(e["r"]) for e in eps]
@@ -508,7 +513,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
     rng = np.random.default_rng([seed, level])
     tune = family != SKILL
     learner, t_start = Learner(family, seed, lr=3e-4 if tune else 5e-4), time.time()
-    mix, n_eval = (MIX, {"none": 8, "mech1": 24, "mech2": 16}) if tune else ((("none", 0.5), ("fog", 0.5)), {"none": 16, "fog": 16})
+    mix, n_eval = (MIX, {"none": 8, "mech1": 24, "mech2": 16}) if tune else ((("none", 0.75), ("fog", 0.25)), {"none": 16, "fog": 8})
     if init:
         learner.load(init)
     path = out / family / f"level_{level:02d}.pt"
@@ -522,10 +527,9 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
             await distill(learner, env, init, rng)
         next_eval, eval_every, clock = 200_000, 200_000, np.zeros(3)
         while True:
-            early = bool(starts) and first < 0.05            # cannot play the level in one go yet
             p_first = 1.0 if not starts else 0.15 + 0.75 * first
             cfgs, info = [], []
-            for _ in range(int(np.clip((EARLY_BATCH if early else batch) / mean_len, 8, 96))):
+            for _ in range(int(np.clip(batch / mean_len, 8, 96))):
                 s = int(rng.integers(1, 2**30))
                 if rng.random() < p_first:
                     e, cc = scenario(level, rng.choice([m for m, _ in mix], p=[p for _, p in mix]), s % EVAL_SEED0)
@@ -563,8 +567,12 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                     first += 0.02 * (won - first)
                 elif cc is None or cc.phase_theta == "A":
                     a, L = starts[k]["t0"], env.ref["steps"]
-                    pace[k] += 0.2 * (min(1.0, 1.0 if won else (tr["route"] - a) / min(T, 0.8 * SHORT, L - a)
-                                          if ep["outcome"] != "death" else 0.5 * (tr["route"] - a) / min(SHORT, L - a)) - pace[k])
+                    # Where the end is in reach only winning counts: standing in front of the doors is not enough.
+                    got = 1.0 if won else 0.5 if L - a < 0.8 * SHORT else 1.0
+                    if not won:
+                        got *= min(1.0, (tr["route"] - a) / min(SHORT if ep["outcome"] == "death" else min(T, 0.8 * SHORT), L - a))
+                        got *= 0.5 if ep["outcome"] == "death" else 1.0
+                    pace[k] += 0.2 * (got - pace[k])
                 batch_eps.append({"obs": ep["obs"], "act": ep["actions"].astype(np.int64), "com": ep["commActions"].astype(np.int64),
                                   "lpa": ep["logp"], "lpc": ep["commLogp"], "live": live, "r": tr["r"],
                                   "s": env.shape.critic(ep, tr, cc, env.H),
@@ -575,7 +583,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
             for g, lr in zip(learner.opt.param_groups, (learner.lr, 1e-3)):
                 g["lr"] = lr * (1 - 0.8 * frac)
             t2 = time.time()
-            st = learner.update(batch_eps, gamma=env.gamma, ent=0.01 * (1 - 0.8 * max(frac, first)))
+            st = learner.update(batch_eps, gamma=env.gamma, ent=0.005 * (1 - 0.8 * max(frac, first)))
             it += 1
             clock += [t1 - t0, t2 - t1, time.time() - t2]
             if steps >= next_eval or steps >= max_steps:
@@ -584,8 +592,10 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                 for tp in TEMPERATURES:
                     res = await evaluate(env, merged(learner.actor, learner.k, learner.c), learner.comm, n_eval, EVAL_SEED0, tp)
                     w = {m: float(np.mean([e["win"] for e in r])) for m, r in res.items()}
-                    if np.mean(list(w.values())) > score:
-                        score, win, temp = float(np.mean(list(w.values()))), w, tp
+                    # Fog can need messages, which the skill does not have: there it only breaks ties.
+                    sc = float(np.mean(list(w.values()))) if tune else w["none"] + 0.1 * w["fog"]
+                    if sc > score:
+                        score, win, temp = sc, w, tp
                 row = {"level": level, "family": family, "steps": steps, "min": round((time.time() - t_start) / 60, 1),
                        "win": {m: round(x, 2) for m, x in win.items()}, "temp": temp, "first": round(first, 2),
                        "pace": round(float(pace.mean()), 2) if len(pace) else None,
@@ -598,7 +608,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                     learner.policy(level=level, family=family, win=win, temperature=temp, steps=steps, horizon=env.H, seed=seed,
                                    backplay=backplay).save_checkpoint(path, export_blob=False)
                     torch.save(learner.state(), path.with_suffix(".raw.pt"))
-                streak = streak + 1 if min(win.values()) >= target else 0
+                streak = streak + 1 if (min(win.values()) if tune else win["none"]) >= target else 0
                 path.with_suffix(".json").write_text(json.dumps({"best": best, "history": hist}, indent=1))
                 if streak >= 2 or steps >= max_steps:
                     break
@@ -627,7 +637,10 @@ def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
             logf.parent.mkdir(parents=True, exist_ok=True)
             cmd = [sys.executable, __file__, "--level", str(lv), "--family", fam, "--out", str(args.out), "--steps", str(args.steps),
                    "--tune-steps", str(args.tune_steps), "--seed", str(args.seed), "--batch", str(args.batch)]
-            cmd += ["--init", str(raw(base(j)[0]))] if base(j) else []
+            if fam == SKILL and raw(lv).exists():             # interrupted earlier: go on from its best
+                cmd += ["--init", str(raw(lv))]
+            else:
+                cmd += ["--init", str(raw(base(j)[0]))] if base(j) else []
             running.append((subprocess.Popen(cmd, stdout=logf.open("w"), stderr=subprocess.STDOUT), j))
         if not running:
             print("cannot start, what they build on is missing:", todo, flush=True)
@@ -663,7 +676,9 @@ def main() -> int:
     a = ap.parse_args()
     if a.all:
         skills = sorted(a.levels, key=lambda lv: lv != FIRST_LEVEL)
-        return queue([(lv, SKILL) for lv in skills] + [(lv, f) for f in a.families for lv in a.levels], a.jobs, a)
+        late = [f for f in a.families if f == "no_comm_mlp"]     # the ablation comes last
+        return queue([(lv, f) for lv in skills for f in (SKILL, *(f for f in a.families if f not in late))]
+                     + [(lv, f) for f in late for lv in skills], a.jobs, a)
     res = asyncio.run(train(a.level, a.family, a.out, max_steps=a.steps if a.family == SKILL else a.tune_steps, seed=a.seed, batch=a.batch, backplay=not a.no_backplay, init=a.init,
                             log=lambda s: print(s, flush=True)))
     (a.out / a.family / f"level_{a.level:02d}.done").write_text(json.dumps(res))
