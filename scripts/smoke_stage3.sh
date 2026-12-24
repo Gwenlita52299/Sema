@@ -68,13 +68,17 @@ step --name tiny_model -- $PY tools/smoke_models.py tiny-vlm --base "$MODEL" --o
 step --name sft_tiny --after batch tiny_model -- $PY tools/train_sft.py --config "$RUN/configs/sft_tiny.json"
 step --name sharpen --after sft_tiny -- $PY tools/smoke_stage3.py sharpen --run "$RUN"
 
-# 2. Stage 3，极小模型：3 次迭代，搭档依次是自己、冻结 SFT、历史检查点。再从第 1 次迭代后续训，应与不中断一致。
+# 2. Stage 3，极小模型：3 次迭代，搭档依次是自己、冻结 SFT、历史检查点。再从第 1 次迭代后续训，与不中断比较。
 step --name rl_tiny --after sharpen -- bash -c 'rm -rf "$1"; shift; exec "$@"' _ "$RUN/rl_tiny" \
   $PY tools/train_grpo.py --config "$RUN/configs/rl_tiny.json"
 step --name rl_stopped --after sharpen -- bash -c 'rm -rf "$1"; shift; exec "$@"' _ "$RUN/rl_resumed" \
   $PY tools/train_grpo.py --config "$RUN/configs/rl_tiny.json" --output-dir "$RUN/rl_resumed" --iterations 1
 step --name rl_resumed --after rl_stopped -- $PY tools/train_grpo.py --config "$RUN/configs/rl_tiny.json" --output-dir "$RUN/rl_resumed" \
   --resume-from-iter 1
+# 同样的停下再续，但读回 rl_tiny 录下的轨迹和画面：排除重新加载网页带来的画面差异，应与不中断逐位相同。
+step --name rl_replay_stopped --after rl_tiny -- bash -c 'rm -rf "$1"; shift; exec "$@"' _ "$RUN/rl_replay" \
+  $PY tools/train_grpo.py --config "$RUN/configs/rl_replay.json" --iterations 1
+step --name rl_replay --after rl_replay_stopped -- $PY tools/train_grpo.py --config "$RUN/configs/rl_replay.json" --resume-from-iter 1
 for lam in 0 0.05; do
   step --name "rl_lambda_$lam" --after sharpen -- bash -c 'rm -rf "$1"; shift; exec "$@"' _ "$RUN/rl_lambda_$lam" \
     $PY tools/train_grpo.py --config "$RUN/configs/rl_lambda_$lam.json"

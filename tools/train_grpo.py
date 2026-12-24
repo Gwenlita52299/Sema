@@ -159,6 +159,7 @@ class TrainGRPOConfig:
     verify_forks: bool = False                  # replay every fork with the message and compare with the episode
     smoke_ref_prefix: bool = False              # play the reference up to its first request, then the policy
     smoke_level: int | None = None
+    smoke_replay: str | None = None             # output_dir of a finished run: train on its recorded episodes, play nothing
     smoke_partners: list[str] = field(default_factory=list)   # partner mode of iteration 1, 2, ...
 
     def grpo_cfg(self) -> rg.GRPOConfig:
@@ -236,6 +237,8 @@ def validate_rollout_env(cfg: TrainGRPOConfig) -> None:
         if cfg.prefix_bank:
             raise ValueError("rollout_env 'live' does not play prefix_bank")
         dp.DAGPBRSConfig(terminal_potential=cfg.terminal_potential)
+    elif cfg.smoke_replay:
+        raise ValueError("smoke_replay reads the episodes of rollout_env 'live'")
     if cfg.smoke_level is not None:
         validate_train_levels([cfg.smoke_level])
 
@@ -604,6 +607,14 @@ def _eval_args_ns(cfg: TrainGRPOConfig, prefix: dict | None = None) -> SimpleNam
         prefix_steps=pre_steps,
         prefix_keep=None,
     )
+
+
+def recorded_group(iter_dir: Path) -> list[tuple[dict, Path]]:
+    """What ctde_rollout.collect_group returned for this iteration, from the files it left."""
+    files = sorted(iter_dir.glob("L*_g*.json"))
+    if not files:
+        raise FileNotFoundError(f"no recorded episodes in {iter_dir}")
+    return [(json.loads(f.read_text(encoding="utf-8")), f.with_name(f"{f.stem}_frames")) for f in files]
 
 
 async def collect_group_rollouts_async(
@@ -1675,7 +1686,7 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
 
         learner = make_policy(model)
         partners = Partners(make_policy, device, _norm_path(cfg.ref_model), ref_model)
-        game = live_env.LivePool(1, headless=cfg.headless).__enter__()
+        game = None if cfg.smoke_replay else live_env.LivePool(1, headless=cfg.headless).__enter__()
     policy = LocalModelPolicy(
         model, processor, temperature=cfg.temperature, max_tokens=cfg.max_tokens,
         bf16_autocast=cfg.bf16_autocast, max_batch=cfg.rollout_batch_size,
@@ -1738,7 +1749,9 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
             _sync_cuda(device)
             started_utc = dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")
             t0 = time.perf_counter()
-            if live:
+            if cfg.smoke_replay:
+                rollouts = recorded_group(Path(cfg.smoke_replay) / "rollouts" / iter_dir.name)
+            elif live:
                 rollouts = ctde_rollout.collect_group(game, level, cfg, learner, partners.get(partner_sel), critic, voi_est,
                                                       iter_dir, it, device)
             else:

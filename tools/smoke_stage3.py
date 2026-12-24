@@ -66,7 +66,7 @@ def setup(run: Path, model: str, device: str, scale: str) -> None:
     autocast = device != "mps"
     sft = {"allow_smoke_data": True, "verify_reload": False, "device": device, "num_workers": 0, "warmup_ratio": 0,
            "dtype": "float32", "bf16_autocast": autocast, "save_steps": 10**6, "logging_steps": 1, "grad_accum": 1,
-           "data": f"{run}/fixed_batch.jsonl"}
+           "data": f"{run}/real_batch.jsonl"}
     rl = {**{k: v for k, v in json.loads((ROOT / "configs/rl/ctde_ccg_v3.json").read_text()).items() if k != "_note"},
           "device": device, "bf16_autocast": autocast, "gradient_checkpointing": False, "conflict_mechanism": "none",
           # As in the SFT data of the smoke test. The style for the real run is not decided.
@@ -77,7 +77,7 @@ def setup(run: Path, model: str, device: str, scale: str) -> None:
         "check": {**sft, "model": model, "data": f"{run}/stage1/packed_sema.jsonl", "output_dir": f"{run}/check"},
         "sft_tiny": {**sft, "model": f"{run}/tiny_model", "output_dir": f"{run}/sft_tiny", "data": f"{run}/tiny_batch.jsonl", "max_steps": 240, "lr": 6e-3,
                      "logging_steps": 20, "gradient_checkpointing": False},
-        "sft_real": {**sft, "model": model, "output_dir": f"{run}/sft_real", "max_steps": 32, "lr": 1e-4,
+        "sft_real": {**sft, "model": model, "output_dir": f"{run}/sft_real", "max_steps": 24, "lr": 1e-4,
                      "freeze_vision": True, "freeze_embeddings": True},
         # Float32 throughout, so that a resumed run can be compared bit by bit.
         "rl_tiny": {**rl, "model": f"{run}/sft_tiny_sharp", "output_dir": f"{run}/rl_tiny", "bf16_autocast": False, "lr": 1e-4,
@@ -85,6 +85,7 @@ def setup(run: Path, model: str, device: str, scale: str) -> None:
         "rl_real": {**rl, "model": f"{run}/sft_real/final", "output_dir": f"{run}/rl_real", "trainable_last_layers": 2,
                     "lr": 1e-5, "cap": 20 if small else 4, "voi_h_star": 32 if small else 3, "max_tokens": 96},
     }
+    configs["rl_replay"] = {**configs["rl_tiny"], "output_dir": f"{run}/rl_replay", "smoke_replay": f"{run}/rl_tiny"}
     for lam in LAMBDAS:
         configs[f"rl_lambda_{lam}"] = {**configs["rl_tiny"], "output_dir": f"{run}/rl_lambda_{lam}", "lambda_tok": float(lam), "num_iterations": 1}
     for c in configs.values():
@@ -108,10 +109,10 @@ def fixed_batch(run: Path) -> None:
     # One step to a chunk. In a longer one a step sees every turn before it, but the policy is asked with one turn of history.
     single = [{**c, "chunk_id": f"{c['chunk_id']}/{s['t']}", "chunk_size": 1, "prefix_steps": [before], "steps": [s], "t_start": s["t"],
                "t_end": s["t"]} for c in (ask, other) for before, s in zip(c["prefix_steps"][-1:] + c["steps"], c["steps"])]
-    # The tiny model learns the answers but hardly looks at the prompt: it says one of them at random. So it gets two, asking
-    # and saying nothing: it asks often enough that some requests come where asking is right, and those are forked.
-    few = [next(c for c in single if (c["steps"][0]["msg"] or "").startswith("NEED")), single[-1]]
-    for name, cs_ in (("fixed_batch", single), ("tiny_batch", few)):
+    need, ack = (next(c for c in single if (c["steps"][0]["msg"] or "").startswith(kind)) for kind in ("NEED", "ACK"))
+    # The real model learns to ask as Fireboy and to answer as Watergirl. The tiny one hardly looks at the prompt and says one
+    # of its answers at random. It gets only two, asking and saying nothing, so that some requests come where asking is right.
+    for name, cs_ in (("real_batch", [need, ack, single[-1]]), ("tiny_batch", [need, single[-1]])):
         (run / f"{name}.jsonl").write_text("".join(json.dumps(c, ensure_ascii=False) + "\n" for c in cs_), encoding="utf-8")
     for c in (ask, other):
         print(c["chunk_id"], [(s["t"], s["msg"]) for s in c["steps"]])
@@ -247,10 +248,17 @@ def check(run: Path) -> list[tuple[str, bool, str]]:
     last, before = (weights_differ(*(Path(checkpoint(run, d, i)) for d in ("rl_tiny", "rl_resumed")))[2] for i in (3, 1))
     tokens = [[s[r].get("token_ids") for e in episodes_of(run / d) for s in e["steps_log"] for r in ("fb", "wg")] for d in ("rl_tiny", "rl_resumed")]
     pictures = sum(f.read_bytes() != (run / "rl_resumed" / f.relative_to(run / "rl_tiny")).read_bytes() for f in (run / "rl_tiny").rglob("*.jpg"))
-    # The phase of moving decoration depends on how long the page took to load; everything else has to be the same bit by bit.
-    out.append(("Stage 3，中断后续训", critic == 0 and tokens[0] == tokens[1] and (last == 0 or pictures > 0 and last < 1e-4),
-                f"第 1 次迭代后停下再续到第 3 次，与不中断相比：Critic 最大差 {critic}，采样 token {'全部相同' if tokens[0] == tokens[1] else '**不同**'}，"
-                f"策略权重最大差 {last:.1e}（还没有续训的第 1 次迭代已差 {before:.1e}：{pictures} 张画面的装饰动画相位不同）"))
+    said = "全部相同" if tokens[0] == tokens[1] else "**不同**"
+    # Moving decoration starts when the page has loaded, at another moment each time; everything else is the same bit by bit.
+    out.append(("Stage 3，中断后续训，重新采样", critic == 0 and tokens[0] == tokens[1] and (last == 0 or pictures > 0),
+                f"第 1 次迭代后停下再续到第 3 次，与不中断相比：采样 token {said}，Critic 最大差 {critic}，策略权重最大差 {last:.1e}"
+                f"（还没有续训的第 1 次迭代已差 {before:.1e}：{pictures} 张画面的装饰动画相位不同）"))
+    pol, opt = weights_differ(Path(checkpoint(run, "rl_tiny", 3)), Path(checkpoint(run, "rl_replay", 3)))[2], state_differs(
+        *(load(d, 3, "optimizer.pt") for d in ("rl_tiny", "rl_replay")))
+    # Not the counts of steps played: a replay plays none.
+    crit = state_differs(*({k: load(d, 3, "critic.pt")[k] for k in ("critic", "optimizer")} for d in ("rl_tiny", "rl_replay")))
+    out.append(("Stage 3，中断后续训，同一批轨迹", pol == opt == crit == 0,
+                f"读回不中断那次录下的轨迹和画面，第 1 次迭代后停下再续到第 3 次：策略权重最大差 {pol}，优化器 {opt}，Critic {crit}"))
     if (run / "rl_real" / "metrics.jsonl").exists():
         out.append(("Stage 3，真实 0.8B", *check_rl(run / "rl_real", run / "sft_real" / "final")))
     s = js("sampler.json")
