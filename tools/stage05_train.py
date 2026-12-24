@@ -645,7 +645,9 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                 batch_eps.append({"obs": ep["obs"], "act": ep["actions"].astype(np.int64), "com": tr["say"][:-1],
                                   "lpa": ep["logp"], "live": live, "r": tr["r"],
                                   "s": env.shape.critic(ep, tr, cc, env.H),
-                                  "cut": ep["outcome"] == "timeout" and ep["t0"] + T < env.H})
+                                  # Practice that ran its length goes on in the critic. An episode stopped because nobody got anywhere
+                                  # has failed: with the critic's estimate, standing still would vouch for its own value for ever.
+                                  "cut": k is not None and ep["outcome"] == "timeout" and ep["t0"] + T < env.H})
                 steps += T
             mean_len = 0.8 * mean_len + 0.2 * float(np.mean([e["steps"] for e in eps]))
             frac = min(1.0, steps / max_steps)
