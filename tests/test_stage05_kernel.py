@@ -100,6 +100,16 @@ class Stage05Kernel(unittest.TestCase):
             self.assertEqual(int(env.shape.trace(ep)["say"].sum()), 0)
         self.run_env(3, quiet)
 
+    def test_the_route_does_not_go_on_without_the_lever(self):
+        """Level 9: Fireboy's way passes the lever that stops the wind around step 58."""
+        async def fn(env):
+            t_lever = env.shape.sync[0][0]
+            ep = (await env.play(None, [{"seed": 0, "actions": env.ref["actions"]}], comm=False))[0]
+            self.assertGreater(env.shape.trace(ep)["route"], len(env.shape.route) - 8)
+            ep["events"], ep["dev0"] = [], ep["dev0"]                # the same way, but the lever never moves
+            self.assertLessEqual(env.shape.trace(ep)["route"], t_lever)
+        self.run_env(9, fn)
+
     def test_a_pause_keeps_one_character_still(self):
         async def fn(env):
             w = s5.Learner("no_comm_mlp").weights()

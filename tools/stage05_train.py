@@ -47,7 +47,9 @@ REFS = ROOT / "configs" / "stage0" / "ref_actions.json"
 FAMILIES = ("oracle_comm", "no_comm_gru", "no_comm_mlp")
 SKILL, FIRST_LEVEL = "skill", 6                            # the skill of level 6, learned from nothing, is where the other levels start
 MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))      # scenarios of the training episodes that start at the beginning
-TEMPERATURES = (0.0, 0.5)                                  # how a teacher is played, chosen in model selection: greedy or sharpened sampling
+# How a teacher is played, chosen in model selection: greedy, sharpened, or as trained. Waiting learned as "leave with a small
+# probability per step" lasts forever once it is sharpened, so without the last one a no-comm teacher can score 0 for no reason.
+TEMPERATURES = (0.0, 0.5, 1.0)
 JITTER_PX = 16                                             # start positions vary by up to this much (5.3 uses the same)
 EVAL_SEED0 = 1_000_000                                     # model selection; the benchmark uses seeds from 2_000_000
 SHORT = 48                                                 # steps of a practice episode along the route
@@ -67,7 +69,7 @@ class Shaping:
     points the wrong way at lifts (level 1: the lift counts as farther from the exit than the floor beside it). Per step:
       + BETA for every point of the character's reference route reached for the first time. The route is where the character was
         in the reference run (positions, never keys). It can be picked up again at most AHEAD points further on, and nobody is
-        paid for being more than LEAD points ahead of the partner, so leaving a partner behind who needs a button held
+        paid for being more than LEAD points ahead of the partner or for going on without having worked the lever that was its to work, so leaving a partner behind who needs a button held
         earns nothing. OWN of it goes to the character, the rest to the partner.
       + weight of every skeleton node cleared for the first time, exits aside; + W_DOOR x change of the door progress, of
         which three quarters are for the door that is less open
@@ -98,7 +100,7 @@ class Shaping:
         self.travel0 = None                                # pulley positions at the start of the level
         self.gates = None                                  # [t] groups that are open along the reference run
         self.route = None                                  # [t][fb x, y, wg x, y] along the reference run
-        self.devices, self.sync = devices, []              # see find_sync()
+        self.devices, self.sync, self.stay = devices, [], []       # see find_sync()
         self.cache: dict = {}
         sp = self.p.sidecar["spawn"]
         self.spawn = np.array([sp["fb"][0], sp["fb"][1], 0, 0, sp["wg"][0], sp["wg"][1], 0, 0, 0, 0], np.float32)
@@ -121,6 +123,11 @@ class Shaping:
             if len(moved):
                 self.sync.append((int(moved[0]) + 1, None, i, True, None))
         self.sync.sort(key=lambda e: e[0])
+        self.stay = []                                     # per moment and character: until when it stayed around that place
+        for t, *_ in self.sync:
+            gone = [np.flatnonzero(np.hypot(*(self.route[t:, 2 * c:2 * c + 2] - self.route[t, 2 * c:2 * c + 2]).T) > 2 * self.REACH_PX)
+                    for c in (0, 1)]
+            self.stay.append([t + int(g[0]) if len(g) else len(self.route) for g in gone])
 
     def _dist(self, role: str, x: float, y: float, cleared: frozenset, on: frozenset) -> tuple[str, float | None]:
         """(current subgoal, tiles to it along the graph; None where the graph has no node)"""
@@ -158,10 +165,13 @@ class Shaping:
         at = [(start or {}).get("t0", 0)] * 2 if self.route is not None else None       # points of the route reached
         base0 = self.BETA * sum(at) if at else 0.0
         stray = np.zeros((T + 1, 2), np.float32)
-        # What a truthful speaker says (docs 3, 5.2), from where it is itself: READY / RELEASE when it is where the reference had
-        # it at the next synchronisation point and that has not happened yet; NEED when a gate in sight is not as its route needs.
+        # What a truthful speaker says (docs 3, 5.2), from where it is itself: READY / RELEASE while it is where the reference
+        # had it at a synchronisation point of the other (whether that has happened it cannot see in fog, so it does not matter);
+        # NEED when a gate in sight is not as its route needs.
         say, own = np.zeros((T + 1, 2), np.int64), list(at or (0, 0))
-        nxt = sum(e[0] <= own[0] for e in self.sync)
+        # What each character still has to do itself, in order. Its route does not go on before that: a detour to a lever could
+        # otherwise be skipped (level 9), and a place that the route passes twice be taken for the second time.
+        todo = [[e for e in self.sync if e[4] in (c, None) and e[0] > own[c]] for c in (0, 1)]
         sets, opened, exits = [], [], [self.p._exits["fb"], self.p._exits["wg"]]
         base, frontier, last, gained = 0.0, 0.0, None, np.zeros((T + 1, 2), np.float32)
         for k in range(T + 1):
@@ -181,9 +191,13 @@ class Shaping:
                 cleared, last = self._clear(cleared, r, on, used), key
                 base = sum(w(n) for n in cleared if not n.startswith("exit_"))
                 frontier = min(1.0, len(self.p.frontier_nodes(cleared)) / 4)
+            for mine in todo:
+                while mine and ((mine[0][1] in on) == mine[0][3] if mine[0][2] is None else self.pulleys[mine[0][2]] in used):
+                    mine.pop(0)
             for c, role in enumerate(("fb", "wg")):
                 if at and k:
-                    lo, hi = at[c] + 1, min(at[c] + self.AHEAD, at[1 - c] + self.LEAD, len(self.route) - 1) + 1
+                    lo, hi = at[c] + 1, min(at[c] + self.AHEAD, at[1 - c] + self.LEAD, len(self.route) - 1,
+                                             todo[c][0][0] if todo[c] else len(self.route)) + 1
                     if hi > lo:
                         q = self.route[lo:hi, 2 * c:2 * c + 2]
                         hit = np.flatnonzero((q[:, 0] - r[4 * c]) ** 2 + (q[:, 1] - r[4 * c + 1]) ** 2 <= self.REACH_PX ** 2)
@@ -202,15 +216,14 @@ class Shaping:
                     q = self.route[own[c] + 1:own[c] + 1 + self.AHEAD, 2 * c:2 * c + 2]
                     hit = np.flatnonzero((q[:, 0] - r[4 * c]) ** 2 + (q[:, 1] - r[4 * c + 1]) ** 2 <= self.REACH_PX ** 2)
                     own[c] += int(hit[-1]) + 1 if len(hit) else 0
+                    waits = min((e[0] for mine in todo for e in mine[:1]), default=len(self.route))
+                    own[c] = min(own[c], max(waits, at[c]))
             if at:
-                while nxt < len(self.sync):
-                    t_e, g, i, state, _ = self.sync[nxt]
-                    if not ((g in on) == state if i is None else self.pulleys[i] in used or max(own) > t_e + self.AHEAD):
-                        break
-                    nxt += 1
                 for c in (0, 1):
-                    if nxt < len(self.sync) and self.sync[nxt][4] != c and own[c] >= self.sync[nxt][0] - 2:
-                        say[k, c] = 3 if self.sync[nxt][3] else 4
+                    for (t_e, _g, _i, state, who), stay in zip(self.sync, self.stay):
+                        x, y = self.route[t_e, 2 * c:2 * c + 2]
+                        if who != c and t_e - 2 <= own[c] <= stay[c] and math.hypot(x - r[4 * c], y - r[4 * c + 1]) <= self.REACH_PX:
+                            say[k, c] = 3 if state else 4
                     for d in self.devices if flipped else ():
                         if d["g"] in flipped and not d["trig"] and (d["g"] in on) != (d["g"] in self.gates[own[c]]) and \
                                 math.hypot(d["x"] - r[4 * c], d["y"] - r[4 * c + 1]) <= conflict.fog_radius_px:
@@ -578,14 +591,16 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                 if rng.random() < p_first:
                     e, cc = scenario(level, rng.choice([m for m, _ in mix], p=[p for _, p in mix]), s % EVAL_SEED0)
                     e.update(seed=s, stall=80)
-                    if tune and env.shape.sync and rng.random() < (0.5 if max(cc.private_delay_fb, cc.private_delay_wg) else 0.25):
+                    if tune and env.shape.sync and rng.random() < (0.5 if cc.mechanism != "none" else 0.1):
                         # Waiting pays only when it is long enough, which step-by-step sampling never tries.
                         lags = cc.private_delay_fb, cc.private_delay_wg
                         if max(lags):                        # one is late: the other waits, most often at the first occasion
                             who = int(lags[0] > lags[1])
                             at_t = env.shape.sync[min(int(rng.geometric(0.6)), len(env.shape.sync)) - 1][0]
                         else:
-                            at_t, *_, who = env.shape.sync[rng.integers(len(env.shape.sync))]
+                            ends = [x for x in env.shape.sync if not x[3]]      # letting go too early is what fog causes
+                            among = ends if ends and rng.random() < 0.5 else env.shape.sync
+                            at_t, *_, who = among[rng.integers(len(among))]
                             who = int(rng.integers(2)) if who is None else who
                         e["pause"] = [who, max(0, at_t - int(rng.integers(0, 25))), max(lags) + int(rng.integers(5, 40))]
                     cfgs.append(e), info.append((None, cc))
@@ -657,6 +672,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                        "sec": {k: round(float(x)) for k, x in zip(("play", "reward", "learn"), clock)}}
                 hist.append(row)
                 log(json.dumps(row))
+                torch.save(learner.state(), path.with_suffix(".last.pt"))
                 if score >= best:
                     best = score
                     learner.policy(level=level, family=family, win=win, temperature=temp, steps=steps, horizon=env.H, seed=seed,
