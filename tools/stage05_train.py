@@ -4,7 +4,7 @@
   .venv/bin/python tools/stage05_train.py --level 5 --family skill --out checkpoints/stage05                  one run
   .venv/bin/python tools/stage05_train.py --level 5 --family oracle_comm --out checkpoints/stage05 --init checkpoints/stage05/skill/level_05.raw.pt
 
-Two phases per level. "skill": the MLP without messages learns the level with its nominal physics (some practice in fog). The three families then all
+Two phases per level. "skill": the MLP without messages learns the level with its nominal physics, half of the time in fog. The three families then all
 start from that one policy and learn the hidden conflicts, so a difference between them is not one of luck in learning to
 jump. Same reward, scenario mix, step budget and stopping rule; only the policy class differs:
   oracle_comm   3-layer MLP, message primitives delivered through the TaskQueue
@@ -72,11 +72,14 @@ class Shaping:
         earns nothing. OWN of it goes to the character, the rest to the partner.
       + weight of every skeleton node cleared for the first time, exits aside; + W_DOOR x change of the door progress, of
         which three quarters are for the door that is less open
+      + with inverted gates (theta = B): change of W_GATE x number of them that are as the route needs them at the point reached.
+        The route alone is silent about putting a gate right, which is what theta = B is about. A difference: it cannot be farmed
       + R_WIN / - C_DEATH at the end, - C_STEP always; these and the line before in equal halves
     Every term but the last line is bounded by the level, so nothing can be farmed. Group state is that of the doors and
     platforms (what is open), including its value at the start; pulley nodes are cleared when the pulley has moved.
     """
     BETA, OWN, W_DOOR, R_WIN, C_DEATH, C_STEP = 0.05, 0.7, 1.0, 10.0, 2.0, 0.01
+    W_GATE = 1.0
     REACH_PX, AHEAD, LEAD = 48, 20, 12
 
     def __init__(self, level: int, devices: list, gamma: float):
@@ -92,6 +95,7 @@ class Shaping:
             cand = [(math.hypot(d["x"] - x, d["y"] - y), i) for i, d in enumerate(devices) if d["type"] == "pulley"]
             self.pulleys[min(cand)[1]] = nid
         self.travel0 = None                                # pulley positions at the start of the level
+        self.gates = None                                  # [t] groups that are open along the reference run
         self.route = None                                  # [t][fb x, y, wg x, y] along the reference run
         self.cache: dict = {}
         sp = self.p.sidecar["spawn"]
@@ -116,7 +120,7 @@ class Shaping:
         return dp.DAGState.from_rollout_step(self.level, row, groups_on=on, groups_open=on, pulleys_used=used,
                                              prev_cleared=cleared).cleared_nodes
 
-    def trace(self, ep: dict, start: dict | None = None) -> dict:
+    def trace(self, ep: dict, start: dict | None = None, conflict=None) -> dict:
         """r (T, 2: Fireboy's and Watergirl's share), and per state 0..T: progress so far, cleared fraction, distances, groups. State 0 is the start of the episode."""
         T = ep["steps"]
         dev = list(ep["dev0"])
@@ -131,10 +135,11 @@ class Shaping:
         phi, prog, dist = np.zeros(T + 1, np.float32), np.zeros((T + 1, 2), np.float32), np.zeros((T + 1, 2), np.float32)
         groups = np.zeros((T + 1, 8), np.float32)
         ground = np.vstack([ep["obs"][:, :, 4], np.zeros((1, 2), np.float32)]) > 0
+        flipped = set(conflict.flip_groups) if conflict and conflict.phase_theta == "B" else ()
         held = [0.0, 0.0]                                  # distance to the subgoal, for the critic
         at = [(start or {}).get("t0", 0)] * 2 if self.route is not None else None       # points of the route reached
         base0 = self.BETA * sum(at) if at else 0.0
-        sets, exits = [], [self.p._exits["fb"], self.p._exits["wg"]]
+        sets, opened, exits = [], [], [self.p._exits["fb"], self.p._exits["wg"]]
         base, frontier, last, gained = 0.0, 0.0, None, np.zeros((T + 1, 2), np.float32)
         for k in range(T + 1):
             if k:
@@ -169,7 +174,11 @@ class Shaping:
                     held[c] = held[c] if d is None else d
             dist[k] = held
             phi[k] = base + self.W_DOOR * (1.5 * min(r[8], r[9]) + 0.5 * max(r[8], r[9]))
+            if flipped and self.gates is not None:
+                need = self.gates[min(at)]
+                phi[k] += self.W_GATE * sum((g in on) == (g in need) for g in flipped)
             prog[k] = len(cleared) / n_nodes, frontier
+            opened.append(on)
             for g in on:
                 if g < 8:
                     groups[k, g] = 1
@@ -179,7 +188,7 @@ class Shaping:
         rew = gained[1:] + 0.5 * both[:, None]
         phi = phi + base0 + gained.cumsum(0).sum(1)
         return {"r": rew, "phi": phi, "prog": prog, "dist": dist, "groups": groups, "rows": rows, "cleared": sets,
-                "route": min(at) if at else 0}
+                "route": min(at) if at else 0, "open": opened}
 
     def critic(self, ep: dict, tr: dict, conflict, H: int) -> np.ndarray:
         """The 64 numbers of teacher_obs.build_critic_state for the states 0..T-1, before each decision."""
@@ -246,6 +255,7 @@ class LevelEnv:
         self.shape.travel0 = ep["travel"][0]
         self.shape.route = np.vstack([self.shape.spawn[None], ep["states"]])[:, [0, 1, 4, 5]]
         tr = self.shape.trace(ep)
+        self.shape.gates = tr["open"]
         page = self.pool.pages[0]
         await page.evaluate("() => window.__semaSnapshot.save('level_start')")
         for t in range(self.every, ep["steps"] - 3, self.every):
@@ -265,8 +275,9 @@ class LevelEnv:
 
 
 def scenario(level: int, mechanism: str, seed: int) -> tuple[dict, cs.ConflictConfig]:
-    """Episode from the start of the level: conflict configuration, start jitter and sampling seed, all from `seed`."""
-    cc = cs.build_conflict_scenario(level, mechanism, seed=seed)
+    """Episode from the start of the level ("fog": Mechanism II's fog with nominal gates): conflict configuration, start jitter and sampling seed, all from `seed`."""
+    cc = cs.build_conflict_scenario(level, "mech2", theta="A", seed=seed) if mechanism == "fog" else \
+        cs.build_conflict_scenario(level, mechanism, seed=seed)
     j = np.random.default_rng([seed, level]).integers(-JITTER_PX, JITTER_PX + 1, 2)
     return {"seed": seed, "conflict": cc.to_js_config(), "jitter": [int(j[0]), int(j[1])]}, cc
 
@@ -492,12 +503,12 @@ async def distill(learner: Learner, env: LevelEnv, path: Path, rng: np.random.Ge
 
 
 async def train(level: int, family: str, out: Path, *, max_steps: float, seed: int, batch: int, backplay: bool = True, init: Path | None = None,
-                target: float = 0.98, log=print) -> dict:
+                target: float = 0.93, log=print) -> dict:
     torch.set_num_threads(1)
     rng = np.random.default_rng([seed, level])
     tune = family != SKILL
     learner, t_start = Learner(family, seed, lr=3e-4 if tune else 5e-4), time.time()
-    mix, n_eval = (MIX, {"none": 8, "mech1": 24, "mech2": 16}) if tune else ((("none", 1.0),), {"none": 16})
+    mix, n_eval = (MIX, {"none": 8, "mech1": 24, "mech2": 16}) if tune else ((("none", 0.5), ("fog", 0.5)), {"none": 16, "fog": 16})
     if init:
         learner.load(init)
     path = out / family / f"level_{level:02d}.pt"
@@ -544,7 +555,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
             batch_eps = []
             for ep, (k, cc) in zip(eps, info):
                 T, won = ep["steps"], ep["outcome"] == "success"
-                tr = env.shape.trace(ep, starts[k] if k is not None else None)
+                tr = env.shape.trace(ep, starts[k] if k is not None else None, cc)
                 live = np.ones((T, 2), np.float32)
                 if k is None:
                     live[:cc.private_delay_fb, 0] = 0        # a frozen character's action does nothing
@@ -643,8 +654,8 @@ def main() -> int:
     ap.add_argument("--families", nargs="*", choices=FAMILIES, default=list(FAMILIES))
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--out", type=Path, default=ROOT / "checkpoints" / "stage05")
-    ap.add_argument("--steps", type=float, default=4e6, help="budget of decision steps for the skill of a level")
-    ap.add_argument("--tune-steps", type=float, default=1.2e6, help="budget of each family after that")
+    ap.add_argument("--steps", type=float, default=3e6, help="budget of decision steps for the skill of a level")
+    ap.add_argument("--tune-steps", type=float, default=1.6e6, help="budget of each family after that")
     ap.add_argument("--batch", type=int, default=4000, help="decision steps per update")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--no-backplay", action="store_true", help="one run only: all episodes start at the beginning (ablation)")
