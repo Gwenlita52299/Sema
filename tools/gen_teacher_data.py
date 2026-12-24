@@ -1608,6 +1608,7 @@ def load_teacher(ckpt: str | Path, *, device: str = "cpu", max_steps: int = 300)
         fn = make_teacher_policy_fn(policy, env.level, conflict_cfg=conflict, max_steps=max_steps, comm=comm, env=env)
         return fn, comm.header
 
+    make.not_for_training = bool(policy.metadata.get("not_for_training"))
     return make
 
 
@@ -1615,6 +1616,18 @@ def _smoke_teacher(env: Any, _conflict: cs.ConflictConfig):
     import live_env
 
     return live_env.ref_action_teacher(env.level), None
+
+
+def _smoke_comm_teacher(env: Any, _conflict: cs.ConflictConfig):
+    import live_env
+
+    return live_env.ref_comm_teacher(env)
+
+
+def mark_not_for_training(samples: Sequence[dict[str, Any]]) -> None:
+    """Smoke-run rows. pack_sft.py keeps the mark and train_sft.py refuses it unless told that this is a smoke run."""
+    for s in samples:
+        s["not_for_training"] = True
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -1640,6 +1653,7 @@ def generate_dataset(
     import live_env
 
     cfg.validate()
+    unusable = smoke or bool(getattr(make_teacher, "not_for_training", False))
     out = ROOT / cfg.output_dir
     ep_dir, frames = out / "episodes", out / "frames"
     settings = {k: v for k, v in asdict(cfg).items() if k not in ("target_steps", "target_twin_pairs", "num_pages")}
@@ -1693,7 +1707,10 @@ def generate_dataset(
         if kept:
             if smoke:
                 for s in res["samples"]:
-                    s["source"], s["not_for_training"] = "smoke_ref", True
+                    s["source"] = "smoke_ref"
+            if unusable:
+                for rows_ in (res["samples"], *(b for tw in twins for b in (tw.samples_a, tw.samples_b))):
+                    mark_not_for_training(rows_)
             write_dataset_shards(ep_dir / ep, res["samples"], twins, cfg=cfg)
         else:
             shutil.rmtree(frames / ep, ignore_errors=True)
@@ -1719,7 +1736,7 @@ def generate_dataset(
     if not enough():
         with live_env.LivePool(cfg.num_pages, headless=headless) as pool:
             failed = pool.run(jobs(), play, on_result)
-    return _join_episodes(out, rows, cfg, failed_loads=failed, smoke=smoke)
+    return _join_episodes(out, rows, cfg, failed_loads=failed, smoke=unusable)
 
 
 def conflict_meta(c: cs.ConflictConfig) -> dict[str, Any]:
@@ -1785,6 +1802,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--keep-failed", action="store_true", help="keep episodes that ended in death or at the step cap")
     ap.add_argument("--smoke-ref", action="store_true",
                     help="no teacher: replay the Stage 0 reference episodes to test the pipeline; NOT training data")
+    ap.add_argument("--smoke-ref-comm", action="store_true",
+                    help="as --smoke-ref, but the roles ask each other for help, so that there are messages and twins")
     ap.add_argument("--dry-run", action="store_true", help="validate config, holdout guard, and teacher wiring only")
     a = ap.parse_args(argv)
 
@@ -1807,14 +1826,14 @@ def main(argv: list[str] | None = None) -> int:
                           "target_steps": cfg.target_steps, "target_twin_pairs": cfg.target_twin_pairs}, indent=2))
         return 0
 
-    if a.smoke_ref:
-        make_teacher = _smoke_teacher
+    if a.smoke_ref or a.smoke_ref_comm:
+        make_teacher = _smoke_comm_teacher if a.smoke_ref_comm else _smoke_teacher
     elif a.teacher_ckpt:
         make_teacher = load_teacher(a.teacher_ckpt, device=a.device, max_steps=cfg.max_steps_per_ep)
     else:
         raise SystemExit("--teacher-ckpt is required (or --smoke-ref to test the pipeline without a teacher)")
-    summary = generate_dataset(cfg, make_teacher, smoke=a.smoke_ref, keep_failed=a.keep_failed,
-                               teacher=str(a.teacher_ckpt or "reference replay"))
+    summary = generate_dataset(cfg, make_teacher, smoke=a.smoke_ref or a.smoke_ref_comm, keep_failed=a.keep_failed,
+                               teacher="reference replay with messages" if a.smoke_ref_comm else str(a.teacher_ckpt or "reference replay"))
     print(json.dumps(summary, indent=2))
     return 0
 

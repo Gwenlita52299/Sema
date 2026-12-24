@@ -379,6 +379,102 @@ def ref_action_teacher(level: int) -> Callable[[str, dict[str, Any], sf.TaskQueu
     return fn
 
 
+_REQUESTS: dict[int, list[dict[str, Any]]] = {}
+
+
+def _reference_requests(env: LiveGameEnv) -> list[dict[str, Any]]:
+    """Where the reference episode could have used a NEED: one role sets off a mechanism that the other one stands near.
+
+    Plays the reference episode once from the current state and comes back. Per level; the result does not depend on
+    the episode, because the reference actions only work from the reference start anyway.
+    """
+    import gen_teacher_data as gtd
+    import mech_validator as mv
+    import sidecar_events as se
+
+    if env.level in _REQUESTS:
+        return _REQUESTS[env.level]
+    if env.steps_done:
+        raise ValueError("the reference episode has to be planned at its first step")
+    actions = json.loads(REF_ACTIONS.read_text(encoding="utf-8"))[str(env.level)]["actions"]
+    env.save_snapshot("reference_start")
+    recs = [env.get_step_record()]
+    for a in actions:
+        recs.append(env.step(*a))
+    env.load_snapshot("reference_start")
+    env.drop_snapshot("reference_start")
+
+    sidecar = se.load_sidecar(env.level)
+    devices = {d["id"]: d for d in sidecar.get("devices", ())}
+
+    def near(role: str, t: int, ids: Iterable[str], dist: float) -> dict[str, Any] | None:
+        x, y = mv._char_pos(recs[t], role) or (float("inf"),) * 2
+        hits = [d for d in (devices[k] for k in ids if k in devices) if (d["x"] - x) ** 2 + (d["y"] - y) ** 2 <= dist ** 2]
+        return hits[0] if hits else None
+
+    out: list[dict[str, Any]] = []
+    for group, info in (sidecar.get("groups") or {}).items():
+        for t in range(1, len(recs)):
+            if not (mv._group_state(recs[t - 1], group) == 0 and mv._group_state(recs[t], group) == 1):
+                continue
+            for i, operator in enumerate(ROLES):
+                if near(operator, t, info.get("triggers") or (), mv.TRIGGER_RADIUS_PX) is None:
+                    continue
+                asker = ROLES[1 - i]
+                # Late enough that the forks of a twin (32 steps) reach it, early enough that waiting makes a difference.
+                for ask in range(t - 4, max(-1, t - 30), -1):
+                    dev = near(asker, ask, info.get("receivers") or (), mv.BLOCKED_DIST_PX)
+                    if dev is not None and any(a[i] for a in actions[ask + 1:t]):
+                        header = gtd.build_comm_header("NEED", color=se.group_color(int(group)), obj=str(dev["type"]),
+                                                       cell=(int(dev["x"] // 128), int(dev["y"] // 128)))
+                        out.append({"ask": ask, "on": t, "asker": asker, "operator": operator, "group": int(group),
+                                    "header": header})
+                        break
+                break
+    _REQUESTS[env.level] = sorted(out, key=lambda r: r["ask"])
+    return _REQUESTS[env.level]
+
+
+def ref_comm_teacher(env: LiveGameEnv) -> tuple[Callable[..., dict[str, Any]], Callable[..., tuple]]:
+    """`(teacher_fn, comm_header_fn)`: the reference episode, played by two roles that ask each other for help.
+
+    Where the reference run needs it (`_reference_requests`), one role sends NEED and the other plays its part only once
+    it sees that task; without the message it stands still. So the episode succeeds as recorded, while a fork without the
+    message really goes differently in the engine. A stand-in to exercise twins and VoI before a teacher exists: NOT a
+    source of training data.
+    """
+    import gen_teacher_data as gtd
+
+    plan, ref = _reference_requests(env), ref_action_teacher(env.level)
+    need, ack = gtd.COMM_PRIMITIVES.index("NEED"), gtd.COMM_PRIMITIVES.index("ACK")
+
+    def task(r: dict[str, Any], q: sf.TaskQueue) -> int | None:
+        return next((n for n, t in q.open.items() if t["from"] == r["asker"] and t["header"] == r["header"]), None)
+
+    def fn(role: str, rec: dict[str, Any], q: sf.TaskQueue, t: int) -> dict[str, Any]:
+        out = ref(role, rec, q, t)
+        for r in plan:
+            if role == r["asker"] and t == r["ask"]:
+                out["comm_id"] = need
+            if role == r["operator"] and r["ask"] < t < r["on"]:
+                n = task(r, q)
+                if n is None:
+                    out["action_probs"] = [1.0] + [0.0] * 9
+                elif t == r["ask"] + 1:
+                    out["comm_id"] = ack
+        return out
+
+    def header(role: str, comm_id: int, _rec: dict[str, Any], q: sf.TaskQueue, _sidecar: Any = None) -> tuple:
+        if comm_id == need:
+            now = env.steps_done
+            r = next(r for r in plan if r["asker"] == role and r["ask"] == now)
+            return r["header"], {"group": r["group"]}
+        mine = [n for n, t in q.open.items() if t["from"] != role]
+        return (gtd.build_comm_header("ACK", task_ref=max(mine)), {"open": True}) if mine else (None, None)
+
+    return fn, header
+
+
 class VLMDown(RuntimeError):
     """The policy server does not answer."""
 
@@ -399,6 +495,7 @@ class VLMPolicy:
         self.errors_in_a_row = 0
         self.not_ccg10 = 0
         self._last: dict[str, dict[str, Any]] = {}
+        self.last_cot: dict[str, str | None] = {}          # per role, for the history of recovery samples
 
     def __call__(self, role: str, _rec: dict[str, Any], q: sf.TaskQueue, t: int) -> tuple[int, str | None]:
         import eval_sema as es
@@ -424,6 +521,7 @@ class VLMPolicy:
         msg = sf.extract_msg(text)
         if msg:
             msg = msg[:es.MSG_MAX_CHARS]
+        cot = self.last_cot[role] = sf.extract_cot(text)
         self._last[role] = {"t": t, "restores": self.env.restores, "url": (g, e), "extra": extra,
-                            "action": ccg10.ccg10_string(aid), "msg": msg}
+                            "action": ccg10.ccg10_string(aid), "msg": msg, "cot": cot}
         return aid, msg

@@ -54,8 +54,10 @@ DEFAULTS = {
     "model": None, "data": None, "output_dir": None, "seed": 0,
     "epochs": 2, "max_steps": -1, "lr": 1e-5, "warmup_ratio": 0.03, "weight_decay": 0.0, "lr_scheduler": "cosine",
     "per_device_batch": 1, "grad_accum": 8, "max_grad_norm": 1.0,
-    "dtype": "bfloat16",
-    "bf16_autocast": False, "gradient_checkpointing": True, "freeze_vision": False,
+    # Weights and optimizer in float32, the forward in bf16. With pure bf16 weights an AdamW step of 1e-5 is rounded away
+    # for 75% of the parameters of GameScaling-0.8B-S3: they never change (tests/test_smoke_stage2.py).
+    "dtype": "float32",
+    "bf16_autocast": True, "gradient_checkpointing": True, "freeze_vision": False,
     "freeze_embeddings": False,
     "action_mask": True,
     "action_space": "ccg10",         # "ccg10" (v3.1 native 2-branch trie) or "keys" (legacy regex grammar)
@@ -81,6 +83,10 @@ DEFAULTS = {
     "optim": "adamw_torch",
     "eval_seed": None,
     "eval_data": None,
+    "device": "auto",                # "auto" (what the Trainer finds) | "cpu" | "mps" | "cuda"
+    "prompt_style": None,            # system prompt for all rows; None: what the rows say, else "full"
+    "allow_smoke_data": False,       # rows marked `not_for_training` are refused unless this is a smoke run
+    "verify_reload": False,          # after saving, load `final` again and compare its logits
 }
 
 
@@ -111,6 +117,9 @@ def read_rows(path: Path, cfg: dict) -> tuple[list[dict], list[dict]]:
 
     rows = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
     allow_holdout = bool(cfg.get("allow_holdout", False))
+    marked = sum(1 for r in rows if r.get("not_for_training"))
+    if marked and not cfg.get("allow_smoke_data"):
+        raise SystemExit(f"{path}: {marked} of {len(rows)} rows are smoke-run data (not_for_training)")
     for r in rows:
         cs.assert_not_holdout(int(r["level"]), allow_holdout=allow_holdout)
     return sft_eval.split_rows(rows, cfg.get("levels"), int(cfg.get("heldout_per_level") or 0))
@@ -121,8 +130,16 @@ def read_samples(path: Path, cfg: dict, rows: list[dict] | None = None) -> list[
         rows = read_rows(path, cfg)[0]
     mode = cfg.get("baseline_mode", "sema")
     is_packed_input = bool(rows and "steps" in rows[0] and isinstance(rows[0]["steps"], list))
-    if not is_packed_input:
+    if is_packed_input:
+        other = {r.get("baseline_mode", "sema") for r in rows} - {mode}
+        if other:                                          # the mode was fixed when packing; it cannot be changed here
+            raise SystemExit(f"{path} was packed as {sorted(other)}, but baseline_mode is {mode!r}")
+        if cfg.get("prompt_style"):
+            rows = [dict(r, prompt_style=cfg["prompt_style"]) for r in rows]
+    else:
         rows = [ps.apply_baseline_mode(r, mode) for r in rows]
+        if cfg.get("prompt_style"):
+            rows = [dict(r, prompt_style=cfg["prompt_style"]) for r in rows]
     if cfg.get("only_keys") and not is_packed_input:
         rows = [r for r in rows if r.get("key") or r.get("response")] + [
             r for r in rows if not (r.get("key") or r.get("response"))
@@ -216,7 +233,7 @@ def chat(sample: dict, height: int, crop: bool = False, dual_scale: bool = True)
     ]
     for h in sample.get("history") or []:
         msgs.append({"role": "user", "content": _dual_user_content(h, height, use_mirror, crop, dual_scale=True)})
-        msgs.append({"role": "assistant", "content": sf.history_text(h["action"], h.get("msg"), with_action)})
+        msgs.append({"role": "assistant", "content": sf.history_text(h["action"], h.get("msg"), with_action, cot=h.get("cot"))})
     msgs.append({"role": "user", "content": _dual_user_content(cur, height, use_mirror, crop, dual_scale=True)})
     target = sf.assistant_text(sample["action"], sample.get("msg"), sample.get("cot"))
     msgs.append({"role": "assistant", "content": target})
@@ -807,6 +824,79 @@ def batch_loss(model, inputs: dict, loss_norm: str = "all"):
     return total / b
 
 
+# ------------------------------------------------------------------ checks
+
+def audit_packed(ds: "PackedTrajectoryDataset", i: int) -> dict[str, int]:
+    """Compare one rendered chunk, token by token, with the rows it was made from; raises ValueError on any difference.
+
+    Image files and image tokens have the sizes of section 4.2, every supervised turn decodes to its CCG-10 action, the
+    CoT agrees with that action, only the action is masked (to one to four candidates), and nothing else is supervised.
+    """
+    import gen_teacher_data as gtd
+    from PIL import Image
+
+    ch, item, tok = ds.chunks[i], ds[i], ds.proc.tokenizer
+    cid = ch.get("chunk_id")
+
+    def need(ok: bool, what: str) -> None:
+        if not ok:
+            raise ValueError(f"{cid}: {what}")
+
+    turns = list(ch.get("prefix_steps") or []) + list(ch["steps"])
+    for st in turns:
+        for key, size in (("global_image", GLOBAL_SIZE), ("ego_image", EGO_SIZE)):
+            with Image.open(_resolve_img_path(st[key])) as im:
+                need(im.size == size, f"{st[key]} is {im.size}, not {size}")
+    grids = [[1, GLOBAL_SIZE[1] // 16, GLOBAL_SIZE[0] // 16], [1, EGO_SIZE[1] // 16, EGO_SIZE[0] // 16]]
+    need(item["image_grid_thw"].tolist() == grids * len(turns), "image grid")
+    ids = item["input_ids"][0].tolist()
+    pad = tok.convert_tokens_to_ids("<|image_pad|>")
+    need(ids.count(pad) == 204 * len(turns), "image tokens")
+
+    pos, tgt, mask = item["packed_positions"].tolist(), item["target_ids"].tolist(), item["mask_ids"].tolist()
+    need([ids[p] for p in pos] == tgt, "targets are not the tokens at their positions")
+    cands = [[c for c in row if c >= 0] for row in mask]
+    need(all(not c or t in c for t, c in zip(tgt, cands)), "target outside its mask")
+    need(max(map(len, cands)) <= 4, "mask wider than the CCG-10 trie")
+    spans, start = [], 0
+    for j in range(1, len(pos) + 1):
+        if j == len(pos) or pos[j] != pos[j - 1] + 1:
+            spans.append((start, j))
+            start = j
+    need(len(spans) == len(ch["steps"]), f"{len(spans)} supervised turns for {len(ch['steps'])} steps")
+    for (a, b), st in zip(spans, ch["steps"]):
+        text = tok.decode(tgt[a:b], skip_special_tokens=False)
+        need(ccg10.parse_ccg10_id(text[text.rfind("</think>") + len("</think>"):].removesuffix("<|im_end|>")) == st["ccg10_id"],
+             f"t={st['t']}: action {text!r}")
+        need((sf.extract_msg(text) or None) == (st.get("msg") or None), f"t={st['t']}: message")
+        end = tgt[a:b].index(ds.lab.think_end_id) + 1
+        masked = [bool(c) for c in cands[a:b]]
+        need(not any(masked[:end]) and masked[end], f"t={st['t']}: mask does not start after </think>")
+        n_choice = sum(len(c) > 1 for c in cands[a:b])
+        need(n_choice in (1, 2), f"t={st['t']}: {n_choice} decisions in one action")
+        if st.get("cot") and ch.get("baseline_mode", "sema") != "equal_compute_no_comm":
+            ok, why = gtd.verify_cot_ccg10_alignment(st["cot"], int(st["ccg10_id"]), st["action"])
+            need(ok, f"t={st['t']}: {why}")
+    return {"turns": len(ch["steps"]), "supervised_tokens": len(tgt), "masked_tokens": sum(map(bool, cands)),
+            "decisions": sum(len(c) > 1 for c in cands), "messages": sum(bool(st.get("msg")) for st in ch["steps"])}
+
+
+def reload_difference(model, saved: Path, item: dict) -> float:
+    """Largest absolute difference between the logits of `model` and of the checkpoint that was written from it."""
+    import torch
+    from transformers import AutoModelForImageTextToText
+
+    p = next(model.parameters())
+    item = {k: (v.to(p.device) if hasattr(v, "to") else v) for k, v in item.items()}
+    was_training = model.training
+    model.eval()
+    again = AutoModelForImageTextToText.from_pretrained(str(saved), dtype=p.dtype).to(p.device).eval()
+    with torch.no_grad():
+        diff = (model_forward(model, item).float() - model_forward(again, item).float()).abs().max().item()
+    model.train(was_training)
+    return diff
+
+
 # ------------------------------------------------------------------ training CLI
 
 def main(argv: list[str]) -> int:
@@ -819,12 +909,15 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--action-space", choices=("ccg10", "keys"))
     ap.add_argument("--max_steps", type=int)
     ap.add_argument("--max_samples", type=int)
-    ap.add_argument("--check", action="store_true", help="render + label every sample, no model forward")
+    ap.add_argument("--device", choices=("auto", "cpu", "mps", "cuda"))
+    ap.add_argument("--resume", help="continue from this checkpoint-<step> directory")
+    ap.add_argument("--check", action="store_true",
+                    help="render + label every sample and compare packed chunks with their rows; no model forward")
     a = ap.parse_args(argv)
     cfg = load_config(a.config, {
         "model": a.model, "data": a.data, "output_dir": a.output_dir,
         "baseline_mode": a.baseline_mode, "action_space": a.action_space,
-        "max_steps": a.max_steps, "max_samples": a.max_samples,
+        "max_steps": a.max_steps, "max_samples": a.max_samples, "device": a.device, "resume": a.resume,
     })
 
     import torch
@@ -851,7 +944,10 @@ def main(argv: list[str]) -> int:
             mode=cfg["baseline_mode"],
             require_ccg10=(cfg["action_space"] == "ccg10"),
             allow_holdout=bool(cfg.get("allow_holdout", False)),
+            prompt_style=cfg.get("prompt_style"),
         )
+        if cfg.get("max_samples"):
+            chunks = chunks[: int(cfg["max_samples"])]
         random.Random(cfg["seed"]).shuffle(chunks)
         ds = PackedTrajectoryDataset(
             chunks, processor, labeller,
@@ -897,8 +993,16 @@ def main(argv: list[str]) -> int:
             "tokens_max": max(lens) if lens else 0,
             "tokens_mean": round(sum(lens) / max(1, len(lens))),
         }))
+        if isinstance(ds, PackedTrajectoryDataset) and cfg["action_space"] == "ccg10" and cfg["action_mask"]:
+            seen = [audit_packed(ds, i) for i in range(len(ds))]
+            print(json.dumps({"audited_chunks": len(seen), **{k: sum(s[k] for s in seen) for k in seen[0]}}))
         return 0
 
+    dev = cfg.get("device") or "auto"
+    if dev == "cuda" and not torch.cuda.is_available() or dev == "mps" and not torch.backends.mps.is_available():
+        raise SystemExit(f"device {dev!r} is not available here")
+    if dev == "mps" and torch.cuda.is_available():
+        raise SystemExit("the Trainer takes CUDA when there is one; device 'mps' is for Macs")
     dtype = getattr(torch, cfg["dtype"])
     model = AutoModelForImageTextToText.from_pretrained(cfg["model"], dtype=dtype)
     if cfg["freeze_vision"]:
@@ -923,7 +1027,7 @@ def main(argv: list[str]) -> int:
             return (loss, None) if return_outputs else loss
 
     args = TrainingArguments(
-        output_dir=str(out), seed=cfg["seed"], optim=cfg["optim"], num_train_epochs=cfg["epochs"],
+        output_dir=str(out), seed=cfg["seed"], use_cpu=dev == "cpu", optim=cfg["optim"], num_train_epochs=cfg["epochs"],
         max_steps=cfg["max_steps"], learning_rate=cfg["lr"], warmup_steps=float(cfg["warmup_ratio"]),
         weight_decay=cfg["weight_decay"], lr_scheduler_type=cfg["lr_scheduler"],
         per_device_train_batch_size=int(cfg["per_device_batch"]), gradient_accumulation_steps=cfg["grad_accum"],
@@ -959,6 +1063,14 @@ def main(argv: list[str]) -> int:
     processor.save_pretrained(str(final))
     (out / "log_history.json").write_text(json.dumps(trainer.state.log_history, indent=1))
     print(f"saved {final}")
+    if cfg.get("verify_reload"):
+        trainer.model.zero_grad(set_to_none=True)          # room for the second copy
+        getattr(trainer.optimizer, "optimizer", trainer.optimizer).state.clear()
+        # accelerate leaves bf16_autocast wrapped around the forward of the trained model; compare the bare models.
+        diff = reload_difference(trainer.accelerator.unwrap_model(trainer.model, keep_fp32_wrapper=False), final, ds[0])
+        print(json.dumps({"reload_max_logit_diff": diff}), flush=True)
+        if diff:
+            raise SystemExit(f"{final} does not give the outputs of the model it was saved from")
     return 0
 
 

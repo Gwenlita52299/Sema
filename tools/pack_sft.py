@@ -192,6 +192,7 @@ def pack_trajectories(
     mode: str = "sema",
     require_ccg10: bool = True,
     allow_holdout: bool = False,
+    prompt_style: str | None = None,
 ) -> list[dict[str, Any]]:
     """Pack per-step samples into KV-cache-aligned multi-turn trajectory chunks (`M=16` steps/chunk).
 
@@ -200,6 +201,7 @@ def pack_trajectories(
         step 0 of the chunk immediately forms a 4-image window `[Global_{t-1}, Ego_{t-1}, Global_t, Ego_t]`.
       - `steps`: up to `chunk_size` (default 16) contiguous training turns; each turn appends
         exactly one uniform `[Global_k, Ego_k]` pair (204 visual tokens) for prefix-cache reuse.
+    `prompt_style` replaces the system prompt style of the rows (default: what the rows say, else "full").
     """
     if chunk_size < 1:
         raise ValueError("chunk_size must be >= 1")
@@ -275,6 +277,8 @@ def pack_trajectories(
                     "t_start": seg[0]["t"],
                     "t_end": seg[-1]["t"],
                     "mirror": bool(run[start].get("mirror", False)),
+                    "prompt_style": prompt_style or run[start].get("prompt_style", "full"),
+                    "not_for_training": any(bool(r.get("not_for_training")) for r in run),
                 })
                 chunk_idx += 1
 
@@ -329,6 +333,7 @@ def write_packed_jsonl(
     history_window: int = DEFAULT_HISTORY_WINDOW,
     mode: str = "sema",
     require_ccg10: bool = True,
+    prompt_style: str | None = None,
 ) -> list[dict[str, Any]]:
     chunks = pack_trajectories(
         rows,
@@ -336,6 +341,7 @@ def write_packed_jsonl(
         history_window=history_window,
         mode=mode,
         require_ccg10=require_ccg10,
+        prompt_style=prompt_style,
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8") as f:
@@ -353,7 +359,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default=None, help="output tar path (default: <version_dir>_pack.tar)")
     ap.add_argument("--pack-chunks", action="store_true",
                     help="pack per-step jsonl rows into M-step multi-turn trajectory chunks")
-    ap.add_argument("--input-jsonl", default=None, help="specific source jsonl for --pack-chunks")
+    ap.add_argument("--input-jsonl", nargs="+", default=None,
+                    help="source jsonls for --pack-chunks (default: stage1_main.jsonl and stage1_twins.jsonl, else msg.jsonl)")
+    ap.add_argument("--prompt-style", choices=("full", "compact", "v3"), default=None,
+                    help="system prompt of the chunks; the model must be served with the same one")
     ap.add_argument("--chunk-size", type=int, default=DEFAULT_CHUNK_SIZE, help="steps per packed chunk (default 16)")
     ap.add_argument("--history-window", type=int, default=DEFAULT_HISTORY_WINDOW, help="prefix context turns (default 1)")
     ap.add_argument("--mode", choices=BASELINE_MODES, default="sema")
@@ -363,14 +372,15 @@ def main(argv: list[str] | None = None) -> int:
     vdir = Path(a.version_dir) if Path(a.version_dir).is_absolute() else (ROOT / a.version_dir).resolve()
 
     if a.pack_chunks:
-        src = Path(a.input_jsonl) if a.input_jsonl else (
-            vdir / "stage1_main.jsonl" if (vdir / "stage1_main.jsonl").exists() else vdir / "msg.jsonl"
-        )
-        rows = [json.loads(line) for line in src.read_text(encoding="utf-8").splitlines() if line.strip()]
+        stage1 = [p for p in (vdir / "stage1_main.jsonl", vdir / "stage1_twins.jsonl") if p.exists()]
+        srcs = [Path(p) for p in a.input_jsonl] if a.input_jsonl else (stage1 or [vdir / "msg.jsonl"])
+        rows = [json.loads(line) for src in srcs for line in src.read_text(encoding="utf-8").splitlines() if line.strip()]
+        print(f"packing {', '.join(p.name for p in srcs)}", flush=True)
         modes = BASELINE_MODES if a.all_modes else (a.mode,)
         for m in modes:
             out_j = vdir / f"packed_{m}.jsonl"
-            chunks = write_packed_jsonl(rows, out_j, chunk_size=a.chunk_size, history_window=a.history_window, mode=m)
+            chunks = write_packed_jsonl(rows, out_j, chunk_size=a.chunk_size, history_window=a.history_window, mode=m,
+                                        prompt_style=a.prompt_style)
             print(f"packed {len(rows)} steps -> {len(chunks)} chunks ({m}) -> {out_j}", flush=True)
         if a.no_tar:
             return 0

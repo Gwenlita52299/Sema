@@ -615,7 +615,7 @@ def run_dagger_episode(
                 "action": ccg10.ccg10_string(int(aid)),
                 "ccg10_id": int(aid),
                 "msg": msg,
-                "cot": None,
+                "cot": getattr(vlm_fn, "last_cot", {}).get(role),
             })
 
         nxt = env.step(actions["fb"], actions["wg"])
@@ -754,6 +754,7 @@ def collect_recoveries(
         raise SystemExit(f"{out} already holds a DAgger run; choose another --out")
     out.mkdir(parents=True, exist_ok=True)
     scenario = gtd.DataGenConfig(levels=cfg.levels)
+    unusable = bool(getattr(make_teacher, "not_for_training", False))
     rows: list[dict[str, Any]] = []
 
     def jobs():
@@ -775,6 +776,8 @@ def collect_recoveries(
 
     def on_result(job: dict[str, Any], res: dict[str, Any]) -> bool:
         used = [s for s in res["segments"] if s.samples]
+        if unusable:
+            gtd.mark_not_for_training(res["recovery_samples"])
         rows.append({
             "episode": res["episode"], "level": res["level"], "vlm_outcome": res["vlm_outcome"],
             "triggers": [t["trigger_type"] for t in res["triggers"]],
@@ -801,6 +804,7 @@ def collect_recoveries(
 
     summary = {
         "round": cfg.round_idx,
+        "not_for_training": unusable,
         "episodes": len(rows),
         "failed_loads": failed,
         "vlm_outcomes": count(r["vlm_outcome"] for r in rows),
@@ -825,6 +829,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--target-steps", type=int, default=20_000)
     ap.add_argument("--rewind-steps", type=int, default=DEFAULT_REWIND_STEPS)
     ap.add_argument("--recovery-steps", type=int, default=DEFAULT_RECOVERY_STEPS)
+    ap.add_argument("--max-vlm-steps", type=int, default=300, help="step cap of an episode")
     ap.add_argument("--stall-steps", type=int, default=DEFAULT_STALL_STEPS)
     ap.add_argument("--corridor-thresh", type=float, default=DEFAULT_CORRIDOR_THRESH_PX)
     ap.add_argument("--base-jsonl", type=Path, help="existing SFT jsonl for shard merge")
@@ -849,6 +854,7 @@ def main(argv: list[str] | None = None) -> int:
         round_idx=a.round,
         levels=tuple(a.levels),
         target_recovery_steps=a.target_steps,
+        max_vlm_steps=a.max_vlm_steps,
         rewind_steps=a.rewind_steps,
         recovery_steps=a.recovery_steps,
         stall_steps=a.stall_steps,

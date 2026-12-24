@@ -399,7 +399,7 @@ def _pick(logits, allowed: Sequence[int] | None, temperature: float, generator) 
 def generate_ccg10(model, inputs: dict, gate: CCG10ActionGate, think_end_id: int, eos_ids: Sequence[int], *,
                    temperature: float = 0.0, max_new_tokens: int = 256, seed: int | None = None,
                    score_hook: Callable | None = None, stop_fn: Callable[[list[int]], bool] | None = None,
-                   jump_ahead: bool = True) -> tuple[list[int], dict]:
+                   jump_ahead: bool = True, close_think: bool = False) -> tuple[list[int], dict]:
     """Free text up to `</think>`, then exactly one CCG-10 action; returns (new token ids, stats). Batch size 1.
 
     Tokens with one legal continuation are never sampled. With jump_ahead=True they are written into the cache as one
@@ -408,6 +408,9 @@ def generate_ccg10(model, inputs: dict, gate: CCG10ActionGate, think_end_id: int
     settings give the same tokens for the same seed.
       score_hook(new_ids, logits) -> logits  before `</think>` only (e.g. a minimum thinking length)
       stop_fn(new_ids) -> bool               before `</think>` only (stop strings)
+      close_think: write `</think>` when the reasoning ends without it (EOS) or would leave no room for an action. Without
+        it such an answer has no action at all. stats["think_closed"] says so: that token was not sampled, so do not
+        train on its probability.
     """
     import torch
     generator = torch.Generator().manual_seed(int(seed)) if seed is not None else None
@@ -415,10 +418,19 @@ def generate_ccg10(model, inputs: dict, gate: CCG10ActionGate, think_end_id: int
     out: list[int] = []
     eos = set(eos_ids)
     logits = dec.feed()
-    stats = {"finish": "length", "action_id": None, "decisions": 0, "action_forwards": 0}
+    stats = {"finish": "length", "action_id": None, "decisions": 0, "action_forwards": 0, "think_closed": False}
+    # </think>, the separator and the longest action
+    room = 2 + max(map(len, gate.trie.token_seqs)) if close_think else 0
     while len(out) < max_new_tokens:
+        if room and len(out) == max_new_tokens - room:
+            stats["think_closed"] = True
+            out.append(think_end_id)
+            break
         x = logits if score_hook is None else score_hook(out, logits)
         tid = _pick(x, None, temperature, generator)
+        if room and tid in eos and len(out) < max_new_tokens - room:
+            stats["think_closed"] = True
+            tid = think_end_id
         out.append(tid)
         if tid == think_end_id:
             break

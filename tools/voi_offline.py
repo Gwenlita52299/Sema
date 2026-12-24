@@ -1,0 +1,331 @@
+"""Stage 2.5: fork real message events in the game, compare H in {8, 32, 64, tau_event}, fit the critic (section 6.2).
+
+    python tools/voi_offline.py --teacher-ckpt <oracle_comm checkpoint> --levels 5 20 --episodes 50 --out results/voi/r2
+    python tools/voi_offline.py --base-url http://127.0.0.1:8088/v1 --prompt-style v3 ...      # the SFT + DAgger model
+    python tools/voi_offline.py --smoke-ref-comm --levels 5 --episodes 2 --k 2 --out results/x/voi         # pipeline test
+
+One episode is played with messages. After every step in which a message was sent, the game is saved with the message in
+the queue (deliver) and without it (drop), and both are played to the end of the level K times. Pair k uses the same
+random numbers in both branches: they are a function of (xi_k, step, role), so they stay paired after the actions differ.
+Rewards are the DAG-PBRS team rewards from the engine's mechanisms; Delta J_inf is the difference of the returns of the
+whole branches. A branch cut off by --max-steps counts as ending with value 0.
+
+The critic is fitted on one part of the episodes and the horizons are scored on the others: scored on the events it was
+fitted to, a critic looks right about any of them. With one episode there is nothing left to score, and the result says so.
+Finished episodes are kept in <out>/episodes, so a run that stops half way continues.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import sys
+from pathlib import Path
+from typing import Any, Callable
+
+import numpy as np
+import torch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+
+import ccg10  # noqa: E402
+import critic_ccg as cc  # noqa: E402
+import dag_pbrs as dp  # noqa: E402
+import gen_teacher_data as gtd  # noqa: E402
+import mech_validator as mv  # noqa: E402
+import sema_format as sf  # noqa: E402
+import sidecar_events as se  # noqa: E402
+import voi_estimator as ve  # noqa: E402
+
+ROLES = ("fb", "wg")
+# decide(role, record, queue, t, xi) -> (action id, message or None, CoT or None)
+Decide = Callable[[str, dict[str, Any], sf.TaskQueue, int, int], tuple[int, str | None, str | None]]
+
+
+def teacher_decider(env: Any, teacher_fn: Callable[..., Any], header_fn: Callable[..., tuple] | None, noise: float) -> Decide:
+    """A Stage 0.5 teacher (or the stand-in), with a random action in `noise` of the steps so that the K pairs differ."""
+    sidecar = se.load_sidecar(env.level)
+
+    def decide(role: str, rec: dict[str, Any], q: sf.TaskQueue, t: int, xi: int):
+        rng = random.Random(f"{xi}/{t}/{role}")
+        out = gtd.normalize_teacher_output(teacher_fn(role, rec, q, t))
+        a = max(range(10), key=lambda i: out["action_probs"][i])
+        if rng.random() < noise:
+            a = rng.randrange(10)
+        wp, _ = gtd.resolve_dag_waypoint(env.level, role, rec)
+        cot = gtd.build_aligned_cot(env.level, role, mv._char_pos(rec, role) or (0.0, 0.0), a, target_pos=wp)
+        header, info = header_fn(role, out["comm_id"], rec, q, sidecar) if header_fn and out["comm_id"] else (None, None)
+        if not header:
+            return a, None, cot
+        msg = gtd.format_tiered_message(header, gtd.sample_msg_tier(rng), rng)
+        hide, _ = gtd.should_suppress_message(role, msg, rec, open_tasks=q.open, sidecar=sidecar, task_info=info)
+        return a, None if hide else msg, cot
+
+    return decide
+
+
+def vlm_decider(env: Any, policy: Callable[..., tuple], prompt_style: str) -> Decide:
+    """The served model. A fork starts without a history turn, in both branches alike."""
+    import live_env
+
+    vlm = live_env.VLMPolicy(env, policy, seed=0, prompt_style=prompt_style)
+
+    def decide(role: str, rec: dict[str, Any], q: sf.TaskQueue, t: int, xi: int):
+        vlm.seed = xi
+        a, msg = vlm(role, rec, q, t)
+        return a, msg, vlm.last_cot.get(role)
+
+    return decide
+
+
+class Track:
+    """What the critic and the reward need to remember along one trajectory."""
+
+    def __init__(self, env: Any, max_steps: int):
+        self.level, self.max_steps = env.level, max_steps
+        self.pbrs, self.enc = dp.get_dag_pbrs(env.level), cc.AugmentedStateEncoder()
+        self.start = {d["id"]: d for d in env.get_step_record()["mechanisms"].get("devices") or () if "id" in d}
+        self.recent: dict[str, dict[str, Any]] = {r: {} for r in ROLES}
+        self.dag = self._dag(env.get_step_record(), frozenset())
+
+    def fork(self) -> "Track":
+        t = object.__new__(Track)
+        t.__dict__.update(self.__dict__, recent={r: dict(v) for r, v in self.recent.items()})
+        return t
+
+    def _dag(self, rec: dict[str, Any], cleared: frozenset) -> dp.DAGState:
+        return dp.DAGState.from_mechanisms(self.level, rec["mechanisms"], prev_cleared=cleared, start_devices=self.start)
+
+    def acted(self, role: str, t: int, a: int, msg: str | None, cot: str | None) -> None:
+        r = self.recent[role]
+        r.update(cot=cot or "", last_action_id=a)
+        if msg:
+            r.update(last_msg=msg, msg_t=t, msg_count=r.get("msg_count", 0) + 1)
+
+    def moved(self, rec: dict[str, Any]) -> float:
+        """The state after a step; returns the team reward of that step."""
+        term = rec["mechanisms"].get("terminal")
+        new = self._dag(rec, self.dag.cleared_nodes)
+        r = self.pbrs.team_reward(self.dag, new, won=term == "success", died=term == "death")["r_team"]
+        self.dag = new
+        return float(r)
+
+    def encode(self, rec: dict[str, Any], q: sf.TaskQueue, t: int) -> np.ndarray:
+        recent = {r: {**v, "steps_since_msg": t - v["msg_t"] if "msg_t" in v else 100.0} for r, v in self.recent.items()}
+        return self.enc.encode(rec, t=t, t_max=self.max_steps, level=self.level, recent_aim_msg=recent,
+                               task_queue=[q.open[n] for n in sorted(q.open)],
+                               dag_info=cc.dag_info_from_pbrs(self.pbrs, self.dag))
+
+
+def play_branch(env: Any, decide: Decide, track: Track, q: sf.TaskQueue, t0: int, xi: int, group: str | None,
+                max_steps: int) -> tuple[ve.BranchRollout, bool]:
+    """From the current state (decision step t0) to the end. Also: did `group` get switched on?"""
+    rewards: list[float] = []
+    dones: list[bool] = []
+    states: list[np.ndarray] = []
+    meta: list[dict[str, Any]] = []
+    rec = env.get_step_record()
+    g0 = mv._group_state(rec, group) if group is not None else None
+    q.deliver(t0)
+    start = track.encode(rec, q, t0)
+    for t in range(t0, max_steps):
+        acts = {}
+        for role in ROLES:
+            a, msg, cot = decide(role, rec, q, t, xi)
+            acts[role] = a
+            track.acted(role, t, a, msg, cot)
+            if msg:
+                q.send(role, msg, t)
+        rec = env.step(acts["fb"], acts["wg"])
+        term = rec["mechanisms"].get("terminal")
+        rewards.append(track.moved(rec))
+        dones.append(term in ("success", "death"))
+        q.deliver(t + 1)
+        states.append(track.encode(rec, q, t + 1))
+        meta.append({"done": dones[-1], "mechanisms": {"groups": rec["mechanisms"].get("groups") or {}}})
+        if dones[-1]:
+            break
+    ret = 0.0
+    for r in reversed(rewards):
+        ret = r + ve.VoIConfig.gamma * ret
+    tau = ve.find_event_truncation_step(meta, linked_group=group, initial_group_state=g0)
+    on = group is not None and any(mv._group_state(m, group) == 1 != g0 for m in meta)
+    return ve.BranchRollout(seed=xi, rewards=rewards, values=[0.0] * len(rewards), dones=dones, tau_event=tau,
+                            s_tilde_start=start, s_tilde_steps=states, full_episode_return=ret), on
+
+
+def linked_group(level: int, msg: str, q: sf.TaskQueue) -> str | None:
+    """The mechanism group a message is about, through the task it refers to if need be."""
+    p = mv.parse_msg_header(msg)
+    if p and "ref" in p:
+        task = q.open.get(p["ref"])
+        p = mv.parse_msg_header(task["header"]) if task else None
+    if not p or "cell" not in p:
+        return None
+    hits = mv._match_device(se.load_sidecar(level), p["cell"], color=p.get("color"), obj_type=p.get("obj"))
+    return next((str(d["group"]) for d in hits if d.get("group") is not None), None)
+
+
+def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: int, seed: int,
+                 max_events: int) -> tuple[list[ve.CalibrationEvent], dict[str, Any]]:
+    q, track, events = sf.TaskQueue(), Track(env, max_steps), []
+    outcome, steps, fork_steps, t = "timeout", 0, 0, 0
+    for t in range(max_steps):
+        q.deliver(t)
+        rec, acts, sent = env.get_step_record(), {}, []
+        for role in ROLES:
+            a, msg, cot = decide(role, rec, q, t, seed)
+            acts[role] = a
+            track.acted(role, t, a, msg, cot)
+            if msg:
+                q.send(role, msg, t)
+                sent.append((role, msg))
+        rec = env.step(acts["fb"], acts["wg"])
+        steps += 1
+        track.moved(rec)
+        term = rec["mechanisms"].get("terminal")
+        if term in ("success", "death"):
+            outcome = term
+            break
+        for role, msg in sent[: max(0, max_events - len(events))]:
+            key, snap = f"voi_{t}_{role}", gtd._task_queue_snapshot(q)
+            group = linked_group(env.level, msg, q)
+            env.save_snapshot(key)
+            pairs: dict[str, list[ve.BranchRollout]] = {"deliver": [], "drop": []}
+            switched = {"deliver": 0, "drop": 0}
+            for i in range(k):
+                xi = random.Random(f"{seed}/{episode}/{t}/{role}/{i}").randrange(2**31)
+                for name in pairs:
+                    env.load_snapshot(key)
+                    q_b, track_b = gtd._task_queue_restore(snap), track.fork()
+                    if name == "drop":
+                        q_b.pending = [p for p in q_b.pending if (p[1], p[2]) != (role, msg)]
+                    b, on = play_branch(env, decide, track_b, q_b, t + 1, xi, group, max_steps)
+                    pairs[name].append(b)
+                    switched[name] += on
+                    fork_steps += len(b.rewards)
+            env.load_snapshot(key)
+            env.drop_snapshot(key)
+            if not all(b.rewards for bs in pairs.values() for b in bs):
+                continue                                   # sent in the last step
+            dj = [a.full_episode_return - b.full_episode_return for a, b in zip(pairs["deliver"], pairs["drop"])]
+            events.append(ve.CalibrationEvent(
+                event_id=f"{episode}/{t:04d}/{role}", level=env.level, sender=role, emit_step=t, msg_text=msg,
+                deliver_branches=pairs["deliver"], drop_branches=pairs["drop"], delta_j_inf=float(np.mean(dj)),
+                mech_completed_gain=switched["deliver"] > switched["drop"]))
+    return events, {"episode": episode, "level": env.level, "outcome": outcome, "steps": steps, "events": len(events),
+                    "fork_steps": fork_steps}
+
+
+def calibrate(events: list[ve.CalibrationEvent], *, steps: int, seed: int) -> tuple[dict[str, Any], cc.CCGPrivilegedCritic]:
+    torch.manual_seed(seed)
+    critic = cc.CCGPrivilegedCritic()
+    episodes = sorted({e.event_id.split("/")[0] for e in events})
+    fit_eps = set(episodes[::2])
+    fit = [e for e in events if e.event_id.split("/")[0] in fit_eps]
+    score = [e for e in events if e.event_id.split("/")[0] not in fit_eps]
+    fitted = ve.run_offline_calibration_gate(fit, critic=critic, calibrate_critic_steps=steps)
+    res: dict[str, Any] = {
+        "events": len(events), "episodes": len(episodes),
+        "critic": {"fitted_on_events": len(fit), **fitted.critic_metrics},
+        "on_fitted_events": fitted.to_dict()["per_horizon"],
+    }
+    if score:
+        for e in score:
+            e.deliver_branches = [ve._rescore_branch_with_critic(b, critic) for b in e.deliver_branches]
+            e.drop_branches = [ve._rescore_branch_with_critic(b, critic) for b in e.drop_branches]
+        res["gate"] = ve.run_offline_calibration_gate(score).to_dict()
+    else:
+        res["gate"] = None                                 # every event was used to fit the critic
+    return res, critic
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    who = ap.add_mutually_exclusive_group(required=True)
+    who.add_argument("--teacher-ckpt", type=Path)
+    who.add_argument("--base-url", help="server of the VLM")
+    who.add_argument("--smoke-ref-comm", action="store_true", help="reference replay with messages; NOT for conclusions")
+    ap.add_argument("--levels", type=int, nargs="+", required=True)
+    ap.add_argument("--episodes", type=int, default=2)
+    ap.add_argument("--k", type=int, default=4, help="paired forks per message")
+    ap.add_argument("--max-steps", type=int, default=300)
+    ap.add_argument("--max-events", type=int, default=8, help="forked messages per episode")
+    ap.add_argument("--noise", type=float, default=0.02, help="teachers only: share of random actions")
+    ap.add_argument("--critic-steps", type=int, default=300)
+    ap.add_argument("--model", default="/model")
+    ap.add_argument("--temperature", type=float, default=1.0)
+    ap.add_argument("--max-tokens", type=int, default=256)
+    ap.add_argument("--prompt-style", choices=("full", "compact", "v3"), default="full", help="as in the SFT data")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--out", type=Path, required=True)
+    a = ap.parse_args(argv)
+    for lv in a.levels:
+        gtd.assert_train_level(lv)
+
+    import batch_rollout as br
+    import conflict_scenarios as cs
+    import live_env
+
+    unusable = a.smoke_ref_comm
+    if a.teacher_ckpt:
+        make_teacher = gtd.load_teacher(a.teacher_ckpt, max_steps=a.max_steps)
+        unusable = make_teacher.not_for_training
+    elif a.smoke_ref_comm:
+        make_teacher = gtd._smoke_comm_teacher
+    else:
+        import eval_sema as es
+        policy = es.HttpPolicy(a.base_url, a.model, a.temperature, a.max_tokens, action_space="ccg10")
+
+    ep_dir = a.out / "episodes"
+    ep_dir.mkdir(parents=True, exist_ok=True)
+    settings = {k: str(v) for k, v in sorted(vars(a).items()) if k not in ("out", "episodes", "critic_steps")}
+    run_file = a.out / "run.json"
+    if run_file.exists() and json.loads(run_file.read_text(encoding="utf-8")) != settings:
+        raise SystemExit(f"{a.out} holds a run with other settings; choose another --out")
+    run_file.write_text(json.dumps(settings, indent=1), encoding="utf-8")
+
+    names = [(n, f"L{a.levels[n % len(a.levels)]:02d}_v{a.seed}_{n:05d}") for n in range(a.episodes)]
+    todo = [(n, name) for n, name in names if not (ep_dir / f"{name}.pt").exists()]
+    if todo:
+        with live_env.LivePool(1) as pool:
+            for n, name in todo:
+                lv = a.levels[n % len(a.levels)]
+                conflict = cs.ConflictConfig(level=lv) if a.smoke_ref_comm else gtd.sample_conflict_config(
+                    lv, gtd.DataGenConfig(), random.Random(f"voi/{a.seed}/{n}"))
+                env = pool.open(0, lv, br.level_seed(lv), conflict=conflict)
+                decide = vlm_decider(env, policy, a.prompt_style) if a.base_url else teacher_decider(
+                    env, *make_teacher(env, conflict), a.noise)
+                events, info = play_episode(env, decide, episode=name, k=a.k, max_steps=a.max_steps,
+                                            seed=random.Random(f"{a.seed}/{n}").randrange(2**31), max_events=a.max_events)
+                part = ep_dir / f"{name}.part"
+                torch.save({"events": events, "info": info}, part)
+                part.rename(ep_dir / f"{name}.pt")
+                print(json.dumps(info), flush=True)
+
+    done = [torch.load(ep_dir / f"{name}.pt", weights_only=False) for _, name in names]
+    events = [e for d in done for e in d["events"]]
+    res: dict[str, Any] = {"not_for_conclusions": unusable, "holdout_touched": 0, "episodes_played": [d["info"] for d in done]}
+    if events:
+        fit, critic = calibrate(events, steps=a.critic_steps, seed=a.seed)
+        torch.save({"state_dict": critic.state_dict(), "not_for_training": unusable}, a.out / "critic.pt")
+        # Messages that change nothing (most ACKs) have Delta J = 0 and do not count for the sign accuracy.
+        res["events_with_effect"] = sum(abs(e.delta_j_inf) > 1e-9 for e in events)
+        if unusable:                                       # the gate has no minimum sample: two events can "pass" it
+            for h in (*fit["on_fitted_events"].values(), *((fit["gate"] or {}).get("per_horizon") or {}).values()):
+                h["passes_gate"] = None
+            if fit["gate"]:
+                fit["gate"]["passed"] = None
+        res.update(fit, messages=[{
+            "event": e.event_id, "msg": e.msg_text, "delta_j_inf": round(e.delta_j_inf, 4), "mech_gain": e.mech_completed_gain,
+            "tau_event": [b.tau_event for b in e.deliver_branches + e.drop_branches]} for e in events])
+    else:
+        res.update(events=0, gate=None)
+    (a.out / "voi_summary.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
+    print(json.dumps(res, indent=1))
+    return 0 if events else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -258,6 +258,41 @@ class TestJumpAheadDecoding(unittest.TestCase):
         (a, sa), _ = self.run_both(self.models[0], inputs, "required", score_hook=eos_now)
         self.assertEqual((a, sa["finish"], sa["action_id"]), (self.eos, "stop", None))
 
+    def test_close_think_always_gives_an_action(self):
+        """The smoke run's first real step: 256 tokens of reasoning, no </think>, so no action at all."""
+        import torch
+        end = self.tok.PIECES.index(THINK_END)
+        inputs = next(iter(self.prompts()))
+
+        def never(ids, logits):
+            logits = logits.clone()
+            logits[[end, *self.eos]] = float("-inf")
+            return logits
+
+        def eos_now(ids, logits):
+            logits = logits.clone()
+            logits[self.eos[0] if len(ids) == 3 else 0] = 1e9
+            return logits
+        for sep in ccg10.SEPARATORS:
+            for hook in (never, eos_now):
+                (_, cut), _ = self.run_both(self.models[0], inputs, sep, max_new_tokens=64, score_hook=hook)
+                self.assertEqual((cut["action_id"], cut["think_closed"]), (None, False))
+                for temp, seed in ((0.0, None), (1.0, 1)):
+                    (a, sa), (b, _) = self.run_both(self.models[0], inputs, sep, max_new_tokens=64, score_hook=hook,
+                                                    temperature=temp, seed=seed, close_think=True)
+                    self.assertEqual(a, b)
+                    self.assertLessEqual(len(a), 64)
+                    self.assertEqual((sa["finish"], sa["think_closed"], a.count(end)), ("stop", True, 1))
+                    self.assertIn(sa["action_id"], range(10))
+        # A reasoning that ends by itself is not touched.
+        for torch_seed in range(3):
+            torch.manual_seed(torch_seed)
+            kw = dict(max_new_tokens=128, temperature=1.0, seed=torch_seed, score_hook=self.force_think_end(end, 3))
+            (a, sa), _ = self.run_both(self.models[0], inputs, "required", **kw)
+            (b, sb), _ = self.run_both(self.models[0], inputs, "required", close_think=True, **kw)
+            if sa["action_id"] is not None:
+                self.assertEqual((a, sb["think_closed"]), (b, False))
+
 
 class TestEvalAndServe(unittest.TestCase):
     def test_request_field(self):

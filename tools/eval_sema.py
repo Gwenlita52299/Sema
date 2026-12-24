@@ -144,7 +144,7 @@ def build_messages(
     for h in history:
         h_url = h["urls"] if "urls" in h else h["url"]
         msgs.append(user_turn(h_url, h["extra"]))
-        msgs.append({"role": "assistant", "content": sf.history_text(h["action"], h["msg"], hist_actions)})
+        msgs.append({"role": "assistant", "content": sf.history_text(h["action"], h["msg"], hist_actions, cot=h.get("cot"))})
     msgs.append(user_turn(url, extra))
     return msgs
 
@@ -736,7 +736,8 @@ async def run_episode(
             if msg and q:
                 q.send(role, msg, t)
             acts[role] = act
-            hist[role].append({"url": reqs[role][0], "extra": reqs[role][1], "action": act.history_text, "msg": msg})
+            hist[role].append({"url": reqs[role][0], "extra": reqs[role][1], "action": act.history_text, "msg": msg,
+                               "cot": sf.extract_cot(text) if vision_mode != "legacy" else None})
             step_log[role] = {"action": act.history_text, "msg": msg, "think_chars": len(text), "err": err}
             if trace != "off":
                 step_log[role].update({"text": text, "extra": reqs[role][1]})

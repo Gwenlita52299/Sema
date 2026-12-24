@@ -18,7 +18,7 @@ End-to-end emergent and structured multi-agent communication for visual-keyboard
 | `tools/recorder/` | Page-injected deterministic simulation clock, mechanism reflector, seeded PRNG, and OffscreenCanvas triple-frame occlusion capture. |
 | `tools/` | Core protocol format, `ActionGrammar`, `StaticCache` CUDA graph decoder, route/terrain geometry engine, evaluation harness, SFT trainer, and GRPO/CTDE MARL modules. |
 | `scripts/` | `setup_workspace.sh` standalone environment installer and GameWorld baseline utilities. |
-| `experiments/` | Statistical summaries of prior zero-shot and role-relative `wasdmask` ($p = 0.008$) baselines. |
+| `experiments/` | Statistical summaries of prior zero-shot and role-relative `wasdmask` ($p = 0.008$) baselines, and the Stage 2 smoke run. |
 | `tests/` | Standalone unit test suite (`python -m unittest discover -s tests -v`). |
 
 ## Standalone Setup
@@ -42,3 +42,17 @@ python tools/gen_teacher_data.py --smoke-ref --levels 6 12 --pages 2 --target-st
 # Stage 2: a served model plays, the teacher takes over 10-15 steps before each failure.
 python tools/dagger_rewind.py --round 1 --teacher-ckpt <checkpoint> --base-url http://127.0.0.1:8088/v1 --out results/sft/v3_dagger_r1
 ```
+
+SFT, the server (through the client's `--prompt-style`) and DAgger must use the same system prompt style; the default of both
+tools is `full`.
+
+## Smoke run of Stage 2 and 2.5
+
+```bash
+bash scripts/smoke_stage2.sh                    # CPU, about 20 minutes on 4 cores, 14 GB of memory
+bash scripts/smoke_stage2.sh --device mps       # Apple Silicon; not tested on MPS yet
+```
+
+Runs data generation, packing, SFT, evaluation, serving, a DAgger round and the VoI / critic calibration on each other's output,
+and ends with a table of what worked. An interrupted run continues where it stopped. Its data and weights are marked
+`not_for_training`, and `train_sft.py` refuses them by default. Results: `experiments/stage2_smoke/summary.md`.

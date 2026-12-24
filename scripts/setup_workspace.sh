@@ -28,7 +28,7 @@ source .venv/bin/activate
 
 echo "== [3/4] Installing Python packages & Playwright Chromium =="
 uv pip install -r "$GW/requirements.txt"
-uv pip install torch torchvision "transformers>=5.2" accelerate fastapi "uvicorn[standard]" anyio regex pytest
+uv pip install torch torchvision "transformers>=5.2" accelerate fastapi "uvicorn[standard]" anyio regex pytest psutil
 python -m playwright install chromium
 
 echo "== [4/4] Running standalone SEMA unit test suite =="

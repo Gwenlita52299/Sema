@@ -490,6 +490,18 @@ def extract_msg(text: str) -> str | None:
     return ms[-1].strip() if ms else None
 
 
+def extract_cot(text: str) -> str | None:
+    """The reasoning without its <msg>, as `assistant_text(action, msg, cot)` puts it back into a history turn.
+
+    v3.1 trains on packed trajectories, where the past turns keep their CoT. A model that is served with the CoT cut out
+    of its history sees a context it was never trained on, and copies the empty reasoning.
+    """
+    if "</think>" not in text:
+        return None
+    head = text[: text.rfind("</think>")]
+    return MSG_RE.sub("", head[head.rfind("<think>") + len("<think>"):] if "<think>" in head else head).strip() or None
+
+
 # Tiered L1 / L2 / L3 notes for the 5 non-empty v3.1 communication primitives
 NOTES_V3: dict[str, dict[str, list[str]]] = {
     "L1": {
