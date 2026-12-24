@@ -567,8 +567,12 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                     first += 0.02 * (won - first)
                 elif cc is None or cc.phase_theta == "A":
                     a, L = starts[k]["t0"], env.ref["steps"]
-                    pace[k] += 0.2 * (min(1.0, 1.0 if won else (tr["route"] - a) / min(T, 0.8 * SHORT, L - a)
-                                          if ep["outcome"] != "death" else 0.5 * (tr["route"] - a) / min(SHORT, L - a)) - pace[k])
+                    # Where the end is in reach only winning counts: standing in front of the doors is not enough.
+                    got = 1.0 if won else 0.5 if L - a < 0.8 * SHORT else 1.0
+                    if not won:
+                        got *= min(1.0, (tr["route"] - a) / min(SHORT if ep["outcome"] == "death" else min(T, 0.8 * SHORT), L - a))
+                        got *= 0.5 if ep["outcome"] == "death" else 1.0
+                    pace[k] += 0.2 * (got - pace[k])
                 batch_eps.append({"obs": ep["obs"], "act": ep["actions"].astype(np.int64), "com": ep["commActions"].astype(np.int64),
                                   "lpa": ep["logp"], "lpc": ep["commLogp"], "live": live, "r": tr["r"],
                                   "s": env.shape.critic(ep, tr, cc, env.H),
@@ -633,7 +637,10 @@ def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
             logf.parent.mkdir(parents=True, exist_ok=True)
             cmd = [sys.executable, __file__, "--level", str(lv), "--family", fam, "--out", str(args.out), "--steps", str(args.steps),
                    "--tune-steps", str(args.tune_steps), "--seed", str(args.seed), "--batch", str(args.batch)]
-            cmd += ["--init", str(raw(base(j)[0]))] if base(j) else []
+            if fam == SKILL and raw(lv).exists():             # interrupted earlier: go on from its best
+                cmd += ["--init", str(raw(lv))]
+            else:
+                cmd += ["--init", str(raw(base(j)[0]))] if base(j) else []
             running.append((subprocess.Popen(cmd, stdout=logf.open("w"), stderr=subprocess.STDOUT), j))
         if not running:
             print("cannot start, what they build on is missing:", todo, flush=True)
