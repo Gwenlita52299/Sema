@@ -559,8 +559,11 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
         learner.load(init)
     path = out / family / f"level_{level:02d}.pt"
     path.parent.mkdir(parents=True, exist_ok=True)
-    env = LevelEnv(level)
+    # J is the win rate, so a family must not trade wins for time: with the skill's discount, always waiting 50 steps for a
+    # partner who may be late costs more than it brings, and the no-comm baseline would look weaker than it is.
+    env = LevelEnv(level, gamma=0.9995 if tune else 0.997)
     async with env:
+        env.shape.C_STEP = 0.002 if tune else Shaping.C_STEP
         starts = env.starts if backplay else []
         pace = np.zeros(len(starts))                       # per start state: route covered / route that the reference covers
         first, mean_len, steps, it, best, streak, hist = 0.5 if tune and init else 0.0, 150.0, 0, 0, -1.0, 0, []
@@ -575,12 +578,16 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                 if rng.random() < p_first:
                     e, cc = scenario(level, rng.choice([m for m, _ in mix], p=[p for _, p in mix]), s % EVAL_SEED0)
                     e.update(seed=s, stall=80)
-                    if tune and env.shape.sync and rng.random() < 0.3:
+                    if tune and env.shape.sync and rng.random() < (0.5 if max(cc.private_delay_fb, cc.private_delay_wg) else 0.25):
                         # Waiting pays only when it is long enough, which step-by-step sampling never tries.
-                        at_t, *_, who = env.shape.sync[rng.integers(len(env.shape.sync))]
-                        who = int(rng.integers(2)) if who is None else who
-                        lag = (cc.private_delay_fb, cc.private_delay_wg)[who]
-                        e["pause"] = [who, max(0, at_t + lag - int(rng.integers(0, 25))), int(rng.integers(10, 80))]
+                        lags = cc.private_delay_fb, cc.private_delay_wg
+                        if max(lags):                        # one is late: the other waits, most often at the first occasion
+                            who = int(lags[0] > lags[1])
+                            at_t = env.shape.sync[min(int(rng.geometric(0.6)), len(env.shape.sync)) - 1][0]
+                        else:
+                            at_t, *_, who = env.shape.sync[rng.integers(len(env.shape.sync))]
+                            who = int(rng.integers(2)) if who is None else who
+                        e["pause"] = [who, max(0, at_t - int(rng.integers(0, 25))), max(lags) + int(rng.integers(5, 40))]
                     cfgs.append(e), info.append((None, cc))
                 else:
                     w = (1.1 - pace) ** 2                           # practise all of the route at once, more where it goes badly
