@@ -98,12 +98,29 @@ class Shaping:
         self.travel0 = None                                # pulley positions at the start of the level
         self.gates = None                                  # [t] groups that are open along the reference run
         self.route = None                                  # [t][fb x, y, wg x, y] along the reference run
+        self.devices, self.sync = devices, []              # see find_sync()
         self.cache: dict = {}
         sp = self.p.sidecar["spawn"]
         self.spawn = np.array([sp["fb"][0], sp["fb"][1], 0, 0, sp["wg"][0], sp["wg"][1], 0, 0, 0, 0], np.float32)
 
     def groups_of(self, dev_state) -> frozenset:
         return frozenset(int(g) for g, c, s in zip(self.group, self.counts, dev_state) if c and s)
+
+    def find_sync(self, ep: dict, opened: list) -> None:
+        """Moments of the reference run at which one character changes something that the other may depend on: (step, group or
+        None, pulley device or None, open?, who does it or None). That is where they have to wait for each other."""
+        self.sync = []
+        for t in range(1, len(opened)):
+            for g in opened[t] ^ opened[t - 1]:
+                near = [(min((math.hypot(d["x"] - self.route[t][2 * c], d["y"] - self.route[t][2 * c + 1]) for d in self.devices
+                              if d["g"] == g and d["trig"]), default=1e9), c) for c in (0, 1)]
+                self.sync.append((t, g, None, g in opened[t], min(near)[1]))
+        for i in self.pulleys:
+            way = (ep["travel"][:, i] - self.travel0[i]) * 928               # it first sinks a little under whoever steps on it
+            moved = np.flatnonzero(way * np.sign(way[np.abs(way).argmax()]) > 8)
+            if len(moved):
+                self.sync.append((int(moved[0]) + 1, None, i, True, None))
+        self.sync.sort(key=lambda e: e[0])
 
     def _dist(self, role: str, x: float, y: float, cleared: frozenset, on: frozenset) -> tuple[str, float | None]:
         """(current subgoal, tiles to it along the graph; None where the graph has no node)"""
@@ -141,6 +158,10 @@ class Shaping:
         at = [(start or {}).get("t0", 0)] * 2 if self.route is not None else None       # points of the route reached
         base0 = self.BETA * sum(at) if at else 0.0
         stray = np.zeros((T + 1, 2), np.float32)
+        # What a truthful speaker says (docs 3, 5.2), from where it is itself: READY / RELEASE when it is where the reference had
+        # it at the next synchronisation point and that has not happened yet; NEED when a gate in sight is not as its route needs.
+        say, own = np.zeros((T + 1, 2), np.int64), list(at or (0, 0))
+        nxt = sum(e[0] <= own[0] for e in self.sync)
         sets, opened, exits = [], [], [self.p._exits["fb"], self.p._exits["wg"]]
         base, frontier, last, gained = 0.0, 0.0, None, np.zeros((T + 1, 2), np.float32)
         for k in range(T + 1):
@@ -177,6 +198,23 @@ class Shaping:
                 if ground[k, c] or not k:
                     d = self._dist(role, r[4 * c], r[4 * c + 1], cleared, on)[1]
                     held[c] = held[c] if d is None else d
+                if at:
+                    q = self.route[own[c] + 1:own[c] + 1 + self.AHEAD, 2 * c:2 * c + 2]
+                    hit = np.flatnonzero((q[:, 0] - r[4 * c]) ** 2 + (q[:, 1] - r[4 * c + 1]) ** 2 <= self.REACH_PX ** 2)
+                    own[c] += int(hit[-1]) + 1 if len(hit) else 0
+            if at:
+                while nxt < len(self.sync):
+                    t_e, g, i, state, _ = self.sync[nxt]
+                    if not ((g in on) == state if i is None else self.pulleys[i] in used or max(own) > t_e + self.AHEAD):
+                        break
+                    nxt += 1
+                for c in (0, 1):
+                    if nxt < len(self.sync) and self.sync[nxt][4] != c and own[c] >= self.sync[nxt][0] - 2:
+                        say[k, c] = 3 if self.sync[nxt][3] else 4
+                    for d in self.devices if flipped else ():
+                        if d["g"] in flipped and not d["trig"] and (d["g"] in on) != (d["g"] in self.gates[own[c]]) and \
+                                math.hypot(d["x"] - r[4 * c], d["y"] - r[4 * c + 1]) <= conflict.fog_radius_px:
+                            say[k, c] = 1
             dist[k] = held
             phi[k] = base + self.W_DOOR * (1.5 * min(r[8], r[9]) + 0.5 * max(r[8], r[9]))
             if flipped and self.gates is not None:
@@ -188,12 +226,15 @@ class Shaping:
                 if g < 8:
                     groups[k, g] = 1
             sets.append(cleared)
+        if conflict:                                       # whoever cannot move yet is not ready
+            say[:max(0, conflict.private_delay_fb - (start or {}).get("t0", 0)), 0] = 0
+            say[:max(0, conflict.private_delay_wg - (start or {}).get("t0", 0)), 1] = 0
         both = phi[1:] - phi[:-1] - self.C_STEP
         both[-1] += {"success": self.R_WIN, "death": -self.C_DEATH}.get(ep["outcome"], 0.0)
         rew = gained[1:] + 0.5 * both[:, None] - (stray[1:] - stray[:-1])
         phi = phi + base0 + gained.cumsum(0).sum(1) - stray.sum(1)
         return {"r": rew, "phi": phi, "prog": prog, "dist": dist, "groups": groups, "rows": rows, "cleared": sets,
-                "route": min(at) if at else 0, "open": opened}
+                "route": min(at) if at else 0, "open": opened, "say": say}
 
     def critic(self, ep: dict, tr: dict, conflict, H: int) -> np.ndarray:
         """The 64 numbers of teacher_obs.build_critic_state for the states 0..T-1, before each decision."""
@@ -261,6 +302,7 @@ class LevelEnv:
         self.shape.route = np.vstack([self.shape.spawn[None], ep["states"]])[:, [0, 1, 4, 5]]
         tr = self.shape.trace(ep)
         self.shape.gates = tr["open"]
+        self.shape.find_sync(ep, tr["open"])
         page = self.pool.pages[0]
         await page.evaluate("() => window.__semaSnapshot.save('level_start')")
         for t in range(self.every, ep["steps"] - 3, self.every):
@@ -389,7 +431,7 @@ class Learner:
         self.var = max(1e-2, (self.var * self.count + var * n + d * d * self.count * n / tot) / tot)
         self.mean, self.count = self.mean + d * n / tot, min(tot, 2e5)
         cat = lambda k: torch.from_numpy(np.concatenate([e[k] for e in eps]))  # noqa: E731
-        obs, act, com, lpa, lpc, live, S = (cat(k) for k in ("obs", "act", "com", "lpa", "lpc", "live", "s"))
+        obs, act, com, lpa, live, S = (cat(k) for k in ("obs", "act", "com", "lpa", "live", "s"))
         obs = (obs - self.c) * self.k
         A = cat("adv")
         A = (A - A.mean(0)) / (A.std(0) + 1e-6)
@@ -433,8 +475,7 @@ class Learner:
                 loss = -(torch.min(ratio * a, ratio.clamp(1 - clip, 1 + clip) * a) * w).sum() / k - ent * (da.entropy() * w).sum() / k
                 if self.comm:
                     dc = torch.distributions.Categorical(logits=lc)
-                    rc = torch.exp(dc.log_prob(com[idx]) - lpc[idx])
-                    loss = loss - 0.5 * torch.min(rc * a, rc.clamp(1 - clip, 1 + clip) * a).mean() - 0.005 * dc.entropy().mean()
+                    loss = loss - 0.5 * dc.log_prob(com[idx]).mean()          # tell the truth; what to do about it is learned
                 vp = self.V(S[idx])
                 vc = V0[idx] + (vp - V0[idx]).clamp(-0.2, 0.2)
                 vl = 0.5 * torch.max((vp - R[idx]) ** 2, (vc - R[idx]) ** 2).mean()
@@ -518,8 +559,11 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
         learner.load(init)
     path = out / family / f"level_{level:02d}.pt"
     path.parent.mkdir(parents=True, exist_ok=True)
-    env = LevelEnv(level)
+    # J is the win rate, so a family must not trade wins for time: with the skill's discount, always waiting 50 steps for a
+    # partner who may be late costs more than it brings, and the no-comm baseline would look weaker than it is.
+    env = LevelEnv(level, gamma=0.9995 if tune else 0.997)
     async with env:
+        env.shape.C_STEP = 0.002 if tune else Shaping.C_STEP
         starts = env.starts if backplay else []
         pace = np.zeros(len(starts))                       # per start state: route covered / route that the reference covers
         first, mean_len, steps, it, best, streak, hist = 0.5 if tune and init else 0.0, 150.0, 0, 0, -1.0, 0, []
@@ -534,6 +578,16 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                 if rng.random() < p_first:
                     e, cc = scenario(level, rng.choice([m for m, _ in mix], p=[p for _, p in mix]), s % EVAL_SEED0)
                     e.update(seed=s, stall=80)
+                    if tune and env.shape.sync and rng.random() < (0.5 if max(cc.private_delay_fb, cc.private_delay_wg) else 0.25):
+                        # Waiting pays only when it is long enough, which step-by-step sampling never tries.
+                        lags = cc.private_delay_fb, cc.private_delay_wg
+                        if max(lags):                        # one is late: the other waits, most often at the first occasion
+                            who = int(lags[0] > lags[1])
+                            at_t = env.shape.sync[min(int(rng.geometric(0.6)), len(env.shape.sync)) - 1][0]
+                        else:
+                            at_t, *_, who = env.shape.sync[rng.integers(len(env.shape.sync))]
+                            who = int(rng.integers(2)) if who is None else who
+                        e["pause"] = [who, max(0, at_t - int(rng.integers(0, 25))), max(lags) + int(rng.integers(5, 40))]
                     cfgs.append(e), info.append((None, cc))
                 else:
                     w = (1.1 - pace) ** 2                           # practise all of the route at once, more where it goes badly
@@ -573,8 +627,8 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                         got *= min(1.0, (tr["route"] - a) / min(SHORT if ep["outcome"] == "death" else min(T, 0.8 * SHORT), L - a))
                         got *= 0.5 if ep["outcome"] == "death" else 1.0
                     pace[k] += 0.2 * (got - pace[k])
-                batch_eps.append({"obs": ep["obs"], "act": ep["actions"].astype(np.int64), "com": ep["commActions"].astype(np.int64),
-                                  "lpa": ep["logp"], "lpc": ep["commLogp"], "live": live, "r": tr["r"],
+                batch_eps.append({"obs": ep["obs"], "act": ep["actions"].astype(np.int64), "com": tr["say"][:-1],
+                                  "lpa": ep["logp"], "live": live, "r": tr["r"],
                                   "s": env.shape.critic(ep, tr, cc, env.H),
                                   "cut": ep["outcome"] == "timeout" and ep["t0"] + T < env.H})
                 steps += T

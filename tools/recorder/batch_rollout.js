@@ -443,11 +443,14 @@
   // ---------------------------------------------------------------- v2 TaskQueue, Mech I/II & Information-Shielded obs (384-dim)
 
   function makeTaskQueue() {
-    return { nextId: 1, open: [], pending: [], lastRecv: [null, null], messages: [] };
+    return { nextId: 1, open: [], pending: [], lastRecv: [null, null], messages: [], sent: {} };
   }
 
   function queueSend(q, sender, commId, step, group, tx, ty) {
     if (!commId || commId <= 0 || commId >= N_COMM) return;
+    var what = sender + ":" + commId + ":" + group;          // saying the same again within 10 steps is not a message (5.6)
+    if (q.sent[what] !== undefined && step - q.sent[what] < 10) return;
+    q.sent[what] = step;
     q.pending.push({ deliverAt: step + 1, sender: sender, commId: commId, group: group, tx: tx, ty: ty, sentStep: step });
   }
 
@@ -483,14 +486,16 @@
 
   function nearestGroupTarget(lv, role, fogR) {              // ego-only nearest group target when sending NEED/HOLD
     var s = lv.s, p = role === 0 ? s.pers1 : s.pers2, b = p.body.data, px = -b.m_xf.p.x * TILE, py = -b.m_xf.p.y * TILE;
-    var bestG = null, bestD = Infinity, bestX = px, bestY = py;
+    var bestG = null, bestD = Infinity, bestX = px, bestY = py, gate = false;
     for (var i = 0; i < lv.devices.length; i++) {
       var d = lv.devices[i];
       if (d.groupInt === null) continue;
       var db = d.body, dx = db ? -db.m_xf.p.x * TILE : d.x, dy = db ? -db.m_xf.p.y * TILE : d.y;
       var dist = Math.hypot(dx - px, dy - py);
       if (fogR > 0 && dist > fogR) continue;
-      if (dist < bestD) { bestD = dist; bestG = d.groupInt; bestX = dx; bestY = dy; }
+      var isGate = d.o.signal == null;                       // what is in the way is a gate, not the button that moves it
+      if (gate && !isGate) continue;
+      if (dist < bestD || (isGate && !gate)) { bestD = dist; bestG = d.groupInt; bestX = dx; bestY = dy; gate = isGate; }
     }
     return { group: bestG, tx: bestX, ty: bestY };
   }
@@ -1397,6 +1402,16 @@
           else if (yOut) choose(yOut, greedy, rand, pick);
           else { pick[0] = Math.floor(rand() * N_ACT); pick[1] = -Math.log(N_ACT); }
           if (forced) { pick[0] = forced[T][role]; pick[1] = 0; }
+          if (ep.pause && role === ep.pause[0] && T >= ep.pause[1] && T < ep.pause[1] + ep.pause[2]) {
+            // Exploration in one piece: stand still for a while. The log-probability is the policy's own for doing so.
+            pick[0] = 0;
+            if (yOut) {
+              var top = -Infinity, sum = 0;
+              for (var pa = 0; pa < N_ACT; pa++) top = Math.max(top, yOut[pa]);
+              for (pa = 0; pa < N_ACT; pa++) sum += Math.exp(yOut[pa] - top);
+              pick[1] = yOut[0] - top - Math.log(sum);
+            }
+          }
           if (role === 0) a0 = pick[0]; else a1 = pick[0];
           if (record) { actions[T * 2 + role] = pick[0]; logp[T * 2 + role] = pick[1]; }
           if (trackComm) {
