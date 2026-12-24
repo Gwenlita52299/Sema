@@ -59,7 +59,7 @@ $PY tools/smoke_stage3.py setup --run "$RUN" --model "$MODEL" --device "$DEVICE"
 step() { $PY tools/smoke_step.py --run "$RUN" "$@"; }
 # train_grpo.py 不覆盖已有的运行；没跑完的段从头来，所以各段先清掉自己的输出目录。
 
-# 1. 起点权重：参考回放里「求助」和「应答」那几步，过拟合到模型自己会说。
+# 1. 起点权重：参考回放里「求助」和「沉默」各一步，过拟合到模型自己会开口。
 step --name stage1 -- $PY tools/gen_teacher_data.py --smoke-ref-comm --levels 5 --pages 1 --target-steps 100 --target-twins 1 --out "$RUN/stage1"
 step --name pack --after stage1 -- $PY tools/pack_sft.py "$RUN/stage1" --pack-chunks --chunk-size 4 --all-modes --prompt-style v3 --no-tar
 step --name check --after pack -- $PY tools/train_sft.py --config "$RUN/configs/check.json" --check

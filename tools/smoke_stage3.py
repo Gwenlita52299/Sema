@@ -66,7 +66,7 @@ def setup(run: Path, model: str, device: str, scale: str) -> None:
     autocast = device != "mps"
     sft = {"allow_smoke_data": True, "verify_reload": False, "device": device, "num_workers": 0, "warmup_ratio": 0,
            "dtype": "float32", "bf16_autocast": autocast, "save_steps": 10**6, "logging_steps": 1, "grad_accum": 1,
-           "data": f"{run}/real_batch.jsonl"}
+           "data": f"{run}/fixed_batch.jsonl"}
     rl = {**{k: v for k, v in json.loads((ROOT / "configs/rl/ctde_ccg_v3.json").read_text()).items() if k != "_note"},
           "device": device, "bf16_autocast": autocast, "gradient_checkpointing": False, "conflict_mechanism": "none",
           # As in the SFT data of the smoke test. The style for the real run is not decided.
@@ -75,9 +75,9 @@ def setup(run: Path, model: str, device: str, scale: str) -> None:
           "voi_max_extra_ratio": 10.0}                     # episodes of a few steps: every message is forked regardless
     configs = {
         "check": {**sft, "model": model, "data": f"{run}/stage1/packed_sema.jsonl", "output_dir": f"{run}/check"},
-        "sft_tiny": {**sft, "model": f"{run}/tiny_model", "output_dir": f"{run}/sft_tiny", "data": f"{run}/tiny_batch.jsonl", "max_steps": 240, "lr": 6e-3,
+        "sft_tiny": {**sft, "model": f"{run}/tiny_model", "output_dir": f"{run}/sft_tiny", "max_steps": 240, "lr": 6e-3,
                      "logging_steps": 20, "gradient_checkpointing": False},
-        "sft_real": {**sft, "model": model, "output_dir": f"{run}/sft_real", "max_steps": 24, "lr": 1e-4,
+        "sft_real": {**sft, "model": model, "output_dir": f"{run}/sft_real", "max_steps": 20, "lr": 1e-4,
                      "freeze_vision": True, "freeze_embeddings": True},
         # Float32 throughout, so that a resumed run can be compared bit by bit.
         "rl_tiny": {**rl, "model": f"{run}/sft_tiny_sharp", "output_dir": f"{run}/rl_tiny", "bf16_autocast": False, "lr": 1e-4,
@@ -99,7 +99,7 @@ def setup(run: Path, model: str, device: str, scale: str) -> None:
 
 
 def fixed_batch(run: Path) -> None:
-    """The chunks of the first request and of its answer: the start weights then ask and answer by themselves."""
+    """What the start weights are fitted to, so that they ask by themselves: the first request of the reference, and a silent step."""
     chunks = [c for c in read_jsonl(run / "stage1" / "packed_sema.jsonl") if not c.get("twin_id")]
     ask = next((c for c in chunks if any((s["msg"] or "").startswith("NEED") for s in c["steps"])), None)
     if ask is None:
@@ -109,11 +109,10 @@ def fixed_batch(run: Path) -> None:
     # One step to a chunk. In a longer one a step sees every turn before it, but the policy is asked with one turn of history.
     single = [{**c, "chunk_id": f"{c['chunk_id']}/{s['t']}", "chunk_size": 1, "prefix_steps": [before], "steps": [s], "t_start": s["t"],
                "t_end": s["t"]} for c in (ask, other) for before, s in zip(c["prefix_steps"][-1:] + c["steps"], c["steps"])]
-    need, ack = (next(c for c in single if (c["steps"][0]["msg"] or "").startswith(kind)) for kind in ("NEED", "ACK"))
-    # The real model learns to ask as Fireboy and to answer as Watergirl. The tiny one hardly looks at the prompt and says one
-    # of its answers at random. It gets only two, asking and saying nothing, so that some requests come where asking is right.
-    for name, cs_ in (("real_batch", [need, ack, single[-1]]), ("tiny_batch", [need, single[-1]])):
-        (run / f"{name}.jsonl").write_text("".join(json.dumps(c, ensure_ascii=False) + "\n" for c in cs_), encoding="utf-8")
+    # Two answers, asking and saying nothing. With an ACK among them the few steps of fitting mix its header with the request,
+    # and the tiny model, which hardly looks at the prompt, answers too rarely with a request where asking is right.
+    two = [next(c for c in single if (c["steps"][0]["msg"] or "").startswith("NEED")), single[-1]]
+    (run / "fixed_batch.jsonl").write_text("".join(json.dumps(c, ensure_ascii=False) + "\n" for c in two), encoding="utf-8")
     for c in (ask, other):
         print(c["chunk_id"], [(s["t"], s["msg"]) for s in c["steps"]])
 
