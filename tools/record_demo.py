@@ -80,6 +80,7 @@ SNAPSHOT_JS = Path(__file__).with_name("recorder") / "snapshot.js"  # Stage 0 de
 ROLLOUT_JS = Path(__file__).with_name("recorder") / "batch_rollout.js"  # Stage 0 whole episodes inside the page
 FRAME_KINDS = ("full", "hide_wg", "hide_fb")
 NO_FRAME_ABORT = 10  # steps in a row without frames -> capture is broken, abort the episode
+PARK_TIMEOUT_S = 90  # fixed clock: loading until the first playable frame, wall time
 DEATH_GRACE_S = 4.0  # stop this long after a kill even if the level never reports terminal
 
 LOG = logging.getLogger("record_demo")
@@ -176,6 +177,18 @@ def make_manager(url: str, seed: int | None, width: int, height: int):
             await self.page.add_init_script(FIXED_JS.read_text(encoding="utf-8"))
             await self.page.add_init_script(SNAPSHOT_JS.read_text(encoding="utf-8"))
             await self.page.add_init_script(ROLLOUT_JS.read_text(encoding="utf-8"))
+
+        async def _maybe_init_game_api(self) -> None:
+            """With ?sema_clock=fixed, only once the clock has parked itself at the first playable frame. gameAPI.init
+            waits up to 30 s of game time for the level and then navigates to the level by itself; fixed_clock.js skips
+            60 s of game time in one go, so an init that is already waiting always gave up, and that navigation
+            raced with the next page.goto ("interrupted by another navigation")."""
+            deadline = time.monotonic() + PARK_TIMEOUT_S
+            while await self.page.evaluate("() => !!window.__semaClock && window.__semaClock.state().playable_at === null"):
+                if time.monotonic() > deadline:
+                    raise RuntimeError(f"the level did not become playable within {PARK_TIMEOUT_S} s: {self.page.url}")
+                await asyncio.sleep(0.05)
+            await super()._maybe_init_game_api()
 
     cfg = BrowserConfig(game_url=url, width=width, height=height, headless=False, speed_multiplier=1.0,
                         random_seed=seed)

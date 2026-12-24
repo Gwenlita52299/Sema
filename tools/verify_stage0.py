@@ -23,6 +23,7 @@ import asyncio
 import base64
 import collections
 import json
+import os
 import platform
 import re
 import subprocess
@@ -432,6 +433,10 @@ def sh(*cmd: str) -> str:
 
 
 def machine() -> dict:
+    if sys.platform.startswith("linux"):
+        cpu = re.search(r"model name\s*: (.+)", Path("/proc/cpuinfo").read_text())
+        return {"model": platform.machine(), "cpu": cpu.group(1) if cpu else "?", "cores": f"{os.cpu_count()} logical",
+                "memory_gb": round(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30), "os": platform.platform()}
     return {"model": sh("sysctl", "-n", "hw.model"), "cpu": sh("sysctl", "-n", "machdep.cpu.brand_string"),
             "cores": f'{sh("sysctl", "-n", "hw.perflevel0.physicalcpu")} performance + {sh("sysctl", "-n", "hw.perflevel1.physicalcpu")} efficiency',
             "memory_gb": round(int(sh("sysctl", "-n", "hw.memsize") or 0) / 2**30), "os": platform.platform()}
