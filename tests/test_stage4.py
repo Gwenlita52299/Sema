@@ -95,9 +95,10 @@ def test_what_was_not_measured_has_not_passed(tmp_path):
     s = em.evaluate_oral_matrix(recs, seeds=[0], note="a test")
     v = s["oral_gate_verdict"]
     assert not v["cross_seed_no_degradation"] and not v["silent_controls_near_zero_chatter"] and not v["all_oral_gates_passed"]
-    assert set(s["not_measured"]) == {"cross_seed", "rate_distortion", "silent_controls"}
+    assert set(s["not_measured"]) == {"cross_seed", "rate_distortion", "silent_controls", "false_done_release"}
+    assert not v["false_done_release_under_5pct"]
     text = em.generate_oral_report(s)
-    assert "0 episodes: **not measured**" in text
+    assert "0 episodes: **not measured**" in text and "(0/0, threshold < 5.0%: **not measured**)" in text
     assert "no Stage 4 result" in text and "Main Matrix" in text and "a test" in text
 
 

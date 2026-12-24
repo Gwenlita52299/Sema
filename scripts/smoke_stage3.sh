@@ -94,7 +94,7 @@ if [ "$REAL" = 1 ]; then
   step --name logp_real --after rl_real -- $PY tools/smoke_stage3.py logp --run "$RUN"
 fi
 
-# 4. 终局势能的两种设置，在同一批能通关的参考轨迹上。
+# 4. 终局势能的两种设置，在同一批参考轨迹上（规划器的动作和消息，会走到死亡或步数上限）。
 step --name voi -- $PY tools/voi_offline.py --smoke-ref-comm --levels 5 --episodes 2 --k 2 --max-steps 150 --out "$RUN/voi"
 
 # 5. Stage 4：训练关上的 8 组对照。教师是随机权重。

@@ -225,6 +225,11 @@ def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: i
                     "gamma_phi_end": ve.VoIConfig.gamma ** steps * track.phi_end}
 
 
+def without_logs(info: dict[str, Any]) -> dict[str, Any]:
+    """The per-step logs stay in episodes/*.pt."""
+    return {k: v for k, v in info.items() if k not in ("steps_log", "queue_log")}
+
+
 def compare_terminal_potential(events: list[ve.CalibrationEvent], played: list[dict[str, Any]], setting: str,
                                critic: cc.CCGPrivilegedCritic) -> dict[str, Any]:
     """Returns, Delta J and VoI (H = 32, bootstrapped with `critic`) of the same trajectories under both settings of
@@ -336,11 +341,11 @@ def main(argv: list[str] | None = None) -> int:
                 part = ep_dir / f"{name}.part"
                 torch.save({"events": events, "info": info}, part)
                 part.rename(ep_dir / f"{name}.pt")
-                print(json.dumps(info), flush=True)
+                print(json.dumps(without_logs(info)), flush=True)
 
     done = [torch.load(ep_dir / f"{name}.pt", weights_only=False) for _, name in names]
     events = [e for d in done for e in d["events"]]
-    res: dict[str, Any] = {"not_for_conclusions": unusable, "holdout_touched": 0, "episodes_played": [d["info"] for d in done]}
+    res: dict[str, Any] = {"not_for_conclusions": unusable, "holdout_touched": 0, "episodes_played": [without_logs(d["info"]) for d in done]}
     if events:
         fit, critic = calibrate(events, steps=a.critic_steps, seed=a.seed)
         torch.save({"state_dict": critic.state_dict(), "not_for_training": unusable}, a.out / "critic.pt")

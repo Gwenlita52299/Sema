@@ -509,7 +509,7 @@ def evaluate_oral_matrix(
     )
     # What was not measured has not passed.
     cross_ok = cross_seed is not None and bool(cross_seed["passes_no_degradation"])
-    false_dr_ok = bool(grounding["passes_false_done_release_gate"])
+    false_dr_ok = grounding["done_release_total"] > 0 and bool(grounding["passes_false_done_release_gate"])
     silent = grounding["silent_control_audit"]
     silent_ok = silent["n_episodes"] > 0 and bool(silent["passes_silent_chatter_gate"])
     levels = sorted({r.level for r in main_records})
@@ -527,7 +527,8 @@ def evaluate_oral_matrix(
         "note": note,
         "evaluated_levels": levels,
         "is_holdout_evaluation": levels == sorted(HOLDOUT_LEVELS),
-        "not_measured": [k for k, x in (("cross_seed", cross_seed), ("rate_distortion", pareto), ("silent_controls", silent["n_episodes"]))
+        "not_measured": [k for k, x in (("cross_seed", cross_seed), ("rate_distortion", pareto), ("silent_controls", silent["n_episodes"]),
+                                         ("false_done_release", grounding["done_release_total"]))
                          if not x],
         "holdout_levels": list(HOLDOUT_LEVELS),
         "independent_control_levels": list(INDEPENDENT_CONTROL_LEVELS),
@@ -630,7 +631,7 @@ def generate_oral_report(summary: dict[str, Any]) -> str:
         f"- Grounding pass rate: **{aud['grounding_pass_rate']:.1%}** ({aud['valid_messages']}/{aud['total_messages']})",
         f"- False `DONE/RELEASE` rate: **{aud['false_done_release_rate']:.2%}** "
         f"({aud['false_done_release_count']}/{aud['done_release_total']}, threshold < 5.0%: "
-        f"**{'PASS' if aud['passes_false_done_release_gate'] else 'FAIL'}**)",
+        f"**{'not measured' if not aud['done_release_total'] else 'PASS' if aud['passes_false_done_release_gate'] else 'FAIL'}**)",
         f"- Independent silent controls `{sil['silent_levels']}`: **{sil['msgs_per_ep']:.2f} msgs/ep**, "
         f"zero-msg episodes: **{sil['zero_msg_episode_rate']:.1%}** "
         f"({sil['n_episodes']} episodes: **{'PASS' if v['silent_controls_near_zero_chatter'] else 'FAIL' if sil['n_episodes'] else 'not measured'}**)",

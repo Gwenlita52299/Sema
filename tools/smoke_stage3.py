@@ -241,7 +241,7 @@ def check_rl(rl: Path, start: Path) -> tuple[bool, str]:
                 f"没有动作的回答 {sum(e['errors'].get('no_action', 0) for e in eps)} 次")
 
 
-def logp_precision(run: Path, answers: int = 3) -> None:
+def logp_precision(run: Path, answers: int = 2) -> None:
     """The longest recorded answers of the real model, scored as the sampler does and as the update does, in bf16 and float32."""
     import torch
     import ccg10
