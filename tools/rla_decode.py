@@ -57,6 +57,8 @@ class DecodeBatch:
         self.input_ids[:, 0].copy_(tokens)
         self.valid[..., position].fill_(True)
         self.positions.add_(1)
+        if self.input_ids.device.type != 'cuda':          # there is nothing to capture on the CPU or MPS
+            return self.forward()
         if self.warmup:
             self.warmup -= 1
             return self.forward()

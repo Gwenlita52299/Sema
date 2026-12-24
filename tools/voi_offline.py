@@ -82,9 +82,10 @@ def vlm_decider(env: Any, policy: Callable[..., tuple], prompt_style: str) -> De
 class Track:
     """What the critic and the reward need to remember along one trajectory."""
 
-    def __init__(self, env: Any, max_steps: int):
+    def __init__(self, env: Any, max_steps: int, terminal_potential: str = "keep"):
         self.level, self.max_steps = env.level, max_steps
-        self.pbrs, self.enc = dp.get_dag_pbrs(env.level), cc.AugmentedStateEncoder()
+        self.pbrs = dp.get_dag_pbrs(env.level, dp.DAGPBRSConfig(terminal_potential=terminal_potential))
+        self.enc, self.terminal_potential, self.phi_end = cc.AugmentedStateEncoder(), terminal_potential, 0.0
         self.start = {d["id"]: d for d in env.get_step_record()["mechanisms"].get("devices") or () if "id" in d}
         self.recent: dict[str, dict[str, Any]] = {r: {} for r in ROLES}
         self.dag = self._dag(env.get_step_record(), frozenset())
@@ -103,13 +104,13 @@ class Track:
         if msg:
             r.update(last_msg=msg, msg_t=t, msg_count=r.get("msg_count", 0) + 1)
 
-    def moved(self, rec: dict[str, Any]) -> float:
+    def moved(self, rec: dict[str, Any], dead_end: bool = False) -> float:
         """The state after a step; returns the team reward of that step."""
         term = rec["mechanisms"].get("terminal")
         new = self._dag(rec, self.dag.cleared_nodes)
-        r = self.pbrs.team_reward(self.dag, new, won=term == "success", died=term == "death")["r_team"]
-        self.dag = new
-        return float(r)
+        r = self.pbrs.team_reward(self.dag, new, won=term == "success", died=term == "death", dead_end=dead_end)
+        self.dag, self.phi_end = new, float(r["phi_end"])
+        return float(r["r_team"])
 
     def encode(self, rec: dict[str, Any], q: sf.TaskQueue, t: int) -> np.ndarray:
         recent = {r: {**v, "steps_since_msg": t - v["msg_t"] if "msg_t" in v else 100.0} for r, v in self.recent.items()}
@@ -152,7 +153,8 @@ def play_branch(env: Any, decide: Decide, track: Track, q: sf.TaskQueue, t0: int
     tau = ve.find_event_truncation_step(meta, linked_group=group, initial_group_state=g0)
     on = group is not None and any(mv._group_state(m, group) == 1 != g0 for m in meta)
     return ve.BranchRollout(seed=xi, rewards=rewards, values=[0.0] * len(rewards), dones=dones, tau_event=tau,
-                            s_tilde_start=start, s_tilde_steps=states, full_episode_return=ret), on
+                            s_tilde_start=start, s_tilde_steps=states, full_episode_return=ret,
+                            terminal_phi=track.phi_end, terminal_potential=track.terminal_potential), on
 
 
 def linked_group(level: int, msg: str, q: sf.TaskQueue) -> str | None:
@@ -168,12 +170,15 @@ def linked_group(level: int, msg: str, q: sf.TaskQueue) -> str | None:
 
 
 def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: int, seed: int,
-                 max_events: int) -> tuple[list[ve.CalibrationEvent], dict[str, Any]]:
-    q, track, events = sf.TaskQueue(), Track(env, max_steps), []
+                 max_events: int, terminal_potential: str = "keep") -> tuple[list[ve.CalibrationEvent], dict[str, Any]]:
+    q, track, events = sf.TaskQueue(), Track(env, max_steps, terminal_potential), []
+    ret, log = 0.0, []
     outcome, steps, fork_steps, t = "timeout", 0, 0, 0
     for t in range(max_steps):
         q.deliver(t)
         rec, acts, sent = env.get_step_record(), {}, []
+        log.append({"t": t, "mech": rec["mechanisms"],
+                    "pos": {r: dict(zip("xy", mv._char_pos(rec, r) or (None, None))) for r in ROLES}})
         for role in ROLES:
             a, msg, cot = decide(role, rec, q, t, seed)
             acts[role] = a
@@ -181,9 +186,10 @@ def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: i
             if msg:
                 q.send(role, msg, t)
                 sent.append((role, msg))
+            log[-1][role] = {"action": ccg10.ccg10_string(a), "msg": msg}
         rec = env.step(acts["fb"], acts["wg"])
         steps += 1
-        track.moved(rec)
+        ret += ve.VoIConfig.gamma ** t * track.moved(rec)
         term = rec["mechanisms"].get("terminal")
         if term in ("success", "death"):
             outcome = term
@@ -215,7 +221,32 @@ def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: i
                 deliver_branches=pairs["deliver"], drop_branches=pairs["drop"], delta_j_inf=float(np.mean(dj)),
                 mech_completed_gain=switched["deliver"] > switched["drop"]))
     return events, {"episode": episode, "level": env.level, "outcome": outcome, "steps": steps, "events": len(events),
-                    "fork_steps": fork_steps}
+                    "fork_steps": fork_steps, "return": ret, "steps_log": log, "queue_log": q.log,
+                    "gamma_phi_end": ve.VoIConfig.gamma ** steps * track.phi_end}
+
+
+def compare_terminal_potential(events: list[ve.CalibrationEvent], played: list[dict[str, Any]], setting: str,
+                               critic: cc.CCGPrivilegedCritic) -> dict[str, Any]:
+    """Returns, Delta J and VoI (H = 32, bootstrapped with `critic`) of the same trajectories under both settings of
+    `DAGPBRSConfig.terminal_potential`. The critic was fitted under `setting`; only the rewards are converted."""
+    def dj(e: ve.CalibrationEvent, s: str) -> float:
+        a, b = ([ve.with_terminal_potential(x, s).full_episode_return for x in bs] for bs in (e.deliver_branches, e.drop_branches))
+        return float(np.mean(np.subtract(a, b)))
+
+    def voi(e: ve.CalibrationEvent, s: str) -> float:
+        a, b = ([ve.with_terminal_potential(ve._rescore_branch_with_critic(x, critic), s) for x in bs]
+                for bs in (e.deliver_branches, e.drop_branches))
+        return ve.compute_paired_crn_voi(a, b, horizon=32)[0]
+
+    sign = -1.0 if setting == "keep" else 1.0
+    other = "zero" if setting == "keep" else "keep"
+    return {
+        "episodes": [{"episode": p["episode"], "outcome": p["outcome"], setting: round(p["return"], 4),
+                      other: round(p["return"] + sign * p["gamma_phi_end"], 4)} for p in played if "return" in p],
+        "messages": [{"event": e.event_id, "msg": e.msg_text,
+                      **{f"delta_j_{s}": round(dj(e, s), 4) for s in dp.TERMINAL_POTENTIALS},
+                      **{f"voi_h32_{s}": round(voi(e, s), 4) for s in dp.TERMINAL_POTENTIALS}} for e in events],
+    }
 
 
 def calibrate(events: list[ve.CalibrationEvent], *, steps: int, seed: int) -> tuple[dict[str, Any], cc.CCGPrivilegedCritic]:
@@ -258,6 +289,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--temperature", type=float, default=1.0)
     ap.add_argument("--max-tokens", type=int, default=256)
     ap.add_argument("--prompt-style", choices=("full", "compact", "v3"), default="full", help="as in the SFT data")
+    ap.add_argument("--terminal-potential", choices=dp.TERMINAL_POTENTIALS, default="keep",
+                    help="Phi of a win or death; the summary compares both settings on the same trajectories")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
@@ -298,7 +331,8 @@ def main(argv: list[str] | None = None) -> int:
                 decide = vlm_decider(env, policy, a.prompt_style) if a.base_url else teacher_decider(
                     env, *make_teacher(env, conflict), a.noise)
                 events, info = play_episode(env, decide, episode=name, k=a.k, max_steps=a.max_steps,
-                                            seed=random.Random(f"{a.seed}/{n}").randrange(2**31), max_events=a.max_events)
+                                            seed=random.Random(f"{a.seed}/{n}").randrange(2**31), max_events=a.max_events,
+                                            terminal_potential=a.terminal_potential)
                 part = ep_dir / f"{name}.part"
                 torch.save({"events": events, "info": info}, part)
                 part.rename(ep_dir / f"{name}.pt")
@@ -310,6 +344,7 @@ def main(argv: list[str] | None = None) -> int:
     if events:
         fit, critic = calibrate(events, steps=a.critic_steps, seed=a.seed)
         torch.save({"state_dict": critic.state_dict(), "not_for_training": unusable}, a.out / "critic.pt")
+        res["terminal_potential"] = compare_terminal_potential(events, res["episodes_played"], a.terminal_potential, critic)
         # Messages that change nothing (most ACKs) have Delta J = 0 and do not count for the sign accuracy.
         res["events_with_effect"] = sum(abs(e.delta_j_inf) > 1e-9 for e in events)
         if unusable:                                       # the gate has no minimum sample: two events can "pass" it

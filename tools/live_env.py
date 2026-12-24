@@ -100,6 +100,7 @@ class LiveGameEnv:
         self.restores = 0                                  # bumped by every restore: what a policy remembers is then void
         self._rec: dict[str, Any] | None = None
         self._frames: dict[str, tuple[bytes, bytes]] | None = None
+        self._seen: dict[str, Any] = {}                    # role -> mechanism groups as it last saw them (fog)
         self._named: dict[str, tuple] = {}
         self._ring: deque[tuple] = deque()
 
@@ -148,11 +149,14 @@ class LiveGameEnv:
         """The 384 numbers the Stage 0.5 teacher was trained on, from the same code (observeV2 in batch_rollout.js).
 
         teacher_obs.build_actor_obs() does not give the same numbers for the same state, so a teacher trained in the
-        page must not be fed from it.
+        page must not be fed from it. Under fog the numbers also hold what `role` saw earlier, so ask at every step.
         """
         opts = {"step": int(step), "maxSteps": int(max_steps), "queue": queue, "comm": True, "dagNodes": dag_nodes,
-                "conflict": self.conflict.to_js_config() if self.conflict is not None else None}
-        return self._call("([r, o]) => window.__semaBatchRollout.observeV2(r, o)", [ROLES.index(role), opts])
+                "conflict": self.conflict.to_js_config() if self.conflict is not None else None,
+                "memory": self._seen.get(role) or {"on": {}, "recv": {}}}
+        obs, memory = self._call("([r, o]) => [window.__semaBatchRollout.observeV2(r, o), o.memory]", [ROLES.index(role), opts])
+        self._seen = {**self._seen, role: memory}          # a new dict: snapshots keep the old one
+        return obs
 
     def safety_mask(self, role: str) -> list[bool]:
         """CCG-10 actions after which `role` is still alive two steps later, tried out in the engine."""
@@ -163,10 +167,10 @@ class LiveGameEnv:
     # ---------------------------------------------------------------- snapshots
 
     def _memo(self) -> tuple:
-        return self.steps_done, self._rec, self._frames
+        return self.steps_done, self._rec, self._frames, self._seen
 
     def _recall(self, memo: tuple) -> None:
-        self.steps_done, self._rec, self._frames = memo
+        self.steps_done, self._rec, self._frames, self._seen = memo
         self.restores += 1
 
     def save_snapshot(self, key: str) -> Any:

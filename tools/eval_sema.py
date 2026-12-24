@@ -42,6 +42,7 @@ import ccg10  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import sema_format as sf  # noqa: E402
 import softlock as sl  # noqa: E402
+import sidecar_events as se  # noqa: E402
 from sidecar_events import load_sidecar  # noqa: E402
 
 KEYCODE = {"wg": {"W": "KeyW", "A": "KeyA", "D": "KeyD"}, "fb": {"W": "ArrowUp", "A": "ArrowLeft", "D": "ArrowRight"}}
@@ -53,13 +54,11 @@ HISTORY = 5                                  # legacy default past turns (v3.1 d
 CLOCK_ALIGN_FRAMES = 60                      # --clock fixed fallback alignment
 MSG_MAX_CHARS = 160                          # ~32 tokens; longer messages are cut (logged)
 
-SHAM_POOL: tuple[str, ...] = (
-    "NEED yellow platform @0,0: sham",
-    "HOLD cyan lever @9,7: sham",
-    "NEED pink door @5,3: sham",
-    "HOLD orange button @2,6: sham",
-    "NEED purple bar @8,1: sham",
-)
+RULE_NEED_DIST_PX = 192.0                    # mech_validator.BLOCKED_DIST_PX: from here a NEED counts as justified
+
+SHAM_COLORS = ("white", "yellow", "red", "blue", "green", "purple")
+SHAM_OBJECTS = ("platform", "lever", "button")
+SHAM_WORDS = ("still", "here", "and", "now", "then", "some", "more", "time", "with", "that", "part", "again", "okay", "about")
 
 
 # ------------------------------------------------------------------ pure helpers (unit-tested)
@@ -259,12 +258,31 @@ def resolve_condition(condition: str | None, comm: str = "msg") -> dict[str, Any
     }
 
 
-def sham_message(orig_msg: str, rng: random.Random) -> str:
-    """Replace a causal message with a length-matched sham message (breaks mutual information)."""
-    cand = rng.choice(SHAM_POOL)
-    if cand == orig_msg:
-        cand = SHAM_POOL[(SHAM_POOL.index(cand) + 1) % len(SHAM_POOL)]
-    return cand
+def sham_message(orig_msg: str, rng: random.Random, devices: Sequence[dict] = ()) -> str:
+    """A message of the same form and length that says nothing: another color, object and cell than the original, where no
+    device of the level is; a task number that does not exist; and a note of the same length made of filler words.
+
+    Only that a message was sent, its kind and its length still depend on what the sender wanted to say.
+    """
+    head = sf.parse_header(orig_msg)
+    kind = head["type"] if head else "NEED"
+    if head and "ref" in head:
+        header = f"{kind} #{head['ref'] + rng.randrange(50, 90)}"
+    else:
+        taken = {(int(d["x"] // 128), int(d["y"] // 128)) for d in devices}
+        if head and head.get("cell"):
+            taken.add(tuple(head["cell"]))
+        # A target matches a device in the next cell too (mech_validator._match_device).
+        free = [(c, r) for c in range(10) for r in range(8) if all(max(abs(c - x), abs(r - y)) > 1 for x, y in taken)]
+        cell = rng.choice(free or [(c, r) for c in range(10) for r in range(8) if (c, r) not in taken])
+        color = rng.choice([c for c in SHAM_COLORS if not head or c != head.get("color")])
+        obj = rng.choice([o for o in SHAM_OBJECTS if not head or o != head.get("obj")])
+        header = f"{'DO press' if kind == 'DO' else kind if kind in ('NEED', 'HOLD') else 'NEED'} {color} {obj} @{cell[0]},{cell[1]}"
+    note = orig_msg.partition(":")[2].strip() if ":" in orig_msg else ""
+    words: list[str] = []
+    while len(" ".join(words)) < len(note):
+        words.append(rng.choice(SHAM_WORDS))
+    return f"{header}: {' '.join(words)[:len(note)].strip()}" if note else header
 
 
 def frozen_rule_message(
@@ -273,10 +291,14 @@ def frozen_rule_message(
     state: dict | None,
     mech: dict | None,
     q: sf.TaskQueue | None,
+    *,
+    level: int | None = None,
 ) -> str | None:
     """Deterministic rule-based communication baseline (`frozen_rule` condition).
 
     Uses ONLY the agent's own open TaskQueue state and own position (zero partner leakage):
+      - Sends NEED when it stands near a closed door or platform of a mechanism group and has not asked for it yet.
+        Without that nobody ever asks, there is nothing to answer, and the baseline is no_comm by another name.
       - ACKs any unacknowledged task from partner.
       - Emits RELEASE #n if own open request has been marked READY for >= 8 steps.
       - Emits READY #n if an acked partner task has been open for >= 12 steps.
@@ -290,7 +312,19 @@ def frozen_rule_message(
             return f"READY #{n}"
         if task["from"] == role and task.get("ready") and (t - task["step"]) >= 8:
             return f"RELEASE #{n}"
-    return None
+    pos = (mech or {}).get("chars", {}).get(role) or {}
+    if level is None or pos.get("x") is None or len(q.open) >= q.capacity:
+        return None
+    asked = {task["header"] for task in q.open.values()} | {(sf.parse_header(m) or {}).get("header") for _, _, m in q.pending}
+    near = []
+    for d in se.load_sidecar(level).get("devices", ()):
+        if d.get("role") != "receiver" or d.get("group") is None or int((mech.get("groups") or {}).get(str(d["group"]), 0)):
+            continue
+        dist = ((d["x"] - pos["x"]) ** 2 + (d["y"] - pos["y"]) ** 2) ** 0.5
+        if dist <= RULE_NEED_DIST_PX:
+            near.append((dist, f"NEED {se.group_color(d['group'])} {d['type']} @{int(d['x'] // 128)},{int(d['y'] // 128)}"))
+    header = min(near)[1] if near else None
+    return None if header is None or header in asked else header
 
 
 def request_body(
@@ -456,8 +490,9 @@ class HttpPolicy:
             )
             r = self.s.post(self.url, json=body, timeout=self.timeout)
             r.raise_for_status()
-            content = r.json()["choices"][0]["message"]["content"]
-            return finish_text(content), time.perf_counter() - t0, None
+            data = r.json()
+            content = data["choices"][0]["message"]["content"]
+            return finish_text(content), time.perf_counter() - t0, None, {"compute": {**(data.get("usage") or {}), **(data.get("ccg10") or {})}}
         except Exception as exc:  # noqa: BLE001
             return "", time.perf_counter() - t0, str(exc)[:300]
 
@@ -506,6 +541,7 @@ async def run_episode(
     vision_mode = getattr(args, "vision_mode", "legacy")
     mechanism = getattr(args, "mechanism", "none")
 
+    cs.assert_not_holdout(level, allow_holdout=bool(getattr(args, "allow_holdout", False)))
     if conflict_cfg is None and mechanism != "none":
         conflict_cfg = cs.build_conflict_scenario(
             level,
@@ -583,6 +619,7 @@ async def run_episode(
     held: set[str] = set()
     log, lat, errors = [], [], Counter()
     sham_rng = random.Random((seed or 0) * 7919 + level * 17)
+    sham_devices = load_sidecar(level).get("devices", ())
     inferences_after_terminal = 0
 
     await page.evaluate("() => window.__semaRec.drain()")
@@ -722,12 +759,13 @@ async def run_episode(
             if getattr(args, "action_space", "keys") == "ccg10" and not err and \
                     ccg10.parse_ccg10_id(text[text.rfind("</think>") + len("</think>"):]) is None:
                 errors["not_ccg10"] += 1
+            sampled_msg = None                             # what the model said, where something else is sent
             if cond_cfg["frozen_rule"]:
-                msg = frozen_rule_message(role, t, state, mech, q)
+                msg = frozen_rule_message(role, t, state, mech, q, level=level)
             elif cond_cfg["comm_channel"]:
                 msg = sf.extract_msg(text)
                 if msg and cond_cfg["sham_comm"]:
-                    msg = sham_message(msg, sham_rng)
+                    sampled_msg, msg = msg, sham_message(msg, sham_rng, sham_devices)
             else:
                 msg = None
             if msg and len(msg) > MSG_MAX_CHARS:
@@ -739,10 +777,15 @@ async def run_episode(
             hist[role].append({"url": reqs[role][0], "extra": reqs[role][1], "action": act.history_text, "msg": msg,
                                "cot": sf.extract_cot(text) if vision_mode != "legacy" else None})
             step_log[role] = {"action": act.history_text, "msg": msg, "think_chars": len(text), "err": err}
+            if sampled_msg is not None:
+                step_log[role]["msg_sampled"] = sampled_msg
             if trace != "off":
                 step_log[role].update({"text": text, "extra": reqs[role][1]})
-                if isinstance(gen_meta, dict) and gen_meta.get("token_ids") is not None:
-                    step_log[role]["token_ids"] = list(gen_meta["token_ids"])
+                if isinstance(gen_meta, dict):
+                    if gen_meta.get("token_ids") is not None:
+                        step_log[role]["token_ids"] = list(gen_meta["token_ids"])
+                    if gen_meta.get("compute") is not None:
+                        step_log[role]["compute"] = gen_meta["compute"]
         log.append(step_log)
         down = down + 1 if any(step_log[r]["err"] for r in sf.ROLES) else 0
         if down >= SERVER_DOWN_STEPS:
@@ -895,6 +938,8 @@ def summary_md(s: dict, args) -> str:
 async def main_async(args) -> int:
     from env.game_launcher import GameLauncher, append_url_suffix
     from record_demo import free_port, make_manager
+    for lv in args.levels:                                 # before anything is written or opened
+        cs.assert_not_holdout(lv, allow_holdout=args.allow_holdout)
     out = ROOT / args.out
     (out / "episodes").mkdir(parents=True, exist_ok=True)
     (out / "config.json").write_text(json.dumps(vars(args), indent=1))

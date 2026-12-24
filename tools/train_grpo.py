@@ -40,6 +40,7 @@ for p in (ROOT / "tools", ROOT / "third_party/GameScaling/evaluation/bench_eval/
 import ccg10  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import critic_ccg as ccg_critic  # noqa: E402
+import dag_pbrs as dp  # noqa: E402
 import eval_sema as ev  # noqa: E402
 import rl_grpo as rg  # noqa: E402
 import sema_format as sf  # noqa: E402
@@ -149,6 +150,16 @@ class TrainGRPOConfig:
     critic_lr: float = 3e-4
     critic_hidden_dim: int = 256
     conflict_mechanism: str = "none"            # "none" | "mech1" | "mech2" | "both"
+    # "live": ctde_rollout.py, the only one with drop forks, partners and CCG-10 sampling; "eval": eval_sema.run_episode
+    rollout_env: str = "eval"
+    terminal_potential: str = "keep"            # DAGPBRSConfig.terminal_potential: "keep" | "zero"
+    voi_max_extra_ratio: float = 0.25           # forks may add at most this share of the main steps (section 6.2)
+    trainable_last_layers: int = 0              # train only the last N language layers; 0 = everything
+    # Pipeline tests only. The samplers are asked and updated as always, but these decide what is played.
+    verify_forks: bool = False                  # replay every fork with the message and compare with the episode
+    smoke_ref_prefix: bool = False              # play the reference up to its first request, then the policy
+    smoke_level: int | None = None
+    smoke_partners: list[str] = field(default_factory=list)   # partner mode of iteration 1, 2, ...
 
     def grpo_cfg(self) -> rg.GRPOConfig:
         return rg.GRPOConfig(
@@ -216,6 +227,19 @@ def build_other_play_pool(cfg: TrainGRPOConfig) -> rg.OtherPlayPartnerPool:
     )
 
 
+def validate_rollout_env(cfg: TrainGRPOConfig) -> None:
+    if cfg.rollout_env not in ("eval", "live"):
+        raise ValueError(f"rollout_env must be 'eval' or 'live', got {cfg.rollout_env!r}")
+    if cfg.rollout_env == "live":
+        if cfg.stage != "ctde_ccg" or not cfg.use_ccg10 or cfg.clock != "fixed" or not sf.comm_enabled(cfg.comm):
+            raise ValueError("rollout_env 'live' is for stage 'ctde_ccg' with use_ccg10, clock 'fixed' and messages")
+        if cfg.prefix_bank:
+            raise ValueError("rollout_env 'live' does not play prefix_bank")
+        dp.DAGPBRSConfig(terminal_potential=cfg.terminal_potential)
+    if cfg.smoke_level is not None:
+        validate_train_levels([cfg.smoke_level])
+
+
 def validate_train_levels(levels: list[int]) -> list[int]:
     """Enforce Layer-4 fairness redline: RL training must NEVER touch the 8 held-out levels."""
     lvs = [int(x) for x in levels]
@@ -247,6 +271,7 @@ def load_config(path: Path | None, overrides: dict[str, Any] | None = None) -> T
         cfg.resume = True
     if not cfg.ref_model:
         cfg.ref_model = cfg.model
+    validate_rollout_env(cfg)
     return cfg
 
 
@@ -790,6 +815,7 @@ def save_checkpoint(
     state: dict,
     optimizer=None,
     rng: random.Random | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> Path:
     """Atomically write model, processor, optimizer, RNG, and GRPO metadata into `out_dir / tag`."""
     import torch
@@ -809,6 +835,9 @@ def save_checkpoint(
             full_state["has_optimizer"] = True
         else:
             full_state["has_optimizer"] = False
+
+        if extra is not None:
+            torch.save(extra, tmp_dir / "critic.pt")
 
         rng_payload: dict[str, Any] = {"torch_rng": torch.random.get_rng_state()}
         if torch.cuda.is_available():
@@ -1125,6 +1154,33 @@ def build_outcomes_payload(
     }
 
 
+def critic_state(critic, critic_optimizer, voi_est) -> dict[str, Any] | None:
+    if critic is None:
+        return None
+    return {"critic": critic.state_dict(), "optimizer": critic_optimizer.state_dict(),
+            "voi": {k: getattr(voi_est, k) for k in VOI_COUNTERS}}
+
+
+VOI_COUNTERS = ("total_main_steps", "total_fork_steps", "fork_count", "short_circuit_count", "cap_fallback_count")
+
+
+def load_critic_state(ckpt_dir: Path, critic, critic_optimizer, kl_controllers, voi_est, device) -> None:
+    """The rest of a Stage 3 run: without it a resumed run starts over with a random critic and the first KL weights."""
+    import torch
+
+    f = ckpt_dir / "critic.pt"
+    if not f.is_file():
+        raise SystemExit(f"{ckpt_dir} has no critic.pt: it is not a Stage 3 checkpoint that can be continued")
+    st = torch.load(f, map_location=device, weights_only=True)
+    critic.load_state_dict(st["critic"])
+    critic_optimizer.load_state_dict(st["optimizer"])
+    for k in VOI_COUNTERS:
+        setattr(voi_est, k, st["voi"][k])
+    betas = json.loads((ckpt_dir / "grpo_state.json").read_text())["kl_betas"]
+    for c, k in zip(kl_controllers, ("act", "gate", "msg")):
+        c.beta = float(betas[k])
+
+
 def load_resume_state(
     ckpt_dir: Path,
     sampler: rg.LevelSampler | rg.PLRLevelSampler,
@@ -1148,9 +1204,13 @@ def load_resume_state(
         lk = int(k)
         if lk in ema_target:
             ema_target[lk] = float(v)
+    if "plr" in st and isinstance(sampler, rg.PLRLevelSampler):
+        sampler.last_seen.update({int(k): int(v) for k, v in st["plr"]["last_seen"].items()})
+        sampler.step_count = int(st["plr"]["step_count"])
     if partner_pool is not None:
         for p in (st.get("other_play_history") or []):
             partner_pool.add_checkpoint(str(p))
+        partner_pool.add_checkpoint(str(ckpt_dir))         # it joined the pool right after it was saved
     if "py_rng_state" in st:
         _restore_py_rng_state(rng, st["py_rng_state"])
 
@@ -1324,6 +1384,48 @@ def prepare_metrics_for_resume(metrics_path: Path, start_iter: int) -> dict[str,
             "backup": str(backup_path) if backup_path else None}
 
 
+def set_trainable(model, last_layers: int) -> list[Any]:
+    """Freeze all but the last `last_layers` language layers (0 = train everything); returns what the optimizer gets."""
+    if last_layers > 0:
+        layers = model.model.language_model.layers
+        if last_layers > len(layers):
+            raise ValueError(f"trainable_last_layers={last_layers}, the model has {len(layers)}")
+        for p in model.parameters():
+            p.requires_grad_(False)
+        for p in layers[-last_layers:].parameters():
+            p.requires_grad_(True)
+    return [p for p in model.parameters() if p.requires_grad]
+
+
+def _critic_data_of_eval(ep: dict, oc: rg.EpisodeOutcome, sidecar: dict, state_encoder) -> dict[str, Any]:
+    """The critic's view of an `eval_sema.run_episode` rollout. That environment has no forks and no DAG-PBRS rewards:
+    the reward is the milestone score at the end, and no message gets a value."""
+    steps = ep.get("steps_log") or []
+    start = next((i for i, x in enumerate(steps) if x.get("replay") is not True), len(steps))
+    t_max = max(1, int(ep.get("cap") or sidecar.get("step_cap") or 300))
+    q, recent, states, actions = sf.TaskQueue(), {"fb": {}, "wg": {}}, [], []
+    for x in steps:
+        t = int(x["t"])
+        q.deliver(t)
+        if t >= int(steps[start]["t"] if start < len(steps) else 0):
+            states.append(state_encoder.encode(x, t=t, t_max=t_max, level=int(ep["level"]), recent_aim_msg=recent,
+                                               task_queue=[q.open[n] for n in sorted(q.open)]))
+            actions.append([ccg10.parse_ccg10_id((x.get(r) or {}).get("action") or "") or 0 for r in ("fb", "wg")])
+        for r in ("fb", "wg"):
+            rr = x.get(r) or {}
+            recent[r]["last_action_id"] = ccg10.parse_ccg10_id(rr.get("action") or "") or 0
+            if rr.get("msg"):
+                recent[r]["last_msg"] = rr["msg"]
+                q.send(r, rr["msg"], t)
+    if states:
+        states.append(states[-1])                          # the state after the last step is not recorded
+    rewards = [-0.01] * len(actions)
+    if rewards:
+        rewards[-1] += float(oc.r_task) - (5.0 if oc.died and not oc.success else 0.0)
+    return {"start": start, "states": states, "rewards": rewards, "ended": ep.get("outcome") != "timeout", "actions": actions,
+            "messages": []}
+
+
 def build_ctde_ccg_step_records_and_update_critic(
     rollouts: Sequence[tuple[dict, Path]],
     outcomes: Sequence[rg.EpisodeOutcome],
@@ -1336,216 +1438,112 @@ def build_ctde_ccg_step_records_and_update_critic(
     voi_est: voi.OnlineVoIEstimator,
     device,
     *,
-    fork_drop_fn: Callable[[dict, int, str, int, int], voi.BranchRollout] | None = None,
+    tokenizer=None,
 ) -> tuple[list[rg.CTDEStepRecord], dict[str, float]]:
-    """Convert a collected group of rollouts into Stage 3 `CTDEStepRecord`s with:
-      - 96-dim augmented Markov state encoding `s_tilde_t`
-      - Analytical counterfactual action advantage `A_act^i(t)` from `Q_phi(s_tilde_t) in R^{10x10}`
-      - Online low-overhead `VoI_H*` + `mech_validator` short-circuit + Critic `Delta V_phi` control variate
-      - One privileged critic update (`V_phi` + joint `Q_phi` regression on GAE returns)
+    """The `CTDEStepRecord`s of a group, and one step of the critic.
+
+    A_act comes from Q_phi and the policy's own action probabilities at sampling time. A_comm is what the forks of
+    ctde_rollout.py measured, minus lambda_tok per token and c_false for an invalid message. A message without a measured
+    value (`rollout_env` "eval") gets no advantage and is counted. The critic learns from the GAE returns of all steps, those
+    of a partner included; an episode that ran out of steps is cut off, not over, and is bootstrapped.
     """
     import numpy as np
     import torch
 
     ctde_steps: list[rg.CTDEStepRecord] = []
-    critic_s_list: list[np.ndarray] = []
-    critic_cfb_list: list[int] = []
-    critic_cwg_list: list[int] = []
-    critic_ret_list: list[float] = []
-
-    gamma = voi_est.cfg.gamma
+    batch: dict[str, list] = {"s": [], "fb": [], "wg": [], "ret": []}
+    n = {"voi_missing": 0, "no_action_steps": 0, "no_policy_probs": 0, "invalid_msgs": 0}
 
     for (ep, _fdir), oc in zip(rollouts, outcomes):
-        lv = int(ep.get("level", oc.level))
-        raw_steps = ep.get("steps_log") or []
-        t_max = max(1, int(ep.get("cap") or sidecar.get("step_cap") or 300))
-        ep_seed = int(ep.get("seed") or 0)
-        tok_steps = list(tokenized_by_ep.get(oc.episode_id) or [])
-        if not tok_steps:
+        data = ep.get("critic") or _critic_data_of_eval(ep, oc, sidecar, state_encoder)
+        if not data["rewards"]:
             continue
-
-        voi_est.reset_episode()
-        voi_est.record_main_steps(len(raw_steps))
-
-        # Index raw step metadata by t
-        raw_by_t = {int(s.get("t", idx)): s for idx, s in enumerate(raw_steps)}
-        norm_steps = [
-            {
-                "mechanisms": (s.get("mechanisms") or s.get("mech") or {"chars": s.get("pos") or {}, "groups": {}}),
-                "state": s.get("state") or {},
-            }
-            for s in raw_steps
-        ]
-
-        # Build per-timestep augmented state s_tilde_t, joint CCG-10 actions (c_fb, c_wg), and team rewards
-        ordered_ts = sorted({st.t for st in tok_steps})
-        s_tilde_by_t: dict[int, np.ndarray] = {}
-        c_fb_by_t: dict[int, int] = {}
-        c_wg_by_t: dict[int, int] = {}
-        queue_by_t: dict[int, list[dict[str, Any]]] = {}
-        active_q: list[dict[str, Any]] = []
-
-        for t_val in ordered_ts:
-            s_raw = raw_by_t.get(t_val) or {}
-            fb_r = s_raw.get("fb") or {}
-            wg_r = s_raw.get("wg") or {}
-            fb_aid = ccg10.parse_ccg10_id(fb_r.get("action") or "")
-            wg_aid = ccg10.parse_ccg10_id(wg_r.get("action") or "")
-            c_fb_by_t[t_val] = int(fb_aid) if fb_aid is not None else 0
-            c_wg_by_t[t_val] = int(wg_aid) if wg_aid is not None else 0
-            queue_by_t[t_val] = list(active_q)
-
-            recent = {
-                "fb": {"last_msg": fb_r.get("msg"), "sent_msg": bool(fb_r.get("msg")), "last_action_id": c_fb_by_t[t_val]},
-                "wg": {"last_msg": wg_r.get("msg"), "sent_msg": bool(wg_r.get("msg")), "last_action_id": c_wg_by_t[t_val]},
-            }
-            s_tilde_by_t[t_val] = state_encoder.encode(
-                s_raw, t=t_val, t_max=t_max, level=lv, task_queue=active_q, recent_aim_msg=recent,
-            )
-            # Update lightweight queue shadow for subsequent steps
-            for role_k, rr in (("fb", fb_r), ("wg", wg_r)):
-                m_txt = rr.get("msg")
-                if m_txt:
-                    active_q.append({"from": role_k, "msg": m_txt})
-                    if len(active_q) > ccg_critic.MAX_OPEN_TASKS:
-                        active_q.pop(0)
-
-        # Evaluate critic V_phi & Q_phi across all timesteps of this episode
-        s_arr = np.stack([s_tilde_by_t[t_val] for t_val in ordered_ts], axis=0)
-        s_tensor = torch.from_numpy(s_arr).to(device=device, dtype=torch.float32)
+        start, rewards, actions = data["start"], data["rewards"], data["actions"]
+        rows = ep["steps_log"][start:]
+        worth = {(m["t"], m["role"]): m for m in data["messages"]}
+        arr = np.asarray(data["states"], dtype=np.float32)
         critic.eval()
         with torch.no_grad():
-            v_preds, q_mats = critic(s_tensor)
-        v_list = [float(x) for x in v_preds.detach().cpu().tolist()]
-        q_by_t = {t_val: q_mats[i].detach().cpu() for i, t_val in enumerate(ordered_ts)}
+            v, q_mats = critic(torch.from_numpy(arr).to(device))
+        v, q_mats = v.reshape(-1).cpu().tolist(), q_mats.cpu()
+        dones = [False] * (len(rewards) - 1) + [bool(data["ended"])]
+        _, returns = ccg_critic.compute_gae_returns(rewards, v[:-1], dones, next_value=v[-1], gamma=voi_est.cfg.gamma, lam=0.95)
+        batch["s"].append(arr[:-1])
+        batch["fb"] += [a[0] for a in actions]
+        batch["wg"] += [a[1] for a in actions]
+        batch["ret"] += returns
 
-        # Team per-step rewards (terminal R_task credit + step cost) -> GAE lambda-returns for critic supervision
-        n_ts = len(ordered_ts)
-        rewards_ep = [-0.01] * n_ts
-        dones_ep = [False] * n_ts
-        if n_ts > 0:
-            rewards_ep[-1] += float(oc.r_task) - (5.0 if oc.died and not oc.success else 0.0)
-            dones_ep[-1] = True
-        _, gae_returns = ccg_critic.compute_gae_returns(rewards_ep, v_list, dones_ep, gamma=gamma, lam=0.95)
-        for i, t_val in enumerate(ordered_ts):
-            critic_s_list.append(s_tilde_by_t[t_val])
-            critic_cfb_list.append(c_fb_by_t[t_val])
-            critic_cwg_list.append(c_wg_by_t[t_val])
-            critic_ret_list.append(gae_returns[i])
-
-        t_to_idx = {t_val: i for i, t_val in enumerate(ordered_ts)}
-
-        for st in tok_steps:
-            t_idx = t_to_idx[st.t]
-            q_mat = q_by_t[st.t]
-            c_self = c_fb_by_t[st.t] if st.role == "fb" else c_wg_by_t[st.t]
-            c_part = c_wg_by_t[st.t] if st.role == "fb" else c_fb_by_t[st.t]
-            # Uniform over valid actions if closed-form VLM policy probs aren't pre-attached; exact zero-mean baseline
-            pi_act = torch.full((ccg_critic.NUM_ACTIONS,), 1.0 / ccg_critic.NUM_ACTIONS, dtype=torch.float32)
-            a_act = float(ccg_critic.analytical_counterfactual_advantage(q_mat, pi_act, c_self, c_part, role=st.role).item())
-
+        at = {int(x["t"]): i for i, x in enumerate(rows)}
+        for st in tokenized_by_ep.get(oc.episode_id) or ():
+            i = at[st.t]
+            row = rows[i].get(st.role) or {}
+            c_self, c_part = actions[i] if st.role == "fb" else reversed(actions[i])
+            branch: tuple[int, ...] | None = None
+            a_act = 0.0
+            if row.get("no_action"):
+                branch = ()                                # nothing was chosen: standing still is not credited to a token
+                n["no_action_steps"] += 1
+            else:
+                pi = row.get("pi_act")
+                if pi is None:
+                    n["no_policy_probs"] += 1
+                    pi = [1.0 / ccg_critic.NUM_ACTIONS] * ccg_critic.NUM_ACTIONS
+                a_act = float(ccg_critic.analytical_counterfactual_advantage(
+                    q_mats[i], torch.tensor(pi, dtype=torch.float32), c_self, c_part, role=st.role))
+            gate = msg = None
+            if tokenizer is not None:
+                gate, msg = rg.comm_token_indices(st.target_ids.tolist(), tokenizer)
+            n_msg = len(msg) if msg is not None else st.comm_tokens
+            m = worth.get((st.t, st.role))
             a_comm = 0.0
-            a_gate = 0.0
-            voi_val = 0.0
-            inv_msg = False
-            if st.has_msg:
-                s_raw = raw_by_t.get(st.t) or {}
-                msg_text = ((s_raw.get(st.role) or {}).get("msg")) or ""
-                q_before = queue_by_t[st.t]
-                q_after = (q_before + [{"from": st.role, "msg": msg_text}])[-ccg_critic.MAX_OPEN_TASKS:]
-                next_idx = min(n_ts - 1, t_idx + 1)
-                next_t = ordered_ts[next_idx]
-                s_deliv = state_encoder.encode_with_queue_override(
-                    raw_by_t.get(next_t) or {}, q_after, t=next_t, t_max=t_max, level=lv,
-                )
-                s_drop = state_encoder.encode_with_queue_override(
-                    raw_by_t.get(next_t) or {}, q_before, t=next_t, t_max=t_max, level=lv,
-                )
-                suffix_rewards = rewards_ep[t_idx + 1 :] or [0.0]
-                suffix_values = v_list[t_idx + 1 :] or [v_list[t_idx]]
-                suffix_dones = dones_ep[t_idx + 1 :] or [True]
-                main_deliv = voi.BranchRollout(
-                    seed=ep_seed + st.t,
-                    rewards=suffix_rewards,
-                    values=suffix_values,
-                    dones=suffix_dones,
-                    s_tilde_start=s_deliv,
-                )
-
-                def _drop_fn(horizon_steps: int, seed_val: int) -> voi.BranchRollout:
-                    if fork_drop_fn is not None:
-                        return fork_drop_fn(ep, st.t, st.role, horizon_steps, seed_val)
-                    # Fallback critic-bootstrapped drop branch when no live snapshot page is attached
-                    h_len = max(1, min(horizon_steps, len(suffix_rewards)))
-                    with torch.no_grad():
-                        v_dr = float(critic.value(torch.from_numpy(s_drop[None]).to(device=device)).item())
-                    return voi.BranchRollout(
-                        seed=seed_val,
-                        rewards=[-0.01] * h_len,
-                        values=[v_dr] * h_len,
-                        dones=[False] * h_len,
-                        s_tilde_start=s_drop,
-                    )
-
-                vres = voi_est.estimate_online_voi(
-                    msg_text=msg_text,
-                    msg_tokens=max(1, st.comm_tokens),
-                    sender=st.role,
-                    emit_step=st.t,
-                    steps=norm_steps,
-                    sidecar=sidecar,
-                    main_deliver_branch=main_deliv,
-                    fork_drop_fn=_drop_fn,
-                    queue_before=q_before,
-                    queue_after=q_after,
-                    s_tilde_deliver=s_deliv,
-                    s_tilde_drop=s_drop,
-                )
-                a_comm = vres.a_comm
-                a_gate = vres.a_comm
-                voi_val = vres.voi
-                inv_msg = vres.invalid
-
-            # Gate token = first think token (disjoint from <msg> content tokens)
-            think_end = max(0, min(st.action_start_idx, int(st.target_ids.numel())))
-            gate_idx = (0,) if think_end > 0 else ()
-            msg_idx = tuple(range(1, think_end)) if (st.has_msg and think_end > 1) else ()
-
+            if st.has_msg and m is None:
+                n["voi_missing"] += 1
+            elif st.has_msg:
+                a_comm = rg.compute_comm_advantage(m["voi"], n_msg, invalid=m["invalid"], lambda_tok=cfg.lambda_tok, c_false=cfg.c_false)
+                n["invalid_msgs"] += bool(m["invalid"])
             ctde_steps.append(rg.CTDEStepRecord(
-                episode_id=st.episode_id,
-                role=st.role,
-                t=st.t,
-                item=st.item,
-                target_ids=st.target_ids,
-                mask_ids=st.mask_ids,
-                action_start_idx=st.action_start_idx,
-                has_msg=st.has_msg,
-                a_act=a_act,
-                a_comm=a_comm,
-                a_gate=a_gate,
-                gate_token_indices=gate_idx,
-                msg_token_indices=msg_idx,
-                msg_tokens=st.comm_tokens,
-                invalid_msg=inv_msg,
-                voi_est=voi_val,
-                action_id=c_self,
-            ))
+                episode_id=st.episode_id, role=st.role, t=st.t, item=st.item, target_ids=st.target_ids, mask_ids=st.mask_ids,
+                action_start_idx=st.action_start_idx, has_msg=st.has_msg, a_act=a_act, a_comm=a_comm, a_gate=a_comm,
+                gate_token_indices=gate, msg_token_indices=msg, branch_token_indices=branch, msg_tokens=n_msg,
+                invalid_msg=bool(m and m["invalid"]), voi_est=float(m["voi"]) if m else 0.0, action_id=c_self,
+                logp_sampled=tuple(row["logps"]) if row.get("logps") is not None else None))
 
-    critic_metrics: dict[str, float] = {"critic_loss_total": 0.0}
-    if critic_s_list:
+    metrics: dict[str, float] = {"critic_loss_total": 0.0}
+    if batch["s"]:
         critic.train()
         critic_optimizer.zero_grad(set_to_none=True)
-        s_t = torch.from_numpy(np.stack(critic_s_list, axis=0)).to(device=device, dtype=torch.float32)
-        cfb_t = torch.tensor(critic_cfb_list, dtype=torch.long, device=device)
-        cwg_t = torch.tensor(critic_cwg_list, dtype=torch.long, device=device)
-        ret_t = torch.tensor(critic_ret_list, dtype=torch.float32, device=device)
-        c_loss, critic_metrics = ccg_critic.compute_critic_loss(critic, s_t, cfb_t, cwg_t, ret_t)
-        c_loss.backward()
-        torch.nn.utils.clip_grad_norm_(critic.parameters(), 2.0)
+        loss, metrics = ccg_critic.compute_critic_loss(
+            critic, torch.from_numpy(np.concatenate(batch["s"])).to(device), torch.tensor(batch["fb"], device=device),
+            torch.tensor(batch["wg"], device=device), torch.tensor(batch["ret"], dtype=torch.float32, device=device))
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(critic.parameters(), 2.0, error_if_nonfinite=True)
         critic_optimizer.step()
         critic.eval()
+    return ctde_steps, {**metrics, **n}
 
-    return ctde_steps, critic_metrics
+
+class Partners:
+    """The model that plays the other role in Other-Play. One at a time stays loaded, in bf16."""
+
+    def __init__(self, make_policy: Callable[[Any], Any], device, ref_path: str, ref_model):
+        self.make_policy, self.device = make_policy, device
+        self.ref_path, self.ref_model, self.path, self.policy = ref_path, ref_model, None, None
+
+    def get(self, sel: rg.PartnerSelection):
+        import torch
+        from transformers import AutoModelForImageTextToText
+
+        if sel.mode == "self_play":
+            return None
+        if sel.checkpoint != self.path:
+            self.policy = None                             # free the last one first
+            if _norm_path(sel.checkpoint) == self.ref_path:
+                model = self.ref_model
+            else:
+                model = AutoModelForImageTextToText.from_pretrained(
+                    sel.checkpoint, dtype=torch.bfloat16, use_kernels=False).to(self.device).eval()
+            self.policy, self.path = self.make_policy(model), sel.checkpoint
+        return self.policy
 
 
 def run_training(cfg: TrainGRPOConfig) -> dict:
@@ -1619,8 +1617,9 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
     for p in ref_model.parameters():
         p.requires_grad_(False)
 
-    labeller = Labeller(processor.tokenizer, action_mask=True)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
+    live = cfg.rollout_env == "live"
+    labeller = Labeller(processor.tokenizer, action_mask=True, **({"action_space": "ccg10"} if live else {}))
+    optimizer = torch.optim.AdamW(set_trainable(model, cfg.trainable_last_layers), lr=cfg.lr, weight_decay=cfg.weight_decay)
     if resume_ckpt is not None:
         start_iter = load_resume_state(
             resume_ckpt,
@@ -1635,11 +1634,11 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
     three_bucket_cfg = cfg.three_bucket_cfg() if cfg.stage == "ctde_ccg" else None
     kl_controllers = three_bucket_cfg.make_kl_controllers() if three_bucket_cfg is not None else None
     state_encoder = ccg_critic.AugmentedStateEncoder() if cfg.stage == "ctde_ccg" else None
-    critic = (
-        ccg_critic.CCGPrivilegedCritic(state_dim=state_encoder.dim, hidden_dim=cfg.critic_hidden_dim).to(device)
-        if state_encoder is not None
-        else None
-    )
+    critic = None
+    if state_encoder is not None:
+        with torch.random.fork_rng(devices=[]):            # its first weights are part of the seed
+            torch.manual_seed(cfg.seed)
+            critic = ccg_critic.CCGPrivilegedCritic(state_dim=state_encoder.dim, hidden_dim=cfg.critic_hidden_dim).to(device)
     critic_optimizer = (
         torch.optim.AdamW(critic.parameters(), lr=cfg.critic_lr, weight_decay=1e-4)
         if critic is not None
@@ -1653,6 +1652,8 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
                 c_false=cfg.c_false,
                 lambda_tok=cfg.lambda_tok,
                 cv_shrink=cfg.voi_cv_shrink,
+                max_extra_rollout_ratio=cfg.voi_max_extra_ratio,
+                enforce_rollout_budget=True,
             ),
             critic=critic,
         )
@@ -1660,6 +1661,21 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
         else None
     )
 
+    if resume_ckpt is not None and critic is not None:
+        load_critic_state(resume_ckpt, critic, critic_optimizer, kl_controllers, voi_est, device)
+    game = learner = partners = None
+    if live:
+        import ctde_rollout
+        import live_env
+
+        def make_policy(m):
+            return ctde_rollout.LocalCCG10Policy(
+                m, processor, labeller.ccg10_gate, labeller.think_end_id, temperature=cfg.temperature,
+                max_tokens=cfg.max_tokens, bf16_autocast=cfg.bf16_autocast)
+
+        learner = make_policy(model)
+        partners = Partners(make_policy, device, _norm_path(cfg.ref_model), ref_model)
+        game = live_env.LivePool(1, headless=cfg.headless).__enter__()
     policy = LocalModelPolicy(
         model, processor, temperature=cfg.temperature, max_tokens=cfg.max_tokens,
         bf16_autocast=cfg.bf16_autocast, max_batch=cfg.rollout_batch_size,
@@ -1684,6 +1700,8 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
             "lr": float(optimizer.param_groups[0]["lr"]),
             "other_play_history": list(partner_pool.historical_checkpoints),
         }
+        if isinstance(sampler, rg.PLRLevelSampler):
+            payload["plr"] = {"last_seen": sampler.last_seen, "step_count": sampler.step_count}
         if kl_controllers is not None:
             payload["kl_betas"] = {
                 "act": kl_controllers[0].beta,
@@ -1697,9 +1715,18 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
             if device.type == "cuda" and torch.cuda.is_available():
                 torch.cuda.reset_peak_memory_stats(device)
             policy.reset_batch_stats()
+            if live:
+                learner.calls, learner.seconds, learner.tokens = 0, 0.0, 0
 
             level = sample_level(sampler, rng)
             partner_sel = partner_pool.sample_partner(rng)
+            sampled = {"level": level, "partner_mode": partner_sel.mode}
+            if cfg.smoke_level is not None:
+                level = cfg.smoke_level
+            if it < len(cfg.smoke_partners):
+                partner_sel = rg.PartnerSelection(cfg.smoke_partners[it], {
+                    "self_play": lambda: None, "frozen_sft": lambda: partner_pool.frozen_sft_checkpoint,
+                    "historical": lambda: partner_pool.historical_checkpoints[-1]}[cfg.smoke_partners[it]]())
             sidecar = se.load_sidecar(level)
             iter_dir = out_dir / "rollouts" / f"iter_{it:04d}_L{level:02d}"
             pre_entry = None
@@ -1711,7 +1738,11 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
             _sync_cuda(device)
             started_utc = dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")
             t0 = time.perf_counter()
-            rollouts = asyncio.run(collect_group_rollouts_async(level, cfg, policy, iter_dir, it, prefix=pre_entry))
+            if live:
+                rollouts = ctde_rollout.collect_group(game, level, cfg, learner, partners.get(partner_sel), critic, voi_est,
+                                                      iter_dir, it, device)
+            else:
+                rollouts = asyncio.run(collect_group_rollouts_async(level, cfg, policy, iter_dir, it, prefix=pre_entry))
             _sync_cuda(device)
             t_roll = time.perf_counter() - t0
             batch_stats = policy.pop_batch_stats()
@@ -1768,6 +1799,7 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
                     state_encoder,
                     voi_est,
                     device=device,
+                    tokenizer=processor.tokenizer if live else None,
                 )
                 upd = rg.ctde_ccg_update_group(
                     model,
@@ -1786,6 +1818,7 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
                 upd.update(critic_m)
                 if voi_est is not None:
                     upd["voi_overhead_ratio"] = voi_est.extra_rollout_overhead_ratio
+                    upd["voi"] = voi_est.stats()
             else:
                 training_outcomes, training_steps = outcomes, tokenized_by_ep
                 if cfg.truncate_positive_failures:
@@ -1835,6 +1868,7 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
                 "stage": cfg.stage,
                 "partner_mode": partner_sel.mode,
                 "partner_checkpoint": partner_sel.checkpoint,
+                "sampled": sampled,
                 "prefix": pre_entry,
                 "prefix_fallback": prefix_fallback,
                 "group_size": len(outcomes),
@@ -1861,6 +1895,9 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
                 "update_batch_size": cfg.update_batch_size,
                 "count_open_exits": cfg.count_open_exits,
                 "truncate_positive_failures": cfg.truncate_positive_failures,
+                "policy_calls": learner.calls if live else None,
+                "policy_seconds": round(learner.seconds, 3) if live else None,
+                "policy_tokens": learner.tokens if live else None,
                 "optimizer_steps": 0 if upd["skipped_zero_adv"] else max(1, cfg.ppo_epochs),
                 **batch_stats,
                 **skip_info,
@@ -1885,11 +1922,13 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
                 saved_ckpt = save_checkpoint(
                     out_dir, f"checkpoint-iter-{it + 1:04d}", model, processor,
                     _state_payload(it + 1),
-                    optimizer=optimizer, rng=rng,
+                    optimizer=optimizer, rng=rng, extra=critic_state(critic, critic_optimizer, voi_est),
                 )
                 partner_pool.add_checkpoint(str(saved_ckpt))
     finally:
         policy.close()
+        if game is not None:
+            game.__exit__(None, None, None)
 
     last_ckpt_tag = f"checkpoint-iter-{cfg.num_iterations:04d}"
     already_saved_full = is_complete_checkpoint(out_dir / last_ckpt_tag)
@@ -1897,7 +1936,7 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
         out_dir, "final", model, processor,
         _state_payload(cfg.num_iterations),
         optimizer=None if already_saved_full else optimizer,
-        rng=rng,
+        rng=rng, extra=critic_state(critic, critic_optimizer, voi_est),
     )
     return {
         "iterations": len(history),

@@ -27,7 +27,7 @@ from __future__ import annotations
 import math
 import statistics
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -59,6 +59,7 @@ class VoIConfig:
     c_false: float = 1.0
     lambda_tok: float = 0.01
     cv_shrink: float = 0.5                  # control variate weight in [0, 1] blending TD residual with Delta V_phi
+    enforce_rollout_budget: bool = False    # use the critic instead of a fork that would go over it
     max_extra_rollout_ratio: float = 0.25   # <25% extra rollout budget redline
 
     def __post_init__(self) -> None:
@@ -82,6 +83,19 @@ class BranchRollout:
     s_tilde_start: np.ndarray | None = None  # optional s_tilde_{t+1} (96,) for Delta V_phi / calibration
     s_tilde_steps: list[np.ndarray] | None = None  # optional per-step s_tilde_{t+1+l} (96,) for post-calibration V_phi rescoring
     full_episode_return: float | None = None  # optional full-episode J_inf for Stage 2.5 calibration
+    terminal_phi: float = 0.0               # raw Phi(s_T) if the branch really ended (DAGPBRS.team_reward "phi_end")
+    terminal_potential: str = "keep"        # the setting `rewards` were computed with
+    terminal_at_start: bool = False         # the episode had ended before the first step of the branch
+
+
+def with_terminal_potential(branch: BranchRollout, setting: str, gamma: float = 0.99) -> BranchRollout:
+    """The same branch, paid under the other `DAGPBRSConfig.terminal_potential`. Only a real end makes a difference."""
+    if setting == branch.terminal_potential or not branch.rewards:
+        return replace(branch, terminal_potential=setting)
+    d = gamma * branch.terminal_phi * (-1.0 if setting == "zero" else 1.0)
+    full = branch.full_episode_return
+    return replace(branch, terminal_potential=setting, rewards=[*branch.rewards[:-1], branch.rewards[-1] + d],
+                   full_episode_return=None if full is None else full + gamma ** (len(branch.rewards) - 1) * d)
 
 
 @dataclass
@@ -346,17 +360,7 @@ def _rescore_branch_with_critic(
     arr = np.stack([np.asarray(s, dtype=np.float32) for s in branch.s_tilde_steps], axis=0)
     with torch.no_grad():
         new_vals = critic.value(torch.from_numpy(arr).to(device=dev, dtype=torch.float32)).detach().cpu().tolist()
-    return BranchRollout(
-        seed=branch.seed,
-        rewards=list(branch.rewards),
-        values=[float(v) for v in new_vals],
-        dones=list(branch.dones),
-        tau_event=branch.tau_event,
-        steps_meta=branch.steps_meta,
-        s_tilde_start=branch.s_tilde_start,
-        s_tilde_steps=branch.s_tilde_steps,
-        full_episode_return=branch.full_episode_return,
-    )
+    return replace(branch, values=[float(v) for v in new_vals])
 
 
 def run_offline_calibration_gate(
@@ -733,8 +737,19 @@ class OnlineVoIEstimator:
             s_tilde_drop,
         )
 
-        # Enforce M_fork <= 4 cap per episode
-        if self.forks_used >= self.cfg.max_forks_per_episode:
+        # Sent in the last step: nothing follows that a fork could compare. After a real end the message is worth nothing,
+        # after a step limit only the critic can say.
+        if not main_deliver_branch.rewards:
+            v = delta_v if not main_deliver_branch.terminal_at_start else 0.0
+            return OnlineVoIResult(voi=v, a_comm=v - self.cfg.lambda_tok * tok_len, invalid=False, short_circuited=False,
+                                   reason="last_step", fork_executed=False, fork_steps=0, raw_voi=v, delta_v_cv=delta_v,
+                                   msg_tokens=tok_len)
+
+        # Enforce M_fork <= 4 cap per episode, and the share of extra steps over the whole run
+        tau_budget = _resolve_tau(main_deliver_branch, self.cfg.h_star)
+        over_budget = self.cfg.enforce_rollout_budget and (
+            self.total_fork_steps + tau_budget > self.cfg.max_extra_rollout_ratio * self.total_main_steps)
+        if over_budget or self.forks_used >= self.cfg.max_forks_per_episode:
             self.cap_fallback_count += 1
             a_comm = delta_v - self.cfg.lambda_tok * tok_len
             return OnlineVoIResult(
@@ -742,7 +757,7 @@ class OnlineVoIEstimator:
                 a_comm=a_comm,
                 invalid=False,
                 short_circuited=False,
-                reason="fork_cap_critic_fallback",
+                reason="rollout_budget_critic_fallback" if over_budget else "fork_cap_critic_fallback",
                 fork_executed=False,
                 fork_steps=0,
                 raw_voi=delta_v,
@@ -751,7 +766,6 @@ class OnlineVoIEstimator:
             )
 
         # Single-sided drop fork: main rollout is K=1 deliver branch, fork ONLY 1 short drop branch
-        tau_budget = _resolve_tau(main_deliver_branch, self.cfg.h_star)
         drop_branch = fork_drop_fn(tau_budget, main_deliver_branch.seed)
         if drop_branch.seed != main_deliver_branch.seed:
             raise ValueError(
@@ -802,7 +816,7 @@ class OnlineVoIEstimator:
             "total_main_steps": self.total_main_steps,
             "total_fork_steps": self.total_fork_steps,
             "extra_rollout_overhead_ratio": round(self.extra_rollout_overhead_ratio, 4),
-            "within_25pct_budget": self.extra_rollout_overhead_ratio <= self.cfg.max_extra_rollout_ratio,
+            "within_25pct_budget": self.extra_rollout_overhead_ratio <= 0.25,
             "fork_count": self.fork_count,
             "short_circuit_count": self.short_circuit_count,
             "cap_fallback_count": self.cap_fallback_count,

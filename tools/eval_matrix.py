@@ -105,6 +105,7 @@ def build_oral_matrix_plan(
     mechanisms: Sequence[str] = CONFLICT_MECHANISMS,
     seeds: Sequence[int] = DEFAULT_SEEDS,
     levels: Sequence[int] = HOLDOUT_LEVELS,
+    allow_holdout: bool = True,
 ) -> list[MatrixCellSpec]:
     """Generate the exact Stage 4 Oral experiment matrix: 8 baselines x 2 mechanisms x 3 seeds x 8 holdouts."""
     for b in baselines:
@@ -118,7 +119,7 @@ def build_oral_matrix_plan(
         for m in mechanisms:
             for s in seeds:
                 for lv in levels:
-                    plan.append(MatrixCellSpec(baseline=b, mechanism=m, seed=int(s), level=int(lv), allow_holdout=True))
+                    plan.append(MatrixCellSpec(baseline=b, mechanism=m, seed=int(s), level=int(lv), allow_holdout=allow_holdout))
     return plan
 
 
@@ -477,6 +478,7 @@ def evaluate_oral_matrix(
     silent_episodes: Sequence[dict[str, Any]] | None = None,
     oracle_baselines: dict[tuple[str, int], dict[str, float]] | None = None,
     seeds: Sequence[int] = DEFAULT_SEEDS,
+    note: str = "",
 ) -> dict[str, Any]:
     """Assemble the complete Stage 4 Oral summary dictionary and acceptance gate verdict."""
     main = aggregate_main_matrix(main_records, oracle_baselines=oracle_baselines, seeds=seeds)
@@ -505,9 +507,12 @@ def evaluate_oral_matrix(
         (main["significance"].get(m, {}).get("sema_vs_frozen_comm_rule_rl") or {}).get("significant_p05", False)
         for m in main["mechanisms"]
     )
-    cross_ok = True if cross_seed is None else bool(cross_seed["passes_no_degradation"])
+    # What was not measured has not passed.
+    cross_ok = cross_seed is not None and bool(cross_seed["passes_no_degradation"])
     false_dr_ok = bool(grounding["passes_false_done_release_gate"])
-    silent_ok = bool(grounding["silent_control_audit"]["passes_silent_chatter_gate"])
+    silent = grounding["silent_control_audit"]
+    silent_ok = silent["n_episodes"] > 0 and bool(silent["passes_silent_chatter_gate"])
+    levels = sorted({r.level for r in main_records})
 
     verdict = {
         "beats_equal_compute_no_comm_sig": sig_eq_ok,
@@ -519,6 +524,11 @@ def evaluate_oral_matrix(
     }
 
     return {
+        "note": note,
+        "evaluated_levels": levels,
+        "is_holdout_evaluation": levels == sorted(HOLDOUT_LEVELS),
+        "not_measured": [k for k, x in (("cross_seed", cross_seed), ("rate_distortion", pareto), ("silent_controls", silent["n_episodes"]))
+                         if not x],
         "holdout_levels": list(HOLDOUT_LEVELS),
         "independent_control_levels": list(INDEPENDENT_CONTROL_LEVELS),
         "main_matrix": main,
@@ -534,7 +544,10 @@ def generate_oral_report(summary: dict[str, Any]) -> str:
     lines: list[str] = [
         "# SEMA v3.1 Stage 4 — Oral Experiment Matrix Report",
         "",
-        f"Holdout levels (zero-touch): `{summary['holdout_levels']}` · "
+        *([f"**{summary['note']}**", ""] if summary["note"] else []),
+        f"Evaluated levels: `{summary['evaluated_levels']}`"
+        + ("" if summary["is_holdout_evaluation"] else " — **not the holdout levels: no Stage 4 result**") + " · "
+        f"Not measured: `{summary['not_measured']}` · "
         f"Silent control levels: `{summary['independent_control_levels']}`",
         "",
     ]
@@ -542,7 +555,7 @@ def generate_oral_report(summary: dict[str, Any]) -> str:
     main = summary["main_matrix"]
     for m in main["mechanisms"]:
         lines += [
-            f"## Main Holdout Matrix — `{m}`",
+            f"## Main {'Holdout ' if summary['is_holdout_evaluation'] else ''}Matrix — `{m}`",
             "",
             "| Baseline | Success Rate (mean ± seed std) | 95% Wilson CI | Steps | Comm Tok/ep | Msgs/ep | ΔJ_oracle | CCR | False DONE/REL |",
             "|---|---:|---|---:|---:|---:|---:|---:|---:|",
@@ -635,6 +648,41 @@ def generate_oral_report(summary: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def plot_rate_distortion(pareto: dict[str, Any], path: Path, note: str = "") -> None:
+    """Success rate over message tokens per episode, one point per lambda_tok; the line joins the Pareto-optimal ones."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    ink, soft, blue = "#191919", "#666666", "#257de0"
+    fig, ax = plt.subplots(figsize=(6.4, 4.0), dpi=200, facecolor="#ffffff")
+    ax.set_facecolor("#ffffff")
+    front = pareto["pareto_frontier"]
+    ax.plot([p["mean_comm_tokens"] for p in front], [100 * p["success_rate"] for p in front], color=blue, lw=2, zorder=2)
+    at: dict[tuple[float, float], list[dict[str, Any]]] = defaultdict(list)
+    for p in pareto["points"]:
+        at[(p["mean_comm_tokens"], 100 * p["success_rate"])].append(p)
+    for (x, y), ps in at.items():
+        best = any(p["is_pareto_optimal"] for p in ps)
+        ax.scatter([x], [y], s=64, color=blue if best else "#ffffff", edgecolors=blue, linewidths=2, zorder=3, clip_on=False)
+        ax.annotate("λ = " + ", ".join(f"{p['lambda_tok']:g}" for p in ps), (x, y), xytext=(0, 9), textcoords="offset points",
+                    ha="center", color=ink, fontsize=9)
+    ax.set_ylim(0, 105)
+    ax.margins(x=0.12)
+    ax.set_xlabel("Message tokens per episode", color=soft)
+    ax.set_ylabel("Success rate (%)", color=soft)
+    ax.set_title("Rate-distortion over λ_tok (filled: Pareto-optimal)" + (f"\n{note}" if note.isascii() and note else ""),
+                 loc="left", color=ink, fontsize=11)
+    ax.grid(axis="y", color="#e4e3df", lw=0.8)
+    ax.tick_params(colors=soft, length=0)
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    ax.spines["bottom"].set_color("#c3c2b7")
+    fig.tight_layout()
+    fig.savefig(path)
+    plt.close(fig)
+
+
 def run_matrix_eval(
     runner_fn: Callable[[MatrixCellSpec], EpisodeEvalRecord],
     *,
@@ -661,16 +709,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cross-seed", type=Path, default=None, help="Optional JSON file of 3x3 cross-seed records")
     ap.add_argument("--pareto", type=Path, default=None, help="Optional JSON file of lambda_tok sweep records")
     ap.add_argument("--out-dir", type=Path, required=True, help="Directory to write oral_summary.json and oral_report.md")
+    ap.add_argument("--note", default="", help="printed at the top of the report")
     args = ap.parse_args(argv)
 
     main_recs = _load_records_json(args.records)
     cs_recs = _load_records_json(args.cross_seed) if args.cross_seed else None
     par_recs = _load_records_json(args.pareto) if args.pareto else None
 
-    summary = evaluate_oral_matrix(main_recs, cross_seed_records=cs_recs, pareto_records=par_recs)
+    summary = evaluate_oral_matrix(main_recs, cross_seed_records=cs_recs, pareto_records=par_recs,
+                                   seeds=sorted({r.seed for r in main_recs}), note=args.note)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     (args.out_dir / "oral_summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False))
     (args.out_dir / "oral_report.md").write_text(generate_oral_report(summary), encoding="utf-8")
+    if summary["rate_distortion_pareto"]:
+        plot_rate_distortion(summary["rate_distortion_pareto"], args.out_dir / "rate_distortion.png", args.note)
     print(f"wrote {args.out_dir / 'oral_report.md'}")
     return 0
 

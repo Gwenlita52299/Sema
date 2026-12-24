@@ -129,6 +129,24 @@ class ValidationResult:
     matched_group: str | None = None
 
 
+def task_context(msg: str | None, sidecar: dict[str, Any], sent_from: tuple[float, float] | None, *,
+                 group: Any = None, zone: dict[str, Any] | None = None) -> dict[str, Any]:
+    """`task_info` of `validate_message` for a task opened with `msg` by a character that stood at `sent_from`.
+
+    The zone to cross is the device; the side to come from is where the sender stood when it asked.
+    """
+    parsed = parse_msg_header(msg) if msg else None
+    hits = _match_device(sidecar, parsed["cell"], color=parsed.get("color"), obj_type=parsed.get("obj")) if parsed and "cell" in parsed else []
+    if hits:
+        group = hits[0].get("group") if group is None else group
+        if zone is None and sent_from is not None:
+            x, y = float(hits[0]["x"]), float(hits[0]["y"])
+            dx, dy = sent_from[0] - x, sent_from[1] - y
+            side = ("left" if dx < 0 else "right") if abs(dx) >= abs(dy) else ("above" if dy < 0 else "below")
+            zone = {"x": x, "y": y, "side_before": side}
+    return {"open": True, "group": group, "zone": zone, "origin_pos": sent_from}
+
+
 def validate_message(
     msg_text: str,
     sender: str,

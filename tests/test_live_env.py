@@ -182,6 +182,26 @@ class SameAsTraining(unittest.TestCase):
                 # Message targets come from mechanisms.js, which rounds to 0.1 px.
                 np.testing.assert_allclose(mine[:, 358:], theirs[:, 358:], atol=1e-4)
 
+    def test_restore_takes_back_what_the_fog_hid(self):
+        import batch_rollout as br
+        import gen_teacher_data as gtd
+
+        lv = 5
+        conflict = cs.build_conflict_scenario(lv, seed=3, mechanism="mech2", theta="B")
+        env = POOL.open(0, lv, 1000 + lv, conflict=conflict)
+        dag, q = br.serialize_dag_nodes(lv), gtd.TeacherComm(lv, se.load_sidecar(lv), conflict).page_queue(sf.TaskQueue())
+        look = lambda t: [env.teacher_obs(r, t, q, dag) for r in le.ROLES]  # noqa: E731
+        first, seen = look(0), env._seen
+        self.assertTrue(any(m["on"] or m["recv"] for m in seen.values()))
+        env.save_snapshot("m")
+        for t, a in enumerate(REFS[str(lv)]["actions"][:40], 1):
+            env.step(*a)
+            look(t)
+        self.assertNotEqual(env._seen, seen)
+        env.load_snapshot("m")
+        self.assertEqual(env._seen, seen)
+        self.assertEqual(look(0), first)
+
     def test_message_twin(self):
         """Level 20: Watergirl needs a platform; Fireboy moves it only if he gets the message."""
         import gen_teacher_data as gtd

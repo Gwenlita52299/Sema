@@ -1515,7 +1515,7 @@
     opts = opts || {};
     var g = gameRef(), x = new Float32Array(OBS_DIM_V2);
     observeV2(x, prepare(g, g.state.getCurrentState()), role, opts.step || 0, opts.maxSteps || 300,
-              opts.queue || null, opts.conflict || null, opts.comm !== false, opts.dagNodes || null);
+              opts.queue || null, opts.conflict || null, opts.comm !== false, opts.dagNodes || null, opts.memory || null);   // memory is updated
     return Array.from(x);
   };
   window.__semaBatchRollout.cannotTouch = cannotTouch;

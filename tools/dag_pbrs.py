@@ -393,6 +393,9 @@ class SubgoalInfo:
     is_hold: bool = False
 
 
+TERMINAL_POTENTIALS = ("keep", "zero")
+
+
 @dataclass(frozen=True)
 class DAGPBRSConfig:
     """Hyperparameters for policy-invariant DAG-PBRS shaping & team reward."""
@@ -408,6 +411,13 @@ class DAGPBRSConfig:
     use_graph_distance: bool = True
     max_dist_tiles: float = 120.0
     nonnegative_shift: bool = True  # Adds constant 2*alpha*max_dist_tiles so Phi(s) >= 0 everywhere (blocks discounted cycle farming)
+    # Phi of the state an episode really ends in (win, death, dead end): "keep" pays gamma * Phi(s_T) like any other step,
+    # "zero" takes it as 0, which policy invariance needs. Running out of steps is a truncation: Phi stays in both cases.
+    terminal_potential: str = "keep"
+
+    def __post_init__(self) -> None:
+        if self.terminal_potential not in TERMINAL_POTENTIALS:
+            raise ValueError(f"terminal_potential must be one of {TERMINAL_POTENTIALS}, got {self.terminal_potential!r}")
 
 
 class DAGPBRS:
@@ -671,12 +681,20 @@ class DAGPBRS:
         *,
         won: bool = False,
         died: bool = False,
+        dead_end: bool = False,
     ) -> dict[str, float]:
         """Compute team reward decomposition:
         r_team = r_win + (gamma * Phi(s_{t+1}) - Phi(s_t)) - c_step - c_death * I[died_t].
+
+        `dead_end`: the episode is over without a win or a death (soft lock). Never set it for a step limit.
+        `phi_end` is the raw Phi of a state the episode ends in, else 0: r_team under "zero" is r_team under "keep"
+        minus gamma * phi_end, so both settings can be compared on one trajectory.
         """
         phi_t = self.potential(state_t)
         phi_tp1 = self.potential(state_tp1)
+        phi_end = phi_tp1 if (won or died or dead_end) else 0.0
+        if self.config.terminal_potential == "zero":
+            phi_tp1 -= phi_end
         r_shape = float(self.config.gamma * phi_tp1 - phi_t)
         r_win = float(self.config.r_win) if won else 0.0
         r_step = -float(self.config.c_step)
@@ -690,6 +708,7 @@ class DAGPBRS:
             "r_death": r_death,
             "phi_t": phi_t,
             "phi_tp1": phi_tp1,
+            "phi_end": phi_end,
         }
 
     def verify_zero_cycle_gain(self, cycle: Sequence[DAGState]) -> dict[str, float | bool]:

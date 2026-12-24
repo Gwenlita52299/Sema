@@ -120,8 +120,8 @@ class StepRecord:
     level: int
     role: str
     t: int
-    history: list[dict]                 # [{"image": Path, "extra": str, "action": str, "msg": str | None}]
-    current_image: Path
+    history: list[dict]                 # [{"image": Path | (global, ego), "extra", "action", "msg", "cot"}]
+    current_image: Any                  # Path, or (global, ego) paths of a dual-view rollout
     current_extra: str
     target_text: str                    # assistant completion (may include prefilled "<think>" / finish_text suffix)
     has_msg: bool
@@ -130,6 +130,8 @@ class StepRecord:
     prompt_style: str = "full"          # "compact" for Step 1/2/2d checkpoints
     token_ids: list[int] | None = None  # exact rollout-sampled token IDs after prefilled "<think>"
     msg: str | None = None              # actual <msg> payload sent on this step (None if silent or comm="none")
+    equal_compute: bool = False         # system prompt variants of eval_sema.resolve_condition
+    prompt_evolved: bool = False
 
 
 @dataclass
@@ -367,24 +369,36 @@ def build_rollout_steps(
     eid = episode_id or str(ep.get("episode") or f"L{int(ep['level']):02d}")
     level = int(ep["level"])
     use_comm = sf.comm_enabled(ep.get("comm", "msg")) if comm_prompt is None else sf.comm_enabled(comm_prompt)
+    # eval_sema.run_episode: "dual" saves two pictures per role, and every mode but "legacy" keeps the CoT of past turns.
+    dual = ep.get("vision_mode") == "dual"
+    keep_cot = ep.get("vision_mode", "legacy") != "legacy"
+    condition = ep.get("condition")
     log = ep.get("steps_log") or []
     out: list[StepRecord] = []
 
     for role in sf.ROLES:
         hist: list[dict] = []
+
+        def need(image: Any) -> None:
+            for f in image if isinstance(image, tuple) else (image,):
+                if require_frames and not f.exists():
+                    raise FileNotFoundError(f"missing traced frame {f} (run eval_sema with --trace frames)")
+
         for s in log:
             t = int(s["t"])
             rr = s.get(role) or {}
-            img_path = frames_dir / f"{t:04d}_{role}.jpg"
-            if require_frames and not img_path.exists():
-                raise FileNotFoundError(f"missing traced frame {img_path} (run eval_sema with --trace frames)")
+            files = [frames_dir / f"{t:04d}_{role}{s}.jpg" for s in (("_global", "_ego") if dual else ("",))]
+            img_path = tuple(files) if dual else files[0]
             extra = rr.get("extra", "")
             action = rr.get("action") or ""
             msg = rr.get("msg")
             raw_text = rr.get("text")
             raw_tok_ids = rr.get("token_ids")
 
-            if not _is_replayed_role(s, role) and not rr.get("err") and (raw_text or raw_tok_ids):
+            # "partner": this role was played by another checkpoint (Other-Play); its tokens are not the learner's.
+            if not _is_replayed_role(s, role) and s.get("partner") != role and not rr.get("err") and (raw_text or raw_tok_ids):
+                for image in (*[h["image"] for h in (hist[-max_history:] if max_history > 0 else [])], img_path):
+                    need(image)
                 out.append(StepRecord(
                     episode_id=eid,
                     level=level,
@@ -400,8 +414,11 @@ def build_rollout_steps(
                     prompt_style=prompt_style,
                     token_ids=[int(i) for i in raw_tok_ids] if raw_tok_ids is not None else None,
                     msg=msg,
+                    equal_compute=condition == "equal_compute_no_comm",
+                    prompt_evolved=condition == "prompt_evolved",
                 ))
-            hist.append({"image": img_path, "extra": extra, "action": action, "msg": msg})
+            hist.append({"image": img_path, "extra": extra, "action": action, "msg": msg,
+                         "cot": sf.extract_cot(raw_text or "") if keep_cot else None})
     return out
 
 
@@ -421,12 +438,18 @@ def step_to_prompt_chat(
 ) -> list[dict]:
     """Render a StepRecord into prompt chat messages matching rollout (`continue_final_message=True`)."""
     load_fn = image_loader or _load_pil_image
-    msgs: list[dict] = [{"role": "system", "content": sf.system_prompt(step.role, step.level, step.comm_prompt,
-                                                                       style=step.prompt_style)}]
+
+    def load(image: Any) -> Any:
+        # The two views of a dual turn have fixed sizes (448x320 and 256x256) and are shown as saved.
+        return [load_fn(p, 0) for p in image] if isinstance(image, (tuple, list)) else load_fn(image, image_height)
+
+    msgs: list[dict] = [{"role": "system", "content": sf.system_prompt(
+        step.role, step.level, step.comm_prompt, style=step.prompt_style, equal_compute=step.equal_compute,
+        prompt_evolved=step.prompt_evolved)}]
     for h in step.history:
-        msgs.append({"role": "user", "content": sf.user_content(load_fn(h["image"], image_height), h["extra"])})
-        msgs.append({"role": "assistant", "content": sf.history_text(h["action"], h["msg"], step.hist_actions)})
-    msgs.append({"role": "user", "content": sf.user_content(load_fn(step.current_image, image_height), step.current_extra)})
+        msgs.append({"role": "user", "content": sf.user_content(load(h["image"]), h["extra"])})
+        msgs.append({"role": "assistant", "content": sf.history_text(h["action"], h["msg"], step.hist_actions, cot=h.get("cot"))})
+    msgs.append({"role": "user", "content": sf.user_content(load(step.current_image), step.current_extra)})
     if prefill:
         msgs.append({"role": "assistant", "content": prefill})
     return msgs
@@ -452,6 +475,23 @@ def _tokenizer_eos_ids(tok) -> list[int]:
             if x is not None and int(x) not in ids:
                 ids.append(int(x))
     return ids
+
+
+def _label_ccg10_tokens(gen_ids: list[int], gate, think_end_id: int) -> tuple[int, list[list[int] | None]]:
+    """`(action_start_idx, allowed)` of an answer sampled under `ccg10.CCG10ActionGate`: free text up to the first
+    `</think>`, after it the tokens the gate allowed. Raises ValueError on a token the gate would not have allowed."""
+    n = len(gen_ids)
+    if think_end_id not in gen_ids:
+        return n, [None] * n
+    start = gen_ids.index(think_end_id) + 1
+    allowed: list[list[int] | None] = [None] * start
+    for j in range(start, n):
+        cand = list(gate.allowed(gen_ids[start:j]))
+        if gen_ids[j] not in cand:
+            raise ValueError(f"token {gen_ids[j]} at {j} is not a CCG-10 continuation")
+        allowed.append(cand)
+    sep = gate.separator != "none" and start < n and gen_ids[start] == gate.sep_id
+    return start + int(sep), allowed
 
 
 def _label_sampled_tokens(
@@ -501,6 +541,37 @@ def _label_sampled_tokens(
     return action_start_idx, allowed, gen_text
 
 
+def encode_prompt(step: StepRecord, processor, image_height: int = sf.IMAGE_HEIGHT,
+                  image_loader: Callable[[Any, int], Any] | None = None) -> dict[str, Any]:
+    """Model inputs up to and including the prefilled `<think>`: what the policy is sampled from and trained on."""
+    msgs = step_to_prompt_chat(step, image_height=image_height, image_loader=image_loader, prefill="<think>")
+    return processor.apply_chat_template(msgs, tokenize=True, return_dict=True, return_tensors="pt",
+                                         add_generation_prompt=False, continue_final_message=True)
+
+
+def comm_token_indices(gen_ids: Sequence[int], tok) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """`(gate, message)` positions in a sampled answer (the text after the prefilled `<think>`).
+
+    The gate is the one token that decides between speaking and not: the first token of `<msg>`, or `</think>` when there
+    is no message. Both stand in the same place, after the CoT. The message is everything between the tags and the start
+    of the closing tag, whose choice ends the message; if there are several, the last one, which is the one that is sent.
+    An answer that was cut off before it did either has no gate.
+    """
+    pref = [len(tok.decode(list(gen_ids[:j]), skip_special_tokens=False)) for j in range(len(gen_ids) + 1)]
+    text = tok.decode(list(gen_ids), skip_special_tokens=False)
+    end = text.find("</think>")
+    spans = [m.span() for m in sf.MSG_RE.finditer(text[:end] if end >= 0 else text)]
+
+    def at(c: int) -> int:
+        return next(j for j in range(len(gen_ids)) if pref[j + 1] > c)
+
+    if not spans:
+        return ((at(end),) if end >= 0 else ()), ()
+    gate = at(spans[0][0])
+    first, last = at(spans[-1][0] + len("<msg>")), at(spans[-1][1] - len("</msg>"))
+    return (gate,), tuple(j for j in range(first, last + 1) if j != gate)
+
+
 def tokenize_rollout_step(
     step: StepRecord,
     processor,
@@ -531,19 +602,16 @@ def tokenize_rollout_step(
         gen_ids = [int(i) for i in step.token_ids]
         if not gen_ids:
             return None
-        prompt_msgs = step_to_prompt_chat(step, image_height=image_height, image_loader=image_loader, prefill="<think>")
-        enc = processor.apply_chat_template(
-            prompt_msgs,
-            tokenize=True,
-            return_dict=True,
-            return_tensors="pt",
-            add_generation_prompt=False,
-            continue_final_message=True,
-        )
+        enc = encode_prompt(step, processor, image_height=image_height, image_loader=image_loader)
         prompt_len = int(enc["input_ids"].shape[1])
         grammar = getattr(labeller, "grammar", None)
+        gate = getattr(labeller, "ccg10_gate", None)
         try:
-            action_start_idx, cand, gen_text = _label_sampled_tokens(gen_ids, tok, grammar, _tokenizer_eos_ids(tok))
+            if gate is not None:
+                action_start_idx, cand = _label_ccg10_tokens(gen_ids, gate, labeller.think_end_id)
+                gen_text = tok.decode(gen_ids, skip_special_tokens=False)
+            else:
+                action_start_idx, cand, gen_text = _label_sampled_tokens(gen_ids, tok, grammar, _tokenizer_eos_ids(tok))
         except ValueError:
             return None
 
@@ -555,7 +623,7 @@ def tokenize_rollout_step(
                 item[k] = torch.cat([v, gen_t], dim=1)
             elif k == "attention_mask":
                 item[k] = torch.cat([v, torch.ones((v.shape[0], n_t), dtype=v.dtype)], dim=1)
-            elif isinstance(v, torch.Tensor) and v.ndim == 2 and v.shape[1] == prompt_len:
+            elif isinstance(v, torch.Tensor) and v.shape == enc["input_ids"].shape:   # not pixel_values (patches, 1536)
                 item[k] = torch.cat([v, torch.zeros((v.shape[0], n_t), dtype=v.dtype)], dim=1)
             else:
                 item[k] = v
@@ -601,9 +669,8 @@ def tokenize_rollout_step(
         n_t = len(tgt)
         action_start_idx = next((j for j, w in enumerate(weights) if w == 2.0), len(weights))
         seq_end = t0 + s1
-        seq_len = int(enc["input_ids"].shape[1])
         item = {
-            k: (v[:, :seq_end] if (isinstance(v, torch.Tensor) and v.ndim == 2 and v.shape[1] == seq_len) else v)
+            k: (v[:, :seq_end] if (isinstance(v, torch.Tensor) and v.shape == enc["input_ids"].shape) else v)
             for k, v in enc.items()
         }
         target_ids = torch.tensor(tgt, dtype=torch.long)
@@ -1230,13 +1297,15 @@ class CTDEStepRecord:
     a_act: float                            # analytical counterfactual advantage A_act^i(t) from critic_ccg
     a_comm: float = 0.0                     # VoI_{H*} - lambda_tok * len(m) - c_false * I[invalid]
     a_gate: float | None = None             # binary gate advantage (defaults to a_comm when speaking, 0.0 when silent)
-    gate_token_indices: tuple[int, ...] = ()
-    msg_token_indices: tuple[int, ...] = ()
-    branch_token_indices: tuple[int, ...] = ()
+    # None: guess from action_start_idx. A tuple is taken as it is, also when it is empty.
+    gate_token_indices: tuple[int, ...] | None = None
+    msg_token_indices: tuple[int, ...] | None = None
+    branch_token_indices: tuple[int, ...] | None = None
     msg_tokens: int = 0
     invalid_msg: bool = False
     voi_est: float = 0.0
     action_id: int | None = None            # CCG-10 action id 0..9
+    logp_sampled: tuple[float, ...] | None = None   # as recorded by the sampler, to check the recomputed ones
 
 
 def compute_comm_advantage(
@@ -1266,7 +1335,7 @@ def extract_ccg10_branch_indices(
     with `n_allowed > 1` (which for `CCG-10` is strictly the 1–2 branch decision positions).
     """
     n_t = int(n_allowed.numel())
-    if branch_token_indices:
+    if branch_token_indices is not None:
         return [int(j) for j in branch_token_indices if action_start_idx <= int(j) < n_t]
     out: list[int] = []
     al = n_allowed.tolist()
@@ -1311,7 +1380,7 @@ def build_three_bucket_masks(
 
     # Bucket 2: Message binary gate (strict 1.0 weight for BOTH silent and speaking steps!)
     think_end = max(0, min(int(action_start_idx), n_t))
-    if gate_token_indices:
+    if gate_token_indices is not None:
         g_idx = [int(j) for j in gate_token_indices if 0 <= int(j) < think_end]
     elif think_end > 0:
         # Default gate decision position: first token inside <think> (or last CoT token before <msg> / </think>)
@@ -1332,7 +1401,7 @@ def build_three_bucket_masks(
 
     # Bucket 3: <msg> content tokens (only when speaking, strictly disjoint from gate_w & action_w)
     if has_msg and think_end > 0:
-        if msg_token_indices:
+        if msg_token_indices is not None:
             m_idx = [int(j) for j in msg_token_indices if 0 <= int(j) < think_end and int(j) not in g_set]
         else:
             m_idx = [j for j in range(think_end) if j not in g_set]
@@ -1513,6 +1582,11 @@ def ctde_ccg_update_group(
 
     logp_old_list = _cache(model)
     logp_ref_list = _cache(ref_model) if ref_model is not None else logp_old_list
+    # The recomputed log probabilities have to be those the tokens were drawn with, or every ratio is off from the start.
+    drift = [abs(a - b) for st, lp in zip(steps, logp_old_list) if st.logp_sampled is not None
+             for a, b in zip(lp.tolist(), st.logp_sampled, strict=True)]
+    logp_check = {"logp_replay_tokens": len(drift), "logp_replay_max_diff": max(drift, default=0.0),
+                  "logp_replay_mean_diff": sum(drift) / max(1, len(drift))}
 
     # Precompute group-wide bucket denominators so each bucket is normalized cleanly
     tot_act_tok = 0.0
@@ -1527,9 +1601,9 @@ def ctde_ccg_update_group(
             n_allowed,
             st.has_msg,
             cfg,
-            gate_token_indices=st.gate_token_indices or None,
-            msg_token_indices=st.msg_token_indices or None,
-            branch_token_indices=st.branch_token_indices or None,
+            gate_token_indices=st.gate_token_indices,
+            msg_token_indices=st.msg_token_indices,
+            branch_token_indices=st.branch_token_indices,
         )
         tot_act_tok += float(aw.sum().item())
         tot_gate_tok += float(gw.sum().item())
@@ -1560,9 +1634,9 @@ def ctde_ccg_update_group(
                 beta_act=kl_act_ctrl.beta,
                 beta_gate=kl_gate_ctrl.beta,
                 beta_msg=kl_msg_ctrl.beta,
-                gate_token_indices=st.gate_token_indices or None,
-                msg_token_indices=st.msg_token_indices or None,
-                branch_token_indices=st.branch_token_indices or None,
+                gate_token_indices=st.gate_token_indices,
+                msg_token_indices=st.msg_token_indices,
+                branch_token_indices=st.branch_token_indices,
                 act_denom=max(1.0, tot_act_tok),
                 gate_denom=max(1.0, tot_gate_tok),
                 msg_denom=max(1.0, tot_msg_tok),
@@ -1613,6 +1687,7 @@ def ctde_ccg_update_group(
             "msg_tokens": m_cnt,
             "grad_norm": grad_norm,
             "n_steps": len(steps),
+            **logp_check,
         }
 
     return last_m

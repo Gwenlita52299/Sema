@@ -928,6 +928,7 @@ def test_train_grpo_ctde_ccg_end_to_end_wiring(tmp_path, monkeypatch):
         ROOT / "configs/rl/ctde_ccg_v3.json",
         {
             "output_dir": str(out_dir),
+            "rollout_env": "eval",                         # the rollouts are made up here; tests/test_stage3.py has real ones
             "device": "cpu",
             "bf16_autocast": False,
             "gradient_checkpointing": False,

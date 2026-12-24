@@ -404,22 +404,7 @@ def mech_validator_audit(
             origin_pos = None
             if 0 <= t_enq < len(norm_steps) and sender_q in ROLES:
                 origin_pos = mv._char_pos(norm_steps[t_enq], sender_q)
-            if group is None and msg_q:
-                parsed_q = mv.parse_msg_header(msg_q)
-                if parsed_q and "cell" in parsed_q:
-                    hits = mv._match_device(
-                        sc, parsed_q["cell"], color=parsed_q.get("color"), obj_type=parsed_q.get("obj")
-                    )
-                    if hits:
-                        group = hits[0].get("group")
-                        if zone is None:
-                            zone = {"x": float(hits[0]["x"]), "y": float(hits[0]["y"]), "side_before": "left"}
-            task_contexts[n] = {
-                "open": True,
-                "group": group,
-                "zone": zone,
-                "origin_pos": origin_pos,
-            }
+            task_contexts[n] = mv.task_context(msg_q, sc, origin_pos, group=group, zone=zone)
 
     total = 0
     valid = 0

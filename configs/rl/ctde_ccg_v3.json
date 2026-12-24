@@ -30,6 +30,8 @@
  "stage": "ctde_ccg",
  "use_ccg10": true,
  "conflict_mechanism": "both",
+ "rollout_env": "live",
+ "terminal_potential": "keep",
  "num_iterations": 120,
  "ppo_epochs": 1,
  "lr": 2e-06,
