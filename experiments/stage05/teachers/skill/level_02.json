@@ -1,158 +1,290 @@
 {
- "best": 1.0,
+ "best": 0.9375,
  "history": [
   {
    "level": 2,
    "family": "skill",
-   "steps": 203006,
-   "min": 2.7,
+   "steps": 204346,
+   "min": 3.7,
    "win": {
-    "none": 0.56,
+    "none": 0.0,
     "fog": 0.0
    },
-   "temp": 0.5,
-   "first": 0.34,
-   "pace": 0.61,
-   "ok": 0.57,
-   "ent": 1.007,
-   "vloss": 0.048,
-   "kl": 0.018,
+   "temp": 0.0,
+   "first": 0.0,
+   "pace": 0.3,
+   "ok": 0.11,
+   "ent": 1.304,
+   "vloss": 0.01,
+   "kl": 0.0207,
    "sec": {
-    "play": 113,
-    "reward": 7,
-    "learn": 27
+    "play": 125,
+    "reward": 15,
+    "learn": 52
    }
   },
   {
    "level": 2,
    "family": "skill",
-   "steps": 400055,
-   "min": 5.0,
+   "steps": 400643,
+   "min": 6.5,
+   "win": {
+    "none": 0.06,
+    "fog": 0.0
+   },
+   "temp": 0.5,
+   "first": 0.02,
+   "pace": 0.6,
+   "ok": 0.57,
+   "ent": 1.343,
+   "vloss": 0.095,
+   "kl": 0.016,
+   "sec": {
+    "play": 232,
+    "reward": 27,
+    "learn": 94
+   }
+  },
+  {
+   "level": 2,
+   "family": "skill",
+   "steps": 602570,
+   "min": 9.2,
+   "win": {
+    "none": 0.5,
+    "fog": 0.0
+   },
+   "temp": 1.0,
+   "first": 0.21,
+   "pace": 0.72,
+   "ok": 0.78,
+   "ent": 1.136,
+   "vloss": 0.08,
+   "kl": 0.0201,
+   "sec": {
+    "play": 339,
+    "reward": 39,
+    "learn": 134
+   }
+  },
+  {
+   "level": 2,
+   "family": "skill",
+   "steps": 803438,
+   "min": 11.9,
    "win": {
     "none": 0.62,
     "fog": 0.0
    },
-   "temp": 0.5,
-   "first": 0.24,
-   "pace": 0.68,
-   "ok": 0.67,
-   "ent": 1.006,
-   "vloss": 0.044,
-   "kl": 0.0197,
+   "temp": 0.0,
+   "first": 0.4,
+   "pace": 0.74,
+   "ok": 0.72,
+   "ent": 0.897,
+   "vloss": 0.066,
+   "kl": 0.0171,
    "sec": {
-    "play": 211,
-    "reward": 13,
-    "learn": 59
+    "play": 443,
+    "reward": 51,
+    "learn": 175
    }
   },
   {
    "level": 2,
    "family": "skill",
-   "steps": 603119,
-   "min": 7.4,
+   "steps": 1003247,
+   "min": 14.4,
    "win": {
-    "none": 0.81,
+    "none": 0.62,
     "fog": 0.0
    },
-   "temp": 0.5,
-   "first": 0.54,
-   "pace": 0.67,
-   "ok": 0.68,
-   "ent": 0.551,
-   "vloss": 0.059,
-   "kl": 0.0111,
+   "temp": 1.0,
+   "first": 0.36,
+   "pace": 0.74,
+   "ok": 0.71,
+   "ent": 0.868,
+   "vloss": 0.08,
+   "kl": 0.021,
    "sec": {
-    "play": 314,
-    "reward": 20,
-    "learn": 91
+    "play": 543,
+    "reward": 63,
+    "learn": 213
    }
   },
   {
    "level": 2,
    "family": "skill",
-   "steps": 803690,
-   "min": 9.8,
-   "win": {
-    "none": 0.38,
-    "fog": 0.0
-   },
-   "temp": 0.5,
-   "first": 0.28,
-   "pace": 0.64,
-   "ok": 0.63,
-   "ent": 0.962,
-   "vloss": 0.047,
-   "kl": 0.0248,
-   "sec": {
-    "play": 409,
-    "reward": 25,
-    "learn": 129
-   }
-  },
-  {
-   "level": 2,
-   "family": "skill",
-   "steps": 1002391,
-   "min": 12.1,
+   "steps": 1203901,
+   "min": 17.0,
    "win": {
     "none": 0.56,
     "fog": 0.0
    },
-   "temp": 0.5,
-   "first": 0.15,
-   "pace": 0.67,
-   "ok": 0.64,
-   "ent": 1.224,
-   "vloss": 0.041,
-   "kl": 0.0227,
+   "temp": 1.0,
+   "first": 0.39,
+   "pace": 0.77,
+   "ok": 0.8,
+   "ent": 1.066,
+   "vloss": 0.079,
+   "kl": 0.0126,
    "sec": {
-    "play": 505,
-    "reward": 32,
-    "learn": 161
+    "play": 643,
+    "reward": 75,
+    "learn": 250
    }
   },
   {
    "level": 2,
    "family": "skill",
-   "steps": 1202629,
-   "min": 14.4,
+   "steps": 1400431,
+   "min": 19.6,
    "win": {
-    "none": 1.0,
-    "fog": 0.0
-   },
-   "temp": 0.5,
-   "first": 0.45,
-   "pace": 0.72,
-   "ok": 0.83,
-   "ent": 0.967,
-   "vloss": 0.045,
-   "kl": 0.0102,
-   "sec": {
-    "play": 601,
-    "reward": 38,
-    "learn": 191
-   }
-  },
-  {
-   "level": 2,
-   "family": "skill",
-   "steps": 1403539,
-   "min": 16.8,
-   "win": {
-    "none": 1.0,
+    "none": 0.62,
     "fog": 0.0
    },
    "temp": 0.0,
-   "first": 0.62,
-   "pace": 0.69,
-   "ok": 0.72,
-   "ent": 0.798,
-   "vloss": 0.018,
-   "kl": 0.0145,
+   "first": 0.46,
+   "pace": 0.76,
+   "ok": 0.78,
+   "ent": 0.876,
+   "vloss": 0.073,
+   "kl": 0.0164,
    "sec": {
-    "play": 698,
-    "reward": 43,
-    "learn": 232
+    "play": 743,
+    "reward": 86,
+    "learn": 290
+   }
+  },
+  {
+   "level": 2,
+   "family": "skill",
+   "steps": 1601979,
+   "min": 22.3,
+   "win": {
+    "none": 0.75,
+    "fog": 0.0
+   },
+   "temp": 0.0,
+   "first": 0.49,
+   "pace": 0.78,
+   "ok": 0.8,
+   "ent": 0.851,
+   "vloss": 0.059,
+   "kl": 0.0114,
+   "sec": {
+    "play": 852,
+    "reward": 98,
+    "learn": 330
+   }
+  },
+  {
+   "level": 2,
+   "family": "skill",
+   "steps": 1803280,
+   "min": 25.3,
+   "win": {
+    "none": 0.75,
+    "fog": 0.0
+   },
+   "temp": 0.5,
+   "first": 0.5,
+   "pace": 0.79,
+   "ok": 0.86,
+   "ent": 0.991,
+   "vloss": 0.027,
+   "kl": 0.0256,
+   "sec": {
+    "play": 967,
+    "reward": 111,
+    "learn": 375
+   }
+  },
+  {
+   "level": 2,
+   "family": "skill",
+   "steps": 2001702,
+   "min": 28.3,
+   "win": {
+    "none": 0.94,
+    "fog": 0.0
+   },
+   "temp": 0.5,
+   "first": 0.56,
+   "pace": 0.79,
+   "ok": 0.82,
+   "ent": 0.895,
+   "vloss": 0.04,
+   "kl": 0.0176,
+   "sec": {
+    "play": 1079,
+    "reward": 124,
+    "learn": 423
+   }
+  },
+  {
+   "level": 2,
+   "family": "skill",
+   "steps": 2201021,
+   "min": 31.3,
+   "win": {
+    "none": 0.75,
+    "fog": 0.12
+   },
+   "temp": 0.5,
+   "first": 0.54,
+   "pace": 0.79,
+   "ok": 0.84,
+   "ent": 0.782,
+   "vloss": 0.061,
+   "kl": 0.0101,
+   "sec": {
+    "play": 1196,
+    "reward": 137,
+    "learn": 470
+   }
+  },
+  {
+   "level": 2,
+   "family": "skill",
+   "steps": 2405065,
+   "min": 34.5,
+   "win": {
+    "none": 0.94,
+    "fog": 0.0
+   },
+   "temp": 0.0,
+   "first": 0.57,
+   "pace": 0.79,
+   "ok": 0.86,
+   "ent": 0.969,
+   "vloss": 0.03,
+   "kl": 0.019,
+   "sec": {
+    "play": 1316,
+    "reward": 151,
+    "learn": 521
+   }
+  },
+  {
+   "level": 2,
+   "family": "skill",
+   "steps": 2603094,
+   "min": 37.5,
+   "win": {
+    "none": 0.94,
+    "fog": 0.0
+   },
+   "temp": 0.0,
+   "first": 0.61,
+   "pace": 0.81,
+   "ok": 0.86,
+   "ent": 0.879,
+   "vloss": 0.034,
+   "kl": 0.013,
+   "sec": {
+    "play": 1431,
+    "reward": 164,
+    "learn": 569
    }
   }
  ]

@@ -86,7 +86,7 @@ class Shaping:
     """
     BETA, OWN, W_DOOR, R_WIN, C_DEATH, C_STEP = 0.05, 0.7, 1.0, 10.0, 2.0, 0.01
     W_GATE, W_STRAY = 1.0, 0.5
-    REACH_PX, AHEAD, LEAD = 48, 20, 12
+    REACH_PX, AHEAD, LEAD, BRUSH = 48, 20, 12, 10
 
     def __init__(self, level: int, devices: list, gamma: float):
         self.level, self.gamma = level, gamma
@@ -120,6 +120,16 @@ class Shaping:
                 near = [(min((math.hypot(d["x"] - self.route[t][2 * c], d["y"] - self.route[t][2 * c + 1]) for d in self.devices
                               if d["g"] == g and d["trig"]), default=1e9), c) for c in (0, 1)]
                 self.sync.append((t, g, None, g in opened[t], min(near)[1]))
+        k = 0
+        while k < len(self.sync):                          # brushing against a button on the way past is not something to repeat
+            t, g, _, _, who = self.sync[k]
+            back = next((e for e in self.sync[k + 1:] if e[1] == g), None)
+            if back and back[4] == who and back[0] - t <= self.BRUSH:
+                self.sync.remove(back)
+                del self.sync[k]
+                k = 0
+            else:
+                k += 1
         for i in self.pulleys:
             way = (ep["travel"][:, i] - self.travel0[i]) * 928               # it first sinks a little under whoever steps on it
             moved = np.flatnonzero(way * np.sign(way[np.abs(way).argmax()]) > 8)
@@ -629,6 +639,8 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                             at_t, *_, who = among[rng.integers(len(among))]
                             who = int(rng.integers(2)) if who is None else who
                         e["pause"] = [who, max(0, at_t - int(rng.integers(0, 25))), max(lags) + int(rng.integers(5, 40))]
+                    if not tune and first < 0.05 and rng.random() < 0.5:
+                        e["explore"] = [80, 0.2]             # no practice episode begins where the level does: get away from there
                     cfgs.append(e), info.append((None, cc))
                 else:
                     w = (1.1 - pace) ** 2                           # practise all of the route at once, more where it goes badly
