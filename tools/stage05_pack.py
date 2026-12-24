@@ -1,0 +1,50 @@
+"""Copy finished Stage 0.5 runs in half precision into the repository, or back.
+
+  .venv/bin/python tools/stage05_pack.py                 # checkpoints/stage05 -> experiments/stage05/teachers
+  .venv/bin/python tools/stage05_pack.py --restore       # the other way; tools/stage05_train.py --all then goes on from there
+
+The files keep their format: TeacherPolicy.from_checkpoint reads them as they are. Of the skills only the .raw.pt is kept, which
+is what the families start from.
+"""
+from __future__ import annotations
+
+import argparse
+import shutil
+from pathlib import Path
+
+import torch
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def cast(x, dtype):
+    if isinstance(x, dict):
+        return {k: cast(v, dtype) for k, v in x.items()}
+    return x.to(dtype) if isinstance(x, torch.Tensor) and x.is_floating_point() else x
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--runs", type=Path, default=ROOT / "checkpoints" / "stage05")
+    ap.add_argument("--packed", type=Path, default=ROOT / "experiments" / "stage05" / "teachers")
+    ap.add_argument("--restore", action="store_true")
+    a = ap.parse_args()
+    src, dst, dtype = (a.packed, a.runs, torch.float32) if a.restore else (a.runs, a.packed, torch.float16)
+    n = 0
+    for done in sorted(src.glob("*/level_*.done")):
+        fam, out = done.parent.name, dst / done.parent.name
+        weights = done.with_suffix(".raw.pt" if fam == "skill" else ".pt")
+        target = out / weights.name
+        if target.exists() and target.stat().st_mtime >= weights.stat().st_mtime:
+            continue
+        out.mkdir(parents=True, exist_ok=True)
+        torch.save(cast(torch.load(weights, map_location="cpu", weights_only=False), dtype), target)
+        for extra in (done, done.with_suffix(".json")):
+            shutil.copy(extra, out / extra.name)
+        n += 1
+    print(f"{n} runs copied to {dst}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
