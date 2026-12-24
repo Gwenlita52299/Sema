@@ -79,6 +79,36 @@ class Stage05Kernel(unittest.TestCase):
             self.assertTrue((fb[first:] > 0).all())
         self.run_env(4, fn)
 
+    def test_messages_the_oracle_is_taught_are_true(self):
+        """Level 4: Fireboy stands on the pulley before Watergirl makes it go up. Frozen for 50 steps, it must not say READY
+        before it is there. Level 3 needs no coordination: nothing to say."""
+        async def fn(env):
+            _, cc = s5.eval_set(4, "mech1", 6, 0)[2]
+            self.assertEqual((cc.private_delay_fb, cc.private_delay_wg), (50, 0))
+            acts = np.array(env.ref["actions"])
+            idle = np.zeros((60, 2), int)
+            eps = await env.play(None, [{"seed": 0, "actions": acts.tolist()},
+                                        {"seed": 0, "actions": idle.tolist(), "conflict": cc.to_js_config()}], comm=False)
+            say = env.shape.trace(eps[0])["say"]
+            pulley = next(e[0] for e in env.shape.sync if e[2] is not None)
+            self.assertIn(3, say[:pulley, 0])
+            self.assertTrue((env.shape.trace(eps[1], None, cc)["say"][:50, 0] == 0).all())
+        self.run_env(4, fn)
+
+        async def quiet(env):
+            ep = (await env.play(None, [{"seed": 0, "actions": env.ref["actions"]}], comm=False))[0]
+            self.assertEqual(int(env.shape.trace(ep)["say"].sum()), 0)
+        self.run_env(3, quiet)
+
+    def test_a_pause_keeps_one_character_still(self):
+        async def fn(env):
+            w = s5.Learner("no_comm_mlp").weights()
+            ep = (await env.play(w, [{"seed": 1, "pause": [1, 5, 20]}], comm=False))[0]
+            self.assertTrue((ep["actions"][5:25, 1] == 0).all())
+            self.assertTrue((ep["actions"][5:25, 0] != 0).any())
+            self.assertTrue(((ep["logp"][5:25, 1] < 0) & (ep["logp"][5:25, 1] > -6)).all())
+        self.run_env(6, fn)
+
     def test_an_episode_going_nowhere_is_stopped_early(self):
         async def fn(env):
             idle, ref = await env.play(None, [{"seed": 0, "stall": 20, "actions": [[0, 0]] * 100},
