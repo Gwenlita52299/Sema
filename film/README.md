@@ -26,7 +26,7 @@ python3 check_rules.py timeline.json
 python blind_sync_3d.py --render 0 1920 --out plates --res 960 --spp 6
 node composite.js plates video.mp4
 node render_audio.js score.wav
-ffmpeg -i video.mp4 -i score.wav -c:v copy -c:a aac -b:a 192k -movflags +faststart ../blind-sync-3d.mp4
+ffmpeg -i video.mp4 -i score.wav -c:v libx264 -crf 22 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart ../blind-sync-3d.mp4
 ```
 
 渲染可以中断后续渲（已有的帧会跳过）。提高 `--res` / `--spp` 可以得到更清晰的底片。
