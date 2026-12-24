@@ -225,16 +225,52 @@ def check_rl(rl: Path, start: Path) -> tuple[bool, str]:
     changed, n, size = weights_differ(start, last)
     finite = all(abs(m[k]) < 1e9 for m in ms for k in ("loss_total", "grad_norm", "critic_loss_total", "kl_act", "kl_gate", "kl_msg"))
     replay = max(m["logp_replay_max_diff"] for m in ms)
+    mean = sum(m["logp_replay_mean_diff"] * m["logp_replay_tokens"] for m in ms) / sum(m["logp_replay_tokens"] for m in ms)
+    # Token by token with a cache against all at once: the same up to rounding. bf16 rounds logits near 20 to 1/8, so single
+    # tokens differ by some 1e-2; `logp` repeats that comparison in float32.
+    bf16 = json.loads((rl / "grpo_config.json").read_text())["bf16_autocast"]
     buckets = [sum(m[f"{b}_tokens"] for m in ms) for b in ("act", "gate", "msg")]
     ok = (finite and changed > 0 and bool(forks) and same and all(buckets) and [m["partner_mode"] for m in ms] == PARTNERS[:len(ms)]
           and buckets[1] + sum(m["no_action_steps"] for m in ms) >= sum(m["n_steps"] for m in ms))
     answers, spoke, wrong = check_buckets(rl, eps)
-    ok = ok and wrong == 0 and 0 < spoke < answers
+    ok = ok and wrong == 0 and 0 < spoke < answers and (mean < 5e-3 if bf16 else replay < 1e-4)
     voi = "、".join(f"{m['voi']:+.4f}" for m in forks[:4])
     return ok, (f"{len(ms)} 次迭代，搭档 {[m['partner_mode'] for m in ms]}；{len(msgs)} 条消息，{len(forks)} 条做了真实分叉（VoI {voi}），"
                 f"分叉重放与主轨迹{'一致' if same else '**不一致**'}；动作/门控/内容 token {[int(b) for b in buckets]}，{answers} 条回答（{spoke} 条发言）逐条对照原文，{wrong} 条不符；"
-                f"{changed}/{n} 个张量有变化，最大 {size:.2e}；重算 logprob 最大差 {replay:.1e}；"
+                f"{changed}/{n} 个张量有变化，最大 {size:.2e}；重算 logprob 最大差 {replay:.1e}、平均差 {mean:.1e}（{'bf16' if bf16 else 'float32'}）；"
                 f"没有动作的回答 {sum(e['errors'].get('no_action', 0) for e in eps)} 次")
+
+
+def logp_precision(run: Path, answers: int = 3) -> None:
+    """The longest recorded answers of the real model, scored as the sampler does and as the update does, in bf16 and float32."""
+    import torch
+    import ccg10
+    import rl_grpo as rg
+    import train_grpo as tg
+    from train_sft import Labeller
+    from transformers import AutoModelForImageTextToText, AutoProcessor
+
+    cfg = tg.load_config(run / "configs" / "rl_real.json")
+    proc = AutoProcessor.from_pretrained(cfg.model)
+    model = AutoModelForImageTextToText.from_pretrained(cfg.model, dtype=torch.float32, use_kernels=False).eval()
+    group = tg.recorded_group(run / "rl_real" / "rollouts" / "iter_0000_L05")
+    labeller = Labeller(proc.tokenizer, action_mask=True, action_space="ccg10")
+    _, by_ep, _ = tg.build_group_batch(group, cfg, proc, labeller, cfg.grpo_cfg())
+    steps = sorted((s for ss in by_ep.values() for s in ss), key=lambda s: -s.target_ids.numel())[:answers]
+    diffs: dict[str, list[float]] = {"bf16": [], "float32": []}
+    for st in steps:
+        n, ids = st.target_ids.numel(), st.item["input_ids"][0].tolist()
+        prompt = {k: v[:, :-n] if v.dim() == 2 and v.shape[1] == len(ids) else v for k, v in st.item.items()}
+        for name, bf16 in (("bf16", True), ("float32", False)):
+            with torch.no_grad(), torch.autocast("cpu", torch.bfloat16, enabled=bf16):
+                dec = ccg10.CachedDecoder(model, prompt)
+                one = torch.stack([dec.feed()] + [dec.feed([t]) for t in ids[-n:-1]])
+                whole = tg._make_forward_fn("cpu", bf16)(model, st.item, n)
+            a, b = (rg.masked_token_logprobs(x, st.target_ids, st.mask_ids, temperature=cfg.temperature)[0] for x in (one, whole))
+            diffs[name] += (a - b).abs().tolist()
+    out = {"answers": len(steps), "tokens": len(diffs["bf16"]), **{k: {"max": max(v), "mean": sum(v) / len(v)} for k, v in diffs.items()}}
+    (run / "logp_real.json").write_text(json.dumps(out), encoding="utf-8")
+    print(out)
 
 
 def check(run: Path) -> list[tuple[str, bool, str]]:
@@ -260,6 +296,10 @@ def check(run: Path) -> list[tuple[str, bool, str]]:
                 f"读回不中断那次录下的轨迹和画面，第 1 次迭代后停下再续到第 3 次：策略权重最大差 {pol}，优化器 {opt}，Critic {crit}"))
     if (run / "rl_real" / "metrics.jsonl").exists():
         out.append(("Stage 3，真实 0.8B", *check_rl(run / "rl_real", run / "sft_real" / "final")))
+        lp = js("logp_real.json")
+        out.append(("Stage 3，真实 0.8B 的 logprob 用 float32 复算", lp["float32"]["max"] < 1e-4 and lp["tokens"] > 0,
+                    f"{lp['answers']} 条真实回答 {lp['tokens']} 个 token，逐 token 走缓存与整段一次算：float32 最大差 {lp['float32']['max']:.1e}，"
+                    f"bf16 最大差 {lp['bf16']['max']:.1e}、平均差 {lp['bf16']['mean']:.1e}，即差别来自 bf16 舍入"))
     s = js("sampler.json")
     out.append(("Other-Play 与 PLR 抽样", len(s["partners"]) == 3 and s["levels_drawn"] == 24 and s["max_prob_seen"] <= 0.15 + 1e-9
                 and not s["holdout_drawn"], f"搭档 {s['partners']}；24 关抽到 {s['levels_drawn']} 关，单关概率最高 {s['max_prob_seen']:.4f}"))
@@ -294,7 +334,7 @@ def report(run: Path) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=("setup", "batch", "sharpen", "sampler", "matrix", "report"))
+    ap.add_argument("what", choices=("setup", "batch", "sharpen", "sampler", "matrix", "logp", "report"))
     ap.add_argument("--run", type=Path, required=True)
     ap.add_argument("--model", default="")
     ap.add_argument("--device", default="cpu")
@@ -310,6 +350,8 @@ def main() -> int:
         sampler(a.run)
     elif a.what == "matrix":
         matrix(a.run)
+    elif a.what == "logp":
+        logp_precision(a.run)
     else:
         return report(a.run)
     return 0

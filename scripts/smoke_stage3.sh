@@ -90,6 +90,8 @@ if [ "$REAL" = 1 ]; then
   step --name sft_real --after batch -- $PY tools/train_sft.py --config "$RUN/configs/sft_real.json"
   step --name rl_real --after sft_real -- bash -c 'rm -rf "$1"; shift; exec "$@"' _ "$RUN/rl_real" \
     $PY tools/train_grpo.py --config "$RUN/configs/rl_real.json"
+  # 同样的回答在 bf16 和 float32 下各复算一次：分清 logprob 的差别是舍入还是代码错误。固定在 CPU 上算。
+  step --name logp_real --after rl_real -- $PY tools/smoke_stage3.py logp --run "$RUN"
 fi
 
 # 4. 终局势能的两种设置，在同一批能通关的参考轨迹上。

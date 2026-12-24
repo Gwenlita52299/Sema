@@ -1048,7 +1048,8 @@ def classify_update_skip(
     advs, _ = rg.compute_group_advantages(outcomes, grpo_cfg)
     has_adv_signal = any(abs(a.a_task) > 1e-12 or abs(a.a_eff) > 1e-12 for a in advs)
     skipped_empty = tokenized_steps == 0
-    skipped_zero_var = not has_adv_signal
+    # Stage ctde_ccg takes its advantages from the critic: equal returns in the group do not stop its update.
+    skipped_zero_var = not has_adv_signal and grpo_cfg.stage != "ctde_ccg"
     if skipped_empty and skipped_zero_var:
         reason = "zero_variance_and_empty_data"
     elif skipped_empty:
