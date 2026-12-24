@@ -279,26 +279,7 @@
       return { applied: false, reason: "nominal_phase_A", theta: cfg.phase_theta,
                flipped_groups: [], touched_devices: 0 };
     }
-    let touched = 0;
-    for (let i = 0; i < s.objects.length; i++) {
-      const o = s.objects[i];
-      if (!o || !o.options || !o.options.properties) continue;
-      const gid = o.options.properties.group;
-      if (gid == null || !flipSet.has(String(gid))) continue;
-      const nextState = o.state ? 0 : 1;
-      try {
-        if (typeof o.setState === "function") {
-          o.setState(nextState);
-        } else if (typeof o.state === "number" || typeof o.state === "boolean") {
-          o.state = typeof o.state === "boolean" ? !!nextState : nextState;
-        }
-        if (typeof o.running === "boolean") o.running = !!nextState;
-        if (o.signal && typeof o.signal.dispatch === "function") {
-          o.signal.dispatch(nextState, o);
-        }
-        touched += 1;
-      } catch (_e) {}
-    }
+    const touched = window.__semaInvertGroups(s, Array.from(flipSet));
     s.__semaPhaseFlipped = true;
     return {
       applied: touched > 0,

@@ -11,6 +11,10 @@
 //       from = snapshot name (default: the state at the first call), obs = false, minSteps = 0 (repeat the episode list
 //       until this many decision steps are done), keepEnd = false (leave the last state instead of restoring),
 //       onFrame(step, frame): called after every frame (tests)}
+//       Per episode also: conflict (conflict_scenarios.py), jitter [fb, wg] px, from = snapshot name with t0 = decision steps
+//       played before it (counts for the time left, delays and messages), maxLen = stop after so many steps, explore [n, eps] =
+//       in the first n steps a uniformly random action with probability eps (logp is that of the mixture).
+//       travel = true: also dev0 (device states at the start), t0 and travel Float32 [T][devices] (pulley difference/928, joint travel/5, else state); privileged.
 // result: {v, obsVersion, steps, frames, episodes: [{seed, outcome, steps, endFrame, actions, logp, states, events, obs?}]}
 //   outcome "success" | "death" | "timeout"; the episode ends with the step in which the engine reports it (both doors up
 //   and level ended, or a character dying), so no decision is taken after that. endFrame = frame within that step.
@@ -211,13 +215,53 @@
     return w instanceof Float32Array ? w : new Float32Array(w);
   }
 
+  // The no-communication teacher (tools/train_teacher.py StrongNoCommGRUActor): [obs 384, elapsed] -> 240 relu -> 128 relu
+  // -> GRU(128) -> 10 action logits. Order: W [in][out] and b of enc1, enc2, input gates (r|z|n), hidden gates (r|z|n), head.
+  var GH = 128, GIN = OBS_DIM_V2 + 1;
+  var N_WEIGHTS_GRU = GIN * HIDDEN + HIDDEN + HIDDEN * GH + GH + 2 * (GH * 3 * GH + 3 * GH) + GH * N_ACT + N_ACT;
+  var gruNet = null;
+  function loadGru(w) {
+    var n = gruNet;
+    if (!n) {
+      if (!wasmMod) wasmMod = new WebAssembly.Module(wasmBytes());
+      var ex = new WebAssembly.Instance(wasmMod).exports, buf = ex.mem.buffer, at = 64;
+      n = gruNet = { gru: true, ex: ex, inDim: OBS_DIM_V2 };
+      [["w1", GIN * HIDDEN], ["b1", HIDDEN], ["w2", HIDDEN * GH], ["b2", GH], ["wi", GH * 3 * GH], ["bi", 3 * GH],
+       ["wh", GH * 3 * GH], ["bh", 3 * GH], ["wo", GH * OUT], ["bo", OUT], ["in0", GIN], ["in1", GIN], ["e1", HIDDEN], ["e2", GH],
+       ["gi", 3 * GH], ["gh", 3 * GH], ["s0", GH], ["s1", GH], ["y", OUT], ["yb", OUT]].forEach(function (d) {
+        n["p_" + d[0]] = at; n[d[0]] = new Float32Array(buf, at, d[1]); at += Math.ceil(d[1] * 4 / 64) * 64;
+      });
+      n.x = n.in0.subarray(0, OBS_DIM_V2); n.x1 = n.in1.subarray(0, OBS_DIM_V2);
+    }
+    var o = 0;
+    ["w1", "b1", "w2", "b2", "wi", "bi", "wh", "bh"].forEach(function (k) { n[k].set(w.subarray(o, o + n[k].length)); o += n[k].length; });
+    for (var i = 0; i < GH; i++, o += N_ACT) n.wo.set(w.subarray(o, o + N_ACT), i * OUT);        // padded to 16 outputs
+    n.bo.set(w.subarray(o, o + N_ACT));
+    n.s0.fill(0); n.s1.fill(0);
+    return n;
+  }
+  function gruStep(n, inp, pin, s, ps, y, py) {
+    var ex = n.ex, gi = n.gi, gh = n.gh;
+    inp[OBS_DIM_V2] = Math.max(0, Math.min(1, 1 - inp[11]));
+    n.e1.set(n.b1); ex.layer(pin, n.p_w1, GIN, n.p_e1, HIDDEN); ex.relu(n.p_e1, HIDDEN);
+    n.e2.set(n.b2); ex.layer(n.p_e1, n.p_w2, HIDDEN, n.p_e2, GH); ex.relu(n.p_e2, GH);
+    gi.set(n.bi); ex.layer(n.p_e2, n.p_wi, GH, n.p_gi, 3 * GH);
+    gh.set(n.bh); ex.layer(ps, n.p_wh, GH, n.p_gh, 3 * GH);
+    for (var i = 0; i < GH; i++) {
+      var r = 1 / (1 + Math.exp(-gi[i] - gh[i])), z = 1 / (1 + Math.exp(-gi[GH + i] - gh[GH + i]));
+      s[i] = (1 - z) * Math.tanh(gi[2 * GH + i] + r * gh[2 * GH + i]) + z * s[i];
+    }
+    y.set(n.bo); ex.layer(ps, n.p_wo, GH, py, OUT);
+  }
+
   var nets = {};
   var wasmMod = null;
   function loadNet(weights) {
     var w = toFloats(weights), inDim = 0;
+    if (w.length === N_WEIGHTS_GRU) return loadGru(w);
     if (w.length === N_WEIGHTS) inDim = OBS_DIM;
     else if (w.length === N_WEIGHTS_V2) inDim = OBS_DIM_V2;
-    else throw new Error("[SemaRollout] expected " + N_WEIGHTS + " (v1) or " + N_WEIGHTS_V2 + " (v2) weights, got " + w.length);
+    else throw new Error("[SemaRollout] expected " + N_WEIGHTS + " (v1) or " + N_WEIGHTS_V2 + " (v2) or " + N_WEIGHTS_GRU + " (GRU) weights, got " + w.length);
     var n = nets[inDim];
     if (!n) {
       if (!wasmMod) wasmMod = new WebAssembly.Module(wasmBytes());
@@ -249,6 +293,10 @@
   }
 
   function forward2(n) {                                   // (n.x, n.x1) -> (n.y, n.yb) bit-exact register-tiled batch=2
+    if (n.gru) {
+      gruStep(n, n.in0, n.p_in0, n.s0, n.p_s0, n.y, n.p_y); gruStep(n, n.in1, n.p_in1, n.s1, n.p_s1, n.yb, n.p_yb);
+      return;
+    }
     n.ex.mlp2(n.p_x, n.p_x1, n.p_wp1, n.p_b1, n.p_h1, n.p_h1b,
               n.p_wp2, n.p_b2, n.p_h2, n.p_h2b,
               n.p_wp3, n.p_b3, n.p_y, n.p_yb, n.inDim, n.p_nzOff, n.p_nzA, n.p_nzB);
@@ -462,18 +510,8 @@
     var ov = conflict.group_phase_overrides || {}, flips = conflict.flip_groups || [], flipSet = {};
     for (var k = 0; k < flips.length; k++) flipSet[flips[k]] = 1;
     for (var g in ov) if (ov[g]) flipSet[parseInt(g, 10)] = 1;
-    for (var i = 0; i < lv.devices.length; i++) {
-      var d = lv.devices[i], o = d.o;
-      if (d.groupInt !== null && flipSet[d.groupInt]) {
-        var nextState = o.state ? 0 : 1;
-        try {
-          if (typeof o.setState === "function") o.setState(nextState);
-          else if (typeof o.state === "number" || typeof o.state === "boolean") o.state = typeof o.state === "boolean" ? !!nextState : nextState;
-          if (typeof o.running === "boolean") o.running = !!nextState;
-          if (o.signal && typeof o.signal.dispatch === "function") o.signal.dispatch(nextState, o);
-        } catch (_e) {}
-      }
-    }
+    var turned = Object.keys(flipSet);
+    if (turned.length) window.__semaInvertGroups(lv.s, turned);
   }
 
   function observeV2(x, lv, role, step, maxSteps, q, conflict, commEnabled, dagNodes) {
@@ -526,14 +564,16 @@
     if (inc) {
       wpX = inc.tx; wpY = inc.ty; wpKind = inc.commId === 2 ? 2 : 1;
     } else if (dagNodes && dagNodes.length) {
-      var visOn = {}, cleared = {}, totalMs = 0, clearedMs = 0;
+      var visOn = {}, visRecv = {}, cleared = {}, totalMs = 0, clearedMs = 0;
       for (var di = 0; di < lv.devices.length; di++) {
         var dv = lv.devices[di];
         if (dv.groupInt === null) continue;
         var dvb = dv.body, dvx = dvb ? -dvb.m_xf.p.x * TILE : dv.x, dvy = dvb ? -dvb.m_xf.p.y * TILE : dv.y;
         if (fogOn && Math.hypot(dvx - px, dvy - py) > fogR) continue;
-        if (+dv.o.state) visOn[dv.groupInt] = 1;
+        if (dv.o.signal == null) visRecv[dv.groupInt] = +dv.o.state ? 1 : 0;
+        else if (+dv.o.state) visOn[dv.groupInt] = 1;
       }
+      for (var vg in visRecv) visOn[vg] = visRecv[vg];     // what is open counts, not the position of its lever
       for (var ni = 0; ni < dagNodes.length; ni++) {
         var nd = dagNodes[ni];
         if (nd.milestone) totalMs++;
@@ -1119,7 +1159,10 @@
     }
     return function () {
       if (g._paused || g._kickstart || !g.forceSingleUpdate || g.state._pendingState || !clock.frameWith(loop, logic)) {
-        throw new Error("[SemaRollout] the game is not in its normal loop");
+        var st = lv.s;
+        throw new Error("[SemaRollout] the game is not in its normal loop: " + JSON.stringify({ paused: g._paused, kickstart: g._kickstart,
+          single: g.forceSingleUpdate, pending: g.state._pendingState, raf: clock.getState().rafQ.length, ended: st.ended,
+          up: [st.door1.isUp, st.door2.isUp], dying: [st.pers1.dying, st.pers2.dying] }));
       }
     };
   }
@@ -1137,7 +1180,7 @@
 
   function terminal(s) {
     if (s.pers1.dying || s.pers2.dying) return "death";
-    return s.ended && s.door1.isUp && s.door2.isUp ? "success" : null;
+    return s.ended ? "success" : null;                     // ended is set in the frame in which both doors are up; a door may sink again within that same frame
   }
 
   function base64(ta) {
@@ -1169,6 +1212,12 @@
     out[0] = best; out[1] = Math.log(probs[best] / sum);
   }
   function choose(y, greedy, rand, out) { chooseRange(y, 0, N_ACT, greedy, rand, out); }
+  function chooseMixed(y, eps, rand, out) {                // (1 - eps) * policy + eps * uniform; out[1] is the log prob of the mixture
+    choose(y, false, rand, out);
+    if (rand() < eps) out[0] = Math.floor(rand() * N_ACT);
+    for (var i = 0, sum = 0; i < N_ACT; i++) sum += probs[i];
+    out[1] = Math.log((1 - eps) * probs[out[0]] / sum + eps / N_ACT);
+  }
 
   function chooseActionOnly(y, greedy, rand) {             // bit-exact action selection without logp when !record
     var best = 0, i, sum = 0, bVal = y[0];
@@ -1254,7 +1303,7 @@
           }
           if (!outcome) {
             if (pers1.dying || pers2.dying) { outcome = "death"; endFrame = f; }
-            else if (s.ended && d0.d.isUp && d1.d.isUp) { outcome = "success"; endFrame = f; }
+            else if (s.ended) { outcome = "success"; endFrame = f; }
           }
         }
         sync(lv);
@@ -1286,6 +1335,7 @@
     var commLogp = trackComm ? new Float32Array(maxSteps * 2) : null;
     var wantObs = !!cfg.obs, obs = wantObs ? new Float32Array(maxSteps * 2 * curObsDim) : null;
     var scratch0 = n ? n.x : new Float32Array(curObsDim), scratch1 = n ? n.x1 : new Float32Array(curObsDim);
+    var travel = cfg.travel ? new Float32Array(maxSteps * lv.devObjs.length) : null;     // for the centralized critic only
     scratch0.fill(0); scratch1.fill(0);
     var frame = lv.frame, pers1 = s.pers1, pers2 = s.pers2, b1 = pers1.body.data, b2 = pers2.body.data;
     var cur1 = pers1.cursors, cur2 = pers2.cursors, d0 = lv.doors[0], d1 = lv.doors[1];
@@ -1295,28 +1345,33 @@
     for (var e = 0; e < eps.length || total < minSteps; e++) {
       var ep = eps[e % eps.length], seed = (ep.seed | 0) + Math.imul(Math.floor(e / eps.length), 7919), rand = rng(seed);
       var conflict = ep.conflict || cfg.conflict || null;
-      if (e > 0 || fromCfg) {
-        snaps.restore(start);
+      var t0 = ep.t0 | 0;                                  // decision steps already played before the start state
+      if (e > 0 || fromCfg || ep.from) {
+        var epStart = ep.from ? snaps.get(ep.from) : start;
+        if (!epStart) throw new Error("[SemaRollout] unknown snapshot " + ep.from);
+        snaps.restore(epStart);
         s.sounds = qSounds; pers1.bodyParts = qP0; pers2.bodyParts = qP1;
       }
       if (conflict || ep.jitter) applyConflictStart(lv, conflict, ep.jitter);
+      if (n && n.gru) { n.s0.fill(0); n.s1.fill(0); }
       var q = trackComm ? makeTaskQueue() : null;
       var delayFb = conflict ? (conflict.private_delay_fb || 0) : 0;
       var delayWg = conflict ? (conflict.private_delay_wg || 0) : 0;
       var fogR = (conflict && conflict.fog_enabled) ? (conflict.fog_radius_px || (conflict.fog_radius_tiles || 6) * TILE) : 0;
       var record = e < eps.length || keepAll, outcome = null, endFrame = null, events = record ? [] : null, T = 0;
       if (record) for (var di = 0; di < nDev; di++) was[di] = +devObjs[di].state || 0;
+      var dev0 = record && travel ? Array.from(was) : null;
       var forced = ep.actions || null, forcedComm = ep.commActions || null;
-      var limit = forced ? Math.min(maxSteps, forced.length) : maxSteps;
+      var limit = Math.min(maxSteps - t0, forced ? forced.length : maxSteps, ep.maxLen || maxSteps);
       for (; T < limit && !outcome; T++) {
-        if (q && commMode) queueDeliver(q, T);
+        if (q && commMode) queueDeliver(q, T + t0);
         if (n || wantObs) {
           if (obsVer === 2) {
-            observeV2(scratch0, lv, 0, T, maxSteps, q, conflict, commMode, dagNodes);
-            observeV2(scratch1, lv, 1, T, maxSteps, q, conflict, commMode, dagNodes);
+            observeV2(scratch0, lv, 0, T + t0, maxSteps, q, conflict, commMode, dagNodes);
+            observeV2(scratch1, lv, 1, T + t0, maxSteps, q, conflict, commMode, dagNodes);
           } else {
-            observe(scratch0, lv, 0, 1 - T / maxSteps, true);
-            observe(scratch1, lv, 1, 1 - T / maxSteps, true);
+            observe(scratch0, lv, 0, 1 - (T + t0) / maxSteps, true);
+            observe(scratch1, lv, 1, 1 - (T + t0) / maxSteps, true);
           }
           if (wantObs) { obs.set(scratch0, (T * 2) * curObsDim); obs.set(scratch1, (T * 2 + 1) * curObsDim); }
         }
@@ -1324,7 +1379,8 @@
         var a0, a1;
         for (var role = 0; role < 2; role++) {
           var yOut = n ? (role === 0 ? n.y : n.yb) : null;
-          if (yOut) choose(yOut, greedy, rand, pick);
+          if (yOut && ep.explore && T < ep.explore[0]) chooseMixed(yOut, ep.explore[1], rand, pick);
+          else if (yOut) choose(yOut, greedy, rand, pick);
           else { pick[0] = Math.floor(rand() * N_ACT); pick[1] = -Math.log(N_ACT); }
           if (forced) { pick[0] = forced[T][role]; pick[1] = 0; }
           if (role === 0) a0 = pick[0]; else a1 = pick[0];
@@ -1337,11 +1393,11 @@
             if (record) { commActions[T * 2 + role] = cPick[0]; commLogp[T * 2 + role] = cPick[1]; }
             if (commMode && cPick[0] > 0) {
               var tgt = (cPick[0] === 1 || cPick[0] === 2) ? nearestGroupTarget(lv, role, fogR) : { group: null, tx: 0, ty: 0 };
-              queueSend(q, role, cPick[0], T, tgt.group, tgt.tx, tgt.ty);
+              queueSend(q, role, cPick[0], T + t0, tgt.group, tgt.tx, tgt.ty);
             }
           }
         }
-        var ka = ACTIONS[T < delayFb ? 0 : a0], kb = ACTIONS[T < delayWg ? 0 : a1];
+        var ka = ACTIONS[T + t0 < delayFb ? 0 : a0], kb = ACTIONS[T + t0 < delayWg ? 0 : a1];
         for (var f = 0; f < 12; f++) {
           if ((f & 1) === 0) {
             var sl = f >> 1, ba = ka[sl], bb = kb[sl];
@@ -1358,7 +1414,7 @@
           }
           if (!outcome) {
             if (pers1.dying || pers2.dying) { outcome = "death"; endFrame = f; }
-            else if (s.ended && d0.d.isUp && d1.d.isUp) { outcome = "success"; endFrame = f; }
+            else if (s.ended) { outcome = "success"; endFrame = f; }
           }
         }
         sync(lv);
@@ -1369,12 +1425,18 @@
           states[k + 4] = -b2.m_xf.p.x * TILE; states[k + 5] = -b2.m_xf.p.y * TILE;
           states[k + 6] = -b2.m_linearVelocity.x; states[k + 7] = -b2.m_linearVelocity.y;
           states[k + 8] = doorProg(d0); states[k + 9] = doorProg(d1);
+          if (travel) for (var dt = 0; dt < nDev; dt++) {
+            var dd = lv.devices[dt];
+            travel[T * nDev + dt] = dd.travelKind === 1 ? (dd.p2.m_xf.p.y - dd.p1.m_xf.p.y) * TILE / 928
+              : dd.travelKind === 2 ? dd.joint.GetJointTranslation() / 5 : +dd.o.state || 0;
+          }
         }
       }
       total += T; frames += T * 12;
       if (record) {
         var rec = { seed: seed, outcome: outcome || "timeout", steps: T, endFrame: endFrame, actions: base64(actions.subarray(0, T * 2)),
                     logp: base64(logp.subarray(0, T * 2)), states: base64(states.subarray(0, T * NS)), events: events };
+        if (travel) { rec.t0 = t0; rec.dev0 = dev0; rec.travel = base64(travel.subarray(0, T * nDev)); }
         if (wantObs) rec.obs = base64(obs.subarray(0, T * 2 * curObsDim));
         if (trackComm) {
           rec.commActions = base64(commActions.subarray(0, T * 2));
@@ -1405,7 +1467,7 @@
     if (!start) throw new Error("[SemaRollout] unknown snapshot " + cfg.from);
     var hasEpSpecial = false;
     for (var ei = 0; ei < eps.length; ei++) {
-      if (eps[ei].conflict || eps[ei].jitter || eps[ei].commActions) { hasEpSpecial = true; break; }
+      if (eps[ei].conflict || eps[ei].jitter || eps[ei].commActions || eps[ei].from || eps[ei].t0 || eps[ei].maxLen || eps[ei].explore) { hasEpSpecial = true; break; }
     }
     var realSounds = s.sounds, realParts0 = s.pers1.bodyParts, realParts1 = s.pers2.bodyParts, realLog = console.log;
     var normal = shortcuts(lv);
@@ -1427,7 +1489,7 @@
   window.__semaBatchRollout = rollout;
   window.__semaBatchRollout.spec = { obsVersion: OBS_VERSION, obsDim: OBS_DIM, obsDimV2: OBS_DIM_V2, hidden: HIDDEN, out: OUT,
                                      nActions: N_ACT, nComm: N_COMM, commPrimitives: COMM_PRIMITIVES,
-                                     weights: N_WEIGHTS, weightsV2: N_WEIGHTS_V2,
+                                     weights: N_WEIGHTS, weightsV2: N_WEIGHTS_V2, weightsGru: N_WEIGHTS_GRU,
                                      stateFields: STATE_FIELDS, framesPerStep: SLOTS * FRAMES_PER_SLOT, actions: ACTIONS };
   window.__semaBatchRollout.bodyOf = bodyOf;
   window.__semaBatchRollout.observe = function (role, left) {           // the observation of the current state (v1, Stage 0 tests)

@@ -367,6 +367,7 @@ def _visible_groups_from_mech(
         raw_g = mech.get("groups") or {}
         return frozenset(int(g) for g, v in raw_g.items() if int(v) != 0)
     vis: set[int] = set()
+    recv: dict[int, bool] = {}   # a door in view says whether the group is open; its lever does not (Mech II, theta = B)
     for dev in mech.get("devices") or ():
         if dev.get("g") is None:
             continue
@@ -374,9 +375,12 @@ def _visible_groups_from_mech(
         if dx is None or dy is None:
             continue
         if conflict_cfg.is_device_visible(own_pos, (float(dx), float(dy))):
-            if int(dev.get("state", 0)) != 0:
+            on = int(dev.get("state", 0)) != 0
+            if not dev.get("trig") and "state" in dev:
+                recv[int(dev["g"])] = on
+            elif on:
                 vis.add(int(dev["g"]))
-    return frozenset(vis)
+    return frozenset({g for g in vis if recv.get(g, True)} | {g for g, on in recv.items() if on})
 
 
 def build_actor_obs(
