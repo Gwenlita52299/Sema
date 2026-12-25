@@ -1,0 +1,97 @@
+{
+ "best": 0.8333333333333334,
+ "history": [
+  {
+   "level": 16,
+   "family": "view",
+   "steps": 202151,
+   "min": 2.8,
+   "win": {
+    "none": 0.75,
+    "mech1": 0.67,
+    "open": 0.38
+   },
+   "temp": 0.5,
+   "first": 0.58,
+   "pace": 0.46,
+   "ok": 0.09,
+   "ent": 0.484,
+   "vloss": 0.002,
+   "kl": 0.0154,
+   "sec": {
+    "play": 97,
+    "reward": 12,
+    "learn": 28
+   }
+  },
+  {
+   "level": 16,
+   "family": "view",
+   "steps": 400954,
+   "min": 5.4,
+   "win": {
+    "none": 0.88,
+    "mech1": 0.67,
+    "open": 0.38
+   },
+   "temp": 1.0,
+   "first": 0.46,
+   "pace": 0.61,
+   "ok": 0.58,
+   "ent": 0.596,
+   "vloss": 0.005,
+   "kl": 0.0147,
+   "sec": {
+    "play": 188,
+    "reward": 23,
+    "learn": 70
+   }
+  },
+  {
+   "level": 16,
+   "family": "view",
+   "steps": 601545,
+   "min": 8.0,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "open": 0.5
+   },
+   "temp": 0.5,
+   "first": 0.59,
+   "pace": 0.72,
+   "ok": 0.85,
+   "ent": 0.555,
+   "vloss": 0.004,
+   "kl": 0.0222,
+   "sec": {
+    "play": 277,
+    "reward": 33,
+    "learn": 114
+   }
+  },
+  {
+   "level": 16,
+   "family": "view",
+   "steps": 802416,
+   "min": 10.6,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "open": 0.5
+   },
+   "temp": 0.5,
+   "first": 0.68,
+   "pace": 0.78,
+   "ok": 0.93,
+   "ent": 0.46,
+   "vloss": 0.0,
+   "kl": 0.0043,
+   "sec": {
+    "play": 367,
+    "reward": 44,
+    "learn": 161
+   }
+  }
+ ]
+}
