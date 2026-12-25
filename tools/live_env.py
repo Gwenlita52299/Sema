@@ -220,6 +220,7 @@ class LivePool:
     def __init__(self, pages: int = 1, headless: bool = True, call_timeout_s: float = CALL_TIMEOUT_S):
         self.n, self.headless, self.call_timeout_s = int(pages), headless, float(call_timeout_s)
         self._mgrs: list[Any] = [None] * self.n
+        self._crash: list[Any] = [None] * self.n           # one future per browser, done when its page has crashed
 
     # ---------------------------------------------------------------- lifetime
 
@@ -247,6 +248,18 @@ class LivePool:
             self._loop.close()
             self._launcher.stop()
 
+    async def _or_crash(self, i: int, coro) -> Any:
+        """The result of `coro`, or an error as soon as page i crashes: playwright leaves a call to a crashed page waiting."""
+        task, crash = asyncio.ensure_future(coro), self._crash[i]
+        try:
+            await asyncio.wait({task} if crash is None else {task, crash}, return_when=asyncio.FIRST_COMPLETED)
+            if not task.done():
+                raise PageError("the page crashed")
+            return task.result()
+        finally:
+            if not task.done():
+                task.cancel()
+
     def _wait(self, coro) -> Any:
         from playwright.async_api import Error
 
@@ -254,7 +267,7 @@ class LivePool:
         try:
             return future.result(self.call_timeout_s + 30)  # the loop itself may hang
         except (Error, TimeoutError, ConnectionError) as exc:
-            raise PageError(f"{type(exc).__name__}: {exc or f'no answer after {self.call_timeout_s:g} s'}") from exc
+            raise PageError(f"{type(exc).__name__}: {str(exc) or f'no answer after {self.call_timeout_s:g} s'}") from exc
 
     def discard(self, i: int) -> None:
         """Close browser i; the next `open` starts a new one."""
@@ -284,7 +297,7 @@ class LivePool:
         if conflict is not None and conflict.level != lv:
             raise ValueError(f"conflict scenario of level {conflict.level} on level {lv}")
         self._wait(self._load(i, lv, int(seed)))
-        env = LiveGameEnv(self._wait, self._mgrs[i].page, lv, conflict)
+        env = LiveGameEnv(lambda coro: self._wait(self._or_crash(i, coro)), self._mgrs[i].page, lv, conflict)
         call = env._call
         call(_PAGE_JS)
         call("cfg => window.__semaRec.setConflictConfig(cfg)", conflict.to_js_config() if conflict else None)
@@ -306,6 +319,8 @@ class LivePool:
             self._mgrs[i] = m
             await m._launch_browser()
             await m._install_page_scripts()
+            crash = self._crash[i] = self._loop.create_future()
+            m.page.on("crash", lambda *_: crash.done() or crash.set_result(True))
         page = self._mgrs[i].page
         await page.goto(f"{self._base}?level={level}&sema_seed={seed}&sema_clock=fixed", wait_until="domcontentloaded")
         t0 = time.monotonic()

@@ -317,3 +317,140 @@ def test_all_episodes_lost_or_a_broken_model_stops_the_run(played, tmp_path):
         played(tmp_path / "a", lambda k, n: True)
     with pytest.raises(bs.PolicyError, match="a bug"):
         played(tmp_path / "b", lambda k, n: False, Echo(lambda n: ValueError("a bug")))
+
+
+# ---------------------------------------------------------------- the real game
+
+ASK = "<think>\nfb@4,5 aim:stride_l@3,5\n<msg>NEED green platform @5,4: my route is completely blocked here</msg>\n</think>\n\n"
+SILENT = "<think>\nfb@4,5 aim:hold@3,5\n</think>\n\n"
+WRITES_ON = "<think>\nfb@4,5 aim:hold@3,5 and so on"           # the token limit: no action
+
+
+class Scripted:
+    """Answers from the prompt's text and the seed alone. Not from the pictures: gems and liquids move from the moment a page
+    has loaded, so two loads of a level differ in a few pixels, whatever the sampler does."""
+
+    def __init__(self, tok):
+        self.tok, self.sizes = tok, []
+
+    def generate(self, reqs):
+        import random
+        import zlib
+
+        self.sizes.append(len(reqs))
+        out = []
+        for r in reqs:
+            text = zlib.crc32(np.asarray(r.inputs["input_ids"][0].tolist(), dtype=np.int64).tobytes())
+            rng = random.Random(f"{r.seed}/{text}")
+            u, a = rng.random(), ccg10.ccg10_string(rng.randrange(10))
+            say = WRITES_ON if u < 0.1 else (ASK if u < 0.6 else SILENT) + a
+            ids = self.tok.encode(say, add_special_tokens=False)
+            out.append(bs.Answer(ids, [-rng.random() for _ in ids], None, {}))
+        return out
+
+
+@pytest.fixture(scope="module")
+def game(tmp_path_factory):
+    """play(pages, batch, breaks) -> (group, estimator, report, folder): four episodes of training level 5 with forks."""
+    import critic_ccg as cc
+    import ctde_rollout as cr
+    import live_env
+    import train_grpo as tg
+    import voi_estimator as ve
+    from transformers import AutoProcessor
+
+    if not (live_env.GW / "games" / "benchmark").exists() or not (MODEL / "tokenizer_config.json").is_file():
+        pytest.skip("needs third_party games and the released model's processor")
+    proc = AutoProcessor.from_pretrained(MODEL)
+    cfg = tg.load_config(ROOT / "configs/rl/ctde_ccg_v3.json", {
+        "device": "cpu", "conflict_mechanism": "none", "smoke_level": 5, "smoke_ref_prefix": True, "verify_forks": True, "group_size": 4,
+        "cap": 6, "voi_h_star": 3})
+    torch.manual_seed(0)
+    critic = cc.CCGPrivilegedCritic(state_dim=cc.AugmentedStateEncoder().dim, hidden_dim=32)
+
+    def play(pages, batch, breaks=None, timeout=180.0):
+        out, report = tmp_path_factory.mktemp("group"), {}
+        est = ve.OnlineVoIEstimator(ve.VoIConfig(h_star=3, max_extra_rollout_ratio=10.0, enforce_rollout_budget=True), critic=critic)
+        backend = Scripted(proc.tokenizer)
+        with bs.BatchService(batch, wait_ms=20) as service, live_env.LivePool(pages, call_timeout_s=timeout) as pool:
+            if breaks:
+                breaks(pool)
+            group = cr.collect_group(pool, 5, cfg, bs.BatchedPolicy(service, backend, proc, image_loader=cr.open_image), None, critic, est,
+                                     out, 0, "cpu", report)
+        return group, est, report, out, backend
+
+    return play
+
+
+def same_group(a, b):
+    """Every field of every episode, except the log probabilities' last bits, which this backend does not have."""
+    import json
+
+    assert len(a) == len(b) == 4
+    for (x, _), (y, _) in zip(a, b):
+        assert json.dumps(x, sort_keys=True) == json.dumps(y, sort_keys=True)
+
+
+def test_pages_and_batches_do_not_change_an_episode(game, tmp_path):
+    import json
+
+    one, est1, *_ = game(1, 1)
+    many, est4, report, out, backend = game(3, 4)
+    same_group(one, many)
+    assert max(backend.sizes) > 2                          # pages did share batches
+    assert (est1.fork_count, est1.total_fork_steps, est1.total_main_steps) == (est4.fork_count, est4.total_fork_steps, est4.total_main_steps)
+    msgs = [m for e, _ in many for m in e["critic"]["messages"]]
+    forks = [m for m in msgs if m["forked"]]
+    assert forks and all(m["check"][k] for m in forks for k in ("same_start", "same_rewards", "same_critic_states", "same_tokens", "same_pictures"))
+    # Answers without an action: counted, and as many as there are in the log.
+    logged = sum(bool(s[r].get("no_action")) for e, _ in many for s in e["steps_log"] for r in ("fb", "wg"))
+    assert logged > 0 and logged == sum(e["errors"].get("no_action", 0) for e, _ in many)
+    assert report == {"page_failures": 0, "episodes_lost": 0, "pages": 3} and not (out / "page_failures.json").exists()
+    assert [json.loads((out / f"L05_g{k:02d}.json").read_text())["episode"] for k in range(4)] == [0, 1, 2, 3]
+
+
+def test_a_browser_that_crashes_and_one_that_hangs(game):
+    """One renderer is killed and another loops for ever, in the middle of an episode. The group comes out as without them."""
+    import json
+
+    def breaks(pool):
+        import asyncio
+
+        opened, lock, load = [], threading.Lock(), pool.open
+
+        def broken(i, *a, **k):
+            env = load(i, *a, **k)
+            with lock:
+                nth = len(opened)
+                opened.append(i)
+            step, count = env.step, [0]
+
+            def go(*aa):
+                count[0] += 1
+                if count[0] == 7 and nth == 0:             # the reference takes five steps, then the policy plays
+                    async def crash():
+                        s = await env._page.context.new_cdp_session(env._page)
+                        await s.send("Page.crash")
+
+                    asyncio.run_coroutine_threadsafe(crash(), pool._loop)
+                if count[0] == 7 and nth == 1:
+                    pool.call_timeout_s = 5.0
+                    try:
+                        env._call("() => { while (true) {} }")
+                    finally:
+                        pool.call_timeout_s = 60.0
+                return step(*aa)
+
+            env.step = go
+            return env
+
+        pool.open = broken
+
+    good, est, *_ = game(3, 4)
+    got, est2, report, out, _ = game(3, 4, breaks, 60.0)
+    same_group(good, got)
+    assert est.total_main_steps == est2.total_main_steps and est.fork_count == est2.fork_count
+    assert report["page_failures"] == 2 and report["episodes_lost"] == 0
+    log = json.loads((out / "page_failures.json").read_text())
+    assert len(log) == 2 and not any(x["lost"] for x in log) and sorted(x["error"] for x in log) == [
+        "TimeoutError: no answer after 5 s", "the page crashed"]
