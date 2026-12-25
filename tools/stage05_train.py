@@ -48,6 +48,12 @@ import train_teacher as tt  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REFS = ROOT / "configs" / "stage0" / "ref_actions.json"
+# Levels whose skill was not won once with the reward as it is for the others. All practice begins where the reference run was, so
+# what only goes wrong on the own way there was never met: a button left before its gate stays open (30), or before the partner
+# is through (15), cost nothing; standing on a button, valued by a critic that never sees it end, looked good for ever (23).
+# Here a gate that is lost costs its reward and holds up the route, a button may be left only when the partner is through, and
+# practice that gets nowhere counts as failed.
+STRICT = (15, 23, 30)
 FAMILIES = ("oracle_comm", "no_comm_gru", "oracle_comm_gru", "no_comm_mlp")
 VIEW = "view"                                              # sees every gate, also the inverted ones: what the families imitate first
 COMM = ("oracle_comm", "oracle_comm_gru")                  # each side has the same two networks: with and without a memory
@@ -100,6 +106,7 @@ class Shaping:
     W_GATE, W_STRAY = 1.0, 0.5
     REACH_PX, AHEAD, LEAD, BRUSH = 48, 20, 12, 10
     direct = False
+    strict = False                                         # see STRICT
 
     def __init__(self, level: int, devices: list, gamma: float):
         self.level, self.gamma = level, gamma
@@ -116,7 +123,7 @@ class Shaping:
         self.travel0 = None                                # pulley positions at the start of the level
         self.gates = None                                  # [t] groups that are open along the reference run
         self.route = None                                  # [t][fb x, y, wg x, y] along the reference run
-        self.devices, self.sync, self.stay = devices, [], []       # see find_sync()
+        self.devices, self.sync, self.stay, self.holds = devices, [], [], []       # see find_sync()
         self.cache: dict = {}
         sp = self.p.sidecar["spawn"]
         self.spawn = np.array([sp["fb"][0], sp["fb"][1], 0, 0, sp["wg"][0], sp["wg"][1], 0, 0, 0, 0], np.float32)
@@ -149,6 +156,9 @@ class Shaping:
             if len(moved):
                 self.sync.append((int(moved[0]) + 1, None, i, True, None))
         self.sync.sort(key=lambda e: e[0])
+        # From when until when the reference run needs a group open.
+        self.holds = [(t, next((e[0] for e in self.sync if e[0] > t and e[1] == g and not e[3]), len(opened)), g)
+                      for t, g, _, state, _ in self.sync if g is not None and state]
         self.stay = []                                     # per moment and character: until when it stayed around that place
         for t, *_ in self.sync:
             gone = [np.flatnonzero(np.hypot(*(self.route[t:, 2 * c:2 * c + 2] - self.route[t, 2 * c:2 * c + 2]).T) > 2 * self.REACH_PX)
@@ -160,6 +170,10 @@ class Shaping:
         so is what is open before the reference had opened it."""
         now = (g in on) == (g in self.gates[t]) or (self.direct and g in on and not any(g in x for x in self.gates[:t + 1]))
         return now or (g not in on and any(d["g"] == g and d["type"] == "wind" for d in self.devices))
+
+    def lost(self, on: frozenset, t: int) -> int:
+        """How many groups are shut that the route needs open at point t and for some time after, having been opened before."""
+        return sum(a <= t < b - self.AHEAD and g not in on for a, b, g in self.holds)
 
     def to_door(self, role: str, x: float, y: float, on: frozenset) -> float | None:
         """Cost of the way to the character's door on the tile graph as the gates are now; None: no way, or not on the graph."""
@@ -239,10 +253,10 @@ class Shaping:
                 if at and k:
                     # As far as the next moment that has not happened, or at which it would let the partner down.
                     stop = next((e[0] for e in self.sync if e[0] >= at[c] and (
-                        e in todo[0] or e in todo[1] or (e[4] in (c, None) and (e[1] is None or not e[3]) and at[1 - c] < e[0] - self.LEAD))),
+                        e in todo[0] or e in todo[1] or (e[4] in (c, None) and (e[1] is None or not e[3]) and at[1 - c] < e[0] - (0 if self.strict else self.LEAD)))),
                         len(self.route))
                     lo, hi = at[c] + 1, min(at[c] + self.AHEAD, stop, len(self.route) - 1) + 1
-                    if hi > lo:
+                    if hi > lo and not (self.strict and self.lost(on, at[c])):
                         q = self.route[lo:hi, 2 * c:2 * c + 2]
                         hit = np.flatnonzero((q[:, 0] - r[4 * c]) ** 2 + (q[:, 1] - r[4 * c + 1]) ** 2 <= self.REACH_PX ** 2)
                         if len(hit):
@@ -291,6 +305,8 @@ class Shaping:
             phi[k] = base + self.W_DOOR * (1.5 * min(r[8], r[9]) + 0.5 * max(r[8], r[9]))
             if flipped and self.gates is not None:
                 phi[k] += self.W_GATE * sum(self.right(g, on, min(at)) for g in flipped)
+            if self.strict and at:
+                phi[k] -= self.W_GATE * self.lost(on, min(at))
             prog[k] = len(cleared) / n_nodes, frontier
             opened.append(on)
             for g in on:
@@ -685,7 +701,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
     if direct is None:                                     # the families keep to what was right for the policy they imitate
         direct = bool(init and torch.load(init, map_location="cpu", weights_only=False).get("direct", False))
     async with env:
-        env.shape.direct = direct
+        env.shape.direct, env.shape.strict = direct, level in STRICT
         env.shape.C_STEP = 0.002 if tune else Shaping.C_STEP
         starts = env.starts if backplay else []
         pace = np.zeros(len(starts))                       # per start state: route covered / route that the reference covers
@@ -763,7 +779,8 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                                   "s": env.shape.critic(ep, tr, cc, env.H),
                                   # Practice that ran its length goes on in the critic. An episode stopped because nobody got anywhere
                                   # has failed: with the critic's estimate, standing still would vouch for its own value for ever.
-                                  "cut": k is not None and ep["outcome"] == "timeout" and ep["t0"] + T < env.H})
+                                  "cut": k is not None and ep["outcome"] == "timeout" and ep["t0"] + T < env.H
+                                  and not (env.shape.strict and tr["route"] - starts[k]["t0"] < T // 5)})
                 steps += T
             mean_len = 0.8 * mean_len + 0.2 * float(np.mean([e["steps"] for e in eps]))
             frac = min(1.0, steps / max_steps)

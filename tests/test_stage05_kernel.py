@@ -110,6 +110,22 @@ class Stage05Kernel(unittest.TestCase):
             self.assertLessEqual(env.shape.trace(ep)["route"], t_lever)
         self.run_env(9, fn)
 
+    def test_a_gate_that_must_stay_open_holds_up_the_route(self):
+        async def fn(env):
+            ref = (await env.play(None, [{"seed": 0, "actions": env.ref["actions"]}], comm=False))[0]
+            loose = env.shape.trace(ref, None, None)
+            env.shape.strict = True
+            strict = env.shape.trace(ref, None, None)
+            # The reference run never loses one; some progress only counts a few steps later, when the partner is through.
+            self.assertAlmostEqual(float(strict["r"].sum()), float(loose["r"].sum()), places=2)
+            self.assertEqual(strict["route"], loose["route"])
+            t = next(a for a, _, g in env.shape.holds if g == 1) + 20               # group 1 is pushed once and stays open
+            shut = [(s, f, i, 0 if env.shape.group[i] == 1 else v) for s, f, i, v in ref["events"]]
+            without = env.shape.trace(dict(ref, events=shut), None, None)
+            self.assertLess(without["route"], t)
+            self.assertEqual(env.shape.lost(frozenset({3}), t), 1)
+        self.run_env(30, fn)
+
     def test_practice_in_fog_starts_with_what_was_seen_on_the_way(self):
         """Level 4: the first observation of a practice episode is the one that the way from the beginning has there."""
         async def fn(env):
