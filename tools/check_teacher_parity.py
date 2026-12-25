@@ -40,7 +40,8 @@ import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
 
 REPLAY_TOL = 1e-5                           # largest difference of a probability on identical observations (float32, JS and torch)
-LIVE_TOL = 1e-4                             # with observations of its own: message targets are rounded to 0.1 px on the way
+OBS_TOL = 1e-4                              # message targets are rounded to 0.1 px on the way; nothing else in the observation differs
+LIVE_TOL = 1e-3                             # what that rounding may do to a probability
 JITTER = (7, -11)
 
 
@@ -108,6 +109,13 @@ def compare(pool: le.LivePool, page: int, policy: Any, level: int, conflict: cs.
 
     env = pool.open(page, level, br.level_seed(level), conflict=conflict, jitter_px=JITTER)
     comm, q = gtd.TeacherComm(level, se.load_sidecar(level), conflict), sf.TaskQueue()
+    looks, look = [], env.teacher_obs
+
+    def teacher_obs(*args: Any) -> list[float]:
+        looks.append(look(*args))
+        return looks[-1]
+
+    env.teacher_obs = teacher_obs
     fn, live, sent = fn_for(env, comm), [], np.zeros((n, 2), int)
     masked = mute = repeats = hidden = 0
     sidecar = se.load_sidecar(level)
@@ -143,7 +151,9 @@ def compare(pool: le.LivePool, page: int, policy: Any, level: int, conflict: cs.
     fn = fn_for(rec_env, gtd.TeacherComm(level, se.load_sidecar(level), conflict))
     want = [np.concatenate(at_temperature(fn(r, rec_env.get_step_record(), q0, t), temp)) for t in range(n) for r in le.ROLES]
     d = np.abs(np.array(live) - np.array(want))
+    o = np.abs(np.float32(looks) - same["obs"][:n].reshape(2 * n, -1))
     res["live"] = {"steps": n, "action": float(d[:, :10].max()), "message": float(d[:, 10:].max()),
+                   "observation": float(o[:, 358:].max()), "observation_outside_queue_and_dag": float(o[:, :358].max()),
                    "messages_sent": int((sent > 0).sum()), "no_text_form": mute, "repeated_or_nothing_near": repeats, "suppressed": hidden,
                    "greedy_action_not_safe": round(masked / (2 * n), 4)}
 
@@ -157,7 +167,8 @@ def compare(pool: le.LivePool, page: int, policy: Any, level: int, conflict: cs.
             bad += int(out.action_id != greedy["actions"][t, i] or out.comm_id != greedy["commActions"][t, i])
     res["greedy"] = {"steps": greedy["n"], "different_choices": bad}
     res["ok"] = bool(max(res["replay"]["action"], res["replay"]["message"]) <= REPLAY_TOL
-                     and max(res["live"]["action"], res["live"]["message"]) <= LIVE_TOL and not bad)
+                     and max(res["live"]["action"], res["live"]["message"]) <= LIVE_TOL
+                     and res["live"]["observation"] <= OBS_TOL and not res["live"]["observation_outside_queue_and_dag"] and not bad)
     return res
 
 
@@ -188,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     ok = not failed and all(r["ok"] for r in rows)
     if a.out:
         a.out.parent.mkdir(parents=True, exist_ok=True)
-        a.out.write_text(json.dumps({"ok": ok, "replay_tolerance": REPLAY_TOL, "live_tolerance": LIVE_TOL, "episodes": rows}, indent=1),
+        a.out.write_text(json.dumps({"ok": ok, "replay_tolerance": REPLAY_TOL, "live_tolerance": LIVE_TOL, "observation_tolerance": OBS_TOL, "episodes": rows}, indent=1),
                          encoding="utf-8")
     print("same as in training" if ok else "DIFFERENT FROM TRAINING")
     return 0 if ok else 1
