@@ -11,6 +11,7 @@ Computes policy-invariant joint DAG-PBRS potential:
 
 and team reward:
     r_team = r_win + (gamma * Phi(s_{t+1}) - Phi(s_t)) - c_step - c_death * I[died_t]
+with Phi(s_{t+1}) = 0 when the step wins or loses the level (terminal_potential "zero", the default).
 
 Properties guaranteed & unit-tested:
   1. Strict 24-train-level guard (holdout levels raise PermissionError).
@@ -690,6 +691,8 @@ class DAGPBRS:
         `dead_end`: the episode is over without a win or a death (soft lock). Never set it for a step limit.
         `phi_end` is the raw Phi of a state the episode ends in, else 0: r_team under "zero" is r_team under "keep"
         minus gamma * phi_end, so both settings can be compared on one trajectory.
+        Under "keep" a finished episode's return holds gamma^T * Phi(s_T), which pays back part of c_death: with all
+        milestones of level 5 cleared Phi is 7.9, more than c_death.
         """
         phi_t = self.potential(state_t)
         phi_tp1 = self.potential(state_tp1)
