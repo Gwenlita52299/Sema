@@ -697,6 +697,9 @@ class DAGPBRS:
         phi_t = self.potential(state_t)
         phi_tp1 = self.potential(state_tp1)
         phi_end = phi_tp1 if (won or died or dead_end) else 0.0
+        # "zero": the potential of a finished episode is 0. Otherwise its return keeps gamma^T * Phi(s_T), which pays back part
+        # of c_death: with all milestones of level 5 cleared Phi is 7.9, more than c_death. An episode that was cut off by the
+        # step limit has not ended in this sense and keeps its potential.
         if self.config.terminal_potential == "zero":
             phi_tp1 -= phi_end
         r_shape = float(self.config.gamma * phi_tp1 - phi_t)

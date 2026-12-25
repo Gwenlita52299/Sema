@@ -772,12 +772,11 @@ def test_dagger_goes_on_from_the_teachers_state(tmp_path):
 
 def test_dagger_success_of_the_teacher_is_not_the_vlms(tmp_path):
     env = MockSnapshotEnv(5)
-    step, n = env.step, [0]
+    step = env.step
 
     def step_to_success(a_fb, a_wg):
-        n[0] += 1
         rec = step(a_fb, a_wg)
-        if n[0] >= 15:
+        if env.t >= 10:
             rec = {**rec, "mechanisms": {**rec["mechanisms"], "terminal": "success"}}
         return rec
 
@@ -786,7 +785,7 @@ def test_dagger_success_of_the_teacher_is_not_the_vlms(tmp_path):
         env, _idle_vlm, _right_teacher, episode="ep", sidecar=_make_level5_sidecar(), frames_dir=tmp_path,
         cfg=dr.DaggerConfig(levels=(5,)), seed=7, dag_dist_fn=lambda lv, r, rec: 999.0)
     assert res["segments"][0].teacher_outcome == "success"
-    assert (res["vlm_outcome"], n[0]) == ("dag_corridor_deviation", 15)
+    assert (res["vlm_outcome"], env.t) == ("dag_corridor_deviation", 10)
 
 
 def test_dagger_private_freeze_is_not_a_stall():

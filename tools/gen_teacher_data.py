@@ -411,15 +411,19 @@ class TeacherComm:
         fog = self.conflict_cfg.fog_radius_px if self.conflict_cfg is not None and self.conflict_cfg.fog_enabled else math.inf
         best, best_d, gate = None, math.inf, False
         for d in (rec.get("mechanisms") or {}).get("devices") or ():
-            if d.get("g") is None or d.get("x") is None:
+            at = (d.get("x"), d.get("y"))
+            if at[0] is None:                              # buttons and levers have no sprite position; the id has the place
+                at = (str(d.get("id") or "").partition("@")[2].split(",") + [None])[:2]
+            if d.get("g") is None or not at[0] or at[1] is None:
                 continue
+            xy = (float(at[0]), float(at[1]))
             m = re.match(r"\s*([+-]?\d+)", str(d["g"]))
-            dist = math.hypot(float(d["x"]) - pos[0], float(d["y"]) - pos[1])
+            dist = math.hypot(xy[0] - pos[0], xy[1] - pos[1])
             is_gate = not d.get("trig")
             if not m or dist > fog or (gate and not is_gate):
                 continue
             if dist < best_d or (is_gate and not gate):
-                best, best_d, gate = (int(m.group(1)), (float(d["x"]), float(d["y"]))), dist, is_gate
+                best, best_d, gate = (int(m.group(1)), xy), dist, is_gate
         return best
 
     def _target(self, task: dict[str, Any]) -> tuple[int | None, tuple[float, float]]:

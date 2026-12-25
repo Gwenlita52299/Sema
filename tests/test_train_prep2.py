@@ -109,6 +109,34 @@ def test_a_new_node_is_progress_and_a_repeated_one_is_not():
     assert judge("pool_death", steps, detail=died, cleared=frozenset({"exit_fb"}))[0] == ["no_progress"]
 
 
+def test_what_happens_without_the_teacher_is_not_its_progress():
+    """A door that was already opening, or a ride on a platform: the same as for a pair that stands still."""
+    trig = dr.FailureTrigger("pool_death", 12, "fb", {"died": ["fb"]})
+    entry = dr.RingMetaEntry(t=0, queue_snap={}, hist_by_role={}, step_rec=rec())
+    far, door = [rec(fb=towards_goal(8))] * 30, frozenset({"group3_open"})
+
+    def reasons(steps, cleared, idle):
+        return dr.judge_recovery(5, trig, entry, steps, cleared, cfg=dr.DaggerConfig(levels=(5,)), sidecar=SIDE, idle=idle)[0]
+
+    here = [rec()] * 30
+    assert reasons(here, door, (here, frozenset())) == [] and reasons(here, door, (here, door)) == ["no_progress"]
+    assert reasons(far, frozenset(), (here, frozenset())) == [] and reasons(far, frozenset(), (far, frozenset())) == ["no_progress"]
+
+
+def test_signals_without_a_task_are_counted(tmp_path):
+    """The trained teachers say READY without a request. It cannot be sent as text; the takeover says how often."""
+    from test_data_sft_dagger_v3 import MockSnapshotEnv, _idle_vlm, _make_level5_sidecar
+
+    def teacher(role, _rec, _q, _t):
+        return {"action_probs": [0.91] + [0.01] * 9, "comm_id": gtd.COMM_PRIMITIVES.index("READY") if role == "fb" else 0}
+
+    res = dr.run_dagger_episode(
+        MockSnapshotEnv(5), _idle_vlm, teacher, episode="ep", sidecar=_make_level5_sidecar(), frames_dir=tmp_path,
+        cfg=dr.DaggerConfig(levels=(5,), max_rewinds_per_ep=1), seed=7, dag_dist_fn=lambda *_a: 999.0,
+        comm_header_fn=lambda *_a: (None, None))
+    assert res["segments"][0].untasked_signals == 30 and res["segments"][0].samples == []
+
+
 def test_each_trigger_has_its_own_way_to_be_over():
     p = towards_goal(8)
     good = [rec(fb=p)] * 30
@@ -265,6 +293,16 @@ def test_intervals_resample_episodes_not_messages():
     assert hi2 - lo2 < 0.2 < hi - lo
     assert m.spearman_rho_ci95[0] <= m.spearman_rho <= m.spearman_rho_ci95[1]
     assert gate(evs[:20]).per_horizon["8"].sign_accuracy_ci95 is None      # one episode has no spread between episodes
+
+
+def test_the_point_estimate_decides_not_the_interval():
+    evs = [event(f"s{k // 4}", k % 4, g, pred=-g if k < 56 else g) for k in range(400) for g in [(1 if k % 2 else -1) * (1 + 0.01 * k)]]
+    cfg = ve.VoIConfig(horizons=(8,), spearman_threshold=0.0, bootstrap_resamples=300)
+    res = ve.run_offline_calibration_gate(evs, cfg=cfg)
+    lo, hi = res.per_horizon["8"].sign_accuracy_ci95
+    assert res.per_horizon["8"].sign_accuracy == pytest.approx(0.86) and lo < 0.85 < hi and res.passed is True
+    worse = [dataclasses.replace(e, delta_j_inf=-e.delta_j_inf) if 56 <= k < 61 else e for k, e in enumerate(evs)]
+    assert ve.run_offline_calibration_gate(worse, cfg=cfg).passed is False
 
 
 def test_ranks_agree_with_the_point_estimate():

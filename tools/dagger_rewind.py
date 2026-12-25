@@ -447,10 +447,13 @@ def judge_recovery(
     cfg: DaggerConfig,
     sidecar: dict[str, Any],
     dag_dist_fn: Callable[[int, str, dict[str, Any]], float | None] | None = None,
+    idle: tuple[Sequence[dict[str, Any]], frozenset[str]] = ((), frozenset()),
 ) -> tuple[list[str], dict[str, Any]]:
     """Why a takeover in which nobody died is not a recovery (empty list: it is one), and the numbers behind that.
 
-    `steps` are the records after each of the teacher's steps, `cleared` the nodes completed by the end.
+    `steps` are the records after each of the teacher's steps, `cleared` the nodes completed by the end. `idle` is the same
+    for both standing still from the snapshot on (`idle_run`): a door that was already opening, a fall or a ride on a
+    platform is not what the teacher did, and does not count.
     """
     end = steps[-1]
     role = trigger.role
@@ -482,9 +485,12 @@ def judge_recovery(
     # An exit counts while its character is there and everything before it is done: walking past the door is not progress.
     nodes = dp.load_skeleton(level)
     here = cleared_nodes(level, end, frozenset(), None)
-    new = [n for n in sorted(cleared - start.cleared)
+    new = [n for n in sorted(cleared - start.cleared - idle[1])
            if nodes.nodes_by_id[n].kind != "exit" or (n in here and nodes.predecessors[n] <= cleared)]
     gain = {r: distance_gain(level, r, start.step_rec, start.cleared, steps) for r in ("fb", "wg")}
+    for r, g in gain.items():
+        if g is not None and idle[0]:
+            gain[r] = g - max(0.0, distance_gain(level, r, start.step_rec, start.cleared, idle[0]) or 0.0)
     known = [g for g in gain.values() if g is not None]
     closer = bool(known) and max(known) >= cfg.min_progress_tiles and sum(known) >= cfg.min_progress_tiles
     detail.update(new_nodes=new, gain_tiles={r: None if g is None else round(g, 2) for r, g in gain.items()})
@@ -514,12 +520,28 @@ class RecoverySegment:
     teacher_outcome: str       # "recovered" | "success" (both used) | "death" | "softlock" | "not_recovered"
     samples: list[dict[str, Any]]
     invalid_msgs_suppressed: int
+    # READY / RELEASE / ACK of the teacher that had no task to refer to and were not sent
+    untasked_signals: int = 0
     reject_reasons: list[str] = field(default_factory=list)    # the first one is the one it is counted under
     judgement: dict[str, Any] = field(default_factory=dict)
     cleared: frozenset[str] = frozenset()
     # What the episode continues with: the game is in the state the teacher left, not the one the VLM failed in.
     queue: sf.TaskQueue = field(default_factory=sf.TaskQueue, repr=False)
     hist_by_role: dict[str, list[dict[str, Any]]] = field(default_factory=lambda: {"fb": [], "wg": []}, repr=False)
+
+
+def idle_run(env: Any, start: RingMetaEntry, start_devices: dict[str, dict[str, Any]] | None,
+             steps: int) -> list[tuple[dict[str, Any], frozenset[str]]]:
+    """Records and completed nodes if both stand still from here on. Leaves the game at the end of that."""
+    out: list[tuple[dict[str, Any], frozenset[str]]] = []
+    cleared = start.cleared
+    for _ in range(steps):
+        rec = env.step(0, 0)
+        if (rec.get("mechanisms") or {}).get("terminal"):
+            break
+        cleared = cleared_nodes(env.level, rec, cleared, start_devices)
+        out.append((rec, cleared))
+    return out
 
 
 def run_teacher_takeover(
@@ -553,6 +575,9 @@ def run_teacher_takeover(
     entry = ring.restore(ring_steps_ago)
     if entry is None:
         return None
+    still = idle_run(env, entry, start_devices, MAX_RECOVERY_STEPS)
+    if ring.restore(ring_steps_ago) is not entry:
+        raise RuntimeError("the snapshot is gone after the idle run")
 
     rng = random.Random(seed + trigger.t * 97)
     q = gtd._task_queue_restore(entry.queue_snap)
@@ -565,6 +590,7 @@ def run_teacher_takeover(
     samples: list[dict[str, Any]] = []
     pending_validations: list[tuple[int, str, str, dict[str, Any] | None, int]] = []
     invalid_suppressed = 0
+    untasked = 0
     after: list[dict[str, Any]] = []                       # the record after each of the teacher's steps
     cleared = entry.cleared
     dead_end = sl.SoftlockWatch(list(sidecar.get("softlocks") or []))
@@ -608,6 +634,10 @@ def run_teacher_takeover(
                     ref_id = q.task_to_ack(role) if comm_prim == "ACK" else max(q.open)
                     raw_header = gtd.build_comm_header(comm_prim, task_ref=ref_id)
                     task_info = {"open": True, "group": q.open[ref_id].get("group"), "from": q.open[ref_id]["from"]} if raw_header else None
+
+            # Heard by the partner in training, but a text message has to name its task.
+            untasked += int(comm_prim in ("READY", "RELEASE", "ACK") and not raw_header
+                            and not any((k["from"] == role) == (comm_prim == "RELEASE") for k in q.open.values()))
 
             tier: str | None = None
             proposed_msg: str | None = None
@@ -699,8 +729,10 @@ def run_teacher_takeover(
             break
 
     if teacher_outcome == "not_recovered":
+        same = still[:len(after)]
+        idle = ([rec for rec, _ in same], same[-1][1] if same else entry.cleared)
         reasons, judgement = judge_recovery(env.level, trigger, entry, after, cleared, cfg=cfg, sidecar=sidecar,
-                                            dag_dist_fn=dag_dist_fn) if after else (["no_steps_left"], {})
+                                            dag_dist_fn=dag_dist_fn, idle=idle) if after else (["no_steps_left"], {})
         if not reasons:
             teacher_outcome = "recovered"
     else:
@@ -736,6 +768,7 @@ def run_teacher_takeover(
         teacher_outcome=teacher_outcome,
         samples=kept_samples,
         invalid_msgs_suppressed=invalid_suppressed,
+        untasked_signals=untasked,
         reject_reasons=reasons,
         judgement=judgement,
         cleared=cleared,
@@ -991,6 +1024,7 @@ def collect_recoveries(
             "teacher_outcomes": [s.teacher_outcome for s in res["segments"]],
             "segments": [{"trigger": s.trigger.trigger_type, "role": s.trigger.role, "t": s.trigger.t, "rewind_to": s.rewind_to_t,
                           "teacher_steps": s.teacher_steps, "outcome": s.teacher_outcome, "reasons": s.reject_reasons,
+                          "untasked_signals": s.untasked_signals,
                           **s.judgement} for s in res["segments"]],
             "recovery_steps": sum(s.teacher_steps for s in used), "samples": len(res["recovery_samples"]),
         })
@@ -1021,6 +1055,10 @@ def collect_recoveries(
         "accepted": len(good),
         "acceptance_rate": round(len(good) / len(segs), 4) if segs else None,
         "rejected": count(s["reasons"][0] for s in segs if s not in good),
+        # The teacher's READY / RELEASE / ACK without a task, which its partner heard in training and cannot hear here. These
+        # rejections may be due to that; the others are not.
+        "rejected_with_lost_signals": count(s["reasons"][0] for s in segs if s not in good and s["untasked_signals"]),
+        "takeovers_with_lost_signals": sum(s["untasked_signals"] > 0 for s in segs),
         "all_reject_reasons": count(x for s in segs for x in s["reasons"]),
         "outcomes_by_trigger": {k: count(s["outcome"] for s in segs if s["trigger"] == k)
                                 for k in sorted({s["trigger"] for s in segs})},
