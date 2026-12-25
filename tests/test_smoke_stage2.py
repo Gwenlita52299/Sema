@@ -123,10 +123,11 @@ class TestContext(TempCase):
         self.assertIsNone(sf.extract_cot("no reasoning"))
 
     def test_history_is_served_as_it_was_trained(self):
-        """Same text in a packed chunk, in the server request and in a single-step sample; the CoT of the past included."""
+        """Same text in the window of a chunk, in the server request and in a single-step sample; the CoT of the past included."""
         r = rows(self.tmp)
         chunk = ps.pack_trajectories(r, chunk_size=4, prompt_style="v3")[0]
-        msgs, _ = ts.packed_chunk_chat(chunk)
+        msgs = ts.chunk_windows(chunk)[3][0]               # step s3 sees s2 and nothing before it
+        self.assertEqual([m["role"] for m in msgs], ["system", "user", "assistant", "user", "assistant"])
         a = chunk["steps"][2]
         url = (a["global_image"], a["ego_image"])
         served = es.build_messages("fb", 5, [{"url": url, "extra": "", "action": a["action"], "msg": a["msg"],

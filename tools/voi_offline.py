@@ -34,6 +34,7 @@ import critic_ccg as cc  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
 import gen_teacher_data as gtd  # noqa: E402
 import mech_validator as mv  # noqa: E402
+import prompt_contract as pc  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
 import voi_estimator as ve  # noqa: E402
@@ -82,7 +83,7 @@ def vlm_decider(env: Any, policy: Callable[..., tuple], prompt_style: str) -> De
 class Track:
     """What the critic and the reward need to remember along one trajectory."""
 
-    def __init__(self, env: Any, max_steps: int, terminal_potential: str = "keep"):
+    def __init__(self, env: Any, max_steps: int, terminal_potential: str = dp.DAGPBRSConfig.terminal_potential):
         self.level, self.max_steps = env.level, max_steps
         self.pbrs = dp.get_dag_pbrs(env.level, dp.DAGPBRSConfig(terminal_potential=terminal_potential))
         self.enc, self.terminal_potential, self.phi_end = cc.AugmentedStateEncoder(), terminal_potential, 0.0
@@ -154,7 +155,8 @@ def play_branch(env: Any, decide: Decide, track: Track, q: sf.TaskQueue, t0: int
     on = group is not None and any(mv._group_state(m, group) == 1 != g0 for m in meta)
     return ve.BranchRollout(seed=xi, rewards=rewards, values=[0.0] * len(rewards), dones=dones, tau_event=tau,
                             s_tilde_start=start, s_tilde_steps=states, full_episode_return=ret,
-                            terminal_phi=track.phi_end, terminal_potential=track.terminal_potential), on
+                            terminal_phi=track.phi_end, terminal_potential=track.terminal_potential,
+                            truncated=bool(rewards) and not dones[-1]), on
 
 
 def linked_group(level: int, msg: str, q: sf.TaskQueue) -> str | None:
@@ -170,7 +172,7 @@ def linked_group(level: int, msg: str, q: sf.TaskQueue) -> str | None:
 
 
 def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: int, seed: int,
-                 max_events: int, terminal_potential: str = "keep") -> tuple[list[ve.CalibrationEvent], dict[str, Any]]:
+                 max_events: int, terminal_potential: str = dp.DAGPBRSConfig.terminal_potential) -> tuple[list[ve.CalibrationEvent], dict[str, Any]]:
     q, track, events = sf.TaskQueue(), Track(env, max_steps, terminal_potential), []
     ret, log = 0.0, []
     outcome, steps, fork_steps, t = "timeout", 0, 0, 0
@@ -293,8 +295,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model", default="/model")
     ap.add_argument("--temperature", type=float, default=1.0)
     ap.add_argument("--max-tokens", type=int, default=256)
-    ap.add_argument("--prompt-style", choices=("full", "compact", "v3"), default="full", help="as in the SFT data")
-    ap.add_argument("--terminal-potential", choices=dp.TERMINAL_POTENTIALS, default="keep",
+    ap.add_argument("--prompt-style", choices=("full", "compact", "v3"), default=pc.V31["prompt_style"], help="as in the SFT data")
+    pc.add_unchecked_flag(ap)
+    ap.add_argument("--terminal-potential", choices=dp.TERMINAL_POTENTIALS, default=dp.DAGPBRSConfig.terminal_potential,
                     help="Phi of a win or death; the summary compares both settings on the same trajectories")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", type=Path, required=True)
@@ -314,6 +317,7 @@ def main(argv: list[str] | None = None) -> int:
         make_teacher = gtd._smoke_comm_teacher
     else:
         import eval_sema as es
+        pc.check_server(a.base_url, pc.contract(a.prompt_style, True, 1, "dual"), unchecked=a.unchecked_prompt)
         policy = es.HttpPolicy(a.base_url, a.model, a.temperature, a.max_tokens, action_space="ccg10")
 
     ep_dir = a.out / "episodes"
@@ -348,7 +352,9 @@ def main(argv: list[str] | None = None) -> int:
     res: dict[str, Any] = {"not_for_conclusions": unusable, "holdout_touched": 0, "episodes_played": [without_logs(d["info"]) for d in done]}
     if events:
         fit, critic = calibrate(events, steps=a.critic_steps, seed=a.seed)
-        torch.save({"state_dict": critic.state_dict(), "not_for_training": unusable}, a.out / "critic.pt")
+        torch.save({"state_dict": critic.state_dict(), "not_for_training": unusable, "terminal_potential": a.terminal_potential,
+                    "prompt_style": a.prompt_style if a.base_url else None},
+                   a.out / "critic.pt")
         res["terminal_potential"] = compare_terminal_potential(events, res["episodes_played"], a.terminal_potential, critic)
         # Messages that change nothing (most ACKs) have Delta J = 0 and do not count for the sign accuracy.
         res["events_with_effect"] = sum(abs(e.delta_j_inf) > 1e-9 for e in events)
@@ -358,7 +364,8 @@ def main(argv: list[str] | None = None) -> int:
             if fit["gate"]:
                 fit["gate"]["passed"] = None
         res.update(fit, messages=[{
-            "event": e.event_id, "msg": e.msg_text, "delta_j_inf": round(e.delta_j_inf, 4), "mech_gain": e.mech_completed_gain,
+            "event": e.event_id, "msg": e.msg_text, "delta_j_inf": round(e.delta_j_inf, 4),
+            "truncated_branches": sum(b.truncated for b in e.deliver_branches + e.drop_branches), "mech_gain": e.mech_completed_gain,
             "tau_event": [b.tau_event for b in e.deliver_branches + e.drop_branches]} for e in events])
     else:
         res.update(events=0, gate=None)

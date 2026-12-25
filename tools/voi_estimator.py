@@ -84,7 +84,8 @@ class BranchRollout:
     s_tilde_steps: list[np.ndarray] | None = None  # optional per-step s_tilde_{t+1+l} (96,) for post-calibration V_phi rescoring
     full_episode_return: float | None = None  # optional full-episode J_inf for Stage 2.5 calibration
     terminal_phi: float = 0.0               # raw Phi(s_T) if the branch really ended (DAGPBRS.team_reward "phi_end")
-    terminal_potential: str = "keep"        # the setting `rewards` were computed with
+    terminal_potential: str = "zero"        # the setting `rewards` were computed with
+    truncated: bool = False                 # played to the step limit: `full_episode_return` lacks what would have followed
     terminal_at_start: bool = False         # the episode had ended before the first step of the branch
 
 
@@ -112,6 +113,16 @@ class CalibrationEvent:
     mech_completed_gain: bool = False       # whether linked mechanism/traversal succeeded due to message
     s_tilde_deliver: np.ndarray | None = None
     s_tilde_drop: np.ndarray | None = None
+
+
+def bootstrapped_delta_j(ev: CalibrationEvent, gamma: float = 0.99) -> float:
+    """Delta J_inf with the critic's `values` for what a branch cut off by the step limit did not play. A branch that really
+    ended adds nothing. Unscored branches (`values` all 0) leave the observed difference as it is."""
+    def tail(b: BranchRollout) -> float:
+        return gamma ** len(b.rewards) * float(b.values[-1]) if b.truncated and b.values else 0.0
+
+    pairs = list(zip(ev.deliver_branches, ev.drop_branches))
+    return float(ev.delta_j_inf) + (sum(tail(a) - tail(b) for a, b in pairs) / len(pairs) if pairs else 0.0)
 
 
 @dataclass
@@ -363,6 +374,61 @@ def _rescore_branch_with_critic(
     return replace(branch, values=[float(v) for v in new_vals])
 
 
+CUT_OFF_ROUNDS = 3                          # fits of the offline critic when branches were cut off by the step limit
+
+
+def _fit_critic_once(events: Sequence[CalibrationEvent], critic: ccg_critic.CCGPrivilegedCritic, c: VoIConfig, steps: int,
+                     lr: float, *, bootstrap: bool) -> dict[str, float] | None:
+    """One fit to the returns of all branches; `bootstrap`: the branches' `values` continue those that were cut off."""
+    deliv_states, drop_states, delta_targets = [], [], []
+    step_states: list[np.ndarray] = []
+    step_returns: list[float] = []
+    for ev in events:
+        sd, sp = ev.s_tilde_deliver, ev.s_tilde_drop
+        if sd is None and ev.deliver_branches and ev.deliver_branches[0].s_tilde_start is not None:
+            sd = ev.deliver_branches[0].s_tilde_start
+        if sp is None and ev.drop_branches and ev.drop_branches[0].s_tilde_start is not None:
+            sp = ev.drop_branches[0].s_tilde_start
+        if sd is not None and sp is not None:
+            deliv_states.append(sd)
+            drop_states.append(sp)
+            delta_targets.append(bootstrapped_delta_j(ev, c.gamma) if bootstrap else float(ev.delta_j_inf))
+
+        # Per-step MC return targets from branches that carry s_tilde_steps
+        for branch in (*ev.deliver_branches, *ev.drop_branches):
+            if branch.s_tilde_steps and len(branch.s_tilde_steps) == len(branch.rewards):
+                n_b = len(branch.rewards)
+                g_rem = float(branch.values[-1]) if bootstrap and branch.truncated else 0.0
+                mc_after = [0.0] * n_b
+                for idx in range(n_b - 1, -1, -1):
+                    mc_after[idx] = g_rem
+                    g_rem = float(branch.rewards[idx]) + (0.0 if branch.dones[idx] else c.gamma * g_rem)
+                step_states += [np.asarray(s, dtype=np.float32) for s in branch.s_tilde_steps]
+                step_returns += mc_after
+
+    if not (deliv_states or step_states):
+        return None
+    dev = next(critic.parameters()).device
+    cf_batch = None
+    if deliv_states:
+        cf_batch = ccg_critic.CounterfactualReturnBatch(
+            s_tilde_deliver=torch.from_numpy(np.stack(deliv_states, axis=0)).to(dev, dtype=torch.float32),
+            s_tilde_drop=torch.from_numpy(np.stack(drop_states, axis=0)).to(dev, dtype=torch.float32),
+            delta_return_target=torch.tensor(delta_targets, dtype=torch.float32, device=dev))
+    if step_states:
+        v_s = torch.from_numpy(np.stack(step_states, axis=0)).to(dev, dtype=torch.float32)
+        v_r = torch.tensor(step_returns, dtype=torch.float32, device=dev)
+        v_coef = 1.0
+    else:
+        v_s = cf_batch.s_tilde_deliver  # type: ignore[union-attr]
+        v_r = cf_batch.delta_return_target  # type: ignore[union-attr]
+        v_coef = 0.1
+    zeros_a = torch.zeros(v_s.shape[0], dtype=torch.long, device=dev)
+    return ccg_critic.calibrate_critic_offline(
+        critic, v_s, zeros_a, zeros_a, v_r, cf_batch=cf_batch, steps=steps, lr=lr,
+        cfg=ccg_critic.CriticLossConfig(value_coef=v_coef, q_coef=0.05, cf_calib_coef=2.0))
+
+
 def run_offline_calibration_gate(
     events: Sequence[CalibrationEvent],
     *,
@@ -373,7 +439,8 @@ def run_offline_calibration_gate(
 ) -> OfflineCalibrationResult:
     """Stage 2.5 Offline Calibration Gate:
       1. Optionally calibrates `critic` V_phi(s_tilde) on paired counterfactual returns (Delta J_inf) and
-         per-step discounted branch returns when `s_tilde_steps` is supplied.
+         per-step discounted branch returns when `s_tilde_steps` is supplied. A branch cut off by the step limit is
+         continued with the critic itself, in rounds: fit, take V of the last state into the targets, fit again.
       2. Re-scores terminal bootstrap `values` on all branches with `s_tilde_steps` using the calibrated `critic`.
       3. Evaluates every candidate horizon H in `cfg.horizons` ({8, 32, 64, "tau_event"}) vs Delta J_inf.
       4. Checks hard gate thresholds: sign_accuracy >= 85% and Spearman rho >= 0.75.
@@ -395,91 +462,23 @@ def run_offline_calibration_gate(
     scored_events: list[CalibrationEvent] = list(events)
 
     if critic is not None and calibrate_critic_steps > 0:
-        deliv_states = []
-        drop_states = []
-        delta_targets = []
-        step_states: list[np.ndarray] = []
-        step_returns: list[float] = []
-
-        for ev in events:
-            sd = ev.s_tilde_deliver
-            sp = ev.s_tilde_drop
-            if sd is None and ev.deliver_branches and ev.deliver_branches[0].s_tilde_start is not None:
-                sd = ev.deliver_branches[0].s_tilde_start
-            if sp is None and ev.drop_branches and ev.drop_branches[0].s_tilde_start is not None:
-                sp = ev.drop_branches[0].s_tilde_start
-            if sd is not None and sp is not None:
-                deliv_states.append(sd)
-                drop_states.append(sp)
-                delta_targets.append(float(ev.delta_j_inf))
-
-            # Collect per-step MC return targets from branches that carry s_tilde_steps
-            for branch in (*ev.deliver_branches, *ev.drop_branches):
-                if branch.s_tilde_steps and len(branch.s_tilde_steps) == len(branch.rewards):
-                    n_b = len(branch.rewards)
-                    g_rem = 0.0
-                    mc_after = [0.0] * n_b
-                    for idx in range(n_b - 1, -1, -1):
-                        mc_after[idx] = g_rem
-                        g_rem = float(branch.rewards[idx]) + (0.0 if branch.dones[idx] else c.gamma * g_rem)
-                    for st_vec, ret_after in zip(branch.s_tilde_steps, mc_after):
-                        step_states.append(np.asarray(st_vec, dtype=np.float32))
-                        step_returns.append(ret_after)
-
-        if deliv_states or step_states:
-            dev = next(critic.parameters()).device
-            cf_batch = None
-            if deliv_states:
-                sd_t = torch.from_numpy(np.stack(deliv_states, axis=0)).to(dev, dtype=torch.float32)
-                sp_t = torch.from_numpy(np.stack(drop_states, axis=0)).to(dev, dtype=torch.float32)
-                dt_t = torch.tensor(delta_targets, dtype=torch.float32, device=dev)
-                cf_batch = ccg_critic.CounterfactualReturnBatch(
-                    s_tilde_deliver=sd_t,
-                    s_tilde_drop=sp_t,
-                    delta_return_target=dt_t,
-                )
-            if step_states:
-                v_s = torch.from_numpy(np.stack(step_states, axis=0)).to(dev, dtype=torch.float32)
-                v_r = torch.tensor(step_returns, dtype=torch.float32, device=dev)
-                v_coef = 1.0
-            else:
-                v_s = cf_batch.s_tilde_deliver  # type: ignore[union-attr]
-                v_r = cf_batch.delta_return_target  # type: ignore[union-attr]
-                v_coef = 0.1
-            zeros_a = torch.zeros(v_s.shape[0], dtype=torch.long, device=dev)
-            critic_metrics = ccg_critic.calibrate_critic_offline(
-                critic,
-                v_s,
-                zeros_a,
-                zeros_a,
-                v_r,
-                cf_batch=cf_batch,
-                steps=calibrate_critic_steps,
-                lr=critic_lr,
-                cfg=ccg_critic.CriticLossConfig(value_coef=v_coef, q_coef=0.05, cf_calib_coef=2.0),
-            )
-            critic_calibrated = True
-
-            # Re-score terminal bootstrap values on branches with s_tilde_steps using calibrated V_phi
+        def scored(evs: Sequence[CalibrationEvent]) -> list[CalibrationEvent]:
             critic.eval()
-            scored_events = [
-                CalibrationEvent(
-                    event_id=ev.event_id,
-                    level=ev.level,
-                    sender=ev.sender,
-                    emit_step=ev.emit_step,
-                    msg_text=ev.msg_text,
-                    deliver_branches=[_rescore_branch_with_critic(b, critic) for b in ev.deliver_branches],
-                    drop_branches=[_rescore_branch_with_critic(b, critic) for b in ev.drop_branches],
-                    delta_j_inf=ev.delta_j_inf,
-                    mech_completed_gain=ev.mech_completed_gain,
-                    s_tilde_deliver=ev.s_tilde_deliver,
-                    s_tilde_drop=ev.s_tilde_drop,
-                )
-                for ev in events
-            ]
+            return [replace(ev, deliver_branches=[_rescore_branch_with_critic(x, critic) for x in ev.deliver_branches],
+                            drop_branches=[_rescore_branch_with_critic(x, critic) for x in ev.drop_branches]) for ev in evs]
 
-    targets = [float(ev.delta_j_inf) for ev in scored_events]
+        cut = sum(x.truncated for ev in events for x in (*ev.deliver_branches, *ev.drop_branches))
+        for rnd in range(CUT_OFF_ROUNDS if cut else 1):
+            fit = _fit_critic_once(scored_events, critic, c, calibrate_critic_steps, critic_lr, bootstrap=rnd > 0)
+            if fit is None:
+                break
+            critic_metrics = {**fit, "critic_loss_initial": critic_metrics.get("critic_loss_initial", fit["critic_loss_initial"]),
+                              "truncated_branches": float(cut)}
+            critic_calibrated = True
+            # Re-score the bootstrap values of all branches with s_tilde_steps using the calibrated V_phi
+            scored_events = scored(events)
+
+    targets = [bootstrapped_delta_j(ev, c.gamma) for ev in scored_events]
     per_horizon: dict[str, HorizonMetrics] = {}
 
     for h in c.horizons:

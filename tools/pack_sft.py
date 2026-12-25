@@ -194,14 +194,16 @@ def pack_trajectories(
     allow_holdout: bool = False,
     prompt_style: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Pack per-step samples into KV-cache-aligned multi-turn trajectory chunks (`M=16` steps/chunk).
+    """Group per-step samples into chunks of contiguous steps (`M=16` steps/chunk).
 
     Each chunk contains:
       - `prefix_steps`: up to `history_window` (default 1) preceding context turns (no loss) so
         step 0 of the chunk immediately forms a 4-image window `[Global_{t-1}, Ego_{t-1}, Global_t, Ego_t]`.
       - `steps`: up to `chunk_size` (default 16) contiguous training turns; each turn appends
-        exactly one uniform `[Global_k, Ego_k]` pair (204 visual tokens) for prefix-cache reuse.
-    `prompt_style` replaces the system prompt style of the rows (default: what the rows say, else "full").
+        exactly one uniform `[Global_k, Ego_k]` pair (204 visual tokens).
+    A chunk is a unit of storage and of the loss. train_sft.chunk_windows gives the model one sequence per step, which holds
+    the `history_window` turns before it and nothing older.
+    `prompt_style` replaces the system prompt style of the rows (default: what the rows say, else "v3").
     """
     if chunk_size < 1:
         raise ValueError("chunk_size must be >= 1")
@@ -277,7 +279,7 @@ def pack_trajectories(
                     "t_start": seg[0]["t"],
                     "t_end": seg[-1]["t"],
                     "mirror": bool(run[start].get("mirror", False)),
-                    "prompt_style": prompt_style or run[start].get("prompt_style", "full"),
+                    "prompt_style": prompt_style or run[start].get("prompt_style", "v3"),
                     "not_for_training": any(bool(r.get("not_for_training")) for r in run),
                 })
                 chunk_idx += 1
@@ -361,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="pack per-step jsonl rows into M-step multi-turn trajectory chunks")
     ap.add_argument("--input-jsonl", nargs="+", default=None,
                     help="source jsonls for --pack-chunks (default: stage1_main.jsonl and stage1_twins.jsonl, else msg.jsonl)")
-    ap.add_argument("--prompt-style", choices=("full", "compact", "v3"), default=None,
+    ap.add_argument("--prompt-style", choices=("full", "compact", "v3"), default="v3",
                     help="system prompt of the chunks; the model must be served with the same one")
     ap.add_argument("--chunk-size", type=int, default=DEFAULT_CHUNK_SIZE, help="steps per packed chunk (default 16)")
     ap.add_argument("--history-window", type=int, default=DEFAULT_HISTORY_WINDOW, help="prefix context turns (default 1)")

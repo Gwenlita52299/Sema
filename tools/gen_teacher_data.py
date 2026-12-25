@@ -864,6 +864,7 @@ def should_suppress_message(
 
     Returns `(suppress: bool, negative_type: str | None)`:
       - `("at_exit")` when sender is already at exit door.
+      - `("own_request")` when `ACK` answers a request of the sender itself.
       - `("duplicate_task")` when an identical active task is already open in `TaskQueue`.
       - `("unblocked")` when `NEED`/`HOLD` targets a non-existent, far-away, or already-active group.
       - `("false_done_suppressed")` / `("false_release_suppressed")` when `mech_validator.py`
@@ -881,6 +882,9 @@ def should_suppress_message(
 
     mtype = parsed["type"]
     tasks = open_tasks or {}
+
+    if mtype == "ACK" and (tasks.get(parsed["ref"]) or {}).get("from") == sender:
+        return True, "own_request"
 
     if _has_duplicate_active_task(sender, parsed, tasks):
         return True, "duplicate_task"
@@ -1220,9 +1224,8 @@ def generate_counterfactual_twin(
             comm_r = COMM_PRIMITIVES[out_r["comm_id"]] if 0 <= out_r["comm_id"] < len(COMM_PRIMITIVES) else "NONE"
             msg_r = None
             tier_r = None
-            if comm_r == "ACK" and q.open:
-                ref_id = max(q.open.keys())
-                hdr = build_comm_header("ACK", task_ref=ref_id)
+            if comm_r == "ACK":
+                hdr = build_comm_header("ACK", task_ref=q.task_to_ack(receiver))
                 if hdr:
                     tier_r = sample_msg_tier(rng)
                     msg_r = format_tiered_message(hdr, tier_r, rng)
@@ -1394,9 +1397,9 @@ def collect_episode_from_env(
                 if comm_header_fn is not None:
                     raw_header, task_info = comm_header_fn(role, comm_id, rec, q, sidecar)
                 elif comm_prim in ("ACK", "READY", "RELEASE") and q.open:
-                    ref_id = max(q.open.keys())
+                    ref_id = q.task_to_ack(role) if comm_prim == "ACK" else max(q.open)
                     raw_header = build_comm_header(comm_prim, task_ref=ref_id)
-                    task_info = {"open": True, "group": q.open[ref_id].get("group")}
+                    task_info = {"open": True, "group": q.open[ref_id].get("group"), "from": q.open[ref_id]["from"]} if raw_header else None
 
             tier: str | None = None
             proposed_msg: str | None = None

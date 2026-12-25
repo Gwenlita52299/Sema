@@ -9,13 +9,14 @@ Implements docs/ARCHITECTURE_V3.md Section 7 Stage 4:
       5. `frozen_comm_rule_rl`    (RL on actions only with frozen rule-based protocol)
       6. `prompt_evolved`         (Prompt-engineered / zero-RL communication baseline)
       7. `sft_dagger`             (Stage 2 SFT + 2-round snapshot-rewind DAgger before Stage 3 MARL)
-      8. `oracle_comm`            (Stage 0.5 Information-Shielded CCG-10 Privileged Teacher upper bound)
+      8. `oracle_comm`            (Stage 0.5 Information-Shielded CCG-10 Privileged Teacher; training levels only, as a reference upper bound there)
   - 2 conflict mechanisms: Mech I (`mech1`, partner-occluded + private delay) & Mech II (`mech2`, fog-of-war + phase flip)
   - 3 training seeds: (0, 1, 2)
   - 8 zero-touch holdout levels: (10, 13, 14, 18, 22, 25, 29, 32)
   - 3x3 cross-seed zero-shot pairing matrix (verifying no private-code degradation across seeds)
   - `lambda_tok` rate-distortion Pareto frontier (`comm_tokens/ep` vs `success_rate` & `CCR`)
-  - `CCR` vs `Delta J_oracle` normalization against `strong_no_comm` & `oracle_comm`
+  - `CCR` vs `Delta J_oracle` normalization against `strong_no_comm` & `oracle_comm`, on training levels. The teacher needs a
+    DAG skeleton, and the holdout levels have none, so there CCR is "not measured"; no other number takes its place.
   - `mech_validator` false `DONE/RELEASE` (<5%) & silent-control `(3, 6, 12, 26)` chatter audit
   - Paired bootstrap CIs and two-sided permutation significance tests vs `equal_compute_no_comm` & `frozen_comm_rule_rl`
 """
@@ -51,6 +52,10 @@ ORAL_BASELINES: tuple[str, ...] = (
     "oracle_comm",
 )
 
+ORACLE = "oracle_comm"                         # measured on training levels only
+ORACLE_LABEL = "oracle_comm（训练关参考上界）"
+HOLDOUT_BASELINES: tuple[str, ...] = tuple(b for b in ORAL_BASELINES if b != ORACLE)
+NOT_MEASURED = "not measured"
 CONFLICT_MECHANISMS: tuple[str, ...] = ("mech1", "mech2")
 DEFAULT_SEEDS: tuple[int, ...] = (0, 1, 2)
 HOLDOUT_LEVELS: tuple[int, ...] = cs.HOLDOUT_LEVELS
@@ -101,13 +106,20 @@ class EpisodeEvalRecord:
 
 def build_oral_matrix_plan(
     *,
-    baselines: Sequence[str] = ORAL_BASELINES,
+    baselines: Sequence[str] | None = None,
     mechanisms: Sequence[str] = CONFLICT_MECHANISMS,
     seeds: Sequence[int] = DEFAULT_SEEDS,
     levels: Sequence[int] = HOLDOUT_LEVELS,
     allow_holdout: bool = True,
 ) -> list[MatrixCellSpec]:
-    """Generate the exact Stage 4 Oral experiment matrix: 8 baselines x 2 mechanisms x 3 seeds x 8 holdouts."""
+    """The Stage 4 matrix: 7 baselines x 2 mechanisms x 3 seeds x 8 holdouts, or all 8 baselines on training levels."""
+    held = set(levels) & set(HOLDOUT_LEVELS)
+    if held and set(levels) - held:
+        raise ValueError("holdout and training levels are two matrices: they do not have the same baselines")
+    if baselines is None:
+        baselines = HOLDOUT_BASELINES if held else ORAL_BASELINES
+    if held and ORACLE in baselines:
+        raise ValueError(f"{ORACLE} is a reference on training levels only, not on {sorted(held)}")
     for b in baselines:
         if b not in ORAL_BASELINES:
             raise ValueError(f"Unknown baseline {b!r}; expected one of {ORAL_BASELINES}")
@@ -194,12 +206,18 @@ def paired_bootstrap_test(
 
 def compute_ccr_summary(
     j_policy: float,
-    j_strong_no_comm: float,
-    j_oracle_comm: float,
+    j_strong_no_comm: float | None,
+    j_oracle_comm: float | None,
     *,
     eps: float = 1e-6,
-) -> dict[str, float | None]:
-    """Compute `Delta J_oracle` and normalized capture rate `CCR(pi)` using `conflict_scenarios`."""
+) -> dict[str, float | str | None]:
+    """Compute `Delta J_oracle` and normalized capture rate `CCR(pi)` using `conflict_scenarios`.
+
+    An anchor that is None was not measured, and neither is what is made of it. `ccr` is None where there is nothing to capture.
+    """
+    if j_strong_no_comm is None or j_oracle_comm is None:
+        return {"j_policy": round(float(j_policy), 4), "j_strong_no_comm": j_strong_no_comm, "j_oracle_comm": j_oracle_comm,
+                "delta_j_oracle": NOT_MEASURED, "ccr": NOT_MEASURED}
     delta_j = cs.compute_delta_j_oracle(j_oracle_comm, j_strong_no_comm)
     ccr = cs.compute_ccr(j_policy, j_strong_no_comm, j_oracle_comm, eps=eps)
     return {
@@ -211,19 +229,36 @@ def compute_ccr_summary(
     }
 
 
+def ccr_anchors(records: Sequence[EpisodeEvalRecord], mechanism: str, levels: set[int]) -> tuple[float | None, float | None]:
+    """(J_strong_no_comm, J_oracle_comm) on exactly these levels; None for one that was not measured on all of them."""
+    out = []
+    for b in ("equal_compute_no_comm", ORACLE):
+        recs = [r for r in records if r.baseline == b and r.mechanism == mechanism]
+        same = bool(recs) and {r.level for r in recs} == levels
+        out.append(sum(1.0 for r in recs if r.success) / len(recs) if same else None)
+    return out[0], out[1]
+
+
+def refuse_holdout_oracle(records: Sequence[EpisodeEvalRecord]) -> None:
+    bad = sorted({r.level for r in records if r.baseline == ORACLE and r.level in HOLDOUT_LEVELS})
+    if bad:
+        raise ValueError(f"{ORACLE} is reported on training levels only, but there are records of it on levels {bad}")
+
+
+def _rate(x: float | str | None, form: str = ".1%") -> str:
+    return x if isinstance(x, str) else "–" if x is None else format(x, form)
+
+
 # ------------------------------------------------------------------ Stage 4 Aggregators
 
 def aggregate_main_matrix(
     records: Sequence[EpisodeEvalRecord],
     *,
-    oracle_baselines: dict[tuple[str, int], dict[str, float]] | None = None,
     seeds: Sequence[int] = DEFAULT_SEEDS,
 ) -> dict[str, Any]:
-    """Aggregate main `8 baselines x 2 mechanisms x 3 seeds x 8 holdouts` matrix with CCR and significance tests.
-
-    `oracle_baselines[(mechanism, level)]` may supply `{"j_oracle_comm": float, "j_strong_no_comm": float}`.
-    If omitted, `oracle_comm` and `equal_compute_no_comm` (or `no_comm`) records in `records` are used automatically.
-    """
+    """Aggregate the main matrix with CCR and significance tests. CCR comes from the `oracle_comm` and `equal_compute_no_comm`
+    records on the same levels and from nothing else; without them (holdout levels) it is "not measured"."""
+    refuse_holdout_oracle(records)
     by_bm: dict[tuple[str, str], list[EpisodeEvalRecord]] = defaultdict(list)
     by_bmsl: dict[tuple[str, str, int, int], list[EpisodeEvalRecord]] = defaultdict(list)
     for r in records:
@@ -233,26 +268,9 @@ def aggregate_main_matrix(
     mechanisms = sorted({r.mechanism for r in records}) or list(CONFLICT_MECHANISMS)
     baselines = [b for b in ORAL_BASELINES if any(r.baseline == b for r in records)]
 
-    # Determine per-mechanism oracle & strong-no-comm anchors
-    mech_anchors: dict[str, tuple[float, float]] = {}
-    for m in mechanisms:
-        if oracle_baselines:
-            rows = [v for (mk, _lv), v in oracle_baselines.items() if mk == m]
-            if rows:
-                j_ora = sum(v["j_oracle_comm"] for v in rows) / len(rows)
-                j_snc = sum(v["j_strong_no_comm"] for v in rows) / len(rows)
-                mech_anchors[m] = (j_snc, j_ora)
-                continue
-        ora_recs = by_bm.get(("oracle_comm", m), [])
-        snc_recs = by_bm.get(("equal_compute_no_comm", m), []) or by_bm.get(("no_comm", m), [])
-        j_ora = sum(1.0 if r.success else 0.0 for r in ora_recs) / max(1, len(ora_recs)) if ora_recs else 1.0
-        j_snc = sum(1.0 if r.success else 0.0 for r in snc_recs) / max(1, len(snc_recs)) if snc_recs else 0.0
-        mech_anchors[m] = (j_snc, j_ora)
-
     cells: dict[str, dict[str, Any]] = {}
     for m in mechanisms:
         cells[m] = {}
-        j_snc, j_ora = mech_anchors[m]
         for b in baselines:
             recs = by_bm.get((b, m), [])
             n = len(recs)
@@ -271,7 +289,7 @@ def aggregate_main_matrix(
             dr_tot = sum(r.done_release_total for r in recs)
             dr_false = sum(r.false_done_release_count for r in recs)
             false_dr_rate = (dr_false / float(dr_tot)) if dr_tot > 0 else 0.0
-            ccr_info = compute_ccr_summary(sr, j_snc, j_ora)
+            ccr_info = compute_ccr_summary(sr, *ccr_anchors(records, m, {r.level for r in recs}))
 
             cells[m][b] = {
                 "n_episodes": n,
@@ -365,12 +383,13 @@ def build_cross_seed_matrix(
 def build_rate_distortion_pareto(
     records: Sequence[EpisodeEvalRecord],
     *,
-    j_strong_no_comm: float = 0.0,
-    j_oracle_comm: float = 1.0,
+    anchor_records: Sequence[EpisodeEvalRecord] = (),
 ) -> dict[str, Any]:
     """Compute `lambda_tok` rate-distortion curve (`comm_tokens/ep` vs `success_rate` & `CCR`)
     and identify non-dominated Pareto-optimal points (minimizing comm_tokens, maximizing success_rate).
+    CCR needs `oracle_comm` and `equal_compute_no_comm` in `anchor_records`, on the mechanism and levels of the point.
     """
+    refuse_holdout_oracle(anchor_records)
     by_lam: dict[float, list[EpisodeEvalRecord]] = defaultdict(list)
     for r in records:
         if r.lambda_tok is not None:
@@ -382,7 +401,9 @@ def build_rate_distortion_pareto(
         sr = sum(1.0 if r.success else 0.0 for r in recs) / max(1, n)
         toks = sum(r.comm_tokens for r in recs) / max(1, n)
         msgs = sum(r.n_messages for r in recs) / max(1, n)
-        ccr_info = compute_ccr_summary(sr, j_strong_no_comm, j_oracle_comm)
+        mechs = {r.mechanism for r in recs}
+        anchors = ccr_anchors(anchor_records, mechs.pop(), {r.level for r in recs}) if len(mechs) == 1 else (None, None)
+        ccr_info = compute_ccr_summary(sr, *anchors)
         points.append({
             "lambda_tok": lam,
             "n_episodes": n,
@@ -476,24 +497,15 @@ def evaluate_oral_matrix(
     cross_seed_records: Sequence[EpisodeEvalRecord] | None = None,
     pareto_records: Sequence[EpisodeEvalRecord] | None = None,
     silent_episodes: Sequence[dict[str, Any]] | None = None,
-    oracle_baselines: dict[tuple[str, int], dict[str, float]] | None = None,
     seeds: Sequence[int] = DEFAULT_SEEDS,
     note: str = "",
 ) -> dict[str, Any]:
     """Assemble the complete Stage 4 Oral summary dictionary and acceptance gate verdict."""
-    main = aggregate_main_matrix(main_records, oracle_baselines=oracle_baselines, seeds=seeds)
+    main = aggregate_main_matrix(main_records, seeds=seeds)
     cross_seed = build_cross_seed_matrix(cross_seed_records or [], seeds=seeds) if cross_seed_records else None
 
-    # Use mech1 anchors for Pareto CCR when available
-    j_snc, j_ora = 0.0, 1.0
-    if "mech1" in main["cells"]:
-        j_snc = (main["cells"]["mech1"].get("equal_compute_no_comm") or {}).get("success_rate", 0.0)
-        j_ora = (main["cells"]["mech1"].get("oracle_comm") or {}).get("success_rate", 1.0)
-    pareto = (
-        build_rate_distortion_pareto(pareto_records, j_strong_no_comm=j_snc, j_oracle_comm=j_ora)
-        if pareto_records
-        else None
-    )
+    pareto = build_rate_distortion_pareto(pareto_records, anchor_records=main_records) if pareto_records else None
+    ccr_measured = any(c["delta_j_oracle"] != NOT_MEASURED for cells in main["cells"].values() for c in cells.values())
 
     sema_records = [r for r in main_records if r.baseline == "sema"]
     grounding = audit_grounding_and_silent_controls(sema_records, silent_episodes=silent_episodes)
@@ -528,7 +540,7 @@ def evaluate_oral_matrix(
         "evaluated_levels": levels,
         "is_holdout_evaluation": levels == sorted(HOLDOUT_LEVELS),
         "not_measured": [k for k, x in (("cross_seed", cross_seed), ("rate_distortion", pareto), ("silent_controls", silent["n_episodes"]),
-                                         ("false_done_release", grounding["done_release_total"]))
+                                         ("false_done_release", grounding["done_release_total"]), ("ccr", ccr_measured))
                          if not x],
         "holdout_levels": list(HOLDOUT_LEVELS),
         "independent_control_levels": list(INDEPENDENT_CONTROL_LEVELS),
@@ -563,12 +575,11 @@ def generate_oral_report(summary: dict[str, Any]) -> str:
         ]
         for b in main["baselines"]:
             c = main["cells"][m][b]
-            ccr_s = f"{c['ccr']:.1%}" if c["ccr"] is not None else "–"
             lines.append(
-                f"| `{b}` | {c['success_rate']:.1%} ± {c['seed_std']:.1%} "
+                f"| {ORACLE_LABEL if b == ORACLE else f'`{b}`'} | {c['success_rate']:.1%} ± {c['seed_std']:.1%} "
                 f"| [{c['wilson_ci95'][0]:.1%}, {c['wilson_ci95'][1]:.1%}] "
                 f"| {c['mean_steps']:.1f} | {c['mean_comm_tokens']:.1f} | {c['mean_messages']:.2f} "
-                f"| {c['delta_j_oracle']:+.1%} | {ccr_s} | {c['false_done_release_rate']:.1%} |"
+                f"| {_rate(c['delta_j_oracle'], '+.1%')} | {_rate(c['ccr'])} | {c['false_done_release_rate']:.1%} |"
             )
         lines.append("")
         sig = main["significance"].get(m) or {}
@@ -615,10 +626,9 @@ def generate_oral_report(summary: dict[str, Any]) -> str:
             "|---:|---:|---:|---:|---:|:---:|",
         ]
         for pt in pareto["points"]:
-            ccr_s = f"{pt['ccr']:.1%}" if pt["ccr"] is not None else "–"
             lines.append(
                 f"| {pt['lambda_tok']:.4f} | {pt['mean_comm_tokens']:.1f} | {pt['mean_messages']:.2f} "
-                f"| {pt['success_rate']:.1%} | {ccr_s} | {'YES' if pt['is_pareto_optimal'] else 'no'} |"
+                f"| {pt['success_rate']:.1%} | {_rate(pt['ccr'])} | {'YES' if pt['is_pareto_optimal'] else 'no'} |"
             )
         lines.append("")
 
@@ -688,7 +698,7 @@ def plot_rate_distortion(pareto: dict[str, Any], path: Path, levels: Sequence[in
 def run_matrix_eval(
     runner_fn: Callable[[MatrixCellSpec], EpisodeEvalRecord],
     *,
-    baselines: Sequence[str] = ORAL_BASELINES,
+    baselines: Sequence[str] | None = None,
     mechanisms: Sequence[str] = CONFLICT_MECHANISMS,
     seeds: Sequence[int] = DEFAULT_SEEDS,
     levels: Sequence[int] = HOLDOUT_LEVELS,

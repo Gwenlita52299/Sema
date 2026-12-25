@@ -130,8 +130,8 @@ class ValidationResult:
 
 
 def task_context(msg: str | None, sidecar: dict[str, Any], sent_from: tuple[float, float] | None, *,
-                 group: Any = None, zone: dict[str, Any] | None = None) -> dict[str, Any]:
-    """`task_info` of `validate_message` for a task opened with `msg` by a character that stood at `sent_from`.
+                 group: Any = None, zone: dict[str, Any] | None = None, asker: str | None = None) -> dict[str, Any]:
+    """`task_info` of `validate_message` for a task opened with `msg` by `asker`, who stood at `sent_from`.
 
     The zone to cross is the device; the side to come from is where the sender stood when it asked.
     """
@@ -144,7 +144,7 @@ def task_context(msg: str | None, sidecar: dict[str, Any], sent_from: tuple[floa
             dx, dy = sent_from[0] - x, sent_from[1] - y
             side = ("left" if dx < 0 else "right") if abs(dx) >= abs(dy) else ("above" if dy < 0 else "below")
             zone = {"x": x, "y": y, "side_before": side}
-    return {"open": True, "group": group, "zone": zone, "origin_pos": sent_from}
+    return {"open": True, "group": group, "zone": zone, "origin_pos": sent_from, "from": asker}
 
 
 def validate_message(
@@ -244,6 +244,8 @@ def validate_message(
     g_str = str(g_str) if g_str is not None else None
 
     if mtype == "ACK":
+        if task_info.get("from") == sender:
+            return ValidationResult(False, mtype, "own_request", {"task_open": bool(task_info.get("open", True))}, g_str)
         is_open = bool(task_info.get("open", True))
         return ValidationResult(is_open, mtype, "ok" if is_open else "task_not_open", {"task_open": is_open}, g_str)
 

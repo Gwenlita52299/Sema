@@ -126,8 +126,8 @@ class StepRecord:
     target_text: str                    # assistant completion (may include prefilled "<think>" / finish_text suffix)
     has_msg: bool
     comm_prompt: bool = True
-    hist_actions: bool = False          # False matches v3/v4 (`--hist-actions none`)
-    prompt_style: str = "full"          # "compact" for Step 1/2/2d checkpoints
+    hist_actions: bool = True           # past turns with their action; False for checkpoints from before v3.1
+    prompt_style: str = "v3"            # "compact" for Step 1/2/2d checkpoints
     token_ids: list[int] | None = None  # exact rollout-sampled token IDs after prefilled "<think>"
     msg: str | None = None              # actual <msg> payload sent on this step (None if silent or comm="none")
     equal_compute: bool = False         # system prompt variants of eval_sema.resolve_condition
@@ -355,11 +355,11 @@ def build_rollout_steps(
     ep: dict,
     frames_dir: Path,
     episode_id: str | None = None,
-    hist_actions: bool = False,
+    hist_actions: bool = True,
     comm_prompt: bool | None = None,
-    max_history: int = 5,
+    max_history: int = 1,
     require_frames: bool = True,
-    prompt_style: str = "full",
+    prompt_style: str = "v3",
 ) -> list[StepRecord]:
     """Reconstruct per-step policy decision records from an `eval_sema.py --trace frames` episode.
 

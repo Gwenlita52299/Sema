@@ -1,5 +1,5 @@
 {
- "_note": "SEMA RL-A (GRPO) from sft_step2d_msg: pure R_task one-shot milestones + dual-bucket action/think loss + W/A/D grammar mask + Q57 dynamic LevelSampler strictly over training levels 1-8 (never touching HOLDOUT).",
+ "_note": "SEMA RL-A (GRPO) from sft_step2d_msg: pure R_task one-shot milestones + dual-bucket action/think loss + W/A/D grammar mask + Q57 dynamic LevelSampler strictly over training levels 1-8 (never touching HOLDOUT). Legacy: sft_step2d_msg was trained with the compact single-view prompt, so this file keeps it on purpose; everything of v3.1 uses prompt_contract.V31.",
  "model": "checkpoints/sft_step2d_msg/final_bf16",
  "ref_model": "checkpoints/sft_step2d_msg/final_bf16",
  "output_dir": "checkpoints/rla_step2d_msg",
@@ -19,6 +19,7 @@
  "image_height": 288,
  "crop_viewport": true,
  "prompt_style": "compact",
+ "prompt_unchecked": true,
  "temperature": 1.0,
  "max_tokens": 96,
  "group_size": 8,

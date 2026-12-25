@@ -37,6 +37,7 @@ from transformers import AutoModelForImageTextToText, AutoProcessor, LogitsProce
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ccg10  # noqa: E402
+import prompt_contract as pc  # noqa: E402
 from action_grammar import ActionGrammar, make_logits_processor  # noqa: E402
 
 EOS_STRINGS = ("<|im_end|>", "<|endoftext|>")
@@ -76,12 +77,13 @@ def _convert_messages(messages: list[dict]) -> list[dict]:
 
 @app.get("/v1/models")
 def models():
-    return {"object": "list", "data": [{"id": STATE["served_name"], "object": "model", "owned_by": "local"}]}
+    return {"object": "list", "data": [{"id": STATE["served_name"], "object": "model", "owned_by": "local", "root": STATE.get("path"),
+                                        "sema_prompt": STATE.get("sema_prompt")}]}
 
 
 @app.get("/health")
 def health():
-    return {"ok": True}
+    return {"ok": True, "sema_prompt": STATE.get("sema_prompt")}
 
 
 @app.post("/v1/chat/completions")
@@ -277,7 +279,10 @@ def main() -> None:
               flush=True)
     STATE.update(processor=processor, model=model, served_name=args.served_model_name,
                  eos_ids=eos_ids, verbose=not args.quiet, grammar=grammar, ccg10=args.ccg10,
-                 ccg10_separator=args.ccg10_separator, close_think=args.close_think)
+                 ccg10_separator=args.ccg10_separator, close_think=args.close_think,
+                 path=str(Path(args.model).resolve()), sema_prompt=pc.read(args.model))
+    # The messages come ready made, so the clients compare; see prompt_contract.check_server.
+    print(f"[serve] trained with prompt {STATE['sema_prompt'] or '(the checkpoint does not say)'}", flush=True)
     if args.ccg10:
         _ccg10_gate()
         print(f"[serve] CCG-10 on: {STATE['ccg10_gate'][0].trie.verify_structure()}", flush=True)

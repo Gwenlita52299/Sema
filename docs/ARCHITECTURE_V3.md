@@ -125,6 +125,7 @@ flowchart TD
 | **$I_{t-1}^{\text{ego}}, I_t^{\text{ego}}$（局部 1:1 原生双帧）** | 以自身坐标为中心裁 `256×256` **1:1 原生像素**（不缩放，隐藏队友） | $64 \times 2 = \mathbf{128}$ tok | **`32 px/tok`（精确 1 格/token）**；像素级看清池沿起跳线、按钮中心、箱子推压面及自身瞬时速度矢量 $(v_x, v_y)$ |
 
 - **KV-Cache 100% 同构复用**：因历史轮与当前轮图像规格逐字一致，在 SFT 轨迹打包（$M=16$ 步一块）和 vLLM/SGLang Prefix Caching 采样中，**每步新产生的 `[Global_t, Ego_t]`（仅 204 tokens）只过 1 次 ViT，下一步直接命中前缀缓存复用为 $t-1$ 帧**，总显存（H100 约 `52 GiB`）与算力完全受控。（Stage 1 起步用 20 分钟线性探针确认“单轮双 `<image>` 标签” vs “拼接单图 `704×320`”在 0.8B 上的坐标读出率，择优锁死）。
+  > **已定设置（训练准备）**：SFT 与 RL 都只看前 1 轮。Qwen3.5-0.8B 的 24 层里有 18 层是线性注意力，循环状态会把更早的轮带进来，注意力掩码挡不住；所以训练时每一步是一条独立序列（系统提示、第 k-1 轮、第 k 轮），$M=16$ 步是一次前向里的一批，不再拼成一条长序列。一步的图像因此最多过两次 ViT。提示词统一为 `prompt_style=v3`，历史轮带动作和思考内容。
 
 ---
 
@@ -212,3 +213,5 @@ $$\widehat{\mathrm{VoI}}_H(m_t^i) = \frac{1}{K} \sum_{k=1}^{K} \left( G_{\tau_k,
 | **Stage 1：大规模渲染产数** | 开启同构 `[Global_t, Ego_t]` 双帧双尺度渲染，批产 **20–30 万步**多样化主轨迹 + **5,000–10,000 组**同快照反事实双胞胎分支 + 反幻觉静默负例 | ① CoT `aim` 与 `CCG-10` 标签一致性 **$= 100\%$**，空中 `go:?` **$= 0\%$**；② 反事实双胞胎分支通过 `mech_validator.py` 100% 物理真值校验；③ 全程 **0 接触 8 个留出关** |
 | **Stage 2 & 2.5：打包 SFT + 快照回退 DAgger + 离线 VoI 校准** | 轨迹打包初版 SFT + **2 轮 `snapshot.js` 回退 10–15 步教师接管闭环 DAgger（3–5 万步）**；离线对比 $H \in \{8,32,64,\tau_{\text{event}}\}$ 校准增广 Critic $V_\phi(\tilde{s}_t)$ | ① 单人关通关 **$\ge 85\%$**，24 训练关通关 **$\ge 60\%$**，同快照反事实响应 **$\Delta P \ge +50\%$**；② 离线 $\widehat{\mathrm{VoI}}_{H^*}$ 预测真实机关完成与通关收益的符号准确率 **$\ge 85\%$**、秩相关 **$\rho \ge 0.75$** |
 | **Stage 3 & 4：`CTDE-CCG` MARL 与顶会全矩阵** | 在线单侧 CRN `drop` 短分叉 $\widehat{\mathrm{VoI}}_{H^*}$ + 三桶自适应 KL + `Other-Play`；跑满 **8 组对照**（含 `Equal-Compute No-Comm`、`Sham-Comm`、`Frozen-Comm Rule RL`、`Prompt-Evolved`）× **双机制** × **3 种子** × **8 零接触留出关** + $\lambda_{\text{tok}}$ 率失真曲线 | ① 在训练关与 **8 个留出关**上统计显著击败 `Equal-Compute No-Comm` 与固定规则协议，捕获高比例 $\mathrm{CCR}$；② $3\times 3$ 跨种子零样本配对不退化；③ `mech_validator` 核验假 `DONE/RELEASE` **$< 5\%$**，独立关接近零废话静默 |
+
+> **已定设置（训练准备）**：终局势能为 `zero`：通关或死亡时 $\Phi(s_T)=0$；超时是截断，保留 $\Phi$ 并用 Critic 续接。`oracle_comm` 只在训练关上报告，标为训练关参考上界；留出关矩阵是其余 7 组，不输出 $\mathrm{CCR}$，标「not measured」。

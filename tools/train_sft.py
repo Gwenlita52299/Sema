@@ -1,18 +1,19 @@
 """Full-parameter SFT of GameScaling-0.8B-S3 on SEMA v3.1 data (docs/ARCHITECTURE_V3.md §4.2, §5.4).
 
 Supports BOTH:
-  - **v3.1 Multi-Turn Trajectory-Packed SFT (`M=16` steps/chunk, `history=1`)**:
+  - **v3.1 trajectory chunks (`M=16` steps/chunk, `history=1`)**:
     Each user turn carries uniform `[Global_t (448x320), Ego_t (256x256)]` dual-scale images (204 visual
-    tokens/turn -> 4 images / 408 visual tokens per active `history=1` window, KV-cache / prefix-cache
-    aligned). One forward pass supervises all `M` assistant turns in the packed chunk with:
+    tokens/turn -> 4 images / 408 visual tokens per step). A chunk is what is stored, shuffled and normalised over;
+    in the model every step is a sequence of its own: system prompt, turn k-1, turn k. That is the context the policy
+    gets when it plays. One long sequence cannot give it: 18 of the 24 layers of Qwen3.5-0.8B are linear attention,
+    whose recurrent and convolution states carry every earlier turn along, and no attention mask reaches them.
+    One forward pass (a batch of `M` right-padded windows) supervises all `M` steps with:
       * Native `CCG-10` 2-branch token trie masks (`tools/ccg10.py`), zero regex overhead.
       * `L0-L3` `<msg>` loss weighting (`msg_tier_weights`) and silent-negative weighting.
       * Paired baseline modes (`sema`, `no_comm`, `equal_compute_no_comm`).
   - **Legacy single-step SFT** (backwards-compatible with existing configs and `tests/test_sft_eval.py`).
 
-    torchrun --nproc_per_node 8 tools/train_sft.py --config configs/sft/v3_sema.json
-    torchrun --nproc_per_node 8 tools/train_sft.py --config configs/sft/v3_no_comm.json
-    torchrun --nproc_per_node 8 tools/train_sft.py --config configs/sft/v3_equal_compute_no_comm.json
+    torchrun --nproc_per_node 8 tools/train_sft.py --config <config with model, data, output_dir> [--baseline-mode no_comm]
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ if str(TOOLS_DIR) not in sys.path:
 import ccg10  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import pack_sft as ps  # noqa: E402
+import prompt_contract as pc  # noqa: E402
 import sema_format as sf  # noqa: E402
 from action_grammar import THINK_END, ActionGrammar  # noqa: E402
 
@@ -62,9 +64,9 @@ DEFAULTS = {
     "action_mask": True,
     "action_space": "ccg10",         # "ccg10" (v3.1 native 2-branch trie) or "keys" (legacy regex grammar)
     "baseline_mode": "sema",         # "sema" | "no_comm" | "equal_compute_no_comm"
-    "pack_trajectories": True,       # M=16 multi-turn trajectory packing when data has contiguous episodes/chunks
-    "pack_chunk_size": 16,           # M=16 steps/chunk (KV-cache / prefix-cache aligned)
-    "history_window": 1,             # history=1 -> 4 images per active step window
+    "pack_trajectories": True,       # group contiguous steps into chunks of pack_chunk_size
+    "pack_chunk_size": 16,           # M=16 steps/chunk = windows in one forward pass; smaller needs less memory
+    "history_window": 1,             # past turns a step sees, as when playing (prompt_contract.V31)
     "dual_scale": True,              # uniform [Global_t (448x320), Ego_t (256x256)]
     "msg_tier_weights": dict(DEFAULT_MSG_TIER_WEIGHTS),
     "silent_neg_weight": 1.0,        # weight on anti-hallucination silent negative turns
@@ -84,7 +86,7 @@ DEFAULTS = {
     "eval_seed": None,
     "eval_data": None,
     "device": "auto",                # "auto" (what the Trainer finds) | "cpu" | "mps" | "cuda"
-    "prompt_style": None,            # system prompt for all rows; None: what the rows say, else "full"
+    "prompt_style": pc.V31["prompt_style"],   # system prompt for all rows, whatever they say; None: what the rows say
     "allow_smoke_data": False,       # rows marked `not_for_training` are refused unless this is a smoke run
     "verify_reload": False,          # after saving, load `final` again and compare its logits
 }
@@ -123,6 +125,30 @@ def read_rows(path: Path, cfg: dict) -> tuple[list[dict], list[dict]]:
     for r in rows:
         cs.assert_not_holdout(int(r["level"]), allow_holdout=allow_holdout)
     return sft_eval.split_rows(rows, cfg.get("levels"), int(cfg.get("heldout_per_level") or 0))
+
+
+def prompt_of_rows(rows: Sequence[dict[str, Any]], cfg: dict) -> dict[str, Any]:
+    """The prompt these rows or chunks are trained with. v3.1 data has to give the v3.1 prompt, in every row."""
+    seen = {}
+    for r in rows:
+        v31, cur = str(r.get("schema_version", "")).startswith("v3.1"), r.get("current") or {}
+        packed = isinstance(r.get("steps"), list)
+        dual = bool(cfg.get("dual_scale", True)) and (r.get("dual_scale", True) if packed else bool(cur.get("global_image") and cur.get("ego_image")))
+        turns = int(r.get("history_window", 1)) if packed else len(r.get("history") or [])
+        if v31 and not packed:                             # the first step of an episode has no past; packing takes the window
+            turns = int(cfg.get("history_window", 1)) if cfg.get("pack_trajectories") else max(1, turns)
+        c = pc.contract(cfg.get("prompt_style") or r.get("prompt_style", "v3"), r.get("hist_actions", "full"), turns, "dual" if dual else "legacy")
+        seen[json.dumps(c)] = (c, v31)
+    if not seen:
+        raise SystemExit("no rows")
+    for c, v31 in seen.values():
+        if v31:
+            pc.require_v31(c, "SFT data")
+    longest = max(c["history"] for c, _ in seen.values())  # legacy rows: the first steps of an episode have fewer turns
+    prompts = {json.dumps({**c, "history": longest}) for c, _ in seen.values()}
+    if len(prompts) > 1:
+        raise pc.PromptMismatch(f"the rows are not all trained with one prompt: {sorted(prompts)}")
+    return json.loads(prompts.pop())
 
 
 def read_samples(path: Path, cfg: dict, rows: list[dict] | None = None) -> list[dict]:
@@ -223,7 +249,7 @@ def chat(sample: dict, height: int, crop: bool = False, dual_scale: bool = True)
                         p["image"] = load_image(p["image"], height, use_mirror, use_crop)
         return msgs + [{"role": "assistant", "content": target}]
 
-    style = sample.get("prompt_style", "full")
+    style = sample.get("prompt_style", "v3")
     use_comm = sf.comm_enabled(sample.get("comm_prompt", True))
     use_eq = bool(sample.get("equal_compute", sample.get("baseline_mode") == "equal_compute_no_comm"))
     use_mirror = bool(sample.get("mirror"))
@@ -240,35 +266,32 @@ def chat(sample: dict, height: int, crop: bool = False, dual_scale: bool = True)
     return msgs
 
 
-def packed_chunk_chat(chunk: dict[str, Any], height: int = 0, crop: bool = False,
-                      dual_scale: bool = True) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Render a multi-turn packed trajectory chunk (up to M=16 steps) into one KV-cache-aligned conversation.
+def chunk_windows(chunk: dict[str, Any], height: int = 0, crop: bool = False, dual_scale: bool = True
+                  ) -> list[tuple[list[dict[str, Any]], dict[str, Any]]]:
+    """One conversation per step of a chunk: system prompt, the `history_window` turns before it, the step itself.
 
-    Returns `(messages, supervised_step_specs)` where:
-      - `prefix_steps` (typically 1 turn for `history=1`) are rendered as context WITHOUT loss so step 0
-        immediately sees `[Global_{t-1}, Ego_{t-1}, Global_t, Ego_t]` (4 images).
-      - Each step in `chunk["steps"]` appends 1 uniform `[Global_k, Ego_k]` user turn + 1 supervised
-        assistant turn `<think>\\n<cot>[\\n<msg>...</msg>]\\n</think>\\n\\n<CCG-10>`.
+    Returns `[(messages, spec)]`; only the last turn of each conversation is supervised, with the weights in `spec`. The turns
+    before the first step are the chunk's `prefix_steps`.
     """
-    style = chunk.get("prompt_style", "full")
+    style = chunk.get("prompt_style", "v3")
     use_comm = sf.comm_enabled(chunk.get("comm_prompt", chunk.get("baseline_mode", "sema") == "sema"))
     use_eq = bool(chunk.get("equal_compute", chunk.get("baseline_mode") == "equal_compute_no_comm"))
     use_mirror = bool(chunk.get("mirror", False))
     use_dual = bool(dual_scale and chunk.get("dual_scale", True))
-    msgs: list[dict[str, Any]] = [
-        {"role": "system", "content": sf.system_prompt(chunk["role"], int(chunk["level"]), use_comm, style=style, equal_compute=use_eq)}
-    ]
-    for pstep in chunk.get("prefix_steps") or []:
-        msgs.append({"role": "user", "content": _dual_user_content(pstep, height, use_mirror, crop, dual_scale=use_dual)})
-        msgs.append({"role": "assistant", "content": sf.assistant_text(pstep["action"], pstep.get("msg"), pstep.get("cot"))})
+    system = {"role": "system", "content": sf.system_prompt(chunk["role"], int(chunk["level"]), use_comm, style=style, equal_compute=use_eq)}
+    turns = [*(chunk.get("prefix_steps") or []), *chunk["steps"]]
+    texts = [sf.assistant_text(st["action"], st.get("msg"), st.get("cot")) for st in turns]
+    users = [{"role": "user", "content": _dual_user_content(st, height, use_mirror, crop, dual_scale=use_dual)} for st in turns]
+    window, n_prefix = int(chunk.get("history_window", 1)), len(turns) - len(chunk["steps"])
 
-    specs: list[dict[str, Any]] = []
-    for st in chunk["steps"]:
-        msgs.append({"role": "user", "content": _dual_user_content(st, height, use_mirror, crop, dual_scale=use_dual)})
-        target = sf.assistant_text(st["action"], st.get("msg"), st.get("cot"))
-        msgs.append({"role": "assistant", "content": target})
-        specs.append({
-            "target": target,
+    out = []
+    for i in range(n_prefix, len(turns)):
+        msgs = [system]
+        for j in range(max(0, i - window), i + 1):
+            msgs += [users[j], {"role": "assistant", "content": texts[j]}]
+        st = turns[i]
+        out.append((msgs, {
+            "target": texts[i],
             "w_action": float(st.get("w_action", 1.0)),
             "w_msg": float(st.get("w_msg", 1.0)),
             "msg_tier": st.get("msg_tier"),
@@ -277,8 +300,8 @@ def packed_chunk_chat(chunk: dict[str, Any], height: int = 0, crop: bool = False
             "key": bool(st.get("key", False)),
             "is_silent_negative": bool(st.get("is_silent_negative", False)),
             "ccg10_id": st.get("ccg10_id"),
-        })
-    return msgs, specs
+        }))
+    return out
 
 
 # ------------------------------------------------------------------ token labellers (CCG-10 2-branch trie & legacy)
@@ -487,50 +510,19 @@ class Labeller:
         res["t0"] = t0
         return res
 
-    def label_packed(
-        self,
-        ids: list[int],
-        step_specs: Sequence[dict[str, Any]],
-        *,
-        num_prefix_turns: int = 0,
-        cot_weight: float | None = None,
-    ) -> dict[str, Any]:
-        """Label ALL `M` supervised assistant turns inside a multi-turn packed sequence."""
-        starts = find_all(ids, self.tag)
-        expected = num_prefix_turns + len(step_specs)
-        if len(starts) != expected:
-            raise ValueError(f"expected {expected} assistant turns in packed sequence, found {len(starts)}")
-        sup_starts = starts[num_prefix_turns:]
-
-        turns: list[dict[str, Any]] = []
-        for idx, (st_pos, spec) in enumerate(zip(sup_starts, step_specs)):
-            t0 = st_pos + len(self.tag)
-            # Span ends right after <|im_end|> (or at the next turn start if no im_end token).
-            next_bound = sup_starts[idx + 1] if (idx + 1) < len(sup_starts) else len(ids)
-            t1 = next_bound
-            if self.im_end_id is not None and self.im_end_id >= 0:
-                for p in range(t0, next_bound):
-                    if ids[p] == self.im_end_id:
-                        t1 = p + 1
-                        break
-            wa = float(spec["w_action"])
-            wc = (max(wa, 1.0 if spec.get("key") else 0.0) * float(cot_weight)) \
-                if (cot_weight is not None and spec.get("has_cot")) else None
-            span = self.label_span(
-                ids[t0:t1],
-                spec["target"],
-                float(spec["w_msg"]),
-                wa,
-                w_cot=wc,
-                msg_tier=spec.get("msg_tier"),
-                has_msg=bool(spec.get("has_msg")),
-                is_silent_negative=bool(spec.get("is_silent_negative")),
-            )
-            span["t0"] = t0
-            span["t1"] = t1
-            span["target_ids"] = ids[t0:t1]
-            turns.append(span)
-        return {"turns": turns}
+    def label_window(self, ids: list[int], spec: dict[str, Any], *, cot_weight: float | None = None) -> dict[str, Any]:
+        """Label the last assistant turn of a window of `chunk_windows`, up to and including its <|im_end|>."""
+        start = find_last(ids, self.tag)
+        if start < 0:
+            raise ValueError("assistant tag not found")
+        t0 = start + len(self.tag)
+        t1 = next((p + 1 for p in range(t0, len(ids)) if ids[p] == self.im_end_id), len(ids))
+        wa = float(spec["w_action"])
+        wc = (max(wa, 1.0 if spec.get("key") else 0.0) * float(cot_weight)) \
+            if (cot_weight is not None and spec.get("has_cot")) else None
+        span = self.label_span(ids[t0:t1], spec["target"], float(spec["w_msg"]), wa, w_cot=wc, msg_tier=spec.get("msg_tier"),
+                               has_msg=bool(spec.get("has_msg")), is_silent_negative=bool(spec.get("is_silent_negative")))
+        return {**span, "t0": t0, "t1": t1, "target_ids": ids[t0:t1]}
 
 
 # ------------------------------------------------------------------ datasets
@@ -593,7 +585,10 @@ class SFTDataset:
 
 
 class PackedTrajectoryDataset:
-    """Multi-turn trajectory-packed dataset (`M=16` steps/chunk, KV-cache aligned, uniform `[Global_t, Ego_t]`)."""
+    """One item per chunk: its steps as a batch of right-padded windows, and the supervised tokens of all of them in one row.
+
+    Target j is token `target_ids[j]` at position `packed_positions[j]` of window `packed_rows[j]`.
+    """
 
     def __init__(
         self,
@@ -612,6 +607,7 @@ class PackedTrajectoryDataset:
         self.crop = crop
         self.cot_weight = cot_weight
         self.dual_scale = dual_scale
+        self.pad_id = getattr(processor.tokenizer, "pad_token_id", None) or 0
 
     def __len__(self) -> int:
         return len(self.chunks)
@@ -620,29 +616,23 @@ class PackedTrajectoryDataset:
         import torch
 
         ch = self.chunks[i]
-        msgs, specs = packed_chunk_chat(ch, height=self.h, crop=self.crop, dual_scale=self.dual_scale)
-        enc = self.proc.apply_chat_template(
-            msgs, tokenize=True, return_dict=True, return_tensors="pt", add_generation_prompt=False
-        )
-        ids = enc["input_ids"][0].tolist()
-        n_prefix = len(ch.get("prefix_steps") or [])
-        packed = self.lab.label_packed(ids, specs, num_prefix_turns=n_prefix, cot_weight=self.cot_weight)
-
-        seq_len = len(ids)
-        # Flatten all supervised token positions across the M assistant turns into dense sequence-aligned tensors
+        row_list: list[int] = []
         pos_list: list[int] = []
         tgt_list: list[int] = []
         w_list: list[float] = []
         act_list: list[bool] = []
         cand_list: list[list[int] | None] = []
-        for turn in packed["turns"]:
-            t0 = turn["t0"]
-            for j, tid in enumerate(turn["target_ids"]):
-                pos_list.append(t0 + j)
-                tgt_list.append(tid)
-            w_list.extend(turn["weights"])
-            act_list.extend(turn["active"])
-            cand_list.extend(turn["allowed"])
+        encs = []
+        for row, (msgs, spec) in enumerate(chunk_windows(ch, height=self.h, crop=self.crop, dual_scale=self.dual_scale)):
+            enc = self.proc.apply_chat_template(msgs, tokenize=True, return_dict=True, return_tensors="pt", add_generation_prompt=False)
+            turn = self.lab.label_window(enc["input_ids"][0].tolist(), spec, cot_weight=self.cot_weight)
+            encs.append(dict(enc.items()))
+            row_list += [row] * len(turn["target_ids"])
+            pos_list += range(turn["t0"], turn["t1"])
+            tgt_list += turn["target_ids"]
+            w_list += turn["weights"]
+            act_list += turn["active"]
+            cand_list += turn["allowed"]
 
         n_t = len(tgt_list)
         width = max([len(c) for c in cand_list if c] or [1])
@@ -651,44 +641,45 @@ class PackedTrajectoryDataset:
             if c:
                 mask_ids[j, :len(c)] = torch.tensor(c, dtype=torch.long)
 
-        item = {k: v for k, v in enc.items()}
+        item = pad_inputs(encs, self.pad_id)
+        item["packed_rows"] = torch.tensor(row_list, dtype=torch.long)
         item["packed_positions"] = torch.tensor(pos_list, dtype=torch.long)
         item["target_ids"] = torch.tensor(tgt_list, dtype=torch.long)
         item["target_w"] = torch.tensor(w_list, dtype=torch.float32)
         item["mask_ids"] = mask_ids
         item["active_mask"] = torch.tensor(act_list, dtype=torch.bool)
-        item["t0"] = torch.tensor(pos_list[0] if pos_list else seq_len, dtype=torch.long)
+        item["t0"] = torch.tensor(pos_list[0], dtype=torch.long)
         item["sample_w"] = torch.tensor(float(ch.get("sample_w", 1.0)), dtype=torch.float32)
-        item["num_turns"] = torch.tensor(len(packed["turns"]), dtype=torch.long)
+        item["num_turns"] = torch.tensor(len(encs), dtype=torch.long)
         return item
 
 
 # ------------------------------------------------------------------ collation & loss
 
+def pad_inputs(encs: Sequence[dict[str, Any]], pad_id: int = 0) -> dict[str, Any]:
+    """The model inputs of several (batches of) sequences as one right-padded batch; pictures in the order of the rows."""
+    import torch
+
+    width = max(x["input_ids"].shape[1] for x in encs)
+    out = {}
+    for k, fill in (("input_ids", pad_id), ("attention_mask", 0), ("mm_token_type_ids", 0)):
+        if k in encs[0]:
+            out[k] = torch.cat([torch.nn.functional.pad(x[k], (0, width - x[k].shape[1]), value=fill) for x in encs], dim=0)
+    for k in ("pixel_values", "image_grid_thw"):
+        if any(k in x for x in encs):
+            out[k] = torch.cat([x[k] for x in encs if k in x], dim=0)
+    return out
+
+
 def make_collate(pad_id: int = 0):
-    """Right-pad sequence tensors for batch_size > 1 (supports both single-step and packed chunks)."""
+    """Right-pad for batch_size > 1 (single steps, or chunks: then the rows of the batch are the windows of all chunks)."""
     def _collate(batch: list[dict]) -> dict:
         import torch
 
         if len(batch) == 1:
             return batch[0]
         b = len(batch)
-        max_len = max(x["input_ids"].shape[1] for x in batch)
-
-        def rpad(t, val):
-            p = max_len - t.shape[1]
-            return torch.nn.functional.pad(t, (0, p), value=val) if p else t
-
-        out = {
-            "input_ids": torch.cat([rpad(x["input_ids"], pad_id) for x in batch], dim=0),
-            "attention_mask": torch.cat([rpad(x["attention_mask"], 0) for x in batch], dim=0),
-        }
-        if "mm_token_type_ids" in batch[0]:
-            out["mm_token_type_ids"] = torch.cat([rpad(x["mm_token_type_ids"], 0) for x in batch], dim=0)
-        if any("pixel_values" in x for x in batch):
-            out["pixel_values"] = torch.cat([x["pixel_values"] for x in batch if "pixel_values" in x], dim=0)
-        if any("image_grid_thw" in x for x in batch):
-            out["image_grid_thw"] = torch.cat([x["image_grid_thw"] for x in batch if "image_grid_thw" in x], dim=0)
+        out = pad_inputs(batch, pad_id)
 
         max_t = max(x["target_ids"].numel() for x in batch)
         max_w = max(x["mask_ids"].shape[1] for x in batch)
@@ -699,6 +690,8 @@ def make_collate(pad_id: int = 0):
         has_active = all("active_mask" in x for x in batch)
         has_packed = all("packed_positions" in x for x in batch)
         packed_pos = torch.full((b, max_t), -1, dtype=torch.long) if has_packed else None
+        packed_rows = torch.zeros((b, max_t), dtype=torch.long)
+        first_row = 0
         tgt_len = torch.zeros(b, dtype=torch.long)
         t0 = torch.zeros(b, dtype=torch.long)
         sample_w = torch.ones(b, dtype=torch.float32)
@@ -712,6 +705,8 @@ def make_collate(pad_id: int = 0):
                 active_mask[i, :n] = x["active_mask"]
             if has_packed and packed_pos is not None:
                 packed_pos[i, :n] = x["packed_positions"]
+                packed_rows[i, :n] = first_row + x["packed_rows"]
+                first_row += x["input_ids"].shape[0]
             tgt_len[i] = n
             t0[i] = x["t0"] if "t0" in x else (x["input_ids"].shape[1] - n)
             if "sample_w" in x:
@@ -721,6 +716,7 @@ def make_collate(pad_id: int = 0):
             out["active_mask"] = active_mask
         if packed_pos is not None:
             out["packed_positions"] = packed_pos
+            out["packed_rows"] = packed_rows
         return out
     return _collate
 
@@ -764,21 +760,24 @@ def setup_backends(cfg: dict) -> None:
 
 META_KEYS = (
     "target_ids", "target_w", "mask_ids", "active_mask", "t0", "target_len",
-    "sample_w", "packed_positions", "num_turns",
+    "sample_w", "packed_positions", "packed_rows", "num_turns",
 )
+
+
+def _packed_logits(model, inputs: dict, rows, pos):
+    """Logits that predict the tokens at (rows, pos). Only the positions that some window needs go through the output layer."""
+    import torch
+
+    keep, at = torch.unique(pos - 1, return_inverse=True)
+    out = model(**{k: v for k, v in inputs.items() if k not in META_KEYS}, logits_to_keep=keep, use_cache=False)
+    return out.logits[rows, at]
 
 
 def model_forward(model, item: dict):
     """Logits for the target positions only (single-sample dict, supports packed multi-turn positions)."""
-    inputs = {k: v for k, v in item.items() if k not in META_KEYS}
     if "packed_positions" in item:
-        pos = item["packed_positions"]
-        keep_from = max(0, int(pos.min().item()) - 1)
-        seq_len = int(item["input_ids"].shape[1])
-        keep = seq_len - keep_from
-        out = model(**inputs, logits_to_keep=keep, use_cache=False)
-        gather_idx = (pos - 1 - keep_from).clamp(min=0)
-        return out.logits[0, gather_idx]
+        return _packed_logits(model, item, item["packed_rows"], item["packed_positions"])
+    inputs = {k: v for k, v in item.items() if k not in META_KEYS}
     target_ids = item["target_ids"]
     n_t = target_ids.numel()
     out = model(**inputs, logits_to_keep=n_t + 1, use_cache=False)
@@ -796,22 +795,24 @@ def batch_loss(model, inputs: dict, loss_norm: str = "all"):
         sw = inputs.get("sample_w")
         return loss * sw if sw is not None else loss
 
-    b, max_len = inputs["input_ids"].shape
+    b, max_len = inputs["target_ids"].shape[0], inputs["input_ids"].shape[1]
     t0 = inputs["t0"]
     tlen = inputs["target_len"]
-    keep_from = max(0, int(t0.min().item()) - 1)
-    keep = max_len - keep_from
-    model_in = {k: v for k, v in inputs.items() if k not in META_KEYS}
-    logits = model(**model_in, logits_to_keep=keep, use_cache=False).logits
     am_all = inputs.get("active_mask")
     packed_all = inputs.get("packed_positions")
+    if packed_all is not None:
+        real = packed_all >= 0
+        per_chunk = _packed_logits(model, inputs, inputs["packed_rows"][real], packed_all[real]).split(tlen.tolist())
+    else:
+        keep_from = max(0, int(t0.min().item()) - 1)
+        model_in = {k: v for k, v in inputs.items() if k not in META_KEYS}
+        logits = model(**model_in, logits_to_keep=max_len - keep_from, use_cache=False).logits
     total = None
     for i in range(b):
         n = int(tlen[i].item())
         am_i = am_all[i, :n] if am_all is not None else None
         if packed_all is not None:
-            g_idx = (packed_all[i, :n] - 1 - keep_from).clamp(min=0)
-            li_logits = logits[i, g_idx]
+            li_logits = per_chunk[i]
         else:
             off = int(t0[i].item()) - 1 - keep_from
             li_logits = logits[i, off:off + n]
@@ -847,20 +848,27 @@ def audit_packed(ds: "PackedTrajectoryDataset", i: int) -> dict[str, int]:
         for key, size in (("global_image", GLOBAL_SIZE), ("ego_image", EGO_SIZE)):
             with Image.open(_resolve_img_path(st[key])) as im:
                 need(im.size == size, f"{st[key]} is {im.size}, not {size}")
-    grids = [[1, GLOBAL_SIZE[1] // 16, GLOBAL_SIZE[0] // 16], [1, EGO_SIZE[1] // 16, EGO_SIZE[0] // 16]]
-    need(item["image_grid_thw"].tolist() == grids * len(turns), "image grid")
-    ids = item["input_ids"][0].tolist()
+    grid = [[1, GLOBAL_SIZE[1] // 16, GLOBAL_SIZE[0] // 16], [1, EGO_SIZE[1] // 16, EGO_SIZE[0] // 16]]
+    n_prefix, window = len(turns) - len(ch["steps"]), int(ch.get("history_window", 1))
+    seen = [min(window, n_prefix + k) + 1 for k in range(len(ch["steps"]))]      # turns in the window of each step
+    need(item["image_grid_thw"].tolist() == grid * sum(seen), "image grid")
+    all_ids = [r[:n] for r, n in zip(item["input_ids"].tolist(), item["attention_mask"].sum(1).tolist())]
     pad = tok.convert_tokens_to_ids("<|image_pad|>")
-    need(ids.count(pad) == 204 * len(turns), "image tokens")
+    need([r.count(pad) for r in all_ids] == [204 * n for n in seen], "image tokens")
+    for k, r in enumerate(all_ids):                        # every window holds its own turns, and none from before them
+        text = tok.decode(r, skip_special_tokens=False)
+        said = [t.split("<|im_end|>")[0] for t in text.split(ASSISTANT_TAG)[1:]]
+        want = [sf.assistant_text(st["action"], st.get("msg"), st.get("cot")) for st in turns[n_prefix + k + 1 - seen[k]:n_prefix + k + 1]]
+        need(said == want, f"t={ch['steps'][k]['t']}: the window shows other turns")
 
-    pos, tgt, mask = item["packed_positions"].tolist(), item["target_ids"].tolist(), item["mask_ids"].tolist()
-    need([ids[p] for p in pos] == tgt, "targets are not the tokens at their positions")
+    rows, pos, tgt, mask = (item[k].tolist() for k in ("packed_rows", "packed_positions", "target_ids", "mask_ids"))
+    need([all_ids[r][p] for r, p in zip(rows, pos)] == tgt, "targets are not the tokens at their positions")
     cands = [[c for c in row if c >= 0] for row in mask]
     need(all(not c or t in c for t, c in zip(tgt, cands)), "target outside its mask")
     need(max(map(len, cands)) <= 4, "mask wider than the CCG-10 trie")
     spans, start = [], 0
     for j in range(1, len(pos) + 1):
-        if j == len(pos) or pos[j] != pos[j - 1] + 1:
+        if j == len(pos) or rows[j] != rows[j - 1] or pos[j] != pos[j - 1] + 1:
             spans.append((start, j))
             start = j
     need(len(spans) == len(ch["steps"]), f"{len(spans)} supervised turns for {len(ch['steps'])} steps")
@@ -921,7 +929,7 @@ def main(argv: list[str]) -> int:
     })
 
     import torch
-    from transformers import (AutoModelForImageTextToText, AutoProcessor, Trainer, TrainingArguments, set_seed)
+    from transformers import (AutoModelForImageTextToText, AutoProcessor, Trainer, TrainerCallback, TrainingArguments, set_seed)
 
     set_seed(cfg["seed"])
     setup_backends(cfg)
@@ -935,6 +943,7 @@ def main(argv: list[str]) -> int:
     )
     train_rows, heldout_rows = read_rows(ROOT / cfg["data"], cfg)
     is_packed_input = bool(train_rows and "steps" in train_rows[0] and isinstance(train_rows[0]["steps"], list))
+    prompt = prompt_of_rows(train_rows, cfg)
 
     if cfg.get("pack_trajectories") and not is_packed_input and train_rows and train_rows[0].get("schema_version") == "v3.1":
         chunks = ps.pack_trajectories(
@@ -978,6 +987,7 @@ def main(argv: list[str]) -> int:
         "packed": isinstance(ds, PackedTrajectoryDataset),
         "baseline_mode": cfg["baseline_mode"],
         "action_space": cfg["action_space"],
+        "prompt": prompt,
         "heldout_rows": len(heldout_rows),
         "heldout_episodes": sorted({r["episode"] for r in heldout_rows}),
     }), flush=True)
@@ -987,7 +997,7 @@ def main(argv: list[str]) -> int:
     (out / "sema_sft_config.json").write_text(json.dumps(cfg, indent=1))
     if a.check:
         t = time.time()
-        lens = [int(ds[i]["input_ids"].shape[1]) for i in range(len(ds))]
+        lens = [int(ds[i]["attention_mask"].sum()) for i in range(len(ds))]      # of a chunk: all its windows, without padding
         print(json.dumps({
             "checked": len(ds), "seconds": round(time.time() - t, 1),
             "tokens_max": max(lens) if lens else 0,
@@ -1036,6 +1046,10 @@ def main(argv: list[str]) -> int:
         remove_unused_columns=False, report_to=cfg["report_to"], gradient_checkpointing=False,
         dataloader_pin_memory=False, disable_tqdm=False,
     )
+    class SavePrompt(TrainerCallback):
+        def on_save(self, args, state, control, **_kw):
+            pc.write(out / f"checkpoint-{state.global_step}", prompt)
+
     callbacks = []
     if cfg["eval_steps"] and not is_packed_input:
         import sft_eval
@@ -1045,13 +1059,15 @@ def main(argv: list[str]) -> int:
         eval_sets = {"train": sft_eval.pick_eval(ev_train, cfg["eval_train_per_slice"], es)}
         if ev_held:
             eval_sets["heldout"] = sft_eval.pick_eval(ev_held, cfg["eval_heldout_per_slice"], es)
+        if cfg.get("prompt_style"):                        # scored with the prompt of the training
+            eval_sets = {k: [dict(r, prompt_style=cfg["prompt_style"]) for r in v] for k, v in eval_sets.items()}
         print(json.dumps({"eval_rows": {k: len(v) for k, v in eval_sets.items()}}), flush=True)
         callbacks.append(sft_eval.make_callback(
             eval_sets, SFTDataset, processor, labeller, cfg["image_height"], out,
             cfg["eval_steps"], cfg["eval_max_new_tokens"], crop=bool(cfg.get("crop_viewport")),
         ))
     trainer = SemaTrainer(
-        model=model, args=args, train_dataset=ds, data_collator=make_collate(pad_id), callbacks=callbacks
+        model=model, args=args, train_dataset=ds, data_collator=make_collate(pad_id), callbacks=[*callbacks, SavePrompt()]
     )
     trainer.model_accepts_loss_kwargs = False
     trainer.loss_is_scaled_for_ga = False
@@ -1061,6 +1077,7 @@ def main(argv: list[str]) -> int:
     final = out / "final"
     trainer.save_model(str(final))
     processor.save_pretrained(str(final))
+    pc.write(final, prompt)
     (out / "log_history.json").write_text(json.dumps(trainer.state.log_history, indent=1))
     print(f"saved {final}")
     if cfg.get("verify_reload"):

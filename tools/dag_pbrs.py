@@ -411,9 +411,10 @@ class DAGPBRSConfig:
     use_graph_distance: bool = True
     max_dist_tiles: float = 120.0
     nonnegative_shift: bool = True  # Adds constant 2*alpha*max_dist_tiles so Phi(s) >= 0 everywhere (blocks discounted cycle farming)
-    # Phi of the state an episode really ends in (win, death, dead end): "keep" pays gamma * Phi(s_T) like any other step,
-    # "zero" takes it as 0, which policy invariance needs. Running out of steps is a truncation: Phi stays in both cases.
-    terminal_potential: str = "keep"
+    # Phi of the state an episode really ends in (win, death, dead end): "zero" takes it as 0, which policy invariance needs;
+    # "keep" pays gamma * Phi(s_T) like any other step. Running out of steps is a truncation: Phi stays in both cases, and
+    # the critic stands in for what would have followed.
+    terminal_potential: str = "zero"
 
     def __post_init__(self) -> None:
         if self.terminal_potential not in TERMINAL_POTENTIALS:

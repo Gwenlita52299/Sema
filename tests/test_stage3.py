@@ -63,7 +63,7 @@ def tiny(tmp_path_factory):
 
 def test_terminal_potential_switch_only_changes_a_real_end():
     keep, zero = (dp.DAGPBRS(5, config=dp.DAGPBRSConfig(terminal_potential=x)) for x in ("keep", "zero"))
-    assert dp.DAGPBRSConfig().terminal_potential == "keep"
+    assert dp.DAGPBRSConfig().terminal_potential == "zero"
     a, b = (dp.DAGState(fb_pos=(200.0 + d, 640.0), wg_pos=(300.0, 640.0)) for d in (0.0, 64.0))
     for end in ({}, {"won": True}, {"died": True}, {"dead_end": True}):
         k, z = keep.team_reward(a, b, **end), zero.team_reward(a, b, **end)
@@ -75,7 +75,8 @@ def test_terminal_potential_switch_only_changes_a_real_end():
 
 
 def test_branch_can_be_paid_under_the_other_setting():
-    b = ve.BranchRollout(seed=1, rewards=[1.0, 2.0], values=[0.0, 0.0], dones=[False, True], full_episode_return=2.98, terminal_phi=5.0)
+    b = ve.BranchRollout(seed=1, rewards=[1.0, 2.0], values=[0.0, 0.0], dones=[False, True], full_episode_return=2.98, terminal_phi=5.0,
+                         terminal_potential="keep")
     z = ve.with_terminal_potential(b, "zero")
     assert z.rewards == [1.0, pytest.approx(2.0 - 0.99 * 5)] and z.full_episode_return == pytest.approx(2.98 - 0.99 * 0.99 * 5)
     assert ve.with_terminal_potential(z, "keep").rewards == pytest.approx(b.rewards)

@@ -3,9 +3,12 @@
     python tools/matrix_runner.py --config matrix.json --out results/matrix/x                 # training levels only
     python tools/matrix_runner.py --config matrix.json --out results/matrix/x --allow-holdout # the final evaluation, once
 
-config: {"models": {baseline: checkpoint or {seed: checkpoint}}, "teacher": Stage 0.5 oracle_comm checkpoint, "levels": [...],
+config: {"models": {baseline: checkpoint or {seed: checkpoint}}, "teacher": Stage 0.5 checkpoint, "levels": [...],
 "mechanisms": [...], "seeds": [...], "episodes": 1, "cap": null, "cross_seed": true, "lambda_models": {"0.01": checkpoint},
 "device", "dtype", "max_tokens", "temperature", "prompt_style", "hist_actions", "note", "prefix": {level: [episode file, steps]}}
+
+`oracle_comm` (the teacher) is played on training levels only, as the reference upper bound there. A holdout matrix has the other
+seven baselines, takes no "teacher", and its CCR is "not measured". Training and holdout levels do not go into one config.
 
 What makes the eight baselines different is in BASELINES. Checkpoints that baselines share are given twice in the config;
 which ones were used is written to run.json. `equal_compute_no_comm` is paired: for every decision of the SEMA episode with
@@ -36,6 +39,7 @@ import behavior_metrics as bm  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import eval_matrix as em  # noqa: E402
 import eval_sema as es  # noqa: E402
+import prompt_contract as pc  # noqa: E402
 import rl_grpo as rg  # noqa: E402
 
 # baseline -> condition of eval_sema.run_episode; None = the privileged teacher, which sees no pictures
@@ -50,7 +54,8 @@ BASELINES: dict[str, str | None] = {
     "oracle_comm": None,
 }
 DEFAULTS = {"episodes": 1, "cap": None, "cross_seed": False, "lambda_models": {}, "device": "cuda", "dtype": "bfloat16",
-            "max_tokens": 256, "temperature": 1.0, "prompt_style": "full", "hist_actions": "full", "note": "", "prefix": {}}
+            "max_tokens": 256, "temperature": 1.0, **{k: pc.V31[k] for k in ("prompt_style", "hist_actions")},
+            "prompt_unchecked": False, "note": "", "prefix": {}}
 
 
 def load_config(path: Path, allow_holdout: bool) -> dict[str, Any]:
@@ -63,8 +68,15 @@ def load_config(path: Path, allow_holdout: bool) -> dict[str, Any]:
     if c["prefix"] and set(c["levels"]) & set(cs.HOLDOUT_LEVELS):
         raise SystemExit("an evaluation on holdout levels starts at the start of the level")
     lacking = [b for b in BASELINES if BASELINES[b] is not None and b not in c["models"]]
-    if lacking or not c.get("teacher"):
-        raise SystemExit(f"{path}: no checkpoint for {lacking + ([] if c.get('teacher') else ['oracle_comm (teacher)'])}")
+    held = set(c["levels"]) & set(cs.HOLDOUT_LEVELS)
+    if held and set(c["levels"]) - held:
+        raise SystemExit(f"{path}: training and holdout levels in one matrix; oracle_comm is played on training levels only")
+    if held and c.get("teacher"):
+        raise SystemExit(f"{path}: 'teacher' is oracle_comm, which is not played on holdout levels; leave it out")
+    if not held and not c.get("teacher"):
+        lacking.append("oracle_comm (teacher)")
+    if lacking:
+        raise SystemExit(f"{path}: no checkpoint for {lacking}")
     return c
 
 
@@ -81,6 +93,8 @@ class Policy:
         import torch
         from transformers import AutoModelForImageTextToText, AutoProcessor
 
+        pc.check_checkpoint(path, pc.contract(c["prompt_style"], c["hist_actions"], pc.V31["history"], pc.V31["vision_mode"]),
+                            unchecked=c["prompt_unchecked"])
         self.path, self.temperature, self.max_tokens = path, float(c["temperature"]), int(c["max_tokens"])
         self.processor = AutoProcessor.from_pretrained(path)
         self.model = AutoModelForImageTextToText.from_pretrained(
@@ -303,8 +317,8 @@ async def run(c: dict[str, Any], out: Path, allow_holdout: bool) -> dict[str, An
                     n = name(s, k, f"lambda{lam}")
                     add(await runner.play(n, s, k, "sema", runner.models(path)), n, s, sweep, lambda_tok=float(lam))
     teacher = [(name(s, k), s, k) for s in plan if BASELINES[s.baseline] is None for k in range(c["episodes"])]
-    # Own thread: the teacher's page driver waits for its loop, which must not be this one.
-    for n, ep in (await asyncio.to_thread(play_teacher, c, teacher, out)).items():
+    # Own thread: the teacher's page driver waits for its loop, which must not be this one. Holdout levels have no such cells.
+    for n, ep in (await asyncio.to_thread(play_teacher, c, teacher, out) if teacher else {}).items():
         add(ep, n, next(s for m, s, _ in teacher if m == n), main)
     for f, recs in (("records", main), ("cross_seed", cross), ("pareto", sweep)):
         (out / f"{f}.json").write_text(json.dumps([asdict(r) for r in recs], ensure_ascii=False), encoding="utf-8")
@@ -317,7 +331,7 @@ async def run(c: dict[str, Any], out: Path, allow_holdout: bool) -> dict[str, An
                     sent[n].append({"t": x["t"], "role": r, "said": x[r]["msg_sampled"], "sent": x[r]["msg"]})
     first = {s.baseline: name(s, 0) for s in reversed(plan)}
     info = {
-        "note": c["note"], "models": models, "teacher": c["teacher"], "levels": c["levels"], "holdout_allowed": allow_holdout,
+        "note": c["note"], "models": models, "teacher": c.get("teacher"), "levels": c["levels"], "holdout_allowed": allow_holdout,
         "episodes": len(eps),
         "baselines": {b: {"condition": eps[n].get("condition"), "checkpoint": eps[n].get("checkpoint"),
                           "messages": sum(r.n_messages for r in main if r.baseline == b),

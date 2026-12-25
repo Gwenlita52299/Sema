@@ -18,7 +18,7 @@ Covers:
        -> 4 images per active step window, uniform `[Global_t (448x320), Ego_t (256x256)]`).
      - Paired baseline modes (`sema`, `no_comm`, `equal_compute_no_comm`).
      - Native `CCG-10` 2-branch token trie labeller (`Labeller(action_space="ccg10")`), `L0-L3`
-       `<msg>` loss weighting, silent-negative weighting, and single-pass `packed_batch_loss`.
+       `<msg>` loss weighting, silent-negative weighting, and single-pass loss over the windows of a chunk.
   3. `tools/dagger_rewind.py`:
      - 20-step `snapshot.js` ring buffer synced with `TaskQueue` & history.
      - All 4 failure triggers (`pool_death`, `softlock`, `dag_corridor_deviation`, `stall_no_help > 25`).
@@ -567,10 +567,11 @@ def test_train_sft_ccg10_labeller_packed_dataset_and_loss(tmp_path):
     assert int(item["num_turns"]) == 4
     assert item["packed_positions"].shape == item["target_ids"].shape
     assert item["mask_ids"].shape[0] == item["target_ids"].shape[0]
-    # Verify 2 images per turn (4 turns * 2 = 8 images in image_grid_thw)
-    assert int(item["image_grid_thw"].shape[0]) == 8
+    # One window per step, each with the turn before it: 1 + 2 + 2 + 2 turns (the episode starts here) of 2 images
+    assert item["input_ids"].shape[0] == 4 and sorted(set(item["packed_rows"].tolist())) == [0, 1, 2, 3]
+    assert int(item["image_grid_thw"].shape[0]) == 14
 
-    # Dummy LM forward + single-pass packed_batch_loss
+    # Dummy LM forward + single-pass loss over all windows
     vocab_size = len(proc.tokenizer)
 
     class DummyLM(torch.nn.Module):
@@ -582,7 +583,7 @@ def test_train_sft_ccg10_labeller_packed_dataset_and_loss(tmp_path):
         def forward(self, input_ids, logits_to_keep=None, **kw):
             h = self.emb(input_ids)
             if logits_to_keep is not None:
-                h = h[:, -logits_to_keep:, :]
+                h = h[:, logits_to_keep if isinstance(logits_to_keep, torch.Tensor) else slice(-logits_to_keep, None), :]
             logits = self.head(h)
             return type("Out", (), {"logits": logits})()
 
@@ -595,6 +596,7 @@ def test_train_sft_ccg10_labeller_packed_dataset_and_loss(tmp_path):
     batch2 = ts.make_collate(0)([item, copy.deepcopy(item)])
     loss_bs2 = ts.batch_loss(model, batch2, loss_norm="all")
     assert torch.isfinite(loss_bs2) and loss_bs2.item() > 0.0
+    assert loss_bs2.item() == pytest.approx(ts.batch_loss(model, item, loss_norm="all").item(), rel=1e-6)     # two of the same
 
 
 # ------------------------------------------------------------------ 3. Stage 2 DAgger snapshot-rewind tests

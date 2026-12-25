@@ -788,14 +788,14 @@ def test_resume_from_specific_iter_lr_override_ref_mismatch_and_metrics_dedup(tm
     c10 = tg.save_checkpoint(
         out_dir, "checkpoint-iter-0010", m, DummyProc(),
         {"iteration": 10, "var_ema": sampler.var_ema, "stage": "rl_a",
-         "ref_model": str(sft_ref.resolve()), "comm": "msg", "prompt_style": "compact",
+         "ref_model": str(sft_ref.resolve()), "comm": "msg", "prompt_style": "v3",
          "levels": [1, 2, 3], "lr": 2e-6},
         optimizer=opt, rng=rng,
     )
     c20 = tg.save_checkpoint(
         out_dir, "checkpoint-iter-0020", m, DummyProc(),
         {"iteration": 20, "var_ema": sampler.var_ema, "stage": "rl_a",
-         "ref_model": str(sft_ref.resolve()), "comm": "msg", "prompt_style": "compact",
+         "ref_model": str(sft_ref.resolve()), "comm": "msg", "prompt_style": "v3",
          "levels": [1, 2, 3], "lr": 2e-6},
         optimizer=opt, rng=rng,
     )

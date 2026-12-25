@@ -264,12 +264,13 @@ def messages_for(cond: str, lv: int, role: str):
     prompt_role = OTHER[role] if cond == "swaprole" else role
     if cond == "hist5":
         hist = [{"url": url_of(frame(lv, role, t)), "extra": "", "action": EMPTY, "msg": None} for t in range(5)]
-        return E.build_messages(prompt_role, lv, hist, url_of(frame(lv, role, 5)), "", hist_actions=HIST_ACTIONS)
+        return E.build_messages(prompt_role, lv, hist, url_of(frame(lv, role, 5)), "", hist_actions=HIST_ACTIONS,
+                                prompt_style="full")
     img = frame(lv, role, 0)
     if cond == "dual":
         glob_im, ego_im = sf.make_dual_frames(img)
         return E.build_dual_messages(prompt_role, lv, [], raw_url_of(glob_im), raw_url_of(ego_im), "",
-                                     comm_prompt=False, hist_actions=HIST_ACTIONS)
+                                     comm_prompt=False, hist_actions=HIST_ACTIONS, prompt_style="v3")
     if cond == "concat_704x320":
         glob_im, ego_im = sf.make_dual_frames(img)
         return E.build_messages(prompt_role, lv, [], raw_url_of(sf.concat_dual_frame(glob_im, ego_im)), "",
@@ -278,7 +279,7 @@ def messages_for(cond: str, lv: int, role: str):
         img = ImageOps.mirror(img)
     elif cond == "gray":
         img = Image.new("RGB", img.size, (128, 128, 128))
-    return E.build_messages(prompt_role, lv, [], url_of(img), "", hist_actions=HIST_ACTIONS)
+    return E.build_messages(prompt_role, lv, [], url_of(img), "", hist_actions=HIST_ACTIONS, prompt_style="full")
 
 
 def main(argv=None):

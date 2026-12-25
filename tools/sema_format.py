@@ -203,7 +203,7 @@ def system_prompt(
     role: str,
     level: int,
     comm: bool = True,
-    style: str = "full",
+    style: str = "v3",
     *,
     equal_compute: bool = False,
     prompt_evolved: bool = False,
@@ -937,17 +937,22 @@ class TaskQueue:
             elif htype == "ACK":
                 ref = h["ref"]
                 ok = ref in self.open
-                if ok:
+                mine = ok and self.open[ref]["from"] == sender      # nobody answers their own request
+                if ok and not mine:
                     self.open[ref]["acked"] = True
                 self.inbox.setdefault((other, t), []).append(f"{NAME[sender]}: {msg}")
                 self.log.append({
                     "t": t, "from": sender, "msg": msg,
-                    "event": "ack" if ok else "ack_unknown",
+                    "event": "ack_self" if mine else "ack" if ok else "ack_unknown",
                     "n": ref,
                 })
             else:
                 self.inbox.setdefault((other, t), []).append(f"{NAME[sender]}: {msg}")
                 self.log.append({"t": t, "from": sender, "msg": msg, "event": htype.lower(), "n": h.get("ref")})
+
+    def task_to_ack(self, role: str) -> int | None:
+        """The partner's newest open request; None if there is nothing for `role` to answer."""
+        return max((n for n, task in self.open.items() if task["from"] != role), default=None)
 
     def view(self, role: str, t: int) -> str:
         """Text block after the screen for `role` at step t; '' when there is nothing to show."""
@@ -1046,7 +1051,7 @@ def _turn_images(turn: dict) -> Any:
 
 def to_chat(s: dict, comm: bool | None = None) -> tuple[list[dict], str]:
     """Render one sample to (messages without final assistant turn, target assistant text)."""
-    style = s.get("prompt_style", "full")
+    style = s.get("prompt_style", "v3")
     equal_compute = bool(s.get("equal_compute", False))
     prompt_evolved = bool(s.get("prompt_evolved", False))
     use_comm = comm_enabled(s.get("comm_prompt", True)) if comm is None else comm_enabled(comm)
@@ -1060,6 +1065,6 @@ def to_chat(s: dict, comm: bool | None = None) -> tuple[list[dict], str]:
     with_action = s.get("hist_actions", "full") != "none"
     for h in s["history"]:
         msgs.append({"role": "user", "content": user_content(_turn_images(h), h["extra"])})
-        msgs.append({"role": "assistant", "content": history_text(h["action"], h["msg"], with_action)})
+        msgs.append({"role": "assistant", "content": history_text(h["action"], h["msg"], with_action, cot=h.get("cot"))})
     msgs.append({"role": "user", "content": user_content(_turn_images(s["current"]), s["current"]["extra"])})
     return msgs, assistant_text(s["action"], s["msg"], s.get("cot"))

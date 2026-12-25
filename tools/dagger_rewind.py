@@ -44,6 +44,7 @@ import conflict_scenarios as cs  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
 import gen_teacher_data as gtd  # noqa: E402
 import mech_validator as mv  # noqa: E402
+import prompt_contract as pc  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
 import softlock as sl  # noqa: E402
@@ -435,9 +436,9 @@ def run_teacher_takeover(
                 if comm_header_fn is not None:
                     raw_header, task_info = comm_header_fn(role, comm_id, rec, q, sidecar)
                 elif comm_prim in ("ACK", "READY", "RELEASE") and q.open:
-                    ref_id = max(q.open.keys())
+                    ref_id = q.task_to_ack(role) if comm_prim == "ACK" else max(q.open)
                     raw_header = gtd.build_comm_header(comm_prim, task_ref=ref_id)
-                    task_info = {"open": True, "group": q.open[ref_id].get("group")}
+                    task_info = {"open": True, "group": q.open[ref_id].get("group"), "from": q.open[ref_id]["from"]} if raw_header else None
 
             tier: str | None = None
             proposed_msg: str | None = None
@@ -841,9 +842,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model", default="/model")
     ap.add_argument("--temperature", type=float, default=1.0)
     ap.add_argument("--max-tokens", type=int, default=256)
-    ap.add_argument("--hist-actions", choices=["full", "none"], default="full",
+    ap.add_argument("--hist-actions", choices=["full", "none"], default=pc.V31["hist_actions"],
                     help="past actions in the VLM's context; as in its SFT data")
-    ap.add_argument("--prompt-style", choices=["full", "compact", "v3"], default="full", help="as in its SFT data")
+    ap.add_argument("--prompt-style", choices=["full", "compact", "v3"], default=pc.V31["prompt_style"], help="as in its SFT data")
+    pc.add_unchecked_flag(ap)
     ap.add_argument("--pages", type=int, default=8)
     ap.add_argument("--max-episodes", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=0)
@@ -875,6 +877,7 @@ def main(argv: list[str] | None = None) -> int:
     import eval_sema as es
     import live_env
 
+    pc.check_server(a.base_url, pc.contract(a.prompt_style, a.hist_actions, 1, "dual"), unchecked=a.unchecked_prompt)
     http = threading.local()                               # one HTTP session per page thread
 
     def make_vlm(env: Any, seed: int):

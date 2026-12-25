@@ -44,11 +44,49 @@ def test_holdout_levels_are_refused_before_anything_is_opened(tmp_path, level):
 
 
 def test_the_final_evaluation_has_its_flag_and_every_baseline_a_checkpoint(tmp_path):
-    f = config(tmp_path, levels=list(cs.HOLDOUT_LEVELS), seeds=[0, 1, 2], mechanisms=["mech1", "mech2"])
+    f = config(tmp_path, levels=list(cs.HOLDOUT_LEVELS), seeds=[0, 1, 2], mechanisms=["mech1", "mech2"], teacher=None)
     assert mr.load_config(f, allow_holdout=True)["levels"] == list(cs.HOLDOUT_LEVELS)       # read only, nothing is played
     with pytest.raises(SystemExit, match="no checkpoint"):
         mr.load_config(config(tmp_path, models={"sema": "m"}), allow_holdout=False)
     assert set(mr.BASELINES) == set(em.ORAL_BASELINES)
+
+
+def test_the_teacher_is_asked_for_on_training_levels_and_refused_on_holdout_levels(tmp_path):
+    with pytest.raises(SystemExit, match="oracle_comm"):
+        mr.load_config(config(tmp_path, teacher=None), allow_holdout=False)
+    with pytest.raises(SystemExit, match="not played on holdout"):
+        mr.load_config(config(tmp_path, levels=[10]), allow_holdout=True)
+    with pytest.raises(SystemExit, match="training and holdout levels in one matrix"):
+        mr.load_config(config(tmp_path, levels=[5, 10], teacher=None), allow_holdout=True)
+
+
+def test_ccr_is_measured_on_training_levels_and_nowhere_else():
+    def recs(levels, baselines, won):
+        return [em.EpisodeEvalRecord(b, "mech1", 0, lv, success=i < won[b], steps=3) for b in baselines for i, lv in enumerate(levels)]
+
+    won = dict(dict.fromkeys(em.ORAL_BASELINES, 1), sema=3, oracle_comm=4)
+    train = em.evaluate_oral_matrix(recs([1, 2, 4, 5], em.ORAL_BASELINES, won), seeds=[0])
+    c = train["main_matrix"]["cells"]["mech1"]["sema"]
+    assert c["delta_j_oracle"] == 0.75 and c["ccr"] == pytest.approx(2 / 3, abs=1e-4) and "ccr" not in train["not_measured"]
+    assert "训练关参考上界" in em.generate_oral_report(train)
+
+    held = list(cs.HOLDOUT_LEVELS[:4])                     # made-up records; nothing is opened
+    sweep = [em.EpisodeEvalRecord("sema", "mech1", 0, held[0], success=True, steps=3, comm_tokens=5, lambda_tok=0.01)]
+    s = em.evaluate_oral_matrix(recs(held, em.HOLDOUT_BASELINES, won), pareto_records=sweep, seeds=[0])
+    cells = s["main_matrix"]["cells"]["mech1"]
+    assert "oracle_comm" not in cells and "ccr" in s["not_measured"]
+    assert all(x["ccr"] == x["delta_j_oracle"] == "not measured" for x in cells.values())
+    assert s["rate_distortion_pareto"]["points"][0]["ccr"] == "not measured"
+    row = next(x for x in em.generate_oral_report(s).splitlines() if x.startswith("| `sema`"))
+    assert row.count("not measured") == 2 and "oracle" not in row
+    # Anchors from other levels, or one of the two, are no anchors; and a teacher on a holdout level is an error.
+    part = em.aggregate_main_matrix(recs([1, 2], ["sema"], won) + recs([1, 2, 4], ["oracle_comm", "equal_compute_no_comm"], won))
+    assert part["cells"]["mech1"]["sema"]["ccr"] == "not measured"
+    assert em.aggregate_main_matrix(recs([1, 2], ["sema", "oracle_comm", "no_comm"], won))["cells"]["mech1"]["sema"]["ccr"] == "not measured"
+    with pytest.raises(ValueError, match="training levels only"):
+        em.aggregate_main_matrix(recs(held, em.ORAL_BASELINES, won))
+    with pytest.raises(ValueError, match="training levels only"):
+        em.build_oral_matrix_plan(baselines=em.ORAL_BASELINES)
 
 
 def test_sham_messages_keep_form_and_length_and_nothing_else():
@@ -95,7 +133,7 @@ def test_what_was_not_measured_has_not_passed(tmp_path):
     s = em.evaluate_oral_matrix(recs, seeds=[0], note="a test")
     v = s["oral_gate_verdict"]
     assert not v["cross_seed_no_degradation"] and not v["silent_controls_near_zero_chatter"] and not v["all_oral_gates_passed"]
-    assert set(s["not_measured"]) == {"cross_seed", "rate_distortion", "silent_controls", "false_done_release"}
+    assert set(s["not_measured"]) == {"cross_seed", "rate_distortion", "silent_controls", "false_done_release"}   # CCR is: both anchors played level 5
     assert not v["false_done_release_under_5pct"]
     text = em.generate_oral_report(s)
     assert "0 episodes: **not measured**" in text and "(0/0, threshold < 5.0%: **not measured**)" in text

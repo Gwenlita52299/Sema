@@ -45,6 +45,12 @@ def tiny_vlm(base: str, out: Path, seed: int) -> None:
         c.dtype = "float32"
     torch.manual_seed(seed)
     model = AutoModelForImageTextToText.from_config(cfg, dtype=torch.float32)
+    # Freshly drawn, the linear attention forgets within a few tokens, and no test would see a state that is carried where it
+    # must not be. Trained ones remember; so do these.
+    with torch.no_grad():
+        for name, p in model.named_parameters():
+            if name.endswith("A_log"):
+                p.fill_(-7.0)
     model.save_pretrained(out)
     AutoProcessor.from_pretrained(base).save_pretrained(out)
     print(f"tiny Qwen3.5, {sum(p.numel() for p in model.parameters()) / 1e6:.1f} M random parameters -> {out}")

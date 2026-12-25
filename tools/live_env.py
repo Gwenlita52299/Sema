@@ -486,13 +486,13 @@ class VLMDown(RuntimeError):
 class VLMPolicy:
     """`vlm_fn` of `run_dagger_episode`: the served model, asked with the same dual-view prompt as the evaluation.
 
-    The defaults of `hist_actions` and `prompt_style` are those train_sft.py applies to Stage 1 samples.
+    The defaults are the v3.1 prompt (prompt_contract.V31). Whoever starts the policy checks it against the model.
 
     `policy` is an `eval_sema.HttpPolicy` or anything with its call signature. One instance per episode.
     """
 
     def __init__(self, env: LiveGameEnv, policy: Callable[..., tuple], *, seed: int, hist_actions: bool = True,
-                 prompt_style: str = "full", max_errors_in_a_row: int = 5):
+                 prompt_style: str = "v3", max_errors_in_a_row: int = 5):
         self.env, self.policy, self.seed, self.hist_actions = env, policy, int(seed), hist_actions
         self.prompt_style = prompt_style
         self.max_errors = int(max_errors_in_a_row)

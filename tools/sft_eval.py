@@ -29,6 +29,7 @@ import ccg10  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import gen_teacher_data as gtd  # noqa: E402
 import mech_validator as mv  # noqa: E402
+import prompt_contract as pc  # noqa: E402
 import sema_format as sf  # noqa: E402
 
 SLICES = ("start", "hazard", "hazard_jump", "transition", "change", "msg", "counterfactual", "silent_neg", "steady")
@@ -593,13 +594,13 @@ if __name__ == "__main__":
     ap.add_argument("--model", help="v3.1 checkpoint to score (one history turn, as it is served)")
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float16", "float32"])
-    ap.add_argument("--prompt-style", choices=("full", "compact", "v3"), help="as in training")
+    ap.add_argument("--prompt-style", choices=("full", "compact", "v3"), default=pc.V31["prompt_style"], help="as in training")
+    pc.add_unchecked_flag(ap)
     ap.add_argument("--max-new-tokens", type=int, default=96)
     ap.add_argument("--out", type=Path, help="with --model: where eval_slices.jsonl goes")
     a = ap.parse_args()
     rows = [json.loads(l) for l in open(a.data) if l.strip()]
-    if a.prompt_style:
-        rows = [dict(r, prompt_style=a.prompt_style) for r in rows]
+    rows = [dict(r, prompt_style=a.prompt_style) for r in rows]
     tr, ho = split_rows(rows, [int(x) for x in a.levels.split(",")], a.heldout, enforce_no_holdout_levels=bool(a.model))
     ev = pick_eval(ho, a.per_slice)
     cnt = defaultdict(int)
@@ -617,6 +618,7 @@ if __name__ == "__main__":
     if a.model:
         if not a.out:
             ap.error("--model needs --out")
+        pc.check_checkpoint(a.model, pc.contract(a.prompt_style, True, 1, "dual"), unchecked=a.unchecked_prompt)
         sets = {"train": pick_eval(tr, a.per_slice), "heldout": ev}
         print(json.dumps(score_checkpoint(a.model, {k: v for k, v in sets.items() if v}, a.out, a.device, a.dtype,
                                           a.max_new_tokens), indent=1))

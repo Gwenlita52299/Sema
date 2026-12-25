@@ -42,6 +42,7 @@ import conflict_scenarios as cs  # noqa: E402
 import critic_ccg as ccg_critic  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
 import eval_sema as ev  # noqa: E402
+import prompt_contract as pc  # noqa: E402
 import rl_grpo as rg  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
@@ -70,11 +71,12 @@ class TrainGRPOConfig:
     clock: str = "fixed"
     softlock: str = "stop"
     cap: int | None = None                      # None uses sidecar step_cap (Q70); set only for smoke tests
-    history: int = 1
-    hist_actions: str = "none"
+    history: int = 1                            # these three as in prompt_contract.V31; the checkpoint has to say the same
+    hist_actions: str = "full"
     image_height: int = sf.COMPACT_HEIGHT
     crop_viewport: bool = True
-    prompt_style: str = "compact"
+    prompt_style: str = "v3"
+    prompt_unchecked: bool = False              # start from weights that do not say which prompt they were trained with
     temperature: float = 1.0
     max_tokens: int = 96
     group_size: int = 8                         # G episodes per level per iteration
@@ -152,7 +154,7 @@ class TrainGRPOConfig:
     conflict_mechanism: str = "none"            # "none" | "mech1" | "mech2" | "both"
     # "live": ctde_rollout.py, the only one with drop forks, partners and CCG-10 sampling; "eval": eval_sema.run_episode
     rollout_env: str = "eval"
-    terminal_potential: str = "keep"            # DAGPBRSConfig.terminal_potential: "keep" | "zero"
+    terminal_potential: str = dp.DAGPBRSConfig.terminal_potential    # "zero" (Phi = 0 where the episode really ends) | "keep"
     voi_max_extra_ratio: float = 0.25           # forks may add at most this share of the main steps (section 6.2)
     trainable_last_layers: int = 0              # train only the last N language layers; 0 = everything
     # Pipeline tests only. The samplers are asked and updated as always, but these decide what is played.
@@ -228,6 +230,10 @@ def build_other_play_pool(cfg: TrainGRPOConfig) -> rg.OtherPlayPartnerPool:
     )
 
 
+def prompt_of(cfg: TrainGRPOConfig) -> dict[str, Any]:
+    return pc.contract(cfg.prompt_style, cfg.hist_actions, cfg.history, "dual" if cfg.stage == "ctde_ccg" else "legacy")
+
+
 def validate_rollout_env(cfg: TrainGRPOConfig) -> None:
     if cfg.rollout_env not in ("eval", "live"):
         raise ValueError(f"rollout_env must be 'eval' or 'live', got {cfg.rollout_env!r}")
@@ -237,6 +243,7 @@ def validate_rollout_env(cfg: TrainGRPOConfig) -> None:
         if cfg.prefix_bank:
             raise ValueError("rollout_env 'live' does not play prefix_bank")
         dp.DAGPBRSConfig(terminal_potential=cfg.terminal_potential)
+        pc.require_v31(prompt_of(cfg), "rollout_env 'live'")
     elif cfg.smoke_replay:
         raise ValueError("smoke_replay reads the episodes of rollout_env 'live'")
     if cfg.smoke_level is not None:
@@ -827,6 +834,7 @@ def save_checkpoint(
     optimizer=None,
     rng: random.Random | None = None,
     extra: dict[str, Any] | None = None,
+    prompt: dict[str, Any] | None = None,
 ) -> Path:
     """Atomically write model, processor, optimizer, RNG, and GRPO metadata into `out_dir / tag`."""
     import torch
@@ -840,6 +848,8 @@ def save_checkpoint(
     try:
         model.save_pretrained(tmp_dir)
         processor.save_pretrained(tmp_dir)
+        if prompt is not None:
+            pc.write(tmp_dir, prompt)
         full_state = dict(state)
         if optimizer is not None:
             torch.save(optimizer.state_dict(), tmp_dir / "optimizer.pt")
@@ -1332,6 +1342,11 @@ def validate_resume_compatibility(ckpt_dir: Path, cfg: TrainGRPOConfig) -> list[
         mismatches.append(f"comm mismatch: checkpoint={st['comm']!r} vs config={cfg.comm!r}")
     if st.get("prompt_style") and st["prompt_style"] != cfg.prompt_style:
         mismatches.append(f"prompt_style mismatch: checkpoint={st['prompt_style']!r} vs config={cfg.prompt_style!r}")
+    for k in ("hist_actions", "history", "terminal_potential"):
+        if k in st and st[k] != getattr(cfg, k):
+            mismatches.append(f"{k} mismatch: checkpoint={st[k]!r} vs config={getattr(cfg, k)!r}")
+        elif k not in st and cfg.stage == "ctde_ccg":      # written since the defaults changed: an older run had others
+            mismatches.append(f"{k}: the checkpoint does not record it, the config says {getattr(cfg, k)!r}")
 
     cur_ref = _norm_path(cfg.ref_model)
     if cur_ref == str(ckpt_dir.resolve()):
@@ -1595,6 +1610,9 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
                 "final": str(resume_ckpt),
             }
 
+    for path in {model_src, cfg.ref_model, cfg.frozen_sft_partner or cfg.ref_model}:
+        pc.check_checkpoint(path if Path(path).is_absolute() else ROOT / path, prompt_of(cfg), unchecked=cfg.prompt_unchecked)
+
     out_dir.mkdir(parents=True, exist_ok=True)
     metrics_path = out_dir / "metrics.jsonl"
     if resume_ckpt is not None:
@@ -1708,6 +1726,9 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
             "ref_model": norm_ref_model,
             "comm": cfg.comm,
             "prompt_style": cfg.prompt_style,
+            "hist_actions": cfg.hist_actions,
+            "history": cfg.history,
+            "terminal_potential": cfg.terminal_potential,
             "levels": list(cfg.levels),
             "lr": float(optimizer.param_groups[0]["lr"]),
             "other_play_history": list(partner_pool.historical_checkpoints),
@@ -1936,7 +1957,7 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
                 saved_ckpt = save_checkpoint(
                     out_dir, f"checkpoint-iter-{it + 1:04d}", model, processor,
                     _state_payload(it + 1),
-                    optimizer=optimizer, rng=rng, extra=critic_state(critic, critic_optimizer, voi_est),
+                    optimizer=optimizer, rng=rng, extra=critic_state(critic, critic_optimizer, voi_est), prompt=prompt_of(cfg),
                 )
                 partner_pool.add_checkpoint(str(saved_ckpt))
     finally:
@@ -1950,7 +1971,7 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
         out_dir, "final", model, processor,
         _state_payload(cfg.num_iterations),
         optimizer=None if already_saved_full else optimizer,
-        rng=rng, extra=critic_state(critic, critic_optimizer, voi_est),
+        rng=rng, extra=critic_state(critic, critic_optimizer, voi_est), prompt=prompt_of(cfg),
     )
     return {
         "iterations": len(history),

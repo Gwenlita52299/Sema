@@ -224,8 +224,8 @@ class Episode:
             for r in ROLES:
                 if turns[r].msg:
                     task = play.queue.open.get((sf.parse_header(turns[r].msg) or {}).get("ref"))
-                    info = mv.task_context(task["msg"], sidecar, mv._char_pos(recs[task["step"] - play.queue.delay], task["from"])
-                                           ) if task else None
+                    info = mv.task_context(task["msg"], sidecar, mv._char_pos(recs[task["step"] - play.queue.delay], task["from"]),
+                                           asker=task["from"]) if task else None
                     now.append(Sent(t, r, turns[r].msg, f"voi_{t}_{r}", before[r], info,
                                     vo.linked_group(level, turns[r].msg, play.queue)))
             rec = env.step(turns["fb"].action_id, turns["wg"].action_id)

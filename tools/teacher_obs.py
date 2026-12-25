@@ -218,7 +218,10 @@ class TeacherTaskQueue:
                     rec["event"] = "duplicate" if dup is not None else "rejected_full"
             elif cid == 5:  # ACK
                 tk = self._resolve_task(m["ref_id"], for_sender=receiver)
-                if tk is not None:
+                if tk is not None and tk.sender == sender:  # nobody answers their own request
+                    rec["task_id"] = tk.task_id
+                    rec["event"] = "ack_self"
+                elif tk is not None:
                     tk.acked = True
                     rec["task_id"] = tk.task_id
                     rec["event"] = "ack"

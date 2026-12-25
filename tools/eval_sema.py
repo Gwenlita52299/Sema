@@ -39,6 +39,7 @@ GW = ROOT / "third_party/GameScaling/evaluation/bench_eval/gameworld"
 for p in (ROOT / "tools", GW, ROOT / "third_party/GameScaling"):
     sys.path.insert(0, str(p))
 import ccg10  # noqa: E402
+import prompt_contract as pc  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import sema_format as sf  # noqa: E402
 import softlock as sl  # noqa: E402
@@ -50,7 +51,7 @@ FRAME_OF = {"occluded": {"wg": "hide_fb", "fb": "hide_wg"}, "full": {"wg": "full
 GATE_LEVELS = range(1, 9)
 GATE = 0.30
 SLOT_S = 0.033
-HISTORY = 5                                  # legacy default past turns (v3.1 dual-scale uses history=1 -> 4 images)
+HISTORY = 5                                  # past turns of runs from before v3.1 that do not record it (now: prompt_contract.V31)
 CLOCK_ALIGN_FRAMES = 60                      # --clock fixed fallback alignment
 MSG_MAX_CHARS = 160                          # ~32 tokens; longer messages are cut (logged)
 
@@ -127,7 +128,7 @@ def build_messages(
     extra: str,
     comm_prompt: bool = True,
     hist_actions: bool = True,
-    prompt_style: str = "full",
+    prompt_style: str = "v3",
     *,
     equal_compute: bool = False,
     prompt_evolved: bool = False,
@@ -157,7 +158,7 @@ def build_dual_messages(
     extra: str = "",
     *,
     comm_prompt: bool = True,
-    hist_actions: bool = False,
+    hist_actions: bool = True,
     prompt_style: str = "v3",
     equal_compute: bool = False,
     prompt_evolved: bool = False,
@@ -613,7 +614,7 @@ async def run_episode(
     hist_len = int(getattr(args, "history", sf.DUAL_HISTORY_DEFAULT if vision_mode != "legacy" else HISTORY))
     img_h = int(getattr(args, "image_height", sf.IMAGE_HEIGHT))
     crop = bool(getattr(args, "crop_viewport", False))
-    prompt_style = getattr(args, "prompt_style", "v3" if vision_mode != "legacy" else "full")
+    prompt_style = getattr(args, "prompt_style", pc.V31["prompt_style"])
     hist_actions = getattr(args, "hist_actions", "full") != "none"
     hist = {r: deque(maxlen=hist_len) for r in sf.ROLES}
     held: set[str] = set()
@@ -940,6 +941,10 @@ async def main_async(args) -> int:
     from record_demo import free_port, make_manager
     for lv in args.levels:                                 # before anything is written or opened
         cs.assert_not_holdout(lv, allow_holdout=args.allow_holdout)
+    if args.policy != "noop":
+        asked = pc.contract(args.prompt_style, args.hist_actions, args.history, args.vision_mode)
+        for url in {args.base_url, args.base_url_fb or args.base_url}:
+            pc.check_server(url, asked, unchecked=args.unchecked_prompt)
     out = ROOT / args.out
     (out / "episodes").mkdir(parents=True, exist_ok=True)
     (out / "config.json").write_text(json.dumps(vars(args), indent=1))
@@ -998,7 +1003,7 @@ def parse_args(argv=None):
     p.add_argument("--condition", choices=list(sf.EXPERIMENTAL_CONDITIONS), default=None,
                    help="v3.1 experimental condition (overrides --comm when set)")
     p.add_argument("--view", choices=["occluded", "full"], default="occluded")
-    p.add_argument("--vision-mode", choices=list(sf.VISION_MODES), default="legacy",
+    p.add_argument("--vision-mode", choices=list(sf.VISION_MODES), default=pc.V31["vision_mode"],
                    help="legacy: single frame; dual: uniform [Global_t 448x320, Ego_t 256x256]; concat_704x320: §4.2 probe")
     p.add_argument("--mechanism", choices=list(cs.MECHANISMS), default="none",
                    help="conflict scenario mechanism: none | mech1 | mech2 | both")
@@ -1013,17 +1018,18 @@ def parse_args(argv=None):
     p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--max-tokens", type=int, default=256)
     p.add_argument("--base-url-fb", default=None, help="separate server for Fireboy (default: --base-url for both)")
-    p.add_argument("--action-space", choices=["keys", "ccg10"], default="keys",
+    p.add_argument("--action-space", choices=["keys", "ccg10"], default="ccg10",
                    help="ccg10: ask the server for one of the 10 CCG-10 actions (jump-ahead decoding); keys: its own mask")
     p.add_argument("--port", type=int, default=None)
     p.add_argument("--cap", type=int, default=None, help="cap the steps per episode (smoke tests)")
-    p.add_argument("--hist-actions", choices=["full", "none"], default="full",
+    p.add_argument("--hist-actions", choices=["full", "none"], default=pc.V31["hist_actions"],
                    help="none for checkpoints trained without past actions in the context (SFT v3)")
-    p.add_argument("--history", type=int, default=HISTORY, help="past turns kept in context (v3.1 dual: 1)")
+    p.add_argument("--history", type=int, default=pc.V31["history"], help="past turns kept in context")
     p.add_argument("--image-height", type=int, default=sf.IMAGE_HEIGHT, help="resized frame height (legacy)")
     p.add_argument("--crop-viewport", action="store_true", help="Step 1: symmetric crop removing black bars")
-    p.add_argument("--prompt-style", choices=["full", "compact", "v3"], default="full",
-                   help="system prompt layout (must match how the checkpoint was trained)")
+    p.add_argument("--prompt-style", choices=["full", "compact", "v3"], default=pc.V31["prompt_style"],
+                   help="system prompt layout (must match how the checkpoint was trained; checked)")
+    pc.add_unchecked_flag(p)
     p.add_argument("--trace", choices=["off", "basic", "frames"], default="basic",
                    help="basic: positions, mechanisms, full model outputs per step; frames: also save the frames")
     p.add_argument("--softlock", choices=["stop", "tag", "off"], default="stop",

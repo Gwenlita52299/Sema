@@ -29,6 +29,7 @@ import conflict_scenarios as cs  # noqa: E402
 import critic_ccg as ccg_critic  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
 import eval_matrix as em  # noqa: E402
+import prompt_contract as pc  # noqa: E402
 import rl_grpo as rg  # noqa: E402
 import sidecar_events as se  # noqa: E402
 import train_grpo as tg  # noqa: E402
@@ -637,10 +638,12 @@ def test_behavior_metrics_mech_validator_and_silent_control_audits():
 
 
 def test_stage4_oral_matrix_plan_ccr_cross_seed_pareto_and_report(tmp_path):
-    # 1. Exact 8 baselines x 2 mechanisms x 3 seeds x 8 holdout levels = 384 specs
+    # 1. Exact 7 baselines x 2 mechanisms x 3 seeds x 8 holdout levels = 336 specs: oracle_comm is for training levels only,
+    #    where the plan has all 8 baselines.
     plan = em.build_oral_matrix_plan()
-    assert len(plan) == 8 * 2 * 3 * 8
-    assert {s.baseline for s in plan} == set(em.ORAL_BASELINES)
+    assert len(plan) == 7 * 2 * 3 * 8
+    assert {s.baseline for s in plan} == set(em.ORAL_BASELINES) - {"oracle_comm"}
+    assert {s.baseline for s in em.build_oral_matrix_plan(levels=[5], allow_holdout=False)} == set(em.ORAL_BASELINES)
     assert {s.mechanism for s in plan} == {"mech1", "mech2"}
     assert {s.seed for s in plan} == {0, 1, 2}
     assert {s.level for s in plan} == set(cs.HOLDOUT_LEVELS)
@@ -650,7 +653,6 @@ def test_stage4_oral_matrix_plan_ccr_cross_seed_pareto_and_report(tmp_path):
 
     # 2. Synthetic full Oral matrix run via run_matrix_eval
     sr_by_baseline = {
-        "oracle_comm": 0.95,
         "sema": 0.88,
         "sft_dagger": 0.65,
         "frozen_comm_rule_rl": 0.55,
@@ -686,7 +688,7 @@ def test_stage4_oral_matrix_plan_ccr_cross_seed_pareto_and_report(tmp_path):
         )
 
     main_records = em.run_matrix_eval(fake_runner)
-    assert len(main_records) == 384
+    assert len(main_records) == 336
 
     # 3. 3x3 cross-seed pairing records
     cs_records = []
@@ -725,7 +727,8 @@ def test_stage4_oral_matrix_plan_ccr_cross_seed_pareto_and_report(tmp_path):
     )
 
     assert summary["oral_gate_verdict"]["all_oral_gates_passed"] is True
-    assert summary["main_matrix"]["cells"]["mech1"]["sema"]["ccr"] > 0.7
+    assert summary["main_matrix"]["cells"]["mech1"]["sema"]["ccr"] == "not measured"
+    assert "ccr" in summary["not_measured"] and "oracle_comm" not in summary["main_matrix"]["baselines"]
     assert summary["cross_seed_matrix"]["passes_no_degradation"] is True
     assert summary["rate_distortion_pareto"]["n_pareto_optimal"] >= 4
     assert summary["grounding_and_silent_audit"]["passes_false_done_release_gate"] is True
@@ -924,10 +927,13 @@ def test_train_grpo_ctde_ccg_end_to_end_wiring(tmp_path, monkeypatch):
     monkeypatch.setattr(rg.OtherPlayPartnerPool, "sample_partner", spy_partner)
 
     out_dir = tmp_path / "ctde_run"
+    sft = tmp_path / "sft"                                 # the checkpoint has to say that it was trained with the v3.1 prompt
+    sft.mkdir()
+    pc.write(sft, pc.V31)
     cfg = tg.load_config(
         ROOT / "configs/rl/ctde_ccg_v3.json",
         {
-            "output_dir": str(out_dir),
+            "output_dir": str(out_dir), "model": str(sft), "ref_model": str(sft), "frozen_sft_partner": str(sft),
             "rollout_env": "eval",                         # the rollouts are made up here; tests/test_stage3.py has real ones
             "device": "cpu",
             "bf16_autocast": False,
@@ -955,4 +961,6 @@ def test_train_grpo_ctde_ccg_end_to_end_wiring(tmp_path, monkeypatch):
     # Verify checkpoint grpo_state.json records kl_betas
     st = json.loads((out_dir / "checkpoint-iter-0001" / "grpo_state.json").read_text())
     assert set(st["kl_betas"].keys()) == {"act", "gate", "msg"}
+    assert (st["terminal_potential"], st["prompt_style"], st["hist_actions"], st["history"]) == ("zero", "v3", "full", 1)
+    assert pc.read(out_dir / "checkpoint-iter-0001") == pc.V31
 

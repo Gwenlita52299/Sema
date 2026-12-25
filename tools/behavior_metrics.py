@@ -404,7 +404,7 @@ def mech_validator_audit(
             origin_pos = None
             if 0 <= t_enq < len(norm_steps) and sender_q in ROLES:
                 origin_pos = mv._char_pos(norm_steps[t_enq], sender_q)
-            task_contexts[n] = mv.task_context(msg_q, sc, origin_pos, group=group, zone=zone)
+            task_contexts[n] = mv.task_context(msg_q, sc, origin_pos, group=group, zone=zone, asker=sender_q)
 
     total = 0
     valid = 0
