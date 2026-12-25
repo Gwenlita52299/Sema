@@ -28,6 +28,7 @@ import copy
 import dataclasses
 import json
 import math
+import shutil
 import subprocess
 import sys
 import time
@@ -88,7 +89,9 @@ class Shaping:
         The route alone is silent about putting a gate right, which is what theta = B is about. A difference: it cannot be farmed
       + the first line changes with inverted gates, because they can open a way that the reference run did not have (level 11: both
         doors are free from the start, but its route goes round by the buttons). As soon as the tile graph leads both characters
-        to their doors, what counts is the shorter one of the rest of the route and that way, also when it gets longer
+        to their doors, what counts is the shorter one of the rest of the route and that way, also when it gets longer. The tile
+        graph can be wrong about it (level 4: a platform is in the way, and taking it away is the task). So this rule, `direct`,
+        is a choice per level: the policy that sees all gates is trained without and, if it fails, with it (train_view)
       + R_WIN / - C_DEATH at the end, - C_STEP always; these and the line before in equal halves
     Every term but the last line is bounded by the level, so nothing can be farmed. Group state is that of the doors and
     platforms (what is open), including its value at the start; pulley nodes are cleared when the pulley has moved.
@@ -96,6 +99,7 @@ class Shaping:
     BETA, OWN, W_DOOR, R_WIN, C_DEATH, C_STEP = 0.05, 0.7, 1.0, 10.0, 2.0, 0.01
     W_GATE, W_STRAY = 1.0, 0.5
     REACH_PX, AHEAD, LEAD, BRUSH = 48, 20, 12, 10
+    direct = False
 
     def __init__(self, level: int, devices: list, gamma: float):
         self.level, self.gamma = level, gamma
@@ -152,9 +156,9 @@ class Shaping:
             self.stay.append([t + int(g[0]) if len(g) else len(self.route) for g in gone])
 
     def right(self, g: int, on: frozenset, t: int) -> bool:
-        """Is group g as the route needs it at point t? Open before the reference had opened it is good too, and wind is only ever
-        in the way: if it is off already, good."""
-        now = (g in on) == (g in self.gates[t]) or (g in on and not any(g in x for x in self.gates[:t + 1]))
+        """Is group g as the route needs it at point t? Wind is only ever in the way: if it is off already, good; with `direct`,
+        so is what is open before the reference had opened it."""
+        now = (g in on) == (g in self.gates[t]) or (self.direct and g in on and not any(g in x for x in self.gates[:t + 1]))
         return now or (g not in on and any(d["g"] == g and d["type"] == "wind" for d in self.devices))
 
     def to_door(self, role: str, x: float, y: float, on: frozenset) -> float | None:
@@ -264,7 +268,7 @@ class Shaping:
                     if ground[k, c] or not k:
                         door[c] = self.to_door(role, r[4 * c], r[4 * c + 1], on)
                 left = [len(self.route) - at[c] for c in (0, 1)]
-                if None not in door:
+                if self.direct and None not in door:
                     stray[k] = [0 if door[c] < left[c] else stray[k, c] for c in (0, 1)]
                     left = [min(left[c], door[c]) for c in (0, 1)]
                 for c in (0, 1) if rest else ():
@@ -664,7 +668,7 @@ async def distill(learner: Learner, env: LevelEnv, path: Path, rng: np.random.Ge
 
 
 async def train(level: int, family: str, out: Path, *, max_steps: float, seed: int, batch: int, backplay: bool = True, init: Path | None = None,
-                target: float = 0.93, log=print) -> dict:
+                target: float = 0.93, direct: bool | None = None, log=print) -> dict:
     torch.set_num_threads(1)
     rng = np.random.default_rng([seed, level])
     tune = family != SKILL
@@ -678,7 +682,10 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
     # J is the win rate, so a family must not trade wins for time: with the skill's discount, always waiting 50 steps for a
     # partner who may be late costs more than it brings, and the no-comm baseline would look weaker than it is.
     env = LevelEnv(level, gamma=0.9995 if tune else 0.997)
+    if direct is None:                                     # the families keep to what was right for the policy they imitate
+        direct = bool(init and torch.load(init, map_location="cpu", weights_only=False).get("direct", False))
     async with env:
+        env.shape.direct = direct
         env.shape.C_STEP = 0.002 if tune else Shaping.C_STEP
         starts = env.starts if backplay else []
         pace = np.zeros(len(starts))                       # per start state: route covered / route that the reference covers
@@ -788,13 +795,30 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                     best = score
                     learner.policy(level=level, family=family, win=win, temperature=temp, steps=steps, horizon=env.H, seed=seed,
                                    backplay=backplay).save_checkpoint(path, export_blob=False)
-                    torch.save(learner.state(), path.with_suffix(".raw.pt"))
+                    torch.save(dict(learner.state(), direct=direct), path.with_suffix(".raw.pt"))
                 streak = streak + 1 if (min(win.values()) if tune else win["none"]) >= target else 0
                 path.with_suffix(".json").write_text(json.dumps({"best": best, "history": hist}, indent=1))
                 # The families start from the skill, so a level that is not won yet gets up to twice the budget.
                 if streak >= 2 or steps >= max_steps * (2 if not tune and win["none"] < 0.5 else 1):
                     break
-    return {"level": level, "family": family, "best": best, "steps": steps}
+    return {"level": level, "family": family, "best": best, "steps": steps, "win": max(hist, key=lambda h: sum(h["win"].values()))["win"],
+            "direct": direct}
+
+
+async def train_view(level: int, family: str, out: Path, *, target: float = 0.93, **kw) -> dict:
+    """The policy that sees every gate, with either reward for inverted gates (see Shaping): the second is tried only if the first
+    does not reach the target; the better one is kept. Chosen by whether it wins, before any family of the level is trained."""
+    runs = []
+    for direct in (False, True):
+        sub = out / f"{family}_{'direct' if direct else 'route'}"
+        runs.append((await train(level, family, sub, direct=direct, target=target, **kw), sub / family))
+        if min(runs[-1][0]["win"].values()) >= target:
+            break
+    res, best = max(runs, key=lambda x: x[0]["best"])
+    (out / family).mkdir(parents=True, exist_ok=True)
+    for f in best.glob(f"level_{level:02d}.*"):
+        shutil.copy(f, out / family / f.name)
+    return dict(res, tried=[r["win"] for r, _ in runs])
 
 
 def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
@@ -818,7 +842,7 @@ def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
             logf = args.out / fam / f"level_{lv:02d}.log"
             logf.parent.mkdir(parents=True, exist_ok=True)
             cmd = [sys.executable, __file__, "--level", str(lv), "--family", fam, "--out", str(args.out), "--steps", str(args.steps),
-                   "--tune-steps", str(args.tune_steps), "--seed", str(args.seed), "--batch", str(args.batch)]
+                   "--tune-steps", str(args.tune_steps), "--view-steps", str(args.view_steps), "--seed", str(args.seed), "--batch", str(args.batch)]
             if fam == SKILL and raw(j).exists():             # interrupted earlier: go on from its best
                 cmd += ["--init", str(raw(j))]
             else:
@@ -851,6 +875,7 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=ROOT / "checkpoints" / "stage05")
     ap.add_argument("--steps", type=float, default=3e6, help="budget of decision steps for the skill of a level")
     ap.add_argument("--tune-steps", type=float, default=1.6e6, help="budget of each family after that")
+    ap.add_argument("--view-steps", type=float, default=8e5, help="budget of the policy that sees all gates, for each of its two rewards")
     ap.add_argument("--batch", type=int, default=4000, help="decision steps per update")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--no-backplay", action="store_true", help="one run only: all episodes start at the beginning (ablation)")
@@ -861,8 +886,10 @@ def main() -> int:
         late = [f for f in a.families if f == "no_comm_mlp"]     # the weakest candidate comes last
         return queue([(lv, f) for lv in skills for f in (SKILL, *((VIEW,) if a.families else ()), *(f for f in a.families if f not in late))]
                      + [(lv, f) for f in late for lv in skills], a.jobs, a)
-    res = asyncio.run(train(a.level, a.family, a.out, max_steps=a.steps if a.family == SKILL else a.tune_steps, seed=a.seed, batch=a.batch, backplay=not a.no_backplay, init=a.init,
-                            log=lambda s: print(s, flush=True)))
+    budget = {SKILL: a.steps, VIEW: a.view_steps}.get(a.family, a.tune_steps)
+    res = asyncio.run((train_view if a.family == VIEW else train)(
+        a.level, a.family, a.out, max_steps=budget, seed=a.seed, batch=a.batch, backplay=not a.no_backplay, init=a.init,
+        log=lambda s: print(s, flush=True)))
     (a.out / a.family / f"level_{a.level:02d}.done").write_text(json.dumps(res))
     return 0
 
