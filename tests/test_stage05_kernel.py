@@ -114,7 +114,7 @@ class Stage05Kernel(unittest.TestCase):
         async def fn(env):
             ref = (await env.play(None, [{"seed": 0, "actions": env.ref["actions"]}], comm=False))[0]
             loose = env.shape.trace(ref, None, None)
-            env.shape.strict = True
+            env.shape.strict = 2
             strict = env.shape.trace(ref, None, None)
             # The reference run never loses one; some progress only counts a few steps later, when the partner is through.
             self.assertAlmostEqual(float(strict["r"].sum()), float(loose["r"].sum()), places=2)

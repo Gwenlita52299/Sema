@@ -52,8 +52,9 @@ REFS = ROOT / "configs" / "stage0" / "ref_actions.json"
 # what only goes wrong on the own way there was never met: a button left before its gate stays open (30), or before the partner
 # is through (15), cost nothing; standing on a button, valued by a critic that never sees it end, looked good for ever (23).
 # Here a gate that is lost costs its reward and holds up the route, a button may be left only when the partner is through, and
-# practice that gets nowhere counts as failed.
-STRICT = (15, 23, 30)
+# practice that gets nowhere counts as failed; practice may also begin at more places. With 2 (level 30, where a box has to be
+# fetched and pushed onto a button) the place counts too: see elsewhere(), and a detour that ends where it began cannot be left out.
+STRICT = {15: 1, 23: 1, 30: 2}
 FAMILIES = ("oracle_comm", "no_comm_gru", "oracle_comm_gru", "no_comm_mlp")
 VIEW = "view"                                              # sees every gate, also the inverted ones: what the families imitate first
 COMM = ("oracle_comm", "oracle_comm_gru")                  # each side has the same two networks: with and without a memory
@@ -106,7 +107,7 @@ class Shaping:
     W_GATE, W_STRAY = 1.0, 0.5
     REACH_PX, AHEAD, LEAD, BRUSH = 48, 20, 12, 10
     direct = False
-    strict = False                                         # see STRICT
+    strict = 0                                             # see STRICT
 
     def __init__(self, level: int, devices: list, gamma: float):
         self.level, self.gamma = level, gamma
@@ -174,6 +175,12 @@ class Shaping:
     def lost(self, on: frozenset, t: int) -> int:
         """How many groups are shut that the route needs open at point t and for some time after, having been opened before."""
         return sum(a <= t < b - self.AHEAD and g not in on for a, b, g in self.holds)
+
+    def elsewhere(self, e: tuple, row) -> bool:
+        """Did whoever opens a gate at moment e do so away from where the reference run did it? Then it need not stay open: level 30
+        has a box to be pushed onto the button, and standing on it oneself does not replace that."""
+        t, _, _, state, who = e
+        return state and who is not None and math.hypot(*(self.route[t, 2 * who:2 * who + 2] - row[4 * who:4 * who + 2])) > 1.5 * self.REACH_PX
 
     def to_door(self, role: str, x: float, y: float, on: frozenset) -> float | None:
         """Cost of the way to the character's door on the tile graph as the gates are now; None: no way, or not on the graph."""
@@ -247,7 +254,8 @@ class Shaping:
                 base = sum(w(n) for n in cleared if not n.startswith("exit_"))
                 frontier = min(1.0, len(self.p.frontier_nodes(cleared)) / 4)
             for mine in todo:
-                while mine and ((mine[0][1] in on) == mine[0][3] if mine[0][2] is None else self.pulleys[mine[0][2]] in used):
+                while mine and ((mine[0][1] in on) == mine[0][3] if mine[0][2] is None else self.pulleys[mine[0][2]] in used) and \
+                        not (self.strict > 1 and self.elsewhere(mine[0], r)):
                     mine.pop(0)
             for c, role in enumerate(("fb", "wg")):
                 if at and k:
@@ -259,6 +267,9 @@ class Shaping:
                     if hi > lo and not (self.strict and self.lost(on, at[c])):
                         q = self.route[lo:hi, 2 * c:2 * c + 2]
                         hit = np.flatnonzero((q[:, 0] - r[4 * c]) ** 2 + (q[:, 1] - r[4 * c + 1]) ** 2 <= self.REACH_PX ** 2)
+                        if self.strict > 1 and len(hit):       # a detour that comes back to where it began is not to be left out
+                            off = np.hypot(*(q - self.route[at[c], 2 * c:2 * c + 2]).T)
+                            hit = [h for h in hit if off[h] > 2 * self.REACH_PX or off[:h + 1].max() <= 2 * self.REACH_PX]
                         if len(hit):
                             n = int(hit[-1]) + 1
                             at[c] += n
@@ -372,7 +383,7 @@ class LevelEnv:
         dp.assert_train_level(level)
         self.level, self.gamma = level, gamma
         self.ref = json.loads(REFS.read_text())[str(level)]
-        self.H, self.every = horizon(level), max(3, self.ref["steps"] // points)
+        self.H, self.every = horizon(level), 2 if level in STRICT and points >= 80 else max(3, self.ref["steps"] // points)
         self.starts: list[dict] = []
 
     async def __aenter__(self) -> "LevelEnv":
@@ -701,7 +712,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
     if direct is None:                                     # the families keep to what was right for the policy they imitate
         direct = bool(init and torch.load(init, map_location="cpu", weights_only=False).get("direct", False))
     async with env:
-        env.shape.direct, env.shape.strict = direct, level in STRICT
+        env.shape.direct, env.shape.strict = direct, STRICT.get(level, 0)
         env.shape.C_STEP = 0.002 if tune else Shaping.C_STEP
         starts = env.starts if backplay else []
         pace = np.zeros(len(starts))                       # per start state: route covered / route that the reference covers
