@@ -185,7 +185,11 @@ class Stage05Kernel(unittest.TestCase):
     def test_a_pause_keeps_one_character_still(self):
         async def fn(env):
             w = s5.Learner("no_comm_mlp").weights()
-            ep = (await env.play(w, [{"seed": 1, "pause": [1, 5, 20]}], comm=False))[0]
+            ep, left = await env.play(w, [{"seed": 1, "pause": [1, 5, 20]}, {"seed": 1, "pause": [1, 5, 4, 1]}], comm=False)
+            self.assertTrue((left["actions"][5:9, 1] == 1).all())
+            with torch.no_grad():
+                lp = torch.log_softmax(s5.Learner("no_comm_mlp").policy().actor(torch.from_numpy(left["obs"][:, 1].copy()))[0], -1)
+            self.assertLess(float(np.abs(lp[5:9, 1].numpy() - left["logp"][5:9, 1]).max()), 1e-4)
             self.assertTrue((ep["actions"][5:25, 1] == 0).all())
             self.assertTrue((ep["actions"][5:25, 0] != 0).any())
             self.assertTrue(((ep["logp"][5:25, 1] < 0) & (ep["logp"][5:25, 1] > -6)).all())

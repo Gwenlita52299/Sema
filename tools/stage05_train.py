@@ -755,6 +755,9 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                                  "maxLen": SHORT if rng.random() < 0.8 else int(1.3 * left) + 30})
                     if rng.random() < 0.5 * (1 - pace[k]):
                         cfgs[-1]["explore"] = [12, 0.25]
+                    if not tune and level in STRICT and rng.random() < 0.5 * (1 - pace[k]):
+                        # Walking off a button takes several steps the same way, which independent draws hardly ever give (level 23).
+                        cfgs[-1]["pause"] = [int(rng.integers(2)), int(rng.integers(0, 16)), int(rng.integers(2, 6)), int(rng.integers(1, 10))]
                     if rng.random() < 0.5:                   # practice in fog, and for the families also with inverted gates
                         fog = cs.build_conflict_scenario(level, "mech2", theta=rng.choice(["A", "B"]) if tune else "A", seed=s % EVAL_SEED0)
                         fog = lift(fog) if family == VIEW else fog
@@ -768,7 +771,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
             weights, t0 = learner.weights(), time.time()
             eps = await env.play(weights, cfgs, comm=learner.comm)
             t1 = time.time()
-            batch_eps = []
+            batch_eps, before = [], steps
             for ep, (k, cc) in zip(eps, info):
                 T, won = ep["steps"], ep["outcome"] == "success"
                 tr = env.shape.trace(ep, starts[k] if k is not None else None, cc)
@@ -801,7 +804,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
             st = learner.update(batch_eps, gamma=env.gamma, ent=0.005 * (1 - 0.8 * max(frac, first)))
             it += 1
             clock += [t1 - t0, t2 - t1, time.time() - t2]
-            if steps >= next_eval or steps >= max_steps:
+            if steps >= next_eval or before < max_steps <= steps or steps >= 2 * max_steps:
                 next_eval += eval_every
                 score = -1.0
                 for tp in TEMPERATURES:
