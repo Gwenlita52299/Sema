@@ -1,10 +1,10 @@
 """Copy finished Stage 0.5 runs in half precision into the repository, or back.
 
-  .venv/bin/python tools/stage05_pack.py                 # checkpoints/stage05 -> experiments/stage05/teachers
+  .venv/bin/python tools/stage05_pack.py                 # checkpoints/stage05_r2 -> experiments/stage05/teachers
   .venv/bin/python tools/stage05_pack.py --restore       # the other way; tools/stage05_train.py --all then goes on from there
 
-The files keep their format: TeacherPolicy.from_checkpoint reads them as they are. Of the skills only the .raw.pt is kept, which
-is what the families start from.
+The files keep their format: TeacherPolicy.from_checkpoint reads them as they are. Of the skills and the policies that see all
+gates only the .raw.pt is kept, which is what others start from.
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def cast(x, dtype):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--runs", type=Path, default=ROOT / "checkpoints" / "stage05")
+    ap.add_argument("--runs", type=Path, default=ROOT / "checkpoints" / "stage05_r2")
     ap.add_argument("--packed", type=Path, default=ROOT / "experiments" / "stage05" / "teachers")
     ap.add_argument("--restore", action="store_true")
     a = ap.parse_args()
@@ -33,7 +33,7 @@ def main() -> int:
     n = 0
     for done in sorted(src.glob("*/level_*.done")):
         fam, out = done.parent.name, dst / done.parent.name
-        weights = done.with_suffix(".raw.pt" if fam == "skill" else ".pt")
+        weights = done.with_suffix(".raw.pt" if fam in ("skill", "view") else ".pt")
         target = out / weights.name
         if target.exists() and target.stat().st_mtime >= weights.stat().st_mtime:
             continue
