@@ -217,9 +217,10 @@
   }
 
   // The no-communication teacher (tools/train_teacher.py StrongNoCommGRUActor): [obs 384, elapsed] -> 240 relu -> 128 relu
-  // -> GRU(128) -> 10 action logits. Order: W [in][out] and b of enc1, enc2, input gates (r|z|n), hidden gates (r|z|n), head.
+  // -> GRU(128) -> 10 action logits, or 16 with the message primitives (OracleCommGRUActor). Order: W [in][out] and b of enc1, enc2, input gates (r|z|n), hidden gates (r|z|n), head.
   var GH = 128, GIN = OBS_DIM_V2 + 1;
   var N_WEIGHTS_GRU = GIN * HIDDEN + HIDDEN + HIDDEN * GH + GH + 2 * (GH * 3 * GH + 3 * GH) + GH * N_ACT + N_ACT;
+  var N_WEIGHTS_GRU_COMM = N_WEIGHTS_GRU + (GH + 1) * (OUT - N_ACT);
   var gruNet = null;
   function loadGru(w) {
     var n = gruNet;
@@ -236,8 +237,10 @@
     }
     var o = 0;
     ["w1", "b1", "w2", "b2", "wi", "bi", "wh", "bh"].forEach(function (k) { n[k].set(w.subarray(o, o + n[k].length)); o += n[k].length; });
-    for (var i = 0; i < GH; i++, o += N_ACT) n.wo.set(w.subarray(o, o + N_ACT), i * OUT);        // padded to 16 outputs
-    n.bo.set(w.subarray(o, o + N_ACT));
+    var nOut = w.length === N_WEIGHTS_GRU ? N_ACT : OUT;
+    n.wo.fill(0); n.bo.fill(0);
+    for (var i = 0; i < GH; i++, o += nOut) n.wo.set(w.subarray(o, o + nOut), i * OUT);          // padded to 16 outputs
+    n.bo.set(w.subarray(o, o + nOut));
     n.s0.fill(0); n.s1.fill(0);
     return n;
   }
@@ -259,7 +262,7 @@
   var wasmMod = null;
   function loadNet(weights) {
     var w = toFloats(weights), inDim = 0;
-    if (w.length === N_WEIGHTS_GRU) return loadGru(w);
+    if (w.length === N_WEIGHTS_GRU || w.length === N_WEIGHTS_GRU_COMM) return loadGru(w);
     if (w.length === N_WEIGHTS) inDim = OBS_DIM;
     else if (w.length === N_WEIGHTS_V2) inDim = OBS_DIM_V2;
     else throw new Error("[SemaRollout] expected " + N_WEIGHTS + " (v1) or " + N_WEIGHTS_V2 + " (v2) or " + N_WEIGHTS_GRU + " (GRU) weights, got " + w.length);
@@ -1373,7 +1376,15 @@
       var dev0 = record && travel ? Array.from(was) : null;
       var forced = ep.actions || null, forcedComm = ep.commActions || null;
       var limit = Math.min(maxSteps - t0, forced ? forced.length : maxSteps, ep.maxLen || maxSteps);
-      var mem0 = { on: {}, recv: {} }, mem1 = { on: {}, recv: {} };
+      // An episode that starts on the way (from) can say what each character has seen and heard by then: known =
+      // {memory: [{on, recv}, {on, recv}], heard: [[comm id, steps ago] or null, ...]}. rec.memory is such a memory.
+      var known = ep.known || {}, mem0 = { on: {}, recv: {} }, mem1 = { on: {}, recv: {} };
+      if (known.memory) [mem0, mem1].forEach(function (m, i) {
+        Object.assign(m.on, known.memory[i].on); Object.assign(m.recv, known.memory[i].recv);
+      });
+      if (known.heard && q && commMode) known.heard.forEach(function (h, i) {
+        if (h) q.lastRecv[i] = { commId: h[0], step: t0 - h[1], group: null, tx: 0, ty: 0 };
+      });
       var seen = ep.stall ? {} : null, lastNew = 0;
       for (; T < limit && !outcome; T++) {
         if (seen) {
@@ -1472,6 +1483,7 @@
           rec.commLogp = base64(commLogp.subarray(0, T * 2));
           rec.messages = q.messages;
         }
+        if (obsVer === 2) rec.memory = [mem0, mem1];
         done.push(rec);
       }
     }

@@ -7,8 +7,9 @@
 Two phases per level. "skill": the MLP without messages learns the level with its nominal physics, some of the time in fog. The three families then all
 start from that one policy and learn the hidden conflicts, so a difference between them is not one of luck in learning to
 jump. Same reward, scenario mix, step budget and stopping rule; only the policy class differs:
-  oracle_comm   3-layer MLP, message primitives delivered through the TaskQueue
-  no_comm_gru   GRU over the whole history + elapsed time, no messages ("strong no-comm" of 4.1)
+  oracle_comm      3-layer MLP, message primitives delivered through the TaskQueue
+  oracle_comm_gru  the same with the memory of no_comm_gru, so that the two sides differ in the channel only
+  no_comm_gru      GRU over the whole history + elapsed time, no messages ("strong no-comm" of 4.1)
   no_comm_mlp   the network of oracle_comm with the channel cut: separates the value of messages from that of the network
 Delta J_oracle is taken against the better of the two no-comm families (tools/stage05_bench.py).
 
@@ -44,7 +45,8 @@ import train_teacher as tt  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REFS = ROOT / "configs" / "stage0" / "ref_actions.json"
-FAMILIES = ("oracle_comm", "no_comm_gru", "no_comm_mlp")
+FAMILIES = ("oracle_comm", "no_comm_gru", "oracle_comm_gru", "no_comm_mlp")
+COMM = ("oracle_comm", "oracle_comm_gru")                  # each side has the same two networks: with and without a memory
 SKILL, FIRST_LEVEL = "skill", 6                            # the skill of level 6, learned from nothing, is where the other levels start
 MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))      # scenarios of the training episodes that start at the beginning
 # How a teacher is played, chosen in model selection: greedy, sharpened, or as trained. Waiting learned as "leave with a small
@@ -68,9 +70,12 @@ class Shaping:
     along the winning reference runs that one summed to as little as -18.8 (level 15), and because its tile-graph distance
     points the wrong way at lifts (level 1: the lift counts as farther from the exit than the floor beside it). Per step:
       + BETA for every point of the character's reference route reached for the first time. The route is where the character was
-        in the reference run (positions, never keys). It can be picked up again at most AHEAD points further on, and nobody is
-        paid for being more than LEAD points ahead of the partner or for going on without having worked the lever that was its to work, so leaving a partner behind who needs a button held
-        earns nothing. OWN of it goes to the character, the rest to the partner.
+        in the reference run (positions, never keys). It can be picked up again at most AHEAD points further on, and it
+        does not go on past a moment of find_sync() that has not happened yet, nor past one at which the character would let the
+        partner down (lets go of a button, sends the lift up) while that one is more than LEAD points behind it. Everywhere else
+        each goes at its own pace: a general limit on being ahead taught them to wait for each other where nothing depends on it,
+        by looking at far-away doors, and in fog they then waited for ever.
+        OWN of it goes to the character, the rest to the partner.
       + weight of every skeleton node cleared for the first time, exits aside; + W_DOOR x change of the door progress, of
         which three quarters are for the door that is less open
       - change of W_STRAY x how far the character is from the last point of its route it reached (0 to 1, at 4 tiles). Standing
@@ -83,7 +88,7 @@ class Shaping:
     """
     BETA, OWN, W_DOOR, R_WIN, C_DEATH, C_STEP = 0.05, 0.7, 1.0, 10.0, 2.0, 0.01
     W_GATE, W_STRAY = 1.0, 0.5
-    REACH_PX, AHEAD, LEAD = 48, 20, 12
+    REACH_PX, AHEAD, LEAD, BRUSH = 48, 20, 12, 10
 
     def __init__(self, level: int, devices: list, gamma: float):
         self.level, self.gamma = level, gamma
@@ -117,6 +122,16 @@ class Shaping:
                 near = [(min((math.hypot(d["x"] - self.route[t][2 * c], d["y"] - self.route[t][2 * c + 1]) for d in self.devices
                               if d["g"] == g and d["trig"]), default=1e9), c) for c in (0, 1)]
                 self.sync.append((t, g, None, g in opened[t], min(near)[1]))
+        k = 0
+        while k < len(self.sync):                          # brushing against a button on the way past is not something to repeat
+            t, g, _, _, who = self.sync[k]
+            back = next((e for e in self.sync[k + 1:] if e[1] == g), None)
+            if back and back[4] == who and back[0] - t <= self.BRUSH:
+                self.sync.remove(back)
+                del self.sync[k]
+                k = 0
+            else:
+                k += 1
         for i in self.pulleys:
             way = (ep["travel"][:, i] - self.travel0[i]) * 928               # it first sinks a little under whoever steps on it
             moved = np.flatnonzero(way * np.sign(way[np.abs(way).argmax()]) > 8)
@@ -128,6 +143,11 @@ class Shaping:
             gone = [np.flatnonzero(np.hypot(*(self.route[t:, 2 * c:2 * c + 2] - self.route[t, 2 * c:2 * c + 2]).T) > 2 * self.REACH_PX)
                     for c in (0, 1)]
             self.stay.append([t + int(g[0]) if len(g) else len(self.route) for g in gone])
+
+    def right(self, g: int, on: frozenset, t: int) -> bool:
+        """Is group g as the route needs it at point t? Wind is only ever in the way: if it is off already, good."""
+        now = (g in on) == (g in self.gates[t])
+        return now or (g not in on and any(d["g"] == g and d["type"] == "wind" for d in self.devices))
 
     def _dist(self, role: str, x: float, y: float, cleared: frozenset, on: frozenset) -> tuple[str, float | None]:
         """(current subgoal, tiles to it along the graph; None where the graph has no node)"""
@@ -196,8 +216,11 @@ class Shaping:
                     mine.pop(0)
             for c, role in enumerate(("fb", "wg")):
                 if at and k:
-                    lo, hi = at[c] + 1, min(at[c] + self.AHEAD, at[1 - c] + self.LEAD, len(self.route) - 1,
-                                             todo[c][0][0] if todo[c] else len(self.route)) + 1
+                    # As far as the next moment that has not happened, or at which it would let the partner down.
+                    stop = next((e[0] for e in self.sync if e[0] >= at[c] and (
+                        e in todo[0] or e in todo[1] or (e[4] in (c, None) and (e[1] is None or not e[3]) and at[1 - c] < e[0] - self.LEAD))),
+                        len(self.route))
+                    lo, hi = at[c] + 1, min(at[c] + self.AHEAD, stop, len(self.route) - 1) + 1
                     if hi > lo:
                         q = self.route[lo:hi, 2 * c:2 * c + 2]
                         hit = np.flatnonzero((q[:, 0] - r[4 * c]) ** 2 + (q[:, 1] - r[4 * c + 1]) ** 2 <= self.REACH_PX ** 2)
@@ -225,14 +248,13 @@ class Shaping:
                         if who != c and t_e - 2 <= own[c] <= stay[c] and math.hypot(x - r[4 * c], y - r[4 * c + 1]) <= self.REACH_PX:
                             say[k, c] = 3 if state else 4
                     for d in self.devices if flipped else ():
-                        if d["g"] in flipped and not d["trig"] and (d["g"] in on) != (d["g"] in self.gates[own[c]]) and \
+                        if d["g"] in flipped and not d["trig"] and not self.right(d["g"], on, own[c]) and \
                                 math.hypot(d["x"] - r[4 * c], d["y"] - r[4 * c + 1]) <= conflict.fog_radius_px:
                             say[k, c] = 1
             dist[k] = held
             phi[k] = base + self.W_DOOR * (1.5 * min(r[8], r[9]) + 0.5 * max(r[8], r[9]))
             if flipped and self.gates is not None:
-                need = self.gates[min(at)]
-                phi[k] += self.W_GATE * sum((g in on) == (g in need) for g in flipped)
+                phi[k] += self.W_GATE * sum(self.right(g, on, min(at)) for g in flipped)
             prog[k] = len(cleared) / n_nodes, frontier
             opened.append(on)
             for g in on:
@@ -316,13 +338,33 @@ class LevelEnv:
         tr = self.shape.trace(ep)
         self.shape.gates = tr["open"]
         self.shape.find_sync(ep, tr["open"])
+        say = self.shape.trace(ep)["say"]
+        fog = scenario(self.level, "fog", 0)[0]["conflict"]
         page = self.pool.pages[0]
         await page.evaluate("() => window.__semaSnapshot.save('level_start')")
         for t in range(self.every, ep["steps"] - 3, self.every):
             await page.evaluate(SAVE_JS, [self.ref["actions"][t - self.every:t], self.H, f"ref{t}"])
-            self.starts.append({"key": f"ref{t}", "t0": t, "row": ep["states"][t - 1], "cleared": tr["cleared"][t]})
+            self.starts.append({"key": f"ref{t}", "t0": t, "row": ep["states"][t - 1], "cleared": tr["cleared"][t],
+                                "heard": [next(([int(say[u, 1 - c]), t - u - 1] for u in range(t - 1, -1, -1) if say[u, 1 - c]), None)
+                                          for c in (0, 1)]})
         await page.evaluate("() => { window.__semaSnapshot.load('level_start'); }")
+        # What each character has seen by then when it comes from the beginning in fog. Without it, practice in fog showed other
+        # waypoints than the real way there does (level 7: at 54 of 92 starts), and nobody found on after it.
+        for k in range(0, len(self.starts), 24):
+            part = self.starts[k:k + 24]
+            seen = await self.play(None, [{"seed": 0, "actions": self.ref["actions"][:st["t0"]], "conflict": fog} for st in part], comm=False)
+            for st, e in zip(part, seen):
+                st["memory"] = e["memory"]
         return self
+
+    def known(self, k: int, conflict) -> dict:
+        """What the characters bring along to start k: see `known` in batch_rollout.js."""
+        st = self.starts[k]
+        out: dict = {"heard": st["heard"]}
+        if conflict is not None:
+            flip = {str(g) for g in conflict.flip_groups} if conflict.phase_theta == "B" else set()
+            out["memory"] = [{"on": m["on"], "recv": {g: 1 - v if g in flip else v for g, v in m["recv"].items()}} for m in st["memory"]]
+        return out
 
     async def __aexit__(self, *exc) -> None:
         await self.pool.__aexit__(*exc)
@@ -383,8 +425,8 @@ class Learner:
 
     def __init__(self, family: str, seed: int = 0, lr: float = 5e-4):
         torch.manual_seed(seed)
-        self.family, self.comm, self.gru = family, family == "oracle_comm", family == "no_comm_gru"
-        self.actor = tt.StrongNoCommGRUActor() if self.gru else tt.OracleCommMLPActor()
+        self.family, self.comm, self.gru = family, family in COMM, family.endswith("_gru")
+        self.actor = (tt.OracleCommGRUActor if self.comm else tt.StrongNoCommGRUActor)() if self.gru else tt.OracleCommMLPActor()
         self.critic = tt.CentralizedCritic()
         self.critic.net[-1] = nn.Linear(self.critic.hidden_dim, 2)
         self.V = self.critic.net
@@ -405,7 +447,7 @@ class Learner:
             self.actor.load_state_dict(st["actor"])
         if self.comm:                                        # the skill never used this head; begin by being mostly silent
             with torch.no_grad():
-                self.actor.fc3.bias[to.N_ACTIONS] += 3
+                (self.actor.act_head if self.gru else self.actor.fc3).bias[to.N_ACTIONS] += 3
         self.critic.load_state_dict(st["critic"])
         self.mean, self.var = st["norm"]
 
@@ -418,7 +460,7 @@ class Learner:
             critic.net[-1].weight.copy_(self.V[-1].weight.sum(0, keepdim=True) * std)
             critic.net[-1].bias.copy_(self.V[-1].bias.sum(0, keepdim=True) * std + 2 * self.mean)
         # The format knows two modes; no_comm_mlp is an oracle_comm network whose metadata says comm = False.
-        return tt.TeacherPolicy(merged(self.actor, self.k, self.c), critic, mode="strong_no_comm" if self.gru else "oracle_comm",
+        return tt.TeacherPolicy(merged(self.actor, self.k, self.c), critic, mode=("oracle_comm_gru" if self.comm else "strong_no_comm") if self.gru else "oracle_comm",
                                 metadata=dict(meta, comm=self.comm))
 
     def weights(self) -> np.ndarray:
@@ -475,7 +517,7 @@ class Learner:
                         L = offs[i + 1] - offs[i]
                         x[b, :, :L] = obs[offs[i]:offs[i + 1]].transpose(0, 1)
                         mask[b, :L] = True
-                    la = self.actor(x.flatten(0, 1))[0].view(len(part), 2, T, -1).transpose(1, 2)[mask]
+                    la, lc = (y.view(len(part), 2, T, -1).transpose(1, 2)[mask] for y in self.actor(x.flatten(0, 1))[:2])
                 else:
                     idx = part
                     la, lc, _ = self.actor(obs[idx])
@@ -603,6 +645,8 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                             at_t, *_, who = among[rng.integers(len(among))]
                             who = int(rng.integers(2)) if who is None else who
                         e["pause"] = [who, max(0, at_t - int(rng.integers(0, 25))), max(lags) + int(rng.integers(5, 40))]
+                    if not tune and first < 0.05 and rng.random() < 0.5:
+                        e["explore"] = [80, 0.2]             # no practice episode begins where the level does: get away from there
                     cfgs.append(e), info.append((None, cc))
                 else:
                     w = (1.1 - pace) ** 2                           # practise all of the route at once, more where it goes badly
@@ -621,6 +665,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                             cfgs[-1]["maxLen"] = min(cfgs[-1]["maxLen"], 2 * SHORT)
                     else:
                         fog = None
+                    cfgs[-1]["known"] = env.known(k, fog)
                     info.append((k, fog))
             weights, t0 = learner.weights(), time.time()
             eps = await env.play(weights, cfgs, comm=learner.comm)
@@ -645,7 +690,9 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                 batch_eps.append({"obs": ep["obs"], "act": ep["actions"].astype(np.int64), "com": tr["say"][:-1],
                                   "lpa": ep["logp"], "live": live, "r": tr["r"],
                                   "s": env.shape.critic(ep, tr, cc, env.H),
-                                  "cut": ep["outcome"] == "timeout" and ep["t0"] + T < env.H})
+                                  # Practice that ran its length goes on in the critic. An episode stopped because nobody got anywhere
+                                  # has failed: with the critic's estimate, standing still would vouch for its own value for ever.
+                                  "cut": k is not None and ep["outcome"] == "timeout" and ep["t0"] + T < env.H})
                 steps += T
             mean_len = 0.8 * mean_len + 0.2 * float(np.mean([e["steps"] for e in eps]))
             frac = min(1.0, steps / max_steps)
@@ -680,7 +727,8 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                     torch.save(learner.state(), path.with_suffix(".raw.pt"))
                 streak = streak + 1 if (min(win.values()) if tune else win["none"]) >= target else 0
                 path.with_suffix(".json").write_text(json.dumps({"best": best, "history": hist}, indent=1))
-                if streak >= 2 or steps >= max_steps:
+                # The families start from the skill, so a level that is not won yet gets up to twice the budget.
+                if streak >= 2 or steps >= max_steps * (2 if not tune and win["none"] < 0.5 else 1):
                     break
     return {"level": level, "family": family, "best": best, "steps": steps}
 
@@ -746,7 +794,7 @@ def main() -> int:
     a = ap.parse_args()
     if a.all:
         skills = sorted(a.levels, key=lambda lv: lv != FIRST_LEVEL)
-        late = [f for f in a.families if f == "no_comm_mlp"]     # the ablation comes last
+        late = [f for f in a.families if f == "no_comm_mlp"]     # the weakest candidate comes last
         return queue([(lv, f) for lv in skills for f in (SKILL, *(f for f in a.families if f not in late))]
                      + [(lv, f) for f in late for lv in skills], a.jobs, a)
     res = asyncio.run(train(a.level, a.family, a.out, max_steps=a.steps if a.family == SKILL else a.tune_steps, seed=a.seed, batch=a.batch, backplay=not a.no_backplay, init=a.init,

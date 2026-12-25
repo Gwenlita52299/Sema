@@ -256,6 +256,28 @@ class StrongNoCommGRUActor(nn.Module):
         return act_logits, comm_logits, next_h
 
 
+class OracleCommGRUActor(StrongNoCommGRUActor):
+    """The same recurrent network with the TaskQueue as input and the message primitives as output.
+
+    `StrongNoCommGRUActor` has a memory and `OracleCommMLPActor` has none, so their difference is not the value of messages
+    alone; with this one the two sides can be compared at equal capacity.
+    """
+
+    def __init__(self, obs_dim: int = to.OBS_DIM_V2, hidden_dim: int = to.HIDDEN_DIM, gru_hidden: int = 128,
+                 n_actions: int = to.N_ACTIONS, n_comm: int = to.N_COMM):
+        super().__init__(obs_dim, hidden_dim, gru_hidden, n_actions, n_comm)
+        self.act_head = nn.Linear(self.gru_hidden, self.n_actions + self.n_comm)
+        nn.init.orthogonal_(self.act_head.weight, gain=0.1)
+        nn.init.zeros_(self.act_head.bias)
+
+    def _mask_comm_channels(self, obs: torch.Tensor) -> torch.Tensor:
+        return torch.cat([obs, (1.0 - obs[..., 11:12]).clamp(0.0, 1.0)], dim=-1)
+
+    def forward(self, obs: torch.Tensor, hidden: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        both, _, next_h = super().forward(obs, hidden)
+        return both[..., : self.n_actions], both[..., self.n_actions :], next_h
+
+
 class CentralizedCritic(nn.Module):
     """Centralized 64-dim privileged team value network `V(s_t^full)`."""
 
@@ -315,8 +337,8 @@ class TeacherPolicy:
         device: str | torch.device = "cpu",
         metadata: dict[str, Any] | None = None,
     ):
-        if mode not in ("oracle_comm", "strong_no_comm"):
-            raise ValueError(f"mode must be 'oracle_comm' or 'strong_no_comm', got {mode!r}")
+        if mode not in ("oracle_comm", "oracle_comm_gru", "strong_no_comm"):
+            raise ValueError(f"mode must be 'oracle_comm', 'oracle_comm_gru' or 'strong_no_comm', got {mode!r}")
         self.mode = mode
         self.device = select_device(device) if isinstance(device, str) else device
         self.actor = actor.to(self.device)
@@ -329,7 +351,7 @@ class TeacherPolicy:
 
     @property
     def comm_enabled(self) -> bool:
-        return self.mode == "oracle_comm"
+        return self.mode != "strong_no_comm"
 
     def init_hidden(self, batch_size: int = 1) -> torch.Tensor | None:
         if isinstance(self.actor, StrongNoCommGRUActor):
@@ -377,7 +399,7 @@ class TeacherPolicy:
         if mode == "oracle_comm":
             actor: nn.Module = OracleCommMLPActor(obs_dim=obs_dim, hidden_dim=hidden_dim)
         else:
-            actor = StrongNoCommGRUActor(
+            actor = (OracleCommGRUActor if mode == "oracle_comm_gru" else StrongNoCommGRUActor)(
                 obs_dim=obs_dim,
                 hidden_dim=hidden_dim,
                 gru_hidden=int(ckpt.get("gru_hidden", 128)),
