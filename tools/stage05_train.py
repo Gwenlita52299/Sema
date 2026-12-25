@@ -721,7 +721,8 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                     torch.save(learner.state(), path.with_suffix(".raw.pt"))
                 streak = streak + 1 if (min(win.values()) if tune else win["none"]) >= target else 0
                 path.with_suffix(".json").write_text(json.dumps({"best": best, "history": hist}, indent=1))
-                if streak >= 2 or steps >= max_steps:
+                # The families start from the skill, so a level that is not won yet gets up to twice the budget.
+                if streak >= 2 or steps >= max_steps * (2 if not tune and win["none"] < 0.5 else 1):
                     break
     return {"level": level, "family": family, "best": best, "steps": steps}
 
