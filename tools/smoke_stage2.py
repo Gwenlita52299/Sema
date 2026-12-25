@@ -28,6 +28,8 @@ def read_jsonl(p: Path) -> list[dict[str, Any]]:
 
 
 def setup(run: Path, model: str, device: str, scale: str, full: bool) -> None:
+    import smoke_models as sm
+
     settings = {"note": NOTE, "model": model, "device": device, "scale": scale, "full_params": full}
     f = run / "settings.json"
     if f.exists() and json.loads(f.read_text(encoding="utf-8")) != settings:
@@ -35,8 +37,7 @@ def setup(run: Path, model: str, device: str, scale: str, full: bool) -> None:
     common = {
         "allow_smoke_data": True, "verify_reload": True, "device": device, "num_workers": 0, "warmup_ratio": 0,
         "dtype": "float32",
-        # Autocast in bf16 on the CPU and CUDA. Off on MPS: slower and larger, but nothing depends on its bf16 kernels.
-        "bf16_autocast": device != "mps",
+        "bf16_autocast": sm.bf16_autocast(device),
     }
     configs = {
         "check": {"model": model, "data": f"{run}/stage1/packed_sema.jsonl", "output_dir": f"{run}/check"},

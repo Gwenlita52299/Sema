@@ -27,6 +27,15 @@ def random_teacher(out: Path, seed: int) -> None:
     print(f"random teacher -> {out}")
 
 
+def bf16_autocast(device: str) -> bool:
+    """Autocast in bf16 on CUDA, and on a CPU that has instructions for it: without them it is several times slower than
+    float32. Off on MPS: slower and larger, but nothing depends on its bf16 kernels."""
+    if device != "cpu":
+        return device == "cuda"
+    info = Path("/proc/cpuinfo")
+    return info.exists() and any(flag in info.read_text(encoding="utf-8") for flag in ("avx512_bf16", "amx_bf16"))
+
+
 def tiny_vlm(base: str, out: Path, seed: int) -> None:
     import torch
     from transformers import AutoConfig, AutoModelForImageTextToText, AutoProcessor

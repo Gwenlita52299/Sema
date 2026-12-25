@@ -157,10 +157,20 @@ class TestDAGPBRS(unittest.TestCase):
         self.assertAlmostEqual(pbrs.potential(s_d1) - pbrs.potential(s_base), pbrs.config.w_door * 0.5, places=6)
         self.assertAlmostEqual(pbrs.potential(s_d2) - pbrs.potential(s_base), pbrs.config.w_door * 0.5, places=6)
 
-        rew_win = pbrs.team_reward(s_base, s_d1, won=True, died=False)
-        rew_die = pbrs.team_reward(s_base, s_base, won=False, died=True)
-        self.assertGreater(rew_win["r_team"], pbrs.config.r_win - 0.5)
-        self.assertLess(rew_die["r_team"], -pbrs.config.c_death + 0.5)
+        # Phi = 0 where the episode ends (the default): the last step takes back all of Phi(s_t), gamma * 0 - Phi(s_t), and what
+        # the end state itself is worth (s_d1 or s_base) does not enter.
+        phi = pbrs.potential(s_base)
+        self.assertGreater(abs(phi), 1.0)
+        for end in (s_base, s_d1):
+            rew_win = pbrs.team_reward(s_base, end, won=True, died=False)
+            rew_die = pbrs.team_reward(s_base, end, won=False, died=True)
+            self.assertAlmostEqual(rew_win["r_team"], pbrs.config.r_win - phi - pbrs.config.c_step, places=9)
+            self.assertAlmostEqual(rew_die["r_team"], -pbrs.config.c_death - phi - pbrs.config.c_step, places=9)
+
+        # "keep": the last step is shaped like any other, so win and death stay within half a point of their rewards.
+        keep = dp.get_dag_pbrs(6, dp.DAGPBRSConfig(terminal_potential="keep"))
+        self.assertGreater(keep.team_reward(s_base, s_d1, won=True, died=False)["r_team"], keep.config.r_win - 0.5)
+        self.assertLess(keep.team_reward(s_base, s_base, won=False, died=True)["r_team"], -keep.config.c_death + 0.5)
 
 
 # ------------------------------------------------------------------ 2. Information-Shielded Obs & Safety Mask

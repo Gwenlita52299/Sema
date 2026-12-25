@@ -58,12 +58,14 @@ def sharpen(run: Path) -> None:
 
 
 def setup(run: Path, model: str, device: str, scale: str) -> None:
+    import smoke_models as sm
+
     settings = {"note": NOTE, "model": model, "device": device, "scale": scale}
     f = run / "settings.json"
     if f.exists() and json.loads(f.read_text(encoding="utf-8")) != settings:
         raise SystemExit(f"{run} holds a run with other settings; start with --fresh, or choose another --run")
     small = scale == "small"
-    autocast = device != "mps"
+    autocast = sm.bf16_autocast(device)
     sft = {"allow_smoke_data": True, "verify_reload": False, "device": device, "num_workers": 0, "warmup_ratio": 0,
            "dtype": "float32", "bf16_autocast": autocast, "save_steps": 10**6, "logging_steps": 1, "grad_accum": 1,
            "data": f"{run}/fixed_batch.jsonl"}

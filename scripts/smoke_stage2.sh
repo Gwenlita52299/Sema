@@ -87,7 +87,10 @@ step --name overfit --after batch -- $PY tools/train_sft.py --config "$RUN/confi
 # 4. 离线评测，然后起服务在真实游戏里走几步。--close-think：思考段写满 token 上限也保证有动作。
 step --name sft_eval --after overfit -- $PY tools/sft_eval.py "$RUN/stage1/stage1_main.jsonl" --levels "${LEVELS// /,}" --heldout 0 \
   --per-slice $SLICE --model "$RUN/overfit/final" --device "$DEVICE" --prompt-style v3 --out "$RUN/sft_eval"
-SERVE="$PY tools/serve_gamescaling_mps.py --model $RUN/overfit/final --device $DEVICE --dtype bfloat16 --ccg10 --close-think --port $PORT"
+# 没有 bf16 指令的 CPU 上 bf16 比 float32 慢几倍（smoke_models.bf16_autocast）；MPS 和 CUDA 照旧用 bf16。
+DTYPE=bfloat16
+if [ "$DEVICE" = cpu ]; then DTYPE=$($PY -c 'import sys; sys.path.insert(0, "tools"); import smoke_models as m; print("bfloat16" if m.bf16_autocast("cpu") else "float32")'); fi
+SERVE="$PY tools/serve_gamescaling_mps.py --model $RUN/overfit/final --device $DEVICE --dtype $DTYPE --ccg10 --close-think --port $PORT"
 HEALTH="http://127.0.0.1:$PORT/health"; URL="http://127.0.0.1:$PORT/v1"
 step --name play --after overfit --serve "$SERVE" --health "$HEALTH" -- $PY tools/eval_sema.py --levels "$PLAY_LEVEL" --episodes 1 --cap $CAP \
   --vision-mode dual --history 1 --prompt-style v3 --action-space ccg10 --clock fixed --headless --base-url "$URL" --max-tokens $TOKENS --out "$RUN/play"
