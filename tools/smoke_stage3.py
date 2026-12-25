@@ -84,7 +84,10 @@ def setup(run: Path, model: str, device: str, scale: str) -> None:
         "rl_tiny": {**rl, "model": f"{run}/sft_tiny_sharp", "output_dir": f"{run}/rl_tiny", "bf16_autocast": False, "lr": 1e-4,
                     "cap": 40 if small else 12, "voi_h_star": 32 if small else 6, "max_tokens": 96, "gradient_checkpointing": True},
         "rl_real": {**rl, "model": f"{run}/sft_real/final", "output_dir": f"{run}/rl_real", "trainable_last_layers": 2,
-                    "lr": 1e-5, "cap": 20 if small else 4, "voi_h_star": 32 if small else 3, "max_tokens": 96},
+                    "lr": 1e-5, "cap": 20 if small else 4, "voi_h_star": 32 if small else 3, "max_tokens": 96,
+                    # In bf16 the other answers of a batch change the last bits and now and then a token, and a fork played again
+                    # would not be the same: one answer at a time there.
+                    **({"rollout_batch_size": 1} if autocast else {})},
     }
     configs["rl_replay"] = {**configs["rl_tiny"], "output_dir": f"{run}/rl_replay", "smoke_replay": f"{run}/rl_tiny"}
     for lam in LAMBDAS:

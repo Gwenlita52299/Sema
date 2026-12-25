@@ -85,6 +85,7 @@ class TrainGRPOConfig:
     rollout_batch_wait_ms: float = 25.0         # max wait to coalesce concurrent requests into one generate() batch
     rollout_retries: int = 2                    # live: tries after the first for an episode whose page crashed or hung
     rollout_page_timeout_s: float = 180.0       # live: a page that does not answer a call for so long counts as crashed
+    rollout_float32: bool = False               # live: sample without bf16 autocast. In bf16 an answer depends on its batch (last bits, some tokens)
     rollout_min_free_mb: float = 1024.0         # live, cpu/mps: with less memory free the batch size is halved (0: off)
     rollout_sync_workers: bool = False          # shrink the target batch as headless games finish
     rollout_seed_per_request: bool = False      # keep stochastic draws tied to (episode, step, role) across batches
@@ -1553,10 +1554,11 @@ def build_ctde_ccg_step_records_and_update_critic(
 
 
 class Partners:
-    """The model that plays the other role in Other-Play. One at a time stays loaded, in bf16."""
+    """The model that plays the other role in Other-Play. One at a time stays loaded: in bf16, or in float32 where
+    the learner samples in float32 too (answers that must not depend on their batch); the reference, bf16, is not shared then."""
 
-    def __init__(self, make_policy: Callable[[Any], Any], device, ref_path: str, ref_model):
-        self.make_policy, self.device = make_policy, device
+    def __init__(self, make_policy: Callable[[Any], Any], device, ref_path: str, ref_model, float32: bool = False):
+        self.make_policy, self.device, self.float32 = make_policy, device, float32
         self.ref_path, self.ref_model, self.path, self.policy = ref_path, ref_model, None, None
 
     def get(self, sel: rg.PartnerSelection):
@@ -1567,11 +1569,11 @@ class Partners:
             return None
         if sel.checkpoint != self.path:
             self.policy = None                             # free the last one first
-            if _norm_path(sel.checkpoint) == self.ref_path:
+            if _norm_path(sel.checkpoint) == self.ref_path and not self.float32:
                 model = self.ref_model
             else:
                 model = AutoModelForImageTextToText.from_pretrained(
-                    sel.checkpoint, dtype=torch.bfloat16, use_kernels=False).to(self.device).eval()
+                    sel.checkpoint, dtype=torch.float32 if self.float32 else torch.bfloat16, use_kernels=False).to(self.device).eval()
             self.policy, self.path = self.make_policy(model), sel.checkpoint
         return self.policy
 
@@ -1705,14 +1707,16 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
         service = batch_sampler.BatchService(cfg.rollout_batch_size, cfg.rollout_batch_wait_ms,
                                              min_free_mb=0.0 if device.type == "cuda" else cfg.rollout_min_free_mb)
 
+        autocast = cfg.bf16_autocast and not cfg.rollout_float32
+
         def make_policy(m):
             return batch_sampler.BatchedPolicy(service, batch_sampler.BatchedCCG10(
                 m, labeller.ccg10_gate, labeller.think_end_id, rg._tokenizer_eos_ids(processor.tokenizer), temperature=cfg.temperature,
-                max_tokens=cfg.max_tokens, bf16_autocast=cfg.bf16_autocast, pad_id=processor.tokenizer.pad_token_id or 0),
+                max_tokens=cfg.max_tokens, bf16_autocast=autocast, pad_id=processor.tokenizer.pad_token_id or 0),
                 processor, image_loader=ctde_rollout.open_image)
 
         learner = make_policy(model)
-        partners = Partners(make_policy, device, _norm_path(cfg.ref_model), ref_model)
+        partners = Partners(make_policy, device, _norm_path(cfg.ref_model), ref_model, float32=not autocast)
         game = None if cfg.smoke_replay else live_env.LivePool(
             max(1, min(cfg.rollout_workers, cfg.group_size)), headless=cfg.headless, call_timeout_s=cfg.rollout_page_timeout_s).__enter__()
     policy = LocalModelPolicy(

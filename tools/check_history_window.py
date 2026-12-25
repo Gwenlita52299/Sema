@@ -141,7 +141,7 @@ def cost(model: Any, proc: Any, rows: list[dict], sizes: list[int]) -> dict[str,
     return out
 
 
-def batch(model: Any, proc: Any, rows: list[dict], n: int, max_tokens: int) -> dict[str, Any]:
+def batch(model: Any, proc: Any, rows: list[dict], n: int, max_tokens: int, dtypes: list[str]) -> dict[str, Any]:
     import torch
 
     import batch_sampler as bs
@@ -155,6 +155,8 @@ def batch(model: Any, proc: Any, rows: list[dict], n: int, max_tokens: int) -> d
                                                              continue_final_message=True)), seed=i))
     out: dict[str, Any] = {"requests": len(reqs), "prompt_tokens": sorted({r.inputs["input_ids"].shape[1] for r in reqs})}
     for name, auto in (("float32", False), ("bf16", True)):
+        if name not in dtypes:
+            continue
         b = bs.BatchedCCG10(model, gate, end, eos, temperature=1.0, max_tokens=max_tokens, bf16_autocast=auto, pad_id=proc.tokenizer.pad_token_id)
         t0 = time.perf_counter()
         got = b.generate(reqs)
@@ -186,6 +188,7 @@ def main() -> int:
     ap.add_argument("--sizes", type=int, nargs="+", default=[4], help="cost: steps in a chunk")
     ap.add_argument("--n", type=int, default=6, help="batch: requests")
     ap.add_argument("--max-tokens", type=int, default=32)
+    ap.add_argument("--dtypes", nargs="+", choices=("float32", "bf16"), default=["float32", "bf16"], help="batch")
     ap.add_argument("--out", type=Path)
     a = ap.parse_args()
 
@@ -196,7 +199,7 @@ def main() -> int:
     proc = AutoProcessor.from_pretrained(a.model)
     model = AutoModelForImageTextToText.from_pretrained(a.model, dtype=torch.float32, use_kernels=False).eval()
     res = {"leak": lambda: leak(model, proc, rows), "cost": lambda: cost(model, proc, rows, a.sizes),
-           "batch": lambda: batch(model, proc, rows, a.n, a.max_tokens)}[a.what]()
+           "batch": lambda: batch(model, proc, rows, a.n, a.max_tokens, a.dtypes)}[a.what]()
     print(json.dumps(res, indent=1))
     if a.out:
         a.out.parent.mkdir(parents=True, exist_ok=True)
