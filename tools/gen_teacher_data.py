@@ -1812,6 +1812,10 @@ def generate_dataset(
     settings = {k: v for k, v in asdict(cfg).items() if k not in ("target_steps", "target_twin_pairs", "num_pages")}
     settings = json.loads(json.dumps({**settings, "teacher": teacher, "smoke": smoke, "keep_failed": keep_failed,
                                       "teachers": getattr(make_teacher, "manifest", None)}))
+    outside = {lv: m["temperature"] for lv, m in (getattr(make_teacher, "manifest", None) or {}).items()
+               if m["temperature"] is not None and not cfg.temp_min <= m["temperature"] <= cfg.temp_max}
+    if outside:
+        print(f"selected with another temperature than the {cfg.temp_min}-{cfg.temp_max} played here (level: temperature): {outside}", flush=True)
     ep_dir.mkdir(parents=True, exist_ok=True)
     run_file = out / "run.json"
     if run_file.exists():

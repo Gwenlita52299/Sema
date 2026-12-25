@@ -8,8 +8,8 @@ across 2 closed-loop rounds (15k-25k recovery steps/round, 30k-50k total) strict
   2. Monitors 4 failure triggers every step:
        - `pool_death`: either character enters `dying` / `dead`.
        - `softlock`: `tools/softlock.py` sidecar dead-end rule fires.
-       - `dag_corridor_deviation`: distance to active DAG waypoint (`dag_pbrs.py` / skeleton) > threshold
-         for `corridor_persist` consecutive steps.
+       - `dag_corridor_deviation`: distance to the character's route on the Stage 0 reference run > threshold
+         for `corridor_persist` consecutive steps. Off where that run is no reference (`corridor_reference`).
        - `stall_no_help`: character displacement < `stall_eps_px` for > `stall_steps` (default 25) steps
          without emitting a help request (`NEED` / `HOLD` / `DO`) and not at exit door.
   3. On trigger at step `t`:
@@ -27,6 +27,7 @@ across 2 closed-loop rounds (15k-25k recovery steps/round, 30k-50k total) strict
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import math
 import random
@@ -36,6 +37,8 @@ from collections import deque
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol, Sequence
+
+import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS_DIR = ROOT / "tools"
@@ -63,7 +66,9 @@ MIN_RECOVERY_STEPS: int = 25
 MAX_RECOVERY_STEPS: int = 35
 DEFAULT_STALL_STEPS: int = 25
 DEFAULT_STALL_EPS_PX: float = 24.0
-DEFAULT_CORRIDOR_THRESH_PX: float = 256.0
+DEFAULT_CORRIDOR_THRESH_PX: float = 96.0       # from the route of the reference run; chosen by tools/measure_corridor.py
+CORRIDOR_OFF_LEVELS: frozenset[int] = frozenset({9})  # their reference is not the only good way, see the same measurement
+REF_ROUTES = Path(__file__).resolve().parents[1] / "configs" / "stage0" / "ref_routes.json"
 DEFAULT_CORRIDOR_PERSIST: int = 5
 MAX_DAGGER_ROUNDS: int = 2
 # How much closer to the subgoal counts as progress, in tiles of 32 px. Chosen from measurements, see
@@ -198,58 +203,37 @@ class FailureTrigger:
     detail: dict[str, Any] = field(default_factory=dict)
 
 
-def _skeleton_waypoints(level: int) -> dict[str, list[tuple[float, float]]]:
-    """Load keystroke-free DAG skeleton node positions for corridor checking (24 train levels only)."""
+@functools.lru_cache(maxsize=None)
+def reference_route(level: int) -> dict[str, tuple[tuple[float, float], ...]]:
+    """Where each character was on the Stage 0 reference run, from the spawn on (tools/measure_corridor.py routes)."""
     gtd.assert_train_level(level)
-    skel_path = ROOT / "configs" / "skeletons" / f"level_{int(level):02d}.json"
-    if not skel_path.exists():
-        return {"fb": [], "wg": []}
-    data = json.loads(skel_path.read_text(encoding="utf-8"))
-    pts: dict[str, list[tuple[float, float]]] = {"fb": [], "wg": []}
-    for node in data.get("nodes", ()):
-        mpos = node.get("median_pos_at_event") or {}
-        for r in ("fb", "wg"):
-            xy = mpos.get(r)
-            if isinstance(xy, (list, tuple)) and len(xy) >= 2:
-                pts[r].append((float(xy[0]), float(xy[1])))
-    return pts
+    ways = json.loads(REF_ROUTES.read_text(encoding="utf-8"))[str(int(level))]
+    return {r: tuple((float(x), float(y)) for x, y in ways[r]) for r in ("fb", "wg")}
 
 
-def _corridor_distance(
-    level: int,
-    role: str,
-    step_rec: dict[str, Any],
-    skel_pts: dict[str, list[tuple[float, float]]],
-    dag_dist_fn: Callable[[int, str, dict[str, Any]], float | None] | None = None,
-    dag_pbrs_obj: dp.DAGPBRS | None = None,
-) -> float | None:
-    if dag_dist_fn is not None:
-        d = dag_dist_fn(level, role, step_rec)
-        if d is not None:
-            return float(d)
+def route_distance(route: Any, pos: Sequence[float]) -> float:
+    """Pixels from `pos` to the nearest point of the line through `route`."""
+    p = np.asarray(route, dtype=np.float64)
+    a, d = p[:-1], np.diff(p, axis=0)
+    rel = np.asarray(pos, dtype=np.float64) - a
+    at = np.clip((rel * d).sum(1) / np.maximum((d * d).sum(1), 1e-9), 0.0, 1.0)
+    return float(np.sqrt(((rel - at[:, None] * d) ** 2).sum(1).min()))
+
+
+def corridor_reference(level: int, conflict: cs.ConflictConfig | None) -> str | None:
+    """Why the reference route says nothing about this episode (None: it does). The corridor trigger is off then."""
+    if conflict is not None and (conflict.flip_groups or conflict.phase_theta == "B"):
+        return "theta_B"                                   # gates start the other way round: another way may be right
+    return "level_without_reference" if int(level) in CORRIDOR_OFF_LEVELS else None
+
+
+def _corridor_distance(level: int, role: str, step_rec: dict[str, Any],
+                       dist_fn: Callable[[int, str, dict[str, Any]], float | None] | None = None) -> float | None:
+    """Pixels between `role` and its way on the reference run, wherever along it. The trigger and its end use the same."""
+    if dist_fn is not None:
+        return dist_fn(level, role, step_rec)
     pos = mv._char_pos(step_rec, role)
-    if pos is None:
-        return None
-    # Direct integration with Stage 0.5 `tools/dag_pbrs.py`: compute distance to nearest skeleton waypoint
-    # and active DAG subgoal (in px).
-    mech = step_rec.get("mechanisms") or {}
-    if mech:
-        try:
-            dag = dag_pbrs_obj if dag_pbrs_obj is not None else dp.get_dag_pbrs(level)
-            dstate = dp.DAGState.from_mechanisms(level, mech, allow_holdout=False)
-            sg = dag.role_subgoal(role, dstate)
-            d_goal_px = float(dag.d_dag(role, pos, sg.target_xy, opened=dstate.groups_on)) * float(cs.TILE_PX)
-            pts = skel_pts.get(role) or []
-            if pts:
-                d_skel_px = min(math.hypot(pos[0] - px, pos[1] - py) for px, py in pts)
-                return min(d_goal_px, d_skel_px)
-            return d_goal_px
-        except Exception:
-            pass
-    pts = skel_pts.get(role) or []
-    if not pts:
-        return None
-    return min(math.hypot(pos[0] - px, pos[1] - py) for px, py in pts)
+    return None if pos is None else route_distance(reference_route(level)[role], pos)
 
 
 def _is_dead(step_rec: dict[str, Any], role: str) -> bool:
@@ -272,6 +256,7 @@ class FailureDetector:
         stall_eps_px: float = DEFAULT_STALL_EPS_PX,
         dag_dist_fn: Callable[[int, str, dict[str, Any]], float | None] | None = None,
         private_delay: dict[str, int] | None = None,
+        corridor_off: bool = False,
     ):
         self.private_delay = dict(private_delay or {})     # Mech I: steps during which a role cannot move at all
         self.level = gtd.assert_train_level(level)
@@ -282,7 +267,7 @@ class FailureDetector:
         self.stall_steps = int(stall_steps)
         self.stall_eps_px = float(stall_eps_px)
         self.dag_dist_fn = dag_dist_fn
-        self.skel_pts = _skeleton_waypoints(self.level)
+        self.corridor_off = bool(corridor_off)             # no reference to compare with: never triggers
 
         self._corridor_run: dict[str, int] = {"fb": 0, "wg": 0}
         self._anchor_pos: dict[str, tuple[float, float] | None] = {"fb": None, "wg": None}
@@ -321,7 +306,7 @@ class FailureDetector:
 
         # 3. DAG corridor deviation > threshold
         for r in ("fb", "wg"):
-            dist = _corridor_distance(self.level, r, step_rec, self.skel_pts, self.dag_dist_fn)
+            dist = None if self.corridor_off else _corridor_distance(self.level, r, step_rec, self.dag_dist_fn)
             if dist is not None and dist > self.corridor_threshold_px:
                 self._corridor_run[r] += 1
                 if self._corridor_run[r] >= self.corridor_persist:
@@ -469,8 +454,7 @@ def judge_recovery(
     elif kind == "softlock":
         resolved = not in_dead_end
     elif kind == "dag_corridor_deviation":
-        pts = _skeleton_waypoints(level)
-        d = [_corridor_distance(level, role, r, pts, dag_dist_fn) for r in steps[-cfg.corridor_persist:]]
+        d = [_corridor_distance(level, role, r, dag_dist_fn) for r in steps[-cfg.corridor_persist:]]
         detail["corridor_px"] = None if d[-1] is None else round(d[-1], 1)
         resolved = len(d) == cfg.corridor_persist and all(x is not None and x <= cfg.corridor_threshold_px for x in d)
     elif kind == "stall_no_help":
@@ -807,7 +791,7 @@ def run_dagger_episode(
         corridor_persist=cfg.corridor_persist,
         stall_steps=cfg.stall_steps,
         stall_eps_px=cfg.stall_eps_px,
-        dag_dist_fn=dag_dist_fn,
+        dag_dist_fn=dag_dist_fn, corridor_off=corridor_reference(env.level, conflict) is not None,
         private_delay={r: conflict.effective_private_delay(r) for r in ("fb", "wg")} if conflict is not None else None,
     )
     q = sf.TaskQueue()
@@ -890,6 +874,7 @@ def run_dagger_episode(
         "level": env.level,
         "round_idx": cfg.round_idx,
         "vlm_outcome": outcome,
+        "corridor_off": corridor_reference(env.level, conflict),
         "num_triggers": len(segments),
         "triggers": [asdict(seg.trigger) for seg in segments],
         "recovery_samples": all_recovery,
@@ -1019,7 +1004,7 @@ def collect_recoveries(
         if unusable:
             gtd.mark_not_for_training(res["recovery_samples"])
         rows.append({
-            "episode": res["episode"], "level": res["level"], "vlm_outcome": res["vlm_outcome"],
+            "episode": res["episode"], "level": res["level"], "vlm_outcome": res["vlm_outcome"], "corridor_off": res["corridor_off"],
             "triggers": [t["trigger_type"] for t in res["triggers"]],
             "teacher_outcomes": [s.teacher_outcome for s in res["segments"]],
             "segments": [{"trigger": s.trigger.trigger_type, "role": s.trigger.role, "t": s.trigger.t, "rewind_to": s.rewind_to_t,
@@ -1051,6 +1036,7 @@ def collect_recoveries(
     summary = {
         "round": cfg.round_idx,
         "not_for_training": unusable,
+        "episodes_without_corridor_trigger": count(r["corridor_off"] for r in rows if r["corridor_off"]),
         "takeovers": len(segs),
         "accepted": len(good),
         "acceptance_rate": round(len(good) / len(segs), 4) if segs else None,

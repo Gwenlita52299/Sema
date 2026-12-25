@@ -1,0 +1,346 @@
+{
+ "threshold_px": 96,
+ "levels_without_reliable_reference": [
+  9
+ ],
+ "levels_with_teachers": 12,
+ "episodes": {
+  "won_nominal": 962,
+  "won_theta_B": 232,
+  "detours": 156
+ },
+ "by_threshold": {
+  "32": {
+   "reference_runs": 0,
+   "won_nominal": 0.4137,
+   "won_theta_B": 0.3836,
+   "detours_found": 1.0
+  },
+  "48": {
+   "reference_runs": 0,
+   "won_nominal": 0.132,
+   "won_theta_B": 0.1207,
+   "detours_found": 0.9808
+  },
+  "64": {
+   "reference_runs": 0,
+   "won_nominal": 0.0936,
+   "won_theta_B": 0.069,
+   "detours_found": 0.9231
+  },
+  "80": {
+   "reference_runs": 0,
+   "won_nominal": 0.0572,
+   "won_theta_B": 0.0388,
+   "detours_found": 0.8333
+  },
+  "96": {
+   "reference_runs": 0,
+   "won_nominal": 0.0301,
+   "won_theta_B": 0.0086,
+   "detours_found": 0.7436
+  },
+  "112": {
+   "reference_runs": 0,
+   "won_nominal": 0.0229,
+   "won_theta_B": 0.0043,
+   "detours_found": 0.6859
+  },
+  "128": {
+   "reference_runs": 0,
+   "won_nominal": 0.0062,
+   "won_theta_B": 0.0043,
+   "detours_found": 0.5385
+  },
+  "144": {
+   "reference_runs": 0,
+   "won_nominal": 0.0052,
+   "won_theta_B": 0.0,
+   "detours_found": 0.4808
+  },
+  "160": {
+   "reference_runs": 0,
+   "won_nominal": 0.0031,
+   "won_theta_B": 0.0,
+   "detours_found": 0.4359
+  },
+  "176": {
+   "reference_runs": 0,
+   "won_nominal": 0.0031,
+   "won_theta_B": 0.0,
+   "detours_found": 0.3013
+  },
+  "192": {
+   "reference_runs": 0,
+   "won_nominal": 0.0031,
+   "won_theta_B": 0.0,
+   "detours_found": 0.2564
+  },
+  "208": {
+   "reference_runs": 0,
+   "won_nominal": 0.0021,
+   "won_theta_B": 0.0,
+   "detours_found": 0.2564
+  },
+  "224": {
+   "reference_runs": 0,
+   "won_nominal": 0.001,
+   "won_theta_B": 0.0,
+   "detours_found": 0.1731
+  },
+  "240": {
+   "reference_runs": 0,
+   "won_nominal": 0.001,
+   "won_theta_B": 0.0,
+   "detours_found": 0.1603
+  },
+  "256": {
+   "reference_runs": 0,
+   "won_nominal": 0.0,
+   "won_theta_B": 0.0,
+   "detours_found": 0.1154
+  },
+  "272": {
+   "reference_runs": 0,
+   "won_nominal": 0.0,
+   "won_theta_B": 0.0,
+   "detours_found": 0.1154
+  },
+  "288": {
+   "reference_runs": 0,
+   "won_nominal": 0.0,
+   "won_theta_B": 0.0,
+   "detours_found": 0.1154
+  },
+  "304": {
+   "reference_runs": 0,
+   "won_nominal": 0.0,
+   "won_theta_B": 0.0,
+   "detours_found": 0.1154
+  },
+  "320": {
+   "reference_runs": 0,
+   "won_nominal": 0.0,
+   "won_theta_B": 0.0,
+   "detours_found": 0.1026
+  },
+  "336": {
+   "reference_runs": 0,
+   "won_nominal": 0.0,
+   "won_theta_B": 0.0,
+   "detours_found": 0.0833
+  },
+  "352": {
+   "reference_runs": 0,
+   "won_nominal": 0.0,
+   "won_theta_B": 0.0,
+   "detours_found": 0.0769
+  },
+  "368": {
+   "reference_runs": 0,
+   "won_nominal": 0.0,
+   "won_theta_B": 0.0,
+   "detours_found": 0.0769
+  },
+  "384": {
+   "reference_runs": 0,
+   "won_nominal": 0.0,
+   "won_theta_B": 0.0,
+   "detours_found": 0.0769
+  },
+  "400": {
+   "reference_runs": 0,
+   "won_nominal": 0.0,
+   "won_theta_B": 0.0,
+   "detours_found": 0.0769
+  },
+  "416": {
+   "reference_runs": 0,
+   "won_nominal": 0.0,
+   "won_theta_B": 0.0,
+   "detours_found": 0.0705
+  },
+  "432": {
+   "reference_runs": 0,
+   "won_nominal": 0.0,
+   "won_theta_B": 0.0,
+   "detours_found": 0.0705
+  },
+  "448": {
+   "reference_runs": 0,
+   "won_nominal": 0.0,
+   "won_theta_B": 0.0,
+   "detours_found": 0.0577
+  },
+  "464": {
+   "reference_runs": 0,
+   "won_nominal": 0.0,
+   "won_theta_B": 0.0,
+   "detours_found": 0.0577
+  },
+  "480": {
+   "reference_runs": 0,
+   "won_nominal": 0.0,
+   "won_theta_B": 0.0,
+   "detours_found": 0.0385
+  },
+  "496": {
+   "reference_runs": 0,
+   "won_nominal": 0.0,
+   "won_theta_B": 0.0,
+   "detours_found": 0.0385
+  },
+  "512": {
+   "reference_runs": 0,
+   "won_nominal": 0.0,
+   "won_theta_B": 0.0,
+   "detours_found": 0.0385
+  }
+ },
+ "by_level": {
+  "1": {
+   "won_nominal": 104,
+   "false_alarms": 0.0192,
+   "detours": 2,
+   "detours_found": 1.0
+  },
+  "2": {
+   "won_nominal": 78,
+   "false_alarms": 0.0128,
+   "detours": 1,
+   "detours_found": 1.0
+  },
+  "3": {
+   "won_nominal": 108,
+   "false_alarms": 0.0278,
+   "detours": 1,
+   "detours_found": 1.0
+  },
+  "4": {
+   "won_nominal": 74,
+   "false_alarms": 0.0135,
+   "detours": 6,
+   "detours_found": 0.8333
+  },
+  "5": {
+   "won_nominal": 76,
+   "false_alarms": 0.0132,
+   "detours": 0,
+   "detours_found": null
+  },
+  "6": {
+   "won_nominal": 213,
+   "false_alarms": 0.0,
+   "detours": 0,
+   "detours_found": null
+  },
+  "7": {
+   "won_nominal": 103,
+   "false_alarms": 0.068,
+   "detours": 2,
+   "detours_found": 0.5
+  },
+  "8": {
+   "won_nominal": 23,
+   "false_alarms": 0.0,
+   "detours": 2,
+   "detours_found": 1.0
+  },
+  "9": {
+   "won_nominal": 35,
+   "false_alarms": 0.4,
+   "detours": 7,
+   "detours_found": 1.0
+  },
+  "11": {
+   "won_nominal": 48,
+   "false_alarms": 0.0,
+   "detours": 9,
+   "detours_found": 0.6667
+  },
+  "12": {
+   "won_nominal": 72,
+   "false_alarms": 0.0,
+   "detours": 10,
+   "detours_found": 1.0
+  },
+  "15": {
+   "won_nominal": 0,
+   "false_alarms": null,
+   "detours": 15,
+   "detours_found": 0.8667
+  },
+  "16": {
+   "won_nominal": 28,
+   "false_alarms": 0.0,
+   "detours": 1,
+   "detours_found": 0.0
+  },
+  "17": {
+   "won_nominal": 0,
+   "false_alarms": null,
+   "detours": 21,
+   "detours_found": 0.9524
+  },
+  "19": {
+   "won_nominal": 0,
+   "false_alarms": null,
+   "detours": 0,
+   "detours_found": null
+  },
+  "20": {
+   "won_nominal": 0,
+   "false_alarms": null,
+   "detours": 8,
+   "detours_found": 0.5
+  },
+  "21": {
+   "won_nominal": 0,
+   "false_alarms": null,
+   "detours": 10,
+   "detours_found": 0.7
+  },
+  "23": {
+   "won_nominal": 0,
+   "false_alarms": null,
+   "detours": 7,
+   "detours_found": 1.0
+  },
+  "24": {
+   "won_nominal": 0,
+   "false_alarms": null,
+   "detours": 18,
+   "detours_found": 0.5
+  },
+  "26": {
+   "won_nominal": 0,
+   "false_alarms": null,
+   "detours": 3,
+   "detours_found": 1.0
+  },
+  "27": {
+   "won_nominal": 0,
+   "false_alarms": null,
+   "detours": 7,
+   "detours_found": 0.4286
+  },
+  "28": {
+   "won_nominal": 0,
+   "false_alarms": null,
+   "detours": 10,
+   "detours_found": 0.0
+  },
+  "30": {
+   "won_nominal": 0,
+   "false_alarms": null,
+   "detours": 15,
+   "detours_found": 0.9333
+  },
+  "31": {
+   "won_nominal": 0,
+   "false_alarms": null,
+   "detours": 1,
+   "detours_found": 1.0
+  }
+ }
+}

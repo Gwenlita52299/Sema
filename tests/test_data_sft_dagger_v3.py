@@ -788,6 +788,43 @@ def test_dagger_success_of_the_teacher_is_not_the_vlms(tmp_path):
     assert (res["vlm_outcome"], env.t) == ("dag_corridor_deviation", 10)
 
 
+@pytest.mark.parametrize("teacher_action, reasons", [(0, ["unresolved:stall_no_help", "no_progress"]), (4, ["no_progress"])])
+def test_alive_without_progress_is_no_recovery(tmp_path, teacher_action, reasons):
+    """The VLM stands still and so does the teacher, or it walks off to nowhere: both survive, neither is a recovery."""
+    env = MockSnapshotEnv(5)
+    env.activate_group2_when_wg_moves_left = False
+
+    def teacher(role, rec, q, t):
+        return {"action_probs": [0.91 if a == (teacher_action if role == "fb" else 0) else 0.01 for a in range(10)], "comm_id": 0}
+
+    res = dr.run_dagger_episode(
+        env, _idle_vlm, teacher, episode="ep", sidecar=_make_level5_sidecar(), frames_dir=tmp_path,
+        cfg=dr.DaggerConfig(levels=(5,), max_rewinds_per_ep=1, max_vlm_steps=60), seed=7, dag_dist_fn=lambda lv, r, rec: 0.0)
+    seg = res["segments"][0]
+    assert (seg.trigger.trigger_type, seg.teacher_outcome, seg.reject_reasons) == ("stall_no_help", "not_recovered", reasons)
+    assert seg.samples == [] == res["recovery_samples"] and seg.teacher_steps == 30
+
+
+@pytest.mark.parametrize("how", ["death", "softlock"])
+def test_a_takeover_that_ends_badly_is_counted_as_such(tmp_path, how):
+    env = MockSnapshotEnv(5)
+    if how == "death":
+        env.death_at_x_lt = 300.0
+    else:                                                               # below the ledge with the blue lever pulled
+        env.fb_pos = [700.0, 850.0]
+        env.groups["3"] = 1
+
+    def teacher(role, rec, q, t):
+        return {"action_probs": [0.91 if a == (1 if role == "fb" else 0) else 0.01 for a in range(10)], "comm_id": 0}
+
+    res = dr.run_dagger_episode(
+        env, _idle_vlm, teacher, episode="ep", sidecar=_make_level5_sidecar(), frames_dir=tmp_path,
+        cfg=dr.DaggerConfig(levels=(5,)), seed=7, dag_dist_fn=lambda lv, r, rec: 0.0)
+    assert len(res["segments"]) == 1                                    # the level is over
+    seg = res["segments"][0]
+    assert (seg.teacher_outcome, seg.reject_reasons, seg.samples) == (how, [how], [])
+
+
 def test_dagger_private_freeze_is_not_a_stall():
     det = dr.FailureDetector(5, sidecar=_make_level5_sidecar(), dag_dist_fn=lambda lv, r, rec: 0.0, private_delay={"fb": 50, "wg": 50})
     rec = MockSnapshotEnv(5).get_step_record()

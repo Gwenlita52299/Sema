@@ -170,6 +170,35 @@ def test_each_trigger_has_its_own_way_to_be_over():
     assert judge("pool_death", [*good, stuck], detail=died, cleared=new)[0][0] == "softlock"
 
 
+def test_corridor_is_the_way_of_the_reference_run():
+    way = dr.reference_route(5)
+    assert dr.route_distance([(0, 0), (100, 0), (100, 50)], (50, 30)) == pytest.approx(30)      # between two points of the way
+    assert dr.route_distance([(0, 0), (100, 0), (100, 50)], (130, 90)) == pytest.approx(50)     # past its end
+    assert {r: way[r][0] for r in SPAWN} == {r: pytest.approx(SPAWN[r], abs=8) for r in SPAWN}
+    far = max(places("fb"), key=lambda p: dr.route_distance(way["fb"], p))
+    assert dr.route_distance(way["fb"], far) > dr.DEFAULT_CORRIDOR_THRESH_PX
+
+    def alarms(steps, conflict=None):
+        det = dr.FailureDetector(5, corridor_off=dr.corridor_reference(5, conflict) is not None)
+        return [x.trigger_type for t, s in enumerate(steps) if (x := det.update(t, s)) is not None]
+
+    # The whole reference raises none; five steps far from it do, unless the gates start the other way round.
+    assert alarms([rec(*p) for p in zip(way["fb"], way["wg"])][:20]) == []
+    assert "dag_corridor_deviation" in alarms([rec(fb=far)] * 5) and alarms([rec(fb=far)] * 4) == []
+    flipped = cs.build_conflict_scenario(5, "mech2", theta="B", seed=0)
+    assert dr.corridor_reference(5, flipped) == "theta_B" and alarms([rec(fb=far)] * 5, flipped) == []
+    assert dr.corridor_reference(5, cs.build_conflict_scenario(5, "mech2", theta="A", seed=0)) is None
+    assert dr.corridor_reference(9, None) == "level_without_reference"       # won in another way too often, see corridor.json
+    chosen = json.loads((dr.ROOT / "experiments/train_prep/corridor.json").read_text())
+    assert (chosen["threshold_px"], set(chosen["levels_without_reliable_reference"])) == (dr.DEFAULT_CORRIDOR_THRESH_PX, dr.CORRIDOR_OFF_LEVELS)
+    # The takeover is judged by the same distance.
+    trig, entry = dr.FailureTrigger("dag_corridor_deviation", 12, "fb"), dr.RingMetaEntry(t=0, queue_snap={}, hist_by_role={}, step_rec=rec())
+    kw = dict(cfg=dr.DaggerConfig(levels=(5,)), sidecar=SIDE)
+    done = frozenset({"group3_on"})
+    assert dr.judge_recovery(5, trig, entry, [rec()] * 30, done, **kw)[0] == []
+    assert dr.judge_recovery(5, trig, entry, [rec(fb=far)] * 30, done, **kw)[0] == ["unresolved:dag_corridor_deviation"]
+
+
 def test_rejections_are_counted_by_reason(tmp_path, monkeypatch):
     """collect_recoveries writes every takeover with its reasons, and only usable segments as samples."""
     def seg(outcome, reasons, n):
@@ -192,7 +221,7 @@ def test_rejections_are_counted_by_reason(tmp_path, monkeypatch):
 
     monkeypatch.setattr(le, "LivePool", Pool)
     monkeypatch.setattr(dr, "run_dagger_episode", lambda *_a, **_k: {
-        "episode": "e", "level": 5, "vlm_outcome": "pool_death", "triggers": [{"trigger_type": "pool_death"}] * 5, "segments": segs,
+        "episode": "e", "level": 5, "vlm_outcome": "pool_death", "corridor_off": "theta_B", "triggers": [{"trigger_type": "pool_death"}] * 5, "segments": segs,
         "recovery_samples": [s for x in segs for s in x.samples]})
     s = dr.collect_recoveries(dr.DaggerConfig(levels=(5,), output_dir=str(tmp_path / "o")), lambda *_a: (None, None), lambda *_a: None,
                               max_episodes=1)
@@ -200,6 +229,7 @@ def test_rejections_are_counted_by_reason(tmp_path, monkeypatch):
     assert s["rejected"] == {"death": 1, "unresolved:pool_death": 1, "no_progress": 1}
     assert s["all_reject_reasons"]["no_progress"] == 2
     row = json.loads((tmp_path / "o" / "episodes.jsonl").read_text())
+    assert s["episodes_without_corridor_trigger"] == {"theta_B": 1}
     assert [x["reasons"] for x in row["segments"]] == [x.reject_reasons for x in segs]
 
 

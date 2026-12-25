@@ -228,6 +228,60 @@ class SameAsTraining(unittest.TestCase):
         self.assertEqual(env._seen, seen)
         self.assertEqual(look(0), first)
 
+    def test_teacher_with_a_memory_goes_back_with_the_game(self):
+        """oracle_comm_gru: watched while somebody else plays, rewound, asked twice, and never asked out of turn."""
+        import gen_teacher_data as gtd
+        import torch
+        import train_teacher as tt
+
+        lv = 5
+        torch.manual_seed(0)
+        policy = tt.TeacherPolicy(tt.OracleCommGRUActor(), mode="oracle_comm_gru",
+                                  metadata={"horizon": 450})
+        with tempfile.TemporaryDirectory() as tmp:         # through the loader that DAgger, data generation and VoI use
+            make = gtd.load_teacher(policy.save_checkpoint(Path(tmp) / "level_05.pt"), levels=(5,))
+            policy.metadata["level"] = 5
+            policy.save_checkpoint(Path(tmp) / "level_05.pt")
+            with self.assertRaisesRegex(SystemExit, "trained on level 5"):
+                gtd.load_teacher(Path(tmp) / "level_05.pt", levels=(6,))
+        env = POOL.open(0, lv, 1000 + lv)
+        fn, _ = make(env, cs.ConflictConfig(level=lv))
+        q, acts, seen = sf.TaskQueue(), REFS[str(lv)]["actions"], []
+        look = env.teacher_obs
+        env.teacher_obs = lambda *a: seen.append(look(*a)) or seen[-1]
+        out = {}
+        for t in range(14):
+            env.push_ring(20)
+            for r in le.ROLES:
+                if t < 10:
+                    fn.observe(r, env.get_step_record(), q, t)
+                else:
+                    out[t, r] = fn(r, env.get_step_record(), q, t)
+            env.step(*acts[t])
+        self.assertAlmostEqual(seen[2 * 9][11], 1 - 9 / 450, places=5)       # the time left, by the limit of its training
+        # The network run over all observations at once gives what the steps gave.
+        obs = torch.tensor(seen, dtype=torch.float32).reshape(14, 2, -1).transpose(0, 1)
+        with torch.no_grad():
+            _, comm, _ = policy.actor(obs)
+        for t in range(10, 14):
+            for i, r in enumerate(le.ROLES):
+                torch.testing.assert_close(torch.from_numpy(out[t, r].comm_logits), comm[i, t], atol=1e-5, rtol=0)
+        end = env.carried
+        self.assertTrue(env.restore_ring(3))               # to the state of step 10, before the teacher looked at it
+        for t in range(10, 14):
+            for _ in range(2):                             # asked twice about a step: the same answer
+                for r in le.ROLES:
+                    again = fn(r, env.get_step_record(), q, t)
+                    self.assertTrue((again.comm_logits == out[t, r].comm_logits).all())
+            env.step(*acts[t])
+        for r in le.ROLES:
+            self.assertTrue(torch.equal(env.carried[r]["after"], end[r]["after"]))
+        env.step(0, 0)
+        with self.assertRaisesRegex(ValueError, "observe"):
+            fn("fb", env.get_step_record(), q, 15)
+        with self.assertRaisesRegex(ValueError, "."):
+            gtd.make_teacher_policy_fn(policy, lv)
+
     def test_message_twin(self):
         """Level 20: Watergirl needs a platform; Fireboy moves it only if he gets the message."""
         import gen_teacher_data as gtd
@@ -331,8 +385,8 @@ class EntryPoints(unittest.TestCase):
         import dagger_rewind as dr
 
         with tempfile.TemporaryDirectory() as tmp:
-            # Stalls early enough to go back to step 0, where the reference fits. Without the corridor, which it leaves too.
-            cfg = dr.DaggerConfig(levels=(20,), max_rewinds_per_ep=1, max_vlm_steps=40, stall_steps=10, corridor_threshold_px=1e5, output_dir=tmp)
+            # Stalls early enough to go back to step 0, where the reference fits.
+            cfg = dr.DaggerConfig(levels=(20,), max_rewinds_per_ep=1, max_vlm_steps=40, stall_steps=10, output_dir=tmp)
             s = dr.collect_recoveries(cfg, lambda env, _c: (le.ref_action_teacher(20), None),
                                       lambda _env, _seed: lambda role, rec, q, t: (0, None), pages=1, max_episodes=1)
             rows = [json.loads(x) for x in (Path(tmp) / "dagger_r1.jsonl").read_text().splitlines()]
