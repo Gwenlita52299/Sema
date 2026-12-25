@@ -11,6 +11,7 @@ Computes policy-invariant joint DAG-PBRS potential:
 
 and team reward:
     r_team = r_win + (gamma * Phi(s_{t+1}) - Phi(s_t)) - c_step - c_death * I[died_t]
+with Phi(s_{t+1}) = 0 when the step wins or loses the level.
 
 Properties guaranteed & unit-tested:
   1. Strict 24-train-level guard (holdout levels raise PermissionError).
@@ -676,7 +677,10 @@ class DAGPBRS:
         r_team = r_win + (gamma * Phi(s_{t+1}) - Phi(s_t)) - c_step - c_death * I[died_t].
         """
         phi_t = self.potential(state_t)
-        phi_tp1 = self.potential(state_tp1)
+        # The potential of a finished episode is 0. Otherwise its return keeps gamma^T * Phi(s_T), which pays back part of
+        # c_death: with all milestones of level 5 cleared Phi is 7.9, more than c_death. An episode that was cut off by the
+        # step limit has not ended in this sense and keeps its potential.
+        phi_tp1 = 0.0 if (won or died) else self.potential(state_tp1)
         r_shape = float(self.config.gamma * phi_tp1 - phi_t)
         r_win = float(self.config.r_win) if won else 0.0
         r_step = -float(self.config.c_step)

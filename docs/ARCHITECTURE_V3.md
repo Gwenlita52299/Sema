@@ -179,6 +179,7 @@ flowchart TD
 2. **严格策略不变的 `DAG-PBRS` 团队塑形奖励**：
    $$\Phi(s_t) = \sum_{m \in \mathcal{M}_{\text{cleared}}(s_t)} W_m + W_{\text{door}} \big(\text{door\_prog}_1(s_t) + \text{door\_prog}_2(s_t)\big) - \alpha \sum_{i \in \{\text{fb}, \text{wg}\}} d_{\text{DAG}}\big(p_i(s_t),\, g_i^*(s_t);\, s_t\big)$$
    $$r_t^{\text{team}} = r_t^{\text{win}} + \big(\gamma \Phi(s_{t+1}) - \Phi(s_t)\big) - c_{\text{step}} - c_{\text{death}} \cdot \mathbb{I}[\text{died}_t]$$
+   通关或死亡的那一步取 $\Phi(s_{t+1}) = 0$（步数上限截断不算终局，保留势能）；否则回报里会留下 $\gamma^T \Phi(s_T)$，抵掉一部分死亡惩罚。
    因 $g_i^*(s_t)$ 取自联合依赖图 $\mathcal{G}_L$，帮手转身走向救援开关、双人稳站出口门推高 `door_prog` 均即时获得正势能差分，且任意绕圈刷步的累积塑形和恒为 0。
 
 ### 6.2 两阶段多步配对反事实通信价值估计 $\widehat{\mathrm{VoI}}_H(m)$
