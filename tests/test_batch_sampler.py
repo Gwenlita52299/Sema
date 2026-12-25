@@ -468,11 +468,7 @@ def test_a_browser_that_crashes_and_one_that_hangs(game):
 
                     asyncio.run_coroutine_threadsafe(crash(), pool._loop)
                 if count[0] == 7 and nth == 1:
-                    pool.call_timeout_s = 5.0
-                    try:
-                        env._call("() => { while (true) {} }")
-                    finally:
-                        pool.call_timeout_s = 60.0
+                    pool._wait(env._page.evaluate("() => { while (true) {} }"), 5.0)      # for this call alone: others load pages
                 return step(*aa)
 
             env.step = go

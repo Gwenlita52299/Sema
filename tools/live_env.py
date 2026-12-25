@@ -260,14 +260,15 @@ class LivePool:
             if not task.done():
                 task.cancel()
 
-    def _wait(self, coro) -> Any:
+    def _wait(self, coro, timeout_s: float | None = None) -> Any:
         from playwright.async_api import Error
 
-        future = asyncio.run_coroutine_threadsafe(asyncio.wait_for(coro, self.call_timeout_s), self._loop)
+        limit = self.call_timeout_s if timeout_s is None else timeout_s
+        future = asyncio.run_coroutine_threadsafe(asyncio.wait_for(coro, limit), self._loop)
         try:
-            return future.result(self.call_timeout_s + 30)  # the loop itself may hang
+            return future.result(limit + 30)  # the loop itself may hang
         except (Error, TimeoutError, ConnectionError) as exc:
-            raise PageError(f"{type(exc).__name__}: {str(exc) or f'no answer after {self.call_timeout_s:g} s'}") from exc
+            raise PageError(f"{type(exc).__name__}: {str(exc) or f'no answer after {limit:g} s'}") from exc
 
     def discard(self, i: int) -> None:
         """Close browser i; the next `open` starts a new one."""
