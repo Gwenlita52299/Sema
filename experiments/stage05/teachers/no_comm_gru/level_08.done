@@ -1,1 +1,1 @@
-{"level": 8, "family": "no_comm_gru", "best": 0.013888888888888888, "steps": 1200527, "win": {"none": 0.0, "mech1": 0.04, "mech2": 0.0}, "direct": true}
+{"level": 8, "family": "no_comm_gru", "best": 0.6666666666666666, "steps": 1203690, "win": {"none": 1.0, "mech1": 1.0, "mech2": 0.0}, "direct": true}
