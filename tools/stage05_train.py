@@ -41,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import batch_rollout as br  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
+import route_plan as rp  # noqa: E402
 import teacher_obs as to  # noqa: E402
 import train_teacher as tt  # noqa: E402
 
@@ -54,7 +55,7 @@ MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))      # scenarios of the tr
 # How a teacher is played, chosen in model selection: greedy, sharpened, or as trained. Waiting learned as "leave with a small
 # probability per step" lasts forever once it is sharpened, so without the last one a no-comm teacher can score 0 for no reason.
 TEMPERATURES = (0.0, 0.5, 1.0)
-VIEW_MIX = (("none", 0.25), ("mech1", 0.25), ("open", 0.5))
+VIEW_MIX = (("none", 0.2), ("mech1", 0.2), ("open", 0.6))
 JITTER_PX = 16                                             # start positions vary by up to this much (5.3 uses the same)
 EVAL_SEED0 = 1_000_000                                     # model selection; the benchmark uses seeds from 2_000_000
 SHORT = 48                                                 # steps of a practice episode along the route
@@ -85,6 +86,9 @@ class Shaping:
         on a button for the partner is a stretch of the route where that point does not move. A difference, as the next line
       + with inverted gates (theta = B): change of W_GATE x number of them that are as the route needs them at the point reached.
         The route alone is silent about putting a gate right, which is what theta = B is about. A difference: it cannot be farmed
+      + the first line changes with inverted gates, because they can open a way that the reference run did not have (level 11: both
+        doors are free from the start, but its route goes round by the buttons). As soon as the tile graph leads both characters
+        to their doors, what counts is the shorter one of the rest of the route and that way, also when it gets longer
       + R_WIN / - C_DEATH at the end, - C_STEP always; these and the line before in equal halves
     Every term but the last line is bounded by the level, so nothing can be farmed. Group state is that of the doors and
     platforms (what is open), including its value at the start; pulley nodes are cleared when the pulley has moved.
@@ -148,9 +152,18 @@ class Shaping:
             self.stay.append([t + int(g[0]) if len(g) else len(self.route) for g in gone])
 
     def right(self, g: int, on: frozenset, t: int) -> bool:
-        """Is group g as the route needs it at point t? Wind is only ever in the way: if it is off already, good."""
-        now = (g in on) == (g in self.gates[t])
+        """Is group g as the route needs it at point t? Open before the reference had opened it is good too, and wind is only ever
+        in the way: if it is off already, good."""
+        now = (g in on) == (g in self.gates[t]) or (g in on and not any(g in x for x in self.gates[:t + 1]))
         return now or (g not in on and any(d["g"] == g and d["type"] == "wind" for d in self.devices))
+
+    def to_door(self, role: str, x: float, y: float, on: frozenset) -> float | None:
+        """Cost of the way to the character's door on the tile graph as the gates are now; None: no way, or not on the graph."""
+        key = ("door", role, int(x // rp.TILE), int(y // rp.TILE), on)
+        if key not in self.cache:
+            n, e = rp.graph(self.level, role, on)[0].node_of(x, y), rp.exit_node(self.level, role, on)
+            self.cache[key] = rp._dijkstra(self.level, role, on, (e,))[0].get(n) if n and e else None
+        return self.cache[key]
 
     def _dist(self, role: str, x: float, y: float, cleared: frozenset, on: frozenset) -> tuple[str, float | None]:
         """(current subgoal, tiles to it along the graph; None where the graph has no node)"""
@@ -188,6 +201,7 @@ class Shaping:
         at = [(start or {}).get("t0", 0)] * 2 if self.route is not None else None       # points of the route reached
         base0 = self.BETA * sum(at) if at else 0.0
         stray = np.zeros((T + 1, 2), np.float32)
+        door, rest = [None, None], None                    # with inverted gates: way to the door, and what is left to go
         # What a truthful speaker says (docs 3, 5.2), from where it is itself: READY / RELEASE while it is where the reference
         # had it at a synchronisation point of the other (whether that has happened it cannot see in fog, so it does not matter);
         # NEED when a gate in sight is not as its route needs.
@@ -230,8 +244,9 @@ class Shaping:
                         if len(hit):
                             n = int(hit[-1]) + 1
                             at[c] += n
-                            gained[k, c] += self.OWN * self.BETA * n
-                            gained[k, 1 - c] += (1 - self.OWN) * self.BETA * n
+                            if not flipped:
+                                gained[k, c] += self.OWN * self.BETA * n
+                                gained[k, 1 - c] += (1 - self.OWN) * self.BETA * n
                 if at:
                     q = self.route[at[c], 2 * c:2 * c + 2]
                     stray[k, c] = self.W_STRAY * min(1.0, math.hypot(q[0] - r[4 * c], q[1] - r[4 * c + 1]) / 128)
@@ -244,6 +259,20 @@ class Shaping:
                     own[c] += int(hit[-1]) + 1 if len(hit) else 0
                     waits = min((e[0] for mine in todo for e in mine[:1]), default=len(self.route))
                     own[c] = min(own[c], max(waits, at[c]))
+            if at and flipped:
+                for c, role in enumerate(("fb", "wg")):
+                    if ground[k, c] or not k:
+                        door[c] = self.to_door(role, r[4 * c], r[4 * c + 1], on)
+                left = [len(self.route) - at[c] for c in (0, 1)]
+                if None not in door:
+                    stray[k] = [0 if door[c] < left[c] else stray[k, c] for c in (0, 1)]
+                    left = [min(left[c], door[c]) for c in (0, 1)]
+                for c in (0, 1) if rest else ():
+                    gained[k, c] += self.OWN * self.BETA * (rest[c] - left[c])
+                    gained[k, 1 - c] += (1 - self.OWN) * self.BETA * (rest[c] - left[c])
+                if not rest:
+                    base0 = self.BETA * (2 * len(self.route) - sum(left))
+                rest = left
             if at:
                 for c in (0, 1):
                     for (t_e, _g, _i, state, who), stay in zip(self.sync, self.stay):
