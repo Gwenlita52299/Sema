@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import copy
+import dataclasses
 import json
 import math
 import subprocess
@@ -46,12 +47,14 @@ import train_teacher as tt  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 REFS = ROOT / "configs" / "stage0" / "ref_actions.json"
 FAMILIES = ("oracle_comm", "no_comm_gru", "oracle_comm_gru", "no_comm_mlp")
+VIEW = "view"                                              # sees every gate, also the inverted ones: what the families imitate first
 COMM = ("oracle_comm", "oracle_comm_gru")                  # each side has the same two networks: with and without a memory
 SKILL, FIRST_LEVEL = "skill", 6                            # the skill of level 6, learned from nothing, is where the other levels start
 MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))      # scenarios of the training episodes that start at the beginning
 # How a teacher is played, chosen in model selection: greedy, sharpened, or as trained. Waiting learned as "leave with a small
 # probability per step" lasts forever once it is sharpened, so without the last one a no-comm teacher can score 0 for no reason.
 TEMPERATURES = (0.0, 0.5, 1.0)
+VIEW_MIX = (("none", 0.25), ("mech1", 0.25), ("open", 0.5))
 JITTER_PX = 16                                             # start positions vary by up to this much (5.3 uses the same)
 EVAL_SEED0 = 1_000_000                                     # model selection; the benchmark uses seeds from 2_000_000
 SHORT = 48                                                 # steps of a practice episode along the route
@@ -376,9 +379,15 @@ class LevelEnv:
         return [br.decode(e, obs_dim=br.OBS_DIM_V2) for e in res["episodes"]]
 
 
+def lift(cc: cs.ConflictConfig) -> cs.ConflictConfig:
+    """The same scenario without the fog."""
+    return dataclasses.replace(cc, fog_enabled=False)
+
+
 def scenario(level: int, mechanism: str, seed: int) -> tuple[dict, cs.ConflictConfig]:
-    """Episode from the start of the level ("fog": Mechanism II's fog with nominal gates): conflict configuration, start jitter and sampling seed, all from `seed`."""
+    """Episode from the start of the level ("fog": Mechanism II's fog with nominal gates, "open": its gates without fog): conflict configuration, start jitter and sampling seed, all from `seed`."""
     cc = cs.build_conflict_scenario(level, "mech2", theta="A", seed=seed) if mechanism == "fog" else \
+        lift(cs.build_conflict_scenario(level, "mech2", seed=seed)) if mechanism == "open" else \
         cs.build_conflict_scenario(level, mechanism, seed=seed)
     j = np.random.default_rng([seed, level]).integers(-JITTER_PX, JITTER_PX + 1, 2)
     return {"seed": seed, "conflict": cc.to_js_config(), "jitter": [int(j[0]), int(j[1])]}, cc
@@ -392,8 +401,9 @@ def eval_set(level: int, mechanism: str, n: int, seed0: int) -> list[tuple[dict,
         if mechanism == "mech1":
             cc = cs.build_conflict_scenario(level, "mech1", tau_priv=cs.MECH1_DELAY_CHOICES[k % 3],
                                             delayed_role=("fb", "wg")[k // 3 % 2], seed=seed0 + k)
-        elif mechanism == "mech2":
+        elif mechanism in ("mech2", "open"):
             cc = cs.build_conflict_scenario(level, "mech2", theta="AB"[k % 2], seed=seed0 + k)
+            cc = lift(cc) if mechanism == "open" else cc
         out.append((dict(ep, conflict=cc.to_js_config()), cc))
     return out
 
@@ -571,32 +581,53 @@ async def evaluate(env: LevelEnv, actor: nn.Module, comm: bool, n: dict[str, int
 
 
 async def distill(learner: Learner, env: LevelEnv, path: Path, rng: np.random.Generator, rounds: int = 6, batch: int = 10_000) -> None:
-    """The recurrent actor learns to act like the skill it cannot copy: first on the skill's episodes, then on its own."""
-    skill, data = Learner(SKILL), []
-    skill.load(path)
-    opt = torch.optim.Adam(learner.actor.parameters(), 1e-3)
+    """Every family first learns to act like the policy that sees all gates, from what the family itself gets to see; one that may
+    speak also learns to say what is true. Round 0 follows that policy, afterwards the family acts and is told what the policy
+    would have done (DAgger). What cannot be known in fog comes out as an average here; the rest is left to reinforcement."""
+    view, data = Learner(VIEW), []
+    view.load(path)
+    opt = torch.optim.Adam(learner.actor.parameters(), 1e-3 if learner.gru else 5e-4)
     for i in range(rounds):
-        cfgs = []
+        cfgs, info = [], []
         for _ in range(batch // 300):
             s = int(rng.integers(1, 2**30))
-            cfgs.append(dict(scenario(env.level, rng.choice([m for m, _ in MIX]), s % EVAL_SEED0)[0], seed=s, stall=80))
+            e, cc = scenario(env.level, rng.choice([m for m, _ in MIX], p=[p for _, p in MIX]), s % EVAL_SEED0)
+            cfgs.append(dict(e, seed=s, stall=80)), info.append((None, cc))
             for _ in range(2):
-                st = env.starts[rng.integers(len(env.starts))]
-                cfgs.append({"seed": s, "from": st["key"], "t0": st["t0"] + int(rng.integers(0, 40)), "maxLen": SHORT})
-        for ep in await env.play((skill if i < 2 else learner).weights(), cfgs, comm=False):
-            x = (torch.from_numpy(ep["obs"].copy()) - learner.c) * learner.k
+                k = int(rng.integers(len(env.starts)))
+                cc = scenario(env.level, "mech2", int(rng.integers(EVAL_SEED0)))[1] if rng.random() < 0.7 else None
+                cfgs.append({"seed": s, "from": env.starts[k]["key"], "t0": env.starts[k]["t0"] + int(rng.integers(0, 40)),
+                             "maxLen": SHORT, "known": env.known(k, cc), **({"conflict": cc.to_js_config()} if cc else {})})
+                info.append((env.starts[k], cc))
+        clear = [dict(c, conflict=dict(c["conflict"], fog_enabled=False)) if "conflict" in c else c for c in cfgs]
+        played = await env.play(view.weights(), clear, comm=False) if not i else await env.play(learner.weights(), cfgs, comm=learner.comm)
+        say = [env.shape.trace(ep, st, cc)["say"][:-1] for ep, (st, cc) in zip(played, info)]
+        again = [dict(c, actions=ep["actions"].tolist(), **({} if i else {"commActions": w.tolist()}))
+                 for c, ep, w in zip(cfgs if not i else clear, played, say)]
+        other = await env.play(None, again, comm=learner.comm and not i)              # the same run as the other side sees it
+        for ep, o, w, (st, cc) in zip(played, other, say, info):
+            mine, seen = (o, ep) if not i else (ep, o)
+            n = min(len(mine["obs"]), len(seen["obs"]))
+            live = torch.ones(n, 2)
+            if cc is not None and st is None:
+                live[:cc.private_delay_fb, 0], live[:cc.private_delay_wg, 1] = 0, 0
             with torch.no_grad():
-                data.append((x, torch.softmax(skill.actor(x)[0], -1)))
+                y = torch.softmax(view.actor((torch.from_numpy(seen["obs"][:n].copy()) - view.c) * view.k)[0], -1)
+            data.append(((torch.from_numpy(mine["obs"][:n].copy()) - learner.c) * learner.k, y, torch.from_numpy(w[:n].copy()), live))
         for _ in range(2 if i < rounds - 1 else 4):
             order = learner.gen.permutation(len(data))
             for part in np.array_split(order, max(1, len(data) // 16)):
                 T = max(len(data[j][0]) for j in part)
                 x, y, m = torch.zeros(len(part), 2, T, br.OBS_DIM_V2), torch.zeros(len(part), 2, T, to.N_ACTIONS), torch.zeros(len(part), 2, T)
+                w, there = torch.zeros(len(part), 2, T, dtype=torch.long), torch.zeros(len(part), 2, T)
                 for b, j in enumerate(part):
                     n = len(data[j][0])
-                    x[b, :, :n], y[b, :, :n], m[b, :, :n] = data[j][0].transpose(0, 1), data[j][1].transpose(0, 1), 1
-                lp = torch.log_softmax(learner.actor(x.flatten(0, 1))[0].view(len(part), 2, T, -1), -1)
-                loss = -((y * lp).sum(-1) * m).sum() / m.sum()
+                    x[b, :, :n], y[b, :, :n], w[b, :, :n], m[b, :, :n] = (z.transpose(0, 1) for z in data[j])
+                    there[b, :, :n] = 1
+                la, lc = (z.view(len(part), 2, T, -1) for z in learner.actor(x.flatten(0, 1))[:2])
+                loss = -((y * torch.log_softmax(la, -1)).sum(-1) * m).sum() / m.sum()
+                if learner.comm:
+                    loss = loss - 0.5 * (torch.log_softmax(lc, -1).gather(-1, w[..., None])[..., 0] * there).sum() / there.sum()
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
                 nn.utils.clip_grad_norm_(learner.actor.parameters(), 0.5)
@@ -609,7 +640,8 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
     rng = np.random.default_rng([seed, level])
     tune = family != SKILL
     learner, t_start = Learner(family, seed, lr=3e-4 if tune else 5e-4), time.time()
-    mix, n_eval = (MIX, {"none": 8, "mech1": 24, "mech2": 16}) if tune else ((("none", 0.75), ("fog", 0.25)), {"none": 16, "fog": 8})
+    mix, n_eval = (VIEW_MIX, {"none": 8, "mech1": 12, "open": 16}) if family == VIEW else \
+        (MIX, {"none": 8, "mech1": 24, "mech2": 16}) if tune else ((("none", 0.75), ("fog", 0.25)), {"none": 16, "fog": 8})
     if init:
         learner.load(init)
     path = out / family / f"level_{level:02d}.pt"
@@ -622,9 +654,11 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
         starts = env.starts if backplay else []
         pace = np.zeros(len(starts))                       # per start state: route covered / route that the reference covers
         first, mean_len, steps, it, best, streak, hist = 0.5 if tune and init else 0.0, 150.0, 0, 0, -1.0, 0, []
-        if learner.gru and init:
+        if family in FAMILIES and init:
             await distill(learner, env, init, rng)
         next_eval, eval_every, clock = 200_000, 200_000, np.zeros(3)
+        if family in FAMILIES and init:
+            next_eval = 0                                  # how far imitation alone gets
         while True:
             p_first = 1.0 if not starts else 0.15 + 0.75 * first
             cfgs, info = [], []
@@ -660,6 +694,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                         cfgs[-1]["explore"] = [12, 0.25]
                     if rng.random() < 0.5:                   # practice in fog, and for the families also with inverted gates
                         fog = cs.build_conflict_scenario(level, "mech2", theta=rng.choice(["A", "B"]) if tune else "A", seed=s % EVAL_SEED0)
+                        fog = lift(fog) if family == VIEW else fog
                         cfgs[-1]["conflict"] = fog.to_js_config()
                         if fog.phase_theta == "B":
                             cfgs[-1]["maxLen"] = min(cfgs[-1]["maxLen"], 2 * SHORT)
@@ -736,7 +771,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
 def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
     """Each (level, family) in its own process, n at a time; finished ones are skipped, so it can be started again. A job waits
     until the one it starts from is done."""
-    raw = lambda lv: args.out / SKILL / f"level_{lv:02d}.raw.pt"  # noqa: E731
+    raw = lambda j: args.out / j[1] / f"level_{j[0]:02d}.raw.pt"  # noqa: E731
     done = lambda j: (args.out / j[1] / f"level_{j[0]:02d}.done").exists()  # noqa: E731
     running: list[tuple[subprocess.Popen, tuple]] = []
     failed: list[tuple] = []
@@ -744,7 +779,7 @@ def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
     print(f"{len(todo)} of {len(jobs)} runs to do", flush=True)
 
     def base(j: tuple) -> tuple | None:
-        return (j[0], SKILL) if j[1] != SKILL else (FIRST_LEVEL, SKILL) if j[0] != FIRST_LEVEL else None
+        return (j[0], VIEW) if j[1] in FAMILIES else (j[0], SKILL) if j[1] == VIEW else (FIRST_LEVEL, SKILL) if j[0] != FIRST_LEVEL else None
 
     while todo or running:
         ready = [j for j in todo if base(j) is None or done(base(j))]
@@ -755,10 +790,10 @@ def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
             logf.parent.mkdir(parents=True, exist_ok=True)
             cmd = [sys.executable, __file__, "--level", str(lv), "--family", fam, "--out", str(args.out), "--steps", str(args.steps),
                    "--tune-steps", str(args.tune_steps), "--seed", str(args.seed), "--batch", str(args.batch)]
-            if fam == SKILL and raw(lv).exists():             # interrupted earlier: go on from its best
-                cmd += ["--init", str(raw(lv))]
+            if fam == SKILL and raw(j).exists():             # interrupted earlier: go on from its best
+                cmd += ["--init", str(raw(j))]
             else:
-                cmd += ["--init", str(raw(base(j)[0]))] if base(j) else []
+                cmd += ["--init", str(raw(base(j)))] if base(j) else []
             running.append((subprocess.Popen(cmd, stdout=logf.open("w"), stderr=subprocess.STDOUT), j))
         if not running:
             print("cannot start, what they build on is missing:", todo, flush=True)
@@ -779,7 +814,7 @@ def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--level", type=int)
-    ap.add_argument("--family", choices=(SKILL, *FAMILIES), default=SKILL)
+    ap.add_argument("--family", choices=(SKILL, VIEW, *FAMILIES), default=SKILL)
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--levels", type=int, nargs="*", default=list(dp.TRAIN_LEVELS))
     ap.add_argument("--families", nargs="*", choices=FAMILIES, default=list(FAMILIES))
@@ -795,7 +830,7 @@ def main() -> int:
     if a.all:
         skills = sorted(a.levels, key=lambda lv: lv != FIRST_LEVEL)
         late = [f for f in a.families if f == "no_comm_mlp"]     # the weakest candidate comes last
-        return queue([(lv, f) for lv in skills for f in (SKILL, *(f for f in a.families if f not in late))]
+        return queue([(lv, f) for lv in skills for f in (SKILL, *((VIEW,) if a.families else ()), *(f for f in a.families if f not in late))]
                      + [(lv, f) for f in late for lv in skills], a.jobs, a)
     res = asyncio.run(train(a.level, a.family, a.out, max_steps=a.steps if a.family == SKILL else a.tune_steps, seed=a.seed, batch=a.batch, backplay=not a.no_backplay, init=a.init,
                             log=lambda s: print(s, flush=True)))
