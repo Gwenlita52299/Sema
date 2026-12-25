@@ -613,7 +613,7 @@ async def evaluate(env: LevelEnv, actor: nn.Module, comm: bool, n: dict[str, int
     return out
 
 
-async def distill(learner: Learner, env: LevelEnv, path: Path, rng: np.random.Generator, rounds: int = 6, batch: int = 10_000) -> None:
+async def distill(learner: Learner, env: LevelEnv, path: Path, rng: np.random.Generator, rounds: int = 18, batch: int = 10_000) -> None:
     """Every family first learns to act like the policy that sees all gates, from what the family itself gets to see; one that may
     speak also learns to say what is true. Round 0 follows that policy, afterwards the family acts and is told what the policy
     would have done (DAgger). What cannot be known in fog comes out as an average here; the rest is left to reinforcement."""
@@ -668,7 +668,7 @@ async def distill(learner: Learner, env: LevelEnv, path: Path, rng: np.random.Ge
 
 
 async def train(level: int, family: str, out: Path, *, max_steps: float, seed: int, batch: int, backplay: bool = True, init: Path | None = None,
-                target: float = 0.93, direct: bool | None = None, rounds: int = 6, log=print) -> dict:
+                target: float = 0.93, direct: bool | None = None, rounds: int = 18, log=print) -> dict:
     torch.set_num_threads(1)
     rng = np.random.default_rng([seed, level])
     tune = family != SKILL
@@ -879,7 +879,7 @@ def main() -> int:
     ap.add_argument("--batch", type=int, default=4000, help="decision steps per update")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--no-backplay", action="store_true", help="one run only: all episodes start at the beginning (ablation)")
-    ap.add_argument("--rounds", type=int, default=6, help="rounds of imitation before a family is trained (one run only)")
+    ap.add_argument("--rounds", type=int, default=18, help="rounds of imitation before a family is trained (one run only); 6 left recurrent networks short of what they imitate")
     ap.add_argument("--init", type=Path, help="start from this .raw.pt of the same family")
     a = ap.parse_args()
     if a.all:
