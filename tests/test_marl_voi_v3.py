@@ -219,9 +219,10 @@ def test_event_truncation_and_paired_crn_voi():
 def test_stage25_offline_calibration_gate_pass_and_fail():
     rng = random.Random(7)
     events: list[voi.CalibrationEvent] = []
-    # Construct 30 realistic events with K=4 CRN pairs where H=8 is too short (delayed effect at step 14),
-    # while H=32 / tau_event accurately captures Delta J_inf (sign acc >= 85%, rho >= 0.75)
-    for i in range(30):
+    # Construct realistic events with K=4 CRN pairs where H=8 is too short (delayed effect at step 14),
+    # while H=32 / tau_event accurately captures Delta J_inf (sign acc >= 85%, rho >= 0.75).
+    # Five per episode; 48 episodes on 12 levels give the verdict, 6 others select H*.
+    for i in range(270):
         true_gain = rng.uniform(-2.0, 3.0)
         if abs(true_gain) < 0.25:
             true_gain = 1.0 if i % 2 == 0 else -1.0
@@ -241,13 +242,14 @@ def test_stage25_offline_calibration_gate_pass_and_fail():
             delivs.append(voi.BranchRollout(seed=seed_k, rewards=r_d, values=v_d, dones=[False] * 40, tau_event=22))
             drops.append(voi.BranchRollout(seed=seed_k, rewards=r_p, values=v_p, dones=[False] * 40, tau_event=22))
         events.append(voi.CalibrationEvent(
-            event_id=f"ev_{i}", level=5, sender="wg", emit_step=20,
+            event_id=f"ep{i // 5}/{i % 5:04d}/wg", level=cs.TRAIN_LEVELS[i // 5 % 12], sender="wg", emit_step=20,
             msg_text="NEED blue platform @4,6", deliver_branches=delivs, drop_branches=drops,
             delta_j_inf=true_gain, mech_completed_gain=(true_gain > 0),
         ))
 
-    res = voi.run_offline_calibration_gate(events, cfg=voi.VoIConfig(gamma=0.99))
-    assert res.passed is True
+    events, select = events[:240], events[240:]
+    res = voi.run_offline_calibration_gate(events, select_events=select, cfg=voi.VoIConfig(gamma=0.99))
+    assert res.passed is True and res.status == "passed"
     assert set(res.per_horizon.keys()) == {"8", "32", "64", "tau_event"}
     assert res.per_horizon["32"].sign_accuracy >= 0.85
     assert res.per_horizon["32"].spearman_rho >= 0.75
@@ -263,8 +265,12 @@ def test_stage25_offline_calibration_gate_pass_and_fail():
         )
         for e in events
     ]
-    bad_res = voi.run_offline_calibration_gate(bad_events, cfg=voi.VoIConfig(gamma=0.99))
-    assert bad_res.passed is False
+    bad_res = voi.run_offline_calibration_gate(bad_events, select_events=select, cfg=voi.VoIConfig(gamma=0.99))
+    assert bad_res.passed is False and bad_res.status == "failed"
+
+    # The same good events, but too few of them: no verdict either way
+    few = voi.run_offline_calibration_gate(events[:30], select_events=select, cfg=voi.VoIConfig(gamma=0.99))
+    assert few.passed is None and few.status == "insufficient" and few.per_horizon["32"].passes_gate is None
 
 
 def test_stage3_online_voi_short_circuit_fork_cap_control_variate_and_overhead():
@@ -764,7 +770,8 @@ def test_stage25_offline_gate_rescores_branch_values_after_critic_calibration():
 
     # Payoff occurs at step 15 (past H=8), so at H=8 VoI_8 depends ENTIRELY on terminal bootstrap value V_phi(s_tilde_8).
     # Initial branch.values are intentionally inverted (-true_gain) -> MUST FAIL without critic calibration/rescoring.
-    for i in range(28):
+    # The first 28 are for the critic, the others give the verdict.
+    for i in range(28 + 240):
         gain = rng.uniform(-2.5, 2.5)
         if abs(gain) < 0.4:
             gain = 1.2 if i % 2 == 0 else -1.2
@@ -796,20 +803,21 @@ def test_stage25_offline_gate_rescores_branch_values_after_critic_calibration():
                 tau_event=8, s_tilde_start=s_p_step.copy(), s_tilde_steps=st_p,
             ))
         events.append(voi.CalibrationEvent(
-            event_id=f"cal_{i}", level=5, sender="wg", emit_step=10,
+            event_id=f"cal{i // 4}/{i % 4:04d}/wg", level=5 if i < 28 else cs.TRAIN_LEVELS[i // 4 % 12], sender="wg", emit_step=10,
             msg_text="NEED blue platform @4,6", deliver_branches=delivs, drop_branches=drops,
             delta_j_inf=gain, s_tilde_deliver=s_d_step, s_tilde_drop=s_p_step,
         ))
 
     cfg_h8 = voi.VoIConfig(horizons=(8,), gamma=0.99)
     # Without calibration, inverted values fail gate completely
+    fit, events = events[:28], events[28:]
     res_uncal = voi.run_offline_calibration_gate(events, cfg=cfg_h8, critic=critic, calibrate_critic_steps=0)
     assert res_uncal.passed is False
     assert res_uncal.per_horizon["8"].sign_accuracy < 0.2
 
     # With calibration, V_phi learns the future return AND re-scores branch.values from s_tilde_steps -> gate PASSES!
     res_cal = voi.run_offline_calibration_gate(
-        events, cfg=cfg_h8, critic=critic, calibrate_critic_steps=160, critic_lr=5e-3,
+        events, fit_events=fit, cfg=cfg_h8, critic=critic, calibrate_critic_steps=160, critic_lr=5e-3,
     )
     assert res_cal.critic_calibrated is True
     assert res_cal.passed is True

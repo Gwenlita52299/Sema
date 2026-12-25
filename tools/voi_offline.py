@@ -1,6 +1,6 @@
 """Stage 2.5: fork real message events in the game, compare H in {8, 32, 64, tau_event}, fit the critic (section 6.2).
 
-    python tools/voi_offline.py --teacher-ckpt <oracle_comm checkpoint> --levels 5 20 --episodes 50 --out results/voi/r2
+    python tools/voi_offline.py --teacher-ckpt <directory of a Stage 0.5 run> --levels 1 2 3 ... --episodes 480 --out results/voi/r2
     python tools/voi_offline.py --base-url http://127.0.0.1:8088/v1 --prompt-style v3 ...      # the SFT + DAgger model
     python tools/voi_offline.py --smoke-ref-comm --levels 5 --episodes 2 --k 2 --out results/x/voi         # pipeline test
 
@@ -8,10 +8,11 @@ One episode is played with messages. After every step in which a message was sen
 the queue (deliver) and without it (drop), and both are played to the end of the level K times. Pair k uses the same
 random numbers in both branches: they are a function of (xi_k, step, role), so they stay paired after the actions differ.
 Rewards are the DAG-PBRS team rewards from the engine's mechanisms; Delta J_inf is the difference of the returns of the
-whole branches. A branch cut off by --max-steps counts as ending with value 0.
+whole branches. A branch cut off by the step limit is continued with the critic.
 
-The critic is fitted on one part of the episodes and the horizons are scored on the others: scored on the events it was
-fitted to, a critic looks right about any of them. With one episode there is nothing left to score, and the result says so.
+A quarter of the episodes of every level fits the critic, a quarter selects H*, and half gives the verdict (`split_episodes`):
+judged on the events it was fitted to, a critic looks right about any of them. The verdict needs 200 scored messages with
+Delta J != 0 from 12 training levels; below that it is "样本不足，未判定", neither passed nor failed.
 Finished episodes are kept in <out>/episodes, so a run that stops half way continues.
 """
 from __future__ import annotations
@@ -256,39 +257,51 @@ def compare_terminal_potential(events: list[ve.CalibrationEvent], played: list[d
     }
 
 
+SPLIT = ("fit", "score", "select", "score")
+
+
+def split_episodes(events: list[ve.CalibrationEvent]) -> dict[str, list[ve.CalibrationEvent]]:
+    """Whole episodes to fit the critic, select H* and score. Per level in turn, and every level begins at another place, so
+    that levels with few episodes are spread over the three sets too."""
+    levels = sorted({e.level for e in events})
+    part: dict[str, str] = {}
+    for rank, lv in enumerate(levels):
+        for i, ep in enumerate(sorted({ve.episode_of(e) for e in events if e.level == lv})):
+            part[ep] = SPLIT[(rank + i) % len(SPLIT)]
+    return {name: [e for e in events if part[ve.episode_of(e)] == name] for name in ("fit", "select", "score")}
+
+
 def calibrate(events: list[ve.CalibrationEvent], *, steps: int, seed: int) -> tuple[dict[str, Any], cc.CCGPrivilegedCritic]:
     torch.manual_seed(seed)
     critic = cc.CCGPrivilegedCritic()
-    episodes = sorted({e.event_id.split("/")[0] for e in events})
-    fit_eps = set(episodes[::2])
-    fit = [e for e in events if e.event_id.split("/")[0] in fit_eps]
-    score = [e for e in events if e.event_id.split("/")[0] not in fit_eps]
-    fitted = ve.run_offline_calibration_gate(fit, critic=critic, calibrate_critic_steps=steps)
+    sets = split_episodes(events)
     res: dict[str, Any] = {
-        "events": len(events), "episodes": len(episodes),
-        "critic": {"fitted_on_events": len(fit), **fitted.critic_metrics},
-        "on_fitted_events": fitted.to_dict()["per_horizon"],
+        "events": len(events), "episodes": len({ve.episode_of(e) for e in events}),
+        "split": {k: {"episodes": len({ve.episode_of(e) for e in v}), "events": len(v)} for k, v in sets.items()},
+        "verdict": ve.VERDICTS["insufficient"],
     }
-    if score:
-        for e in score:
-            e.deliver_branches = [ve._rescore_branch_with_critic(b, critic) for b in e.deliver_branches]
-            e.drop_branches = [ve._rescore_branch_with_critic(b, critic) for b in e.drop_branches]
-        res["gate"] = ve.run_offline_calibration_gate(score).to_dict()
-    else:
-        res["gate"] = None                                 # every event was used to fit the critic
+    if sets["score"] and sets["select"] and sets["fit"]:
+        gate = ve.run_offline_calibration_gate(sets["score"], select_events=sets["select"], fit_events=sets["fit"], critic=critic,
+                                               calibrate_critic_steps=steps)
+        res.update(critic={"fitted_on_events": len(sets["fit"]), **gate.critic_metrics}, gate=gate.to_dict(),
+                   verdict=ve.VERDICTS[gate.status])
+    else:                                                  # nothing left to select or to score on
+        fit = sets["fit"] or events
+        res.update(critic={"fitted_on_events": len(fit), **ve.fit_offline_critic(fit, critic, ve.VoIConfig(), steps)}, gate=None)
     return res, critic
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     who = ap.add_mutually_exclusive_group(required=True)
-    who.add_argument("--teacher-ckpt", type=Path)
+    who.add_argument("--teacher-ckpt", type=Path, help=gtd.TEACHER_HELP)
     who.add_argument("--base-url", help="server of the VLM")
     who.add_argument("--smoke-ref-comm", action="store_true", help="reference replay with messages; NOT for conclusions")
     ap.add_argument("--levels", type=int, nargs="+", required=True)
     ap.add_argument("--episodes", type=int, default=2)
     ap.add_argument("--k", type=int, default=4, help="paired forks per message")
-    ap.add_argument("--max-steps", type=int, default=300)
+    ap.add_argument("--partial-teachers", action="store_true", help=gtd.PARTIAL_HELP)
+    ap.add_argument("--max-steps", type=int, help="step cap of an episode; by default, and at most, what the teacher was trained with")
     ap.add_argument("--max-events", type=int, default=8, help="forked messages per episode")
     ap.add_argument("--noise", type=float, default=0.02, help="teachers only: share of random actions")
     ap.add_argument("--critic-steps", type=int, default=300)
@@ -310,8 +323,11 @@ def main(argv: list[str] | None = None) -> int:
     import live_env
 
     unusable = a.smoke_ref_comm
+    cap = lambda lv: a.max_steps or gtd.DEFAULT_MAX_STEPS  # noqa: E731
     if a.teacher_ckpt:
-        make_teacher = gtd.load_teacher(a.teacher_ckpt, max_steps=a.max_steps)
+        make_teacher = gtd.load_teacher(a.teacher_ckpt, max_steps=a.max_steps or gtd.DEFAULT_MAX_STEPS, levels=a.levels,
+                                        allow_partial=a.partial_teachers)
+        cap = lambda lv: min(make_teacher.horizon(lv), a.max_steps or make_teacher.horizon(lv))  # noqa: E731
         unusable = make_teacher.not_for_training
     elif a.smoke_ref_comm:
         make_teacher = gtd._smoke_comm_teacher
@@ -323,6 +339,8 @@ def main(argv: list[str] | None = None) -> int:
     ep_dir = a.out / "episodes"
     ep_dir.mkdir(parents=True, exist_ok=True)
     settings = {k: str(v) for k, v in sorted(vars(a).items()) if k not in ("out", "episodes", "critic_steps")}
+    if a.teacher_ckpt:
+        settings["teachers"] = make_teacher.manifest
     run_file = a.out / "run.json"
     if run_file.exists() and json.loads(run_file.read_text(encoding="utf-8")) != settings:
         raise SystemExit(f"{a.out} holds a run with other settings; choose another --out")
@@ -339,7 +357,7 @@ def main(argv: list[str] | None = None) -> int:
                 env = pool.open(0, lv, br.level_seed(lv), conflict=conflict)
                 decide = vlm_decider(env, policy, a.prompt_style) if a.base_url else teacher_decider(
                     env, *make_teacher(env, conflict), a.noise)
-                events, info = play_episode(env, decide, episode=name, k=a.k, max_steps=a.max_steps,
+                events, info = play_episode(env, decide, episode=name, k=a.k, max_steps=cap(lv),
                                             seed=random.Random(f"{a.seed}/{n}").randrange(2**31), max_events=a.max_events,
                                             terminal_potential=a.terminal_potential)
                 part = ep_dir / f"{name}.part"
@@ -353,22 +371,25 @@ def main(argv: list[str] | None = None) -> int:
     if events:
         fit, critic = calibrate(events, steps=a.critic_steps, seed=a.seed)
         torch.save({"state_dict": critic.state_dict(), "not_for_training": unusable, "terminal_potential": a.terminal_potential,
+                    "fitted_episodes": sorted(getattr(critic, "fitted_episodes", ())),
                     "prompt_style": a.prompt_style if a.base_url else None},
                    a.out / "critic.pt")
         res["terminal_potential"] = compare_terminal_potential(events, res["episodes_played"], a.terminal_potential, critic)
         # Messages that change nothing (most ACKs) have Delta J = 0 and do not count for the sign accuracy.
-        res["events_with_effect"] = sum(abs(e.delta_j_inf) > 1e-9 for e in events)
-        if unusable:                                       # the gate has no minimum sample: two events can "pass" it
-            for h in (*fit["on_fitted_events"].values(), *((fit["gate"] or {}).get("per_horizon") or {}).values()):
-                h["passes_gate"] = None
+        res["events_with_effect"] = sum(ve._has_effect(e) for e in events)
+        res["events_without_effect"] = len(events) - res["events_with_effect"]
+        if unusable:                                       # whatever its size: this teacher says nothing about messages
+            fit["verdict"] = "试跑，不作结论"
             if fit["gate"]:
-                fit["gate"]["passed"] = None
+                fit["gate"].update(passed=None, status="insufficient", verdict=fit["verdict"])
+                for h in (*fit["gate"]["per_horizon"].values(), *fit["gate"]["selection_per_horizon"].values()):
+                    h["passes_gate"] = None
         res.update(fit, messages=[{
             "event": e.event_id, "msg": e.msg_text, "delta_j_inf": round(e.delta_j_inf, 4),
             "truncated_branches": sum(b.truncated for b in e.deliver_branches + e.drop_branches), "mech_gain": e.mech_completed_gain,
             "tau_event": [b.tau_event for b in e.deliver_branches + e.drop_branches]} for e in events])
     else:
-        res.update(events=0, gate=None)
+        res.update(events=0, gate=None, verdict=ve.VERDICTS["insufficient"])
     (a.out / "voi_summary.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
     print(json.dumps(res, indent=1))
     return 0 if events else 1

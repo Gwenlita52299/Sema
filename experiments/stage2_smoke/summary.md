@@ -54,8 +54,8 @@
 
 ## 没有改、需要决定的问题
 
-1. **DAgger 把“没死”记成“恢复”**：接管 30 步没死就是 `recovered`，随机教师也能得到。正式跑之前要加上真正脱困的条件，否则坏的接管片段会进训练集。
-2. **VoI 门槛没有最小样本量**：两三个事件也能给出“达标”，ΔJ=0 的事件不计入符号准确率。`run_offline_calibration_gate` 还可以在同一批事件上又拟合又打分；`voi_offline.py` 已按局分开。
+1. （已解决，见 `experiments/train_prep/summary_part2.md`）**DAgger 把“没死”记成“恢复”**：接管 30 步没死就是 `recovered`，随机教师也能得到。正式跑之前要加上真正脱困的条件，否则坏的接管片段会进训练集。
+2. （已解决，同上）**VoI 门槛没有最小样本量**：两三个事件也能给出“达标”，ΔJ=0 的事件不计入符号准确率。`run_offline_calibration_gate` 还可以在同一批事件上又拟合又打分；`voi_offline.py` 已按局分开。
 3. **提示词风格**：SFT 和 DAgger 默认 `full`，其中没有 HOLD / READY / RELEASE；试跑统一用 `v3`。训练、服务、DAgger 必须一致，正式用哪个要先定。
 4. `train_sft.py` 文档里提到的 `configs/sft/v3_*.json` 三个配置不存在。
 5. `RolloutPool.load` 首次加载的导航错误，这次没有遇到（本链路用的是 `LivePool`），没有处理。

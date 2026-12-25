@@ -3,7 +3,7 @@
     python tools/matrix_runner.py --config matrix.json --out results/matrix/x                 # training levels only
     python tools/matrix_runner.py --config matrix.json --out results/matrix/x --allow-holdout # the final evaluation, once
 
-config: {"models": {baseline: checkpoint or {seed: checkpoint}}, "teacher": Stage 0.5 checkpoint, "levels": [...],
+config: {"models": {baseline: checkpoint or {seed: checkpoint}}, "teacher": directory of a Stage 0.5 run, or one checkpoint, "levels": [...],
 "mechanisms": [...], "seeds": [...], "episodes": 1, "cap": null, "cross_seed": true, "lambda_models": {"0.01": checkpoint},
 "device", "dtype", "max_tokens", "temperature", "prompt_style", "hist_actions", "note", "prefix": {level: [episode file, steps]}}
 
@@ -243,15 +243,16 @@ def play_teacher(c: dict[str, Any], specs: list[tuple[str, em.MatrixCellSpec, in
     if not todo:
         return done
     threads = torch.get_num_threads()
-    make = gtd.load_teacher(c["teacher"], max_steps=c["cap"] or 300)
+    default = c["cap"] or gtd.DEFAULT_MAX_STEPS
+    make = gtd.load_teacher(c["teacher"], max_steps=default, levels=sorted({spec.level for _, spec, _ in todo}))
     try:
         with live_env.LivePool(1) as pool:
             for name, spec, k in todo:
                 seed, conflict = es.episode_seed(spec.seed, spec.level, k), spec.to_conflict_config()
                 env = pool.open(0, spec.level, seed, conflict=conflict)
                 _, info = vo.play_episode(env, vo.teacher_decider(env, *make(env, conflict), 0.0), episode=name, k=0,
-                                          max_steps=c["cap"] or 300, seed=seed, max_events=0)
-                ep = {**info, "condition": "oracle_comm", "checkpoint": c["teacher"], "errors": {}, "n_messages": sum(
+                                          max_steps=min(make.horizon(spec.level), c["cap"] or make.horizon(spec.level)), seed=seed, max_events=0)
+                ep = {**info, "condition": "oracle_comm", "checkpoint": (make.manifest.get(str(spec.level)) or make.manifest["all"])["path"], "errors": {}, "n_messages": sum(
                     bool(s[r]["msg"]) for s in info["steps_log"] for r in ("fb", "wg"))}
                 (out / "episodes" / f"{name}.json").write_text(json.dumps(ep, ensure_ascii=False), encoding="utf-8")
                 print(f"[matrix] {name}: {ep['outcome']} {ep['steps']} steps, {ep['n_messages']} messages", flush=True)

@@ -36,7 +36,7 @@ while [ $# -gt 0 ]; do
 done
 case "$DEVICE" in cpu|mps|cuda) ;; *) echo "--device cpu|mps|cuda" >&2; exit 2 ;; esac
 case "$SCALE" in
-  tiny)  LEVELS="5";       STEPS=100; TWINS=1; CHUNK=4;  SLICE=1; CAP=6;  VLM_STEPS=60;  EPISODES=1; VOI_EP=2; K=2; VOI_STEPS=150 ;;
+  tiny)  LEVELS="5";       STEPS=100; TWINS=1; CHUNK=4;  SLICE=1; CAP=6;  VLM_STEPS=60;  EPISODES=1; VOI_EP=3; K=2; VOI_STEPS=150 ;;
   small) LEVELS="5 20 21"; STEPS=350; TWINS=3; CHUNK=16; SLICE=4; CAP=40; VLM_STEPS=300; EPISODES=3; VOI_EP=6; K=4; VOI_STEPS=300 ;;
   *) echo "--scale tiny|small" >&2; exit 2 ;;
 esac
@@ -95,7 +95,7 @@ HEALTH="http://127.0.0.1:$PORT/health"; URL="http://127.0.0.1:$PORT/v1"
 step --name play --after overfit --serve "$SERVE" --health "$HEALTH" -- $PY tools/eval_sema.py --levels "$PLAY_LEVEL" --episodes 1 --cap $CAP \
   --vision-mode dual --history 1 --prompt-style v3 --action-space ccg10 --clock fixed --headless --base-url "$URL" --max-tokens $TOKENS --out "$RUN/play"
 
-# 5. DAgger 一轮。教师是随机权重：只证明回退、接管、写样本能跑。它不续跑，所以每次执行先清掉上次的。
+# 5. DAgger 一轮。教师是随机权重：只证明回退、接管、判定能跑；它的片段多半不合格，0 条样本是正常结果。它不续跑，所以每次执行先清掉上次的。
 # 贪心解码：只过拟合过 4 步的模型会顶着墙重复同一动作，25 步后触发 stall_no_help，不必改触发阈值。
 step --name teacher -- $PY tools/smoke_models.py teacher --out "$RUN/teacher.pt"
 step --name dagger --after overfit teacher --serve "$SERVE" --health "$HEALTH" -- \

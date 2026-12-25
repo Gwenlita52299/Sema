@@ -108,8 +108,9 @@ def check(run: Path) -> list[tuple[str, bool, str]]:
     cuts = log("play.serve").count("reasoning cut")
     out.append(("play", legal and ep["steps"] > 0, f"L{ep['level']} 走 {ep['steps']} 步，{2 * ep['steps']} 次请求，其中 {cuts} 次思考段被截断并补上 </think>，错误 {ep['errors']}"))
     d = js("dagger/summary.json")
-    out.append(("dagger", d["samples"] > 0 and d["not_for_training"] and not d["failed_loads"],
-                f"{d['episodes']} 局，触发 {d['triggers']}，接管 {d['recovery_steps']} 步，{d['samples']} 条纠偏样本"))
+    out.append(("dagger", d["takeovers"] > 0 and d["accepted"] + sum(d["rejected"].values()) == d["takeovers"]
+                and (d["samples"] > 0) == (d["accepted"] > 0) and d["not_for_training"] and not d["failed_loads"],
+                f"{d['episodes']} 局，触发 {d['triggers']}，接管 {d['takeovers']} 次，合格 {d['accepted']} 次，不合格 {d['rejected']}，{d['samples']} 条纠偏样本"))
     m = js("merged/merged_r1_merge_summary.json")
     a = last_json(log("check_merged"), "audited_chunks")
     out.append(("merge", m["recovery_samples"] == s["twin_samples"] + d["samples"] and a.get("audited_chunks", 0) > 0

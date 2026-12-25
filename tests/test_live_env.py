@@ -291,9 +291,12 @@ class EntryPoints(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
-        self.assertGreater(s["recovery_steps"], 0)
+        # An untrained teacher takes over, but need not get anywhere: samples come from accepted takeovers only.
+        self.assertGreater(s["takeovers"], 0)
+        self.assertEqual(s["accepted"] + sum(s["rejected"].values()), s["takeovers"])
+        self.assertEqual(s["recovery_steps"] > 0, s["accepted"] > 0)
         self.assertEqual((s["samples"], len(rows)), (2 * s["recovery_steps"],) * 2)
-        self.assertEqual({r["source"] for r in rows}, {"stage2_dagger_r1"})
+        self.assertEqual({r["source"] for r in rows}, {"stage2_dagger_r1"} if rows else set())
         images = [sum(p["type"] == "image_url" for m in b["messages"] if isinstance(m["content"], list) for p in m["content"])
                   for b in asked]
         self.assertEqual((images[0], images[2], asked[0]["action_space"]), (2, 4, "ccg10"))

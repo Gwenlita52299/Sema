@@ -1,0 +1,182 @@
+{
+ "levels": 24,
+ "play_windows": 961,
+ "play_windows_with_new_node": 434,
+ "fidget_windows": 1543,
+ "fidget_windows_from_rest": 484,
+ "share_of_windows_that_count_as_progress": {
+  "1": {
+   "play, no new node": 0.7571,
+   "fidget": 0.2294,
+   "fidget, from rest": 0.2107,
+   "random actions": 0.4066,
+   "stand": 0.0516,
+   "jump": 0.0698,
+   "step left, step right": 0.1232,
+   "run left, run right": 0.3511,
+   "two left, two right": 0.3118,
+   "three right, three left": 0.2994,
+   "jump left, jump right": 0.3568,
+   "two jumps left, two right": 0.3483
+  },
+  "2": {
+   "play, no new node": 0.7457,
+   "fidget": 0.1717,
+   "fidget, from rest": 0.1529,
+   "random actions": 0.3352,
+   "stand": 0.0329,
+   "jump": 0.0372,
+   "step left, step right": 0.0332,
+   "run left, run right": 0.266,
+   "two left, two right": 0.2527,
+   "three right, three left": 0.2695,
+   "jump left, jump right": 0.2865,
+   "two jumps left, two right": 0.2697
+  },
+  "3": {
+   "play, no new node": 0.7268,
+   "fidget": 0.1264,
+   "fidget, from rest": 0.1095,
+   "random actions": 0.2857,
+   "stand": 0.0235,
+   "jump": 0.0233,
+   "step left, step right": 0.0332,
+   "run left, run right": 0.1755,
+   "two left, two right": 0.172,
+   "three right, three left": 0.2096,
+   "jump left, jump right": 0.2541,
+   "two jumps left, two right": 0.1742
+  },
+  "4": {
+   "play, no new node": 0.7192,
+   "fidget": 0.0927,
+   "fidget, from rest": 0.0806,
+   "random actions": 0.2363,
+   "stand": 0.0094,
+   "jump": 0.0186,
+   "step left, step right": 0.019,
+   "run left, run right": 0.1223,
+   "two left, two right": 0.1237,
+   "three right, three left": 0.1737,
+   "jump left, jump right": 0.1946,
+   "two jumps left, two right": 0.1236
+  },
+  "5": {
+   "play, no new node": 0.7078,
+   "fidget": 0.07,
+   "fidget, from rest": 0.062,
+   "random actions": 0.1923,
+   "stand": 0.0047,
+   "jump": 0.014,
+   "step left, step right": 0.0142,
+   "run left, run right": 0.1011,
+   "two left, two right": 0.0914,
+   "three right, three left": 0.1078,
+   "jump left, jump right": 0.173,
+   "two jumps left, two right": 0.0843
+  },
+  "6": {
+   "play, no new node": 0.6717,
+   "fidget": 0.0577,
+   "fidget, from rest": 0.0517,
+   "random actions": 0.1374,
+   "stand": 0.0047,
+   "jump": 0.014,
+   "step left, step right": 0.0142,
+   "run left, run right": 0.0745,
+   "two left, two right": 0.0753,
+   "three right, three left": 0.1078,
+   "jump left, jump right": 0.1297,
+   "two jumps left, two right": 0.0674
+  },
+  "8": {
+   "play, no new node": 0.611,
+   "fidget": 0.0298,
+   "fidget, from rest": 0.0227,
+   "random actions": 0.0769,
+   "stand": 0.0047,
+   "jump": 0.0047,
+   "step left, step right": 0.0095,
+   "run left, run right": 0.0372,
+   "two left, two right": 0.0376,
+   "three right, three left": 0.0599,
+   "jump left, jump right": 0.0595,
+   "two jumps left, two right": 0.0393
+  }
+ },
+ "largest_fidget_gains_from_rest": [
+  [
+   7.95,
+   31,
+   0,
+   "two left, two right"
+  ],
+  [
+   8.1,
+   27,
+   0,
+   "three right, three left"
+  ],
+  [
+   8.39,
+   17,
+   170,
+   "two jumps left, two right"
+  ],
+  [
+   8.89,
+   12,
+   0,
+   "two jumps left, two right"
+  ],
+  [
+   8.92,
+   12,
+   0,
+   "three right, three left"
+  ],
+  [
+   8.95,
+   31,
+   0,
+   "three right, three left"
+  ],
+  [
+   9.41,
+   16,
+   82,
+   "jump left, jump right"
+  ],
+  [
+   9.49,
+   3,
+   154,
+   "two jumps left, two right"
+  ],
+  [
+   10.15,
+   3,
+   154,
+   "two left, two right"
+  ],
+  [
+   10.69,
+   3,
+   0,
+   "jump left, jump right"
+  ],
+  [
+   10.84,
+   3,
+   154,
+   "three right, three left"
+  ],
+  [
+   11.77,
+   3,
+   154,
+   "run left, run right"
+  ]
+ ],
+ "failed_levels": 0
+}

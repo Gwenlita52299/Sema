@@ -177,14 +177,18 @@ class TestVoI(unittest.TestCase):
                                    drop_branches=[branch(k, 0.0) for k in range(2)], delta_j_inf=gain, mech_completed_gain=True)
 
     def test_critic_is_scored_on_other_episodes(self):
-        events = [self.event(ep, i, 1.0) for ep in range(2) for i in range(2)]
-        res, _ = vo.calibrate(events, steps=5, seed=0)
+        events = [self.event(ep, i, 1.0) for ep in range(4) for i in range(2)]
+        res, critic = vo.calibrate(events, steps=5, seed=0)
         self.assertEqual(res["critic"]["fitted_on_events"], 2)
         self.assertEqual(set(res["gate"]["per_horizon"]), {"8", "32", "64", "tau_event"})
+        self.assertEqual(res["gate"]["episodes"], {"fit": 1, "select": 1, "score": 2})
+        self.assertEqual(critic.fitted_episodes, {"ep0"})
+        self.assertEqual((res["gate"]["status"], res["gate"]["passed"], res["verdict"]), ("insufficient", None, "样本不足，未判定"))
 
     def test_one_episode_gives_no_verdict(self):
         res, _ = vo.calibrate([self.event(0, i, 1.0) for i in range(3)], steps=5, seed=0)
         self.assertIsNone(res["gate"])
+        self.assertEqual(res["verdict"], "样本不足，未判定")
 
 
 class TestSmokeStep(TempCase):

@@ -10,8 +10,10 @@ Two-stage admission:
        - Runs paired Common Random Numbers (CRN) forks (K=4) across H in {8, 32, 64, "tau_event"}
          against full-episode Delta J_inf.
        - Optionally calibrates V_phi(s_tilde_t) on the real fork returns.
-       - Evaluates sign accuracy (>= 85%) and Spearman rank correlation (rho >= 0.75), selects optimal H*,
-         and emits a hard pass/fail gate verdict before allowing Stage 3 policy gradients.
+       - Fits the critic, selects H* and scores H* on three separate sets of episodes.
+       - The verdict is sign accuracy >= 85% and Spearman rho >= 0.75 of H* on the scored episodes (point estimates; 95%
+         intervals by resampling whole episodes are reported with them). Below 200 events with Delta J != 0 from 12
+         training levels there is no verdict: neither passed nor failed.
   2. Stage 3 Online Low-Overhead Estimator (<25% extra rollout cost):
        - Short-circuits mech_validator-invalid, hallucinated, or duplicate (<10 steps) messages directly
          to `-c_false - lambda_tok * len(m)` with ZERO fork rollout.
@@ -38,10 +40,13 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
+import conflict_scenarios as cs  # noqa: E402
 import critic_ccg as ccg_critic  # noqa: E402
 import mech_validator as mv  # noqa: E402
 
 CALIBRATION_HORIZONS: tuple[int | str, ...] = (8, 32, 64, "tau_event")
+DELTA_J_EPS = 1e-9                          # smaller differences of two returns are rounding
+VERDICTS = {"passed": "通过", "failed": "未通过", "insufficient": "样本不足，未判定"}
 
 
 # ------------------------------------------------------------------ config & branch records
@@ -53,6 +58,9 @@ class VoIConfig:
     calibration_k: int = 4
     sign_acc_threshold: float = 0.85
     spearman_threshold: float = 0.75
+    min_effect_events: int = 200            # scored events with Delta J != 0 below which the gate gives no verdict
+    min_effect_levels: int = 12             # training levels these must come from
+    bootstrap_resamples: int = 2000         # for the 95% intervals
     h_star: int = 32
     max_forks_per_episode: int = 4          # M_fork <= 4
     duplicate_window_steps: int = 10        # <10 steps duplicate short-circuit
@@ -134,12 +142,15 @@ class HorizonMetrics:
     mae: float
     mean_std_across_k: float
     mean_tau: float
-    passes_gate: bool
+    passes_gate: bool | None                # None: too few events to say
+    sign_accuracy_ci95: tuple[float, float] | None = None      # None: fewer than two episodes
+    spearman_rho_ci95: tuple[float, float] | None = None
+    spearman_rho_effect_only: float = 0.0   # without the events with Delta J = 0
 
 
 @dataclass
 class OfflineCalibrationResult:
-    passed: bool
+    passed: bool | None                     # None: no verdict
     selected_h_star: int | str
     sign_acc_threshold: float
     spearman_threshold: float
@@ -147,29 +158,53 @@ class OfflineCalibrationResult:
     n_events: int
     critic_calibrated: bool = False
     critic_metrics: dict[str, float] = field(default_factory=dict)
+    status: str = "insufficient"            # key of VERDICTS
+    n_effect_events: int = 0                # scored events with Delta J != 0
+    n_zero_events: int = 0                  # scored events with Delta J = 0; they do not count for the sign accuracy
+    n_effect_levels: int = 0
+    min_effect_events: int = 200
+    min_effect_levels: int = 12
+    n_episodes: dict[str, int] = field(default_factory=dict)
+    selection_per_horizon: dict[str, HorizonMetrics] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "passed": self.passed,
-            "selected_h_star": self.selected_h_star,
-            "sign_acc_threshold": self.sign_acc_threshold,
-            "spearman_threshold": self.spearman_threshold,
-            "n_events": self.n_events,
-            "critic_calibrated": self.critic_calibrated,
-            "critic_metrics": dict(self.critic_metrics),
-            "per_horizon": {
+        def table(rows: dict[str, HorizonMetrics]) -> dict[str, Any]:
+            ci = lambda x: None if x is None else [round(v, 4) for v in x]  # noqa: E731
+            return {
                 k: {
                     "horizon": v.horizon,
                     "sign_accuracy": round(v.sign_accuracy, 4),
+                    "sign_accuracy_ci95": ci(v.sign_accuracy_ci95),
                     "spearman_rho": round(v.spearman_rho, 4),
+                    "spearman_rho_ci95": ci(v.spearman_rho_ci95),
+                    "spearman_rho_effect_only": round(v.spearman_rho_effect_only, 4),
                     "rmse": round(v.rmse, 6),
                     "mae": round(v.mae, 6),
                     "mean_std_across_k": round(v.mean_std_across_k, 6),
                     "mean_tau": round(v.mean_tau, 2),
                     "passes_gate": v.passes_gate,
                 }
-                for k, v in self.per_horizon.items()
-            },
+                for k, v in rows.items()
+            }
+
+        return {
+            "passed": self.passed,
+            "status": self.status,
+            "verdict": VERDICTS[self.status],
+            "selected_h_star": self.selected_h_star,
+            "sign_acc_threshold": self.sign_acc_threshold,
+            "spearman_threshold": self.spearman_threshold,
+            "n_events": self.n_events,
+            "events_with_effect": self.n_effect_events,
+            "events_without_effect": self.n_zero_events,
+            "levels_with_effect": self.n_effect_levels,
+            "min_events_with_effect": self.min_effect_events,
+            "min_levels_with_effect": self.min_effect_levels,
+            "episodes": dict(self.n_episodes),
+            "critic_calibrated": self.critic_calibrated,
+            "critic_metrics": dict(self.critic_metrics),
+            "per_horizon": table(self.per_horizon),
+            "selection_per_horizon": table(self.selection_per_horizon),
         }
 
 
@@ -429,110 +464,197 @@ def _fit_critic_once(events: Sequence[CalibrationEvent], critic: ccg_critic.CCGP
         cfg=ccg_critic.CriticLossConfig(value_coef=v_coef, q_coef=0.05, cf_calib_coef=2.0))
 
 
+def episode_of(ev: CalibrationEvent) -> str:
+    """Event ids are <episode>/<step>/<role>."""
+    return ev.event_id.split("/")[0]
+
+
+def _check_separate(sets: dict[str, set[str]]) -> None:
+    names = list(sets)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            both = sorted(sets[a] & sets[b])
+            if both:
+                raise ValueError(f"episodes used both to {a} and to {b}: {both[:5]}{' ...' if len(both) > 5 else ''}")
+
+
+def fit_offline_critic(events: Sequence[CalibrationEvent], critic: ccg_critic.CCGPrivilegedCritic, c: VoIConfig, steps: int,
+                       lr: float = 1e-3) -> dict[str, float]:
+    """Fit V_phi to the returns of all branches of `events`. A branch cut off by the step limit is continued with the critic
+    itself, in rounds: fit, take V of the last state into the targets, fit again. The critic remembers the episodes."""
+    scored, metrics = list(events), {}
+    cut = sum(x.truncated for ev in events for x in (*ev.deliver_branches, *ev.drop_branches))
+    for rnd in range(CUT_OFF_ROUNDS if cut else 1):
+        fit = _fit_critic_once(scored, critic, c, steps, lr, bootstrap=rnd > 0)
+        if fit is None:
+            break
+        metrics = {**fit, "critic_loss_initial": metrics.get("critic_loss_initial", fit["critic_loss_initial"]),
+                   "truncated_branches": float(cut)}
+        critic.fitted_episodes = getattr(critic, "fitted_episodes", frozenset()) | {episode_of(ev) for ev in events}
+        scored = rescore_events(events, critic)
+    return metrics
+
+
+def rescore_events(events: Sequence[CalibrationEvent], critic: ccg_critic.CCGPrivilegedCritic) -> list[CalibrationEvent]:
+    """The events with the bootstrap `values` of all branches that carry `s_tilde_steps` taken from `critic`."""
+    critic.eval()
+    return [replace(ev, deliver_branches=[_rescore_branch_with_critic(x, critic) for x in ev.deliver_branches],
+                    drop_branches=[_rescore_branch_with_critic(x, critic) for x in ev.drop_branches]) for ev in events]
+
+
+def _ranks(x: np.ndarray) -> np.ndarray:
+    _, inv, n = np.unique(x, return_inverse=True, return_counts=True)
+    return (np.cumsum(n) - (n - 1) / 2.0)[inv]
+
+
+def cluster_bootstrap_ci(preds: Sequence[float], targets: Sequence[float], effect: Sequence[bool], clusters: Sequence[str], *,
+                         resamples: int, seed: int = 0) -> tuple[tuple[float, float] | None, tuple[float, float] | None]:
+    """95% percentile intervals of (sign accuracy, Spearman rho), drawing whole clusters (episodes) with replacement:
+    the messages of one episode share its trajectory and are not independent. None with fewer than two clusters."""
+    names = sorted(set(clusters))
+    if len(names) < 2 or resamples < 1:
+        return None, None
+    p, t, eff = np.asarray(preds, float), np.asarray(targets, float), np.asarray(effect, bool)
+    right = ((p > DELTA_J_EPS) & (t > DELTA_J_EPS)) | ((p < -DELTA_J_EPS) & (t < -DELTA_J_EPS))
+    member = np.asarray(clusters)
+    rows = [np.flatnonzero(member == n) for n in names]
+    rng = np.random.default_rng(seed)
+    acc, rho = [], []
+    for _ in range(resamples):
+        i = np.concatenate([rows[k] for k in rng.integers(len(rows), size=len(rows))])
+        if eff[i].any():
+            acc.append(right[i][eff[i]].mean())
+        a, b = _ranks(p[i]), _ranks(t[i])
+        a, b = a - a.mean(), b - b.mean()
+        d = math.sqrt(float(a @ a) * float(b @ b))
+        if d > 1e-12:
+            rho.append(float(a @ b) / d)
+
+    def ci(x: list[float]) -> tuple[float, float] | None:
+        return (float(np.percentile(x, 2.5)), float(np.percentile(x, 97.5))) if x else None
+
+    return ci(acc), ci(rho)
+
+
+def _has_effect(ev: CalibrationEvent) -> bool:
+    """Did the message change the observed return? What the critic adds behind the step limit does not count."""
+    return abs(ev.delta_j_inf) > DELTA_J_EPS
+
+
+def _score_horizons(events: Sequence[CalibrationEvent], c: VoIConfig, *, intervals: bool) -> dict[str, HorizonMetrics]:
+    targets = [bootstrapped_delta_j(ev, c.gamma) for ev in events]
+    effect = [_has_effect(ev) for ev in events]
+    out: dict[str, HorizonMetrics] = {}
+    for h in c.horizons if events else ():
+        voi = [compute_paired_crn_voi(ev.deliver_branches, ev.drop_branches, horizon=h, gamma=c.gamma) for ev in events]
+        preds = [v for v, _ in voi]
+        eff_p, eff_t = [p for p, e in zip(preds, effect) if e], [t for t, e in zip(targets, effect) if e]
+        s_acc = sign_accuracy(eff_p, eff_t)
+        rho = spearman_rank_corr(preds, targets)
+        errs = [p - t for p, t in zip(preds, targets)]
+        acc_ci, rho_ci = cluster_bootstrap_ci(preds, targets, effect, [episode_of(ev) for ev in events],
+                                              resamples=c.bootstrap_resamples) if intervals else (None, None)
+        out[str(h)] = HorizonMetrics(
+            horizon=h,
+            sign_accuracy=s_acc,
+            spearman_rho=rho,
+            rmse=math.sqrt(sum(e * e for e in errs) / len(errs)),
+            mae=sum(abs(e) for e in errs) / len(errs),
+            mean_std_across_k=sum(float(i["std"]) for _, i in voi) / len(voi),
+            mean_tau=sum(float(i["mean_tau"]) for _, i in voi) / len(voi),
+            passes_gate=(s_acc >= c.sign_acc_threshold) and (rho >= c.spearman_threshold),
+            sign_accuracy_ci95=acc_ci,
+            spearman_rho_ci95=rho_ci,
+            spearman_rho_effect_only=spearman_rank_corr(eff_p, eff_t),
+        )
+    return out
+
+
+def select_h_star(per_horizon: dict[str, HorizonMetrics]) -> int | str:
+    """Lowest RMSE among the horizons over the thresholds (ties: shorter), else the best composite score."""
+    passing = [m for m in per_horizon.values() if m.passes_gate]
+    if passing:
+        return min(passing, key=lambda m: (round(m.rmse, 6), m.mean_tau)).horizon
+    return max(per_horizon.values(), key=lambda m: (m.sign_accuracy + m.spearman_rho - 0.1 * m.rmse)).horizon
+
+
 def run_offline_calibration_gate(
     events: Sequence[CalibrationEvent],
     *,
+    fit_events: Sequence[CalibrationEvent] | None = None,
+    select_events: Sequence[CalibrationEvent] | None = None,
     cfg: VoIConfig | None = None,
     critic: ccg_critic.CCGPrivilegedCritic | None = None,
     calibrate_critic_steps: int = 0,
     critic_lr: float = 1e-3,
 ) -> OfflineCalibrationResult:
-    """Stage 2.5 Offline Calibration Gate:
-      1. Optionally calibrates `critic` V_phi(s_tilde) on paired counterfactual returns (Delta J_inf) and
-         per-step discounted branch returns when `s_tilde_steps` is supplied. A branch cut off by the step limit is
-         continued with the critic itself, in rounds: fit, take V of the last state into the targets, fit again.
-      2. Re-scores terminal bootstrap `values` on all branches with `s_tilde_steps` using the calibrated `critic`.
-      3. Evaluates every candidate horizon H in `cfg.horizons` ({8, 32, 64, "tau_event"}) vs Delta J_inf.
-      4. Checks hard gate thresholds: sign_accuracy >= 85% and Spearman rho >= 0.75.
-      5. Selects optimal H* (lowest RMSE among passing horizons, else best composite score).
+    """Stage 2.5 Offline Calibration Gate. `events` give the verdict and nothing else.
+
+      1. With `critic` and `calibrate_critic_steps`: fits V_phi(s_tilde) to `fit_events` (`fit_offline_critic`) and takes the
+         bootstrap values of all other events from it.
+      2. Selects H* among `cfg.horizons` on `select_events` (`select_h_star`). Not needed for a single horizon.
+      3. Compares VoI_H with Delta J_inf on `events` for every horizon; H* has to reach sign accuracy >= 85% and
+         Spearman rho >= 0.75 there. The other horizons are only reported.
+
+    The three sets must not share an episode, and a critic must not have been fitted to an episode it is used on: both raise.
+    With fewer than `cfg.min_effect_events` scored events with Delta J != 0, or from fewer than `cfg.min_effect_levels` training
+    levels, the status is "insufficient" and `passed` is None: neither passed nor failed.
     """
     c = cfg or VoIConfig()
-    if not events:
-        return OfflineCalibrationResult(
-            passed=False,
-            selected_h_star=c.h_star,
-            sign_acc_threshold=c.sign_acc_threshold,
-            spearman_threshold=c.spearman_threshold,
-            per_horizon={},
-            n_events=0,
-        )
+    score, select, fit = list(events), list(select_events or ()), list(fit_events or ())
+    for lv in sorted({ev.level for ev in (*score, *select, *fit)}):
+        cs.assert_not_holdout(lv, allow_holdout=False)
+    calibrate = critic is not None and calibrate_critic_steps > 0
+    if calibrate and not fit:
+        raise ValueError("fitting the critic needs its own episodes: pass fit_events")
+    if fit and not calibrate:
+        raise ValueError("fit_events without a critic to fit")
+    if score and len(c.horizons) > 1 and not select:
+        raise ValueError("selecting H* needs its own episodes: pass select_events")
+    sets = {"fit the critic": {episode_of(e) for e in fit}, "select H*": {episode_of(e) for e in select},
+            "score": {episode_of(e) for e in score}}
+    _check_separate(sets)
+    if critic is not None:
+        _check_separate({"fit this critic earlier": set(getattr(critic, "fitted_episodes", ())),
+                         "select or score with it": sets["select H*"] | sets["score"]})
 
-    critic_calibrated = False
     critic_metrics: dict[str, float] = {}
-    scored_events: list[CalibrationEvent] = list(events)
+    if calibrate:
+        critic_metrics = fit_offline_critic(fit, critic, c, calibrate_critic_steps, critic_lr)
+        if critic_metrics:
+            score, select = rescore_events(score, critic), rescore_events(select, critic)
 
-    if critic is not None and calibrate_critic_steps > 0:
-        def scored(evs: Sequence[CalibrationEvent]) -> list[CalibrationEvent]:
-            critic.eval()
-            return [replace(ev, deliver_branches=[_rescore_branch_with_critic(x, critic) for x in ev.deliver_branches],
-                            drop_branches=[_rescore_branch_with_critic(x, critic) for x in ev.drop_branches]) for ev in evs]
+    selection = _score_horizons(select, c, intervals=False)
+    h_star = c.horizons[0] if len(c.horizons) == 1 else select_h_star(selection) if selection else c.h_star
+    per_horizon = _score_horizons(score, c, intervals=True)
 
-        cut = sum(x.truncated for ev in events for x in (*ev.deliver_branches, *ev.drop_branches))
-        for rnd in range(CUT_OFF_ROUNDS if cut else 1):
-            fit = _fit_critic_once(scored_events, critic, c, calibrate_critic_steps, critic_lr, bootstrap=rnd > 0)
-            if fit is None:
-                break
-            critic_metrics = {**fit, "critic_loss_initial": critic_metrics.get("critic_loss_initial", fit["critic_loss_initial"]),
-                              "truncated_branches": float(cut)}
-            critic_calibrated = True
-            # Re-score the bootstrap values of all branches with s_tilde_steps using the calibrated V_phi
-            scored_events = scored(events)
-
-    targets = [bootstrapped_delta_j(ev, c.gamma) for ev in scored_events]
-    per_horizon: dict[str, HorizonMetrics] = {}
-
-    for h in c.horizons:
-        preds: list[float] = []
-        stds: list[float] = []
-        taus: list[int | float] = []
-        for ev in scored_events:
-            val, info = compute_paired_crn_voi(
-                ev.deliver_branches,
-                ev.drop_branches,
-                horizon=h,
-                gamma=c.gamma,
-            )
-            preds.append(val)
-            stds.append(float(info["std"]))
-            taus.append(float(info["mean_tau"]))
-
-        s_acc = sign_accuracy(preds, targets)
-        rho = spearman_rank_corr(preds, targets)
-        sq_errs = [(p - t) ** 2 for p, t in zip(preds, targets)]
-        abs_errs = [abs(p - t) for p, t in zip(preds, targets)]
-        rmse = math.sqrt(sum(sq_errs) / len(sq_errs))
-        mae = sum(abs_errs) / len(abs_errs)
-        passes = (s_acc >= c.sign_acc_threshold) and (rho >= c.spearman_threshold)
-
-        per_horizon[str(h)] = HorizonMetrics(
-            horizon=h,
-            sign_accuracy=s_acc,
-            spearman_rho=rho,
-            rmse=rmse,
-            mae=mae,
-            mean_std_across_k=sum(stds) / len(stds),
-            mean_tau=sum(taus) / len(taus),
-            passes_gate=passes,
-        )
-
-    passing = [m for m in per_horizon.values() if m.passes_gate]
-    if passing:
-        # Optimal bias-variance horizon among gate-passing candidates: minimize RMSE, tie-break shorter tau
-        best = min(passing, key=lambda m: (round(m.rmse, 6), m.mean_tau))
-        passed = True
+    effect = [ev for ev in score if _has_effect(ev)]
+    levels = {ev.level for ev in effect if ev.level in cs.TRAIN_LEVELS}
+    if len(effect) < c.min_effect_events or len(levels) < c.min_effect_levels:
+        status, passed = "insufficient", None
+        for m in (*per_horizon.values(), *selection.values()):
+            m.passes_gate = None
     else:
-        best = max(per_horizon.values(), key=lambda m: (m.sign_accuracy + m.spearman_rho - 0.1 * m.rmse))
-        passed = False
+        passed = bool(per_horizon[str(h_star)].passes_gate)
+        status = "passed" if passed else "failed"
 
     return OfflineCalibrationResult(
         passed=passed,
-        selected_h_star=best.horizon,
+        selected_h_star=h_star,
         sign_acc_threshold=c.sign_acc_threshold,
         spearman_threshold=c.spearman_threshold,
         per_horizon=per_horizon,
-        n_events=len(events),
-        critic_calibrated=critic_calibrated,
+        n_events=len(score),
+        critic_calibrated=bool(critic_metrics),
         critic_metrics=critic_metrics,
+        status=status,
+        n_effect_events=len(effect),
+        n_zero_events=len(score) - len(effect),
+        n_effect_levels=len(levels),
+        min_effect_events=c.min_effect_events,
+        min_effect_levels=c.min_effect_levels,
+        n_episodes={"fit": len(sets["fit the critic"]), "select": len(sets["select H*"]), "score": len(sets["score"])},
+        selection_per_horizon=selection,
     )
 
 

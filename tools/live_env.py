@@ -11,6 +11,7 @@
 
 One decision step is 6 slots x 2 frames; only frame 12 is rendered. The environment counts decision steps itself and
 saves the count with every snapshot, so a rewind also takes back how long a role is still privately frozen (Mech I).
+The memory of a recurrent teacher (`carried`) and what a role saw before the fog hid it go back in the same way.
 Training levels only.
 
 Python side: Playwright runs on one event loop in a background thread; the methods here block the calling thread.
@@ -105,6 +106,7 @@ class LiveGameEnv:
         self._rec: dict[str, Any] | None = None
         self._frames: dict[str, tuple[bytes, bytes]] | None = None
         self._seen: dict[str, Any] = {}                    # role -> mechanism groups as it last saw them (fog)
+        self.carried: dict[str, Any] = {}                  # what the policy remembers; replace it, never change it in place
         self._named: dict[str, tuple] = {}
         self._ring: deque[tuple] = deque()
 
@@ -171,10 +173,10 @@ class LiveGameEnv:
     # ---------------------------------------------------------------- snapshots
 
     def _memo(self) -> tuple:
-        return self.steps_done, self._rec, self._frames, self._seen
+        return self.steps_done, self._rec, self._frames, self._seen, self.carried
 
     def _recall(self, memo: tuple) -> None:
-        self.steps_done, self._rec, self._frames, self._seen = memo
+        self.steps_done, self._rec, self._frames, self._seen, self.carried = memo
         self.restores += 1
 
     def save_snapshot(self, key: str) -> Any:

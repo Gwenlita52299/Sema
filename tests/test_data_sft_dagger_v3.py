@@ -666,8 +666,12 @@ def test_dagger_rewind_takeover_and_shard_merge(tmp_path):
         return (1, None) if role == "fb" else (0, None)  # FB runs left -> dies around t=15
 
     def safe_teacher(role, rec, q, t):
+        """FB walks to the lever of group 3 (x = 424), pulls it and stays there, away from the trap."""
+        at_lever = env.fb_pos[0] <= 424.0
+        if role == "wg" and at_lever:
+            env.groups["3"] = 1
         probs = [0.01] * 10
-        probs[2 if role == "fb" else 0] = 0.91  # FB runs right away from trap
+        probs[1 if role == "fb" and not at_lever else 0] = 0.91
         return {"action_probs": probs, "comm_id": 0}
 
     cfg = dr.DaggerConfig(
@@ -690,6 +694,8 @@ def test_dagger_rewind_takeover_and_shard_merge(tmp_path):
     assert seg.rewind_steps_actual == 12
     assert seg.teacher_outcome == "recovered"
     assert seg.teacher_steps == 28
+    assert seg.judgement["new_nodes"] == ["group3_on"] and not seg.reject_reasons
+    assert {s["recovery_outcome"] for s in res["recovery_samples"]} == {"recovered"}
     assert len(res["recovery_samples"]) == 28 * 2  # both roles recorded with dual-scale + aligned CoT
 
     # Write base + recovery shard & merge
@@ -706,6 +712,24 @@ def test_dagger_rewind_takeover_and_shard_merge(tmp_path):
     assert summary["total_samples"] == 60
     assert summary["holdout_touched"] == 0
 
+    # Rows that do not say that they belong to a recovery were collected under the old standard
+    rec_j.write_text("\n".join(json.dumps({k: v for k, v in r.items() if k != "recovery_outcome"}) for r in res["recovery_samples"]))
+    with pytest.raises(ValueError, match="recovery"):
+        dr.merge_recovery_shards(base_j, [rec_j], merged_j)
+
+
+def test_staying_alive_is_not_a_recovery(tmp_path):
+    """FB is led away from the trap and never dies, but ends up farther from everything it has to do."""
+    env = MockSnapshotEnv(5)
+    env.fb_pos, env.death_at_x_lt = [600.0, 660.0], 120.0
+    res = dr.run_dagger_episode(
+        env, lambda role, rec, q, t: (int(role == "fb"), None), _right_teacher, episode="ep", sidecar=_make_level5_sidecar(),
+        frames_dir=tmp_path, cfg=dr.DaggerConfig(levels=(5,), max_rewinds_per_ep=1), seed=7, dag_dist_fn=lambda lv, r, rec: 10.0)
+    seg = res["segments"][0]
+    assert (seg.trigger.trigger_type, seg.teacher_outcome) == ("pool_death", "not_recovered")
+    assert seg.reject_reasons == ["no_progress"]
+    assert seg.samples == [] == res["recovery_samples"]
+
 
 def _idle_vlm(role, rec, q, t):
     return 0, None
@@ -718,17 +742,26 @@ def _right_teacher(role, rec, q, t):
 def test_dagger_goes_on_from_the_teachers_state(tmp_path):
     """A second failure right after a takeover must not rewind into the branch that was given up."""
     seen_open = []
+    env, off = MockSnapshotEnv(5), [True]                  # off the corridor whenever the VLM plays: it fails every 5 steps
+
+    def teacher(role, rec, q, t):
+        off[0] = False
+        if t in (20, 40):                                  # one lever in each takeover
+            env.groups["3" if t == 20 else "2"] = 1
+        return _right_teacher(role, rec, q, t)
 
     def vlm(role, rec, q, t):
+        off[0] = True
         seen_open.append((t, len(q.open)))
         return 0, "NEED red platform @3,3" if (t, role) == (0, "fb") else None
 
     cfg = dr.DaggerConfig(levels=(5,), recovery_steps=28, max_vlm_steps=80, max_rewinds_per_ep=2)
     res = dr.run_dagger_episode(
-        MockSnapshotEnv(5), vlm, _right_teacher, episode="ep", sidecar=_make_level5_sidecar(), frames_dir=tmp_path,
-        cfg=cfg, seed=7, dag_dist_fn=lambda lv, r, rec: 999.0,        # off the corridor all the time: fails every 5 steps
+        env, vlm, teacher, episode="ep", sidecar=_make_level5_sidecar(), frames_dir=tmp_path,
+        cfg=cfg, seed=7, dag_dist_fn=lambda lv, r, rec: 999.0 if off[0] else 10.0,
         conflict=cs.ConflictConfig(level=5, mechanism="mech1", private_delay_fb=25, delayed_role="fb"))
     first, second = res["segments"]
+    assert [s.judgement["new_nodes"] for s in (first, second)] == [["group3_on"], ["group2_on"]]
     assert (first.trigger.t, first.rewind_to_t, first.teacher_steps) == (5, 0, 28)
     assert (second.trigger.t, second.rewind_to_t) == (33, 28)
     ids = [s["id"] for s in res["recovery_samples"]]

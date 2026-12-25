@@ -353,6 +353,10 @@ class TeacherPolicy:
     def comm_enabled(self) -> bool:
         return self.mode != "strong_no_comm"
 
+    @property
+    def recurrent(self) -> bool:
+        return isinstance(self.actor, StrongNoCommGRUActor)
+
     def init_hidden(self, batch_size: int = 1) -> torch.Tensor | None:
         if isinstance(self.actor, StrongNoCommGRUActor):
             return self.actor.init_hidden(batch_size=batch_size, device=self.device)
