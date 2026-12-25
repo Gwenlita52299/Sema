@@ -170,15 +170,17 @@ def batch(model: Any, proc: Any, rows: list[dict], n: int, max_tokens: int, dtyp
         if not auto:
             for r in reqs[:2]:
                 with torch.no_grad():
-                    single.append(ccg10.generate_ccg10(model, r.inputs, gate, end, eos, temperature=1.0, max_new_tokens=max_tokens, seed=r.seed,
-                                                       inverse_cdf=True)[0])
+                    record: dict[str, Any] = {}
+                    single.append((ccg10.generate_ccg10(model, r.inputs, gate, end, eos, temperature=1.0, max_new_tokens=max_tokens, seed=r.seed,
+                                                       keyed=True, record=record)[0], record["logps"]))
         agree = [next((k for k, (x, y) in enumerate(zip(a.ids, c.ids)) if x != y), min(len(a.ids), len(c.ids))) for a, c in zip(got, ref)]
         out[name] = {"answers_with_the_same_tokens": sum(a.ids == c.ids for a, c in zip(got, ref)), "tokens": sum(len(c.ids) for c in ref),
                      "tokens_until_the_first_difference": sum(agree),
                      "max_logp_diff": max(abs(p - q) for a, c, k in zip(got, ref, agree) for p, q in zip(a.logps[:k], c.logps[:k])),
                      "seconds_batched": round(t1 - t0, 1), "seconds_one_by_one": round(t2 - t1, 1)}
         if single:
-            out[name]["generate_ccg10_same_tokens"] = [a.ids for a in ref[:2]] == single
+            out[name]["generate_ccg10_same_tokens"] = [a.ids for a in ref[:2]] == [ids for ids, _ in single]
+            out[name]["generate_ccg10_max_logp_diff"] = max(abs(p - q) for a, (_, lp) in zip(ref, single) for p, q in zip(a.logps, lp))
         print(name, json.dumps(out[name]), flush=True)
     return out
 

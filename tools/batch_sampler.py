@@ -1,8 +1,8 @@
 """Batched sampling for Stage 3: many pages ask, one thread answers them in batches.
 
-`BatchedCCG10` decodes a batch of prompts with the result `ccg10.generate_ccg10(..., inverse_cdf=True)` gives for each of them alone: the same random
-numbers (they belong to the request, see `Request.seed`), the same tokens, log probabilities and `pi_act` up to rounding. In
-float32 rounding is about 1e-6; in bf16 the other rows of a batch change the last bits, and now and then a token.
+`BatchedCCG10` decodes a batch of prompts with the result `ccg10.generate_ccg10(..., keyed=True)` gives for each of them alone:
+the same random numbers (they belong to the request, see `Request.seed`), the same tokens, log probabilities and `pi_act` up to
+rounding. In float32 rounding is about 1e-6; in bf16 the other rows of a batch change the last bits, and now and then a token.
 
 How rows stay independent in Qwen3.5: prompts are padded on the left, the padding is masked, the linear attention layers get
 zeros there (their convolution starts from zeros anyway and a zero input leaves the recurrent state at zero), and every row
@@ -177,9 +177,9 @@ class BatchedCCG10:
         done: list[_Row] = []
         parked: list[tuple[_Row, Any, int, int]] = []      # row, its cache, real KV positions, next position
         while rows:
-            u = torch.tensor([ccg10.uniform(r.generator, self.temperature) for r in rows], dtype=torch.float64)
+            keys = torch.tensor([ccg10.key(r.generator, self.temperature) for r in rows])
             stay = []
-            for j, (r, tid, lp) in enumerate(zip(rows, *ccg10.draw(logits, u, self.temperature))):
+            for j, (r, tid, lp) in enumerate(zip(rows, *ccg10.draw(logits, keys, self.temperature))):
                 r.ids.append(tid)
                 r.logps.append(lp)
                 if tid == self.think_end:
@@ -270,7 +270,7 @@ class BatchedCCG10:
                         head = tuple(self.forced[:skip])
                         pi_act = self.gate.trie.action_probs(
                             lambda prefix, _allowed: torch.log_softmax(table[head + tuple(prefix)][1][i] / temp, dim=-1).tolist())
-                    k, lp = ccg10._pick(x, None, self.temperature, r.generator, inverse_cdf=True)
+                    k, lp = ccg10._pick(x, None, self.temperature, r.generator, keyed=True)
                     tid = allowed[k]
                     stats["decisions"] += 1
                 tail.append(tid)

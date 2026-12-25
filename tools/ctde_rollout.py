@@ -82,7 +82,7 @@ class LocalCCG10Policy:
             ids, stats = ccg10.generate_ccg10(
                 self.model, {k: v.to(device) if hasattr(v, "to") else v for k, v in inputs.items()}, self.gate,
                 self.think_end_id, self.eos_ids, temperature=self.temperature, max_new_tokens=self.max_tokens, seed=seed,
-                record=record, inverse_cdf=True)
+                record=record, keyed=True)
         self.calls, self.seconds, self.tokens = self.calls + 1, self.seconds + time.perf_counter() - t0, self.tokens + len(ids)
         text = "<think>" + self.processor.tokenizer.decode(ids, skip_special_tokens=False)
         return text, {"token_ids": ids, "logps": record["logps"], "pi_act": record["pi_act"], "stats": stats}

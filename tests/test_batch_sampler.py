@@ -70,7 +70,7 @@ def alone(setup, r, temperature=T, max_tokens=MAX_TOKENS):
     record = {}
     with torch.no_grad():
         ids, stats = ccg10.generate_ccg10(model, r.inputs, gate, end, eos, temperature=temperature, max_new_tokens=max_tokens, seed=r.seed,
-                                          record=record, inverse_cdf=True)
+                                          record=record, keyed=True)
     return ids, record["logps"], record["pi_act"], stats
 
 
@@ -138,10 +138,30 @@ def test_every_step_of_an_answer_without_padding_or_with(setup):
 def test_draw_is_the_distribution():
     x = torch.tensor([[0.0, 1.0, 2.0, -1.0]]).expand(20000, -1)
     g = torch.Generator().manual_seed(0)
-    ids, lps = ccg10.draw(x, torch.rand(20000, dtype=torch.float64, generator=g), 0.8)
+    ids, lps = ccg10.draw(x, torch.randint(0, 2 ** 63 - 1, (20000,), generator=g), 0.8)
     p = torch.softmax(x[0] / 0.8, -1)
     assert torch.allclose(torch.bincount(torch.tensor(ids), minlength=4) / 20000, p, atol=0.012)
     assert lps[0] == pytest.approx(float(p[ids[0]].log()), abs=1e-6)
+    many, _ = ccg10.draw(x, torch.arange(20000), 0.8)      # keys next to each other are as good as any
+    assert torch.allclose(torch.bincount(torch.tensor(many), minlength=4) / 20000, p, atol=0.012)
+    u = ccg10._noise(torch.arange(4), 250_000)
+    assert 0 < u.min() and u.max() < 1 and abs(u.mean() - 0.5) < 2e-3 and abs(torch.corrcoef(u)[0, 1:]).max() < 0.01
+
+
+def test_noise_is_splitmix64_and_a_small_change_of_the_logits_rarely_changes_the_token():
+    def ref(k, i, m=2 ** 64 - 1):
+        z = (k + (i + 1) * 0x9E3779B97F4A7C15) & m
+        z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & m
+        z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & m
+        return (((z ^ (z >> 31)) >> 11) + 0.5) * 2.0 ** -53
+
+    k = 1234567890123456789
+    assert ccg10._noise(torch.tensor([k]), 50)[0].tolist() == [ref(k, i) for i in range(50)]
+    g = torch.Generator().manual_seed(0)
+    z = torch.randn(1, 248_320, generator=g).expand(40, -1)            # flat: every token is a tail token
+    keys = torch.randint(0, 2 ** 63 - 1, (40,), generator=g)
+    near = z + 1e-3 * torch.randn(z.shape, generator=g)                # a hundred times what float32 rounding does
+    assert sum(a == b for a, b in zip(ccg10.draw(z, keys, 1.0)[0], ccg10.draw(near, keys, 1.0)[0])) >= 39
 
 
 # ---------------------------------------------------------------- the queue
@@ -236,6 +256,20 @@ def test_a_halved_batch_gives_the_same_answers(setup):
         for a, ref in zip(s.ask([(small, r) for r in reqs]), refs):
             same(a, ref)
         assert s.limit in (1, 2)
+
+
+def test_log_probabilities_are_those_of_the_update_over_the_whole_vocabulary():
+    """float32 log_softmax on the CPU misses this by 1e-4 once a confident distribution has 248 thousand small terms."""
+    g = torch.Generator().manual_seed(0)
+    z = torch.randn(4, 248_320, generator=g) * 1.5
+    z[torch.arange(4), torch.arange(4) * 1000] = 18.0      # one likely token and a long tail
+    ids, lp = ccg10.draw(z, torch.arange(4), 1.0)
+    want = rg.masked_token_logprobs(z, torch.tensor(ids), torch.full((4, 1), -1), temperature=1.0)[0]
+    assert max(abs(a - b) for a, b in zip(lp, want.tolist())) < 2e-6
+    one = ccg10._pick(z[0], None, 0.0, None)               # evaluation and serving
+    assert one[0] == 0 and abs(one[1] - float(torch.log_softmax(z[0].double(), -1)[0])) < 1e-12
+    f32 = torch.log_softmax(z, -1).gather(1, torch.tensor(ids)[:, None])[:, 0]
+    print("float32 log_softmax is off by", float((f32 - want).abs().max()))
 
 
 # ---------------------------------------------------------------- pages that fail

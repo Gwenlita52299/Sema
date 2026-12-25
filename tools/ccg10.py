@@ -390,45 +390,62 @@ class CachedDecoder:
         return other
 
 
-def draw(logits, u, temperature: float) -> tuple[list[int], list[float]]:
+def _noise(keys, n: int):
+    """Uniform numbers in (0, 1), float64, (rows, n): splitmix64 of (key, index). The same on every device and for every batch."""
+    import torch
+
+    def shift(z, k: int):                                      # to the right, filling with zeros
+        return (z >> k) & ((1 << (64 - k)) - 1)
+
+    z = keys[:, None] + torch.arange(1, n + 1, device=keys.device) * -7046029254386353131      # 0x9E3779B97F4A7C15 as int64
+    z = (z ^ shift(z, 30)) * -4658895280553007687              # 0xBF58476D1CE4E5B9
+    z = (z ^ shift(z, 27)) * -7723592293110705685              # 0x94D049BB133111EB
+    return (shift(z ^ shift(z, 31), 11).double() + 0.5) * 2.0 ** -53
+
+
+def draw(logits, keys, temperature: float) -> tuple[list[int], list[float]]:
     """One index per row of `logits`, from softmax(row / T), and its log probability (T <= 0: argmax, at T = 1).
 
-    `u` are uniform numbers, float64, one per row: the first index whose cumulative probability reaches u is taken. One number
-    per token, whatever the vocabulary, so that every row of a batch can have a generator of its own.
+    `keys`: one int64 per row (`key`), so every row of a batch can have a generator of its own. The index with the largest
+    logit / T + Gumbel noise is taken, and the noise of an index depends on the key and the index only. So logits that differ
+    a little give another index only where two are nearly level; with a cumulative sum over the vocabulary, a difference in the
+    sixth digit already changes which of the many unlikely tokens is met.
     """
     import torch
     x = logits.detach().float()
     if x.device.type == "mps":                                 # no float64 there
         x = x.cpu()
-    lp = torch.log_softmax(x / temperature if temperature > 0 else x, dim=-1)
-    if temperature <= 0:
-        i = x.argmax(-1, keepdim=True)
+    # float64: in float32 torch's log_softmax on the CPU is off by some 1e-4 over a vocabulary of 248 thousand tokens.
+    x = x.double()
+    if temperature > 0:
+        x = x / temperature
+        i = (x - (-_noise(keys.to(x.device), x.shape[-1]).log()).log()).argmax(-1, keepdim=True)
     else:
-        c = lp.double().exp().cumsum_(-1)
-        i = torch.searchsorted(c, u.to(c.device)[:, None] * c[:, -1:]).clamp_(max=x.shape[-1] - 1)
-    return i[:, 0].tolist(), lp.gather(1, i)[:, 0].tolist()
+        i = x.argmax(-1, keepdim=True)
+    return i[:, 0].tolist(), (x.gather(1, i) - torch.logsumexp(x, -1, keepdim=True))[:, 0].tolist()
 
 
-def uniform(generator, temperature: float) -> float:
+def key(generator, temperature: float) -> int:
     """The number `draw` needs for one token."""
     import torch
-    return float(torch.rand((), dtype=torch.float64, generator=generator)) if temperature > 0 else 0.0
+    return int(torch.randint(0, 2 ** 63 - 1, (), dtype=torch.int64, generator=generator)) if temperature > 0 else 0
 
 
-def _pick(logits, allowed: Sequence[int] | None, temperature: float, generator, inverse_cdf: bool = False) -> tuple[int, float]:
+def _pick(logits, allowed: Sequence[int] | None, temperature: float, generator, keyed: bool = False) -> tuple[int, float]:
     """Sample one id from softmax(logits / T) restricted to `allowed` (None = all); T <= 0 = argmax. Also its log
-    probability in that distribution (for T <= 0: at T = 1). `inverse_cdf`: with `draw` instead of torch.multinomial."""
+    probability in that distribution (for T <= 0: at T = 1). `keyed`: with `draw` instead of torch.multinomial."""
     import torch
     x = logits.detach().float().cpu()
     if allowed is not None:
         x = x[torch.tensor(allowed, dtype=torch.long)]
-    if inverse_cdf:
-        (i,), (logp,) = draw(x[None], torch.tensor([uniform(generator, temperature)], dtype=torch.float64), temperature)
+    if keyed:
+        (i,), (logp,) = draw(x[None], torch.tensor([key(generator, temperature)]), temperature)
         return (i if allowed is None else allowed[i]), logp
     if temperature <= 0:
         i = int(x.argmax())
     else:
         i = int(torch.multinomial(torch.softmax(x / temperature, dim=-1), 1, generator=generator))
+    x = x.double()                                             # as in draw
     logp = float(torch.log_softmax(x / temperature if temperature > 0 else x, dim=-1)[i])
     return (i if allowed is None else allowed[i]), logp
 
@@ -451,7 +468,7 @@ def generate_ccg10(model, inputs: dict, gate: CCG10ActionGate, think_end_id: int
                    temperature: float = 0.0, max_new_tokens: int = 256, seed: int | None = None,
                    score_hook: Callable | None = None, stop_fn: Callable[[list[int]], bool] | None = None,
                    jump_ahead: bool = True, close_think: bool = False, think_budget: int | None = None,
-                   record: dict | None = None, inverse_cdf: bool = False) -> tuple[list[int], dict]:
+                   record: dict | None = None, keyed: bool = False) -> tuple[list[int], dict]:
     """Free text up to `</think>`, then exactly one CCG-10 action; returns (new token ids, stats). Batch size 1.
 
     Tokens with one legal continuation are never sampled. With jump_ahead=True they are written into the cache as one
@@ -468,7 +485,7 @@ def generate_ccg10(model, inputs: dict, gate: CCG10ActionGate, think_end_id: int
       record: filled for RL. "logps": log probability of every returned token in the distribution it was drawn from (0 for
         tokens that were not drawn); "pi_act": the probabilities of all 10 actions in this context (two extra short
         forwards per second-level branch), or None without an action.
-      inverse_cdf: draw as batch_sampler.BatchedCCG10 does. The same distribution, but other tokens for the same seed.
+      keyed: draw as batch_sampler.BatchedCCG10 does. The same distribution, but other tokens for the same seed.
     """
     import torch
     generator = torch.Generator().manual_seed(int(seed)) if seed is not None else None
@@ -502,7 +519,7 @@ def generate_ccg10(model, inputs: dict, gate: CCG10ActionGate, think_end_id: int
             logps.append(0.0)
             break
         x = logits if score_hook is None else score_hook(out, logits)
-        tid, lp = _pick(x, None, temperature, generator, inverse_cdf)
+        tid, lp = _pick(x, None, temperature, generator, keyed)
         if room and tid in eos and len(out) < max_new_tokens - room:
             stats["think_closed"] = True
             tid, lp = think_end_id, 0.0
@@ -532,7 +549,7 @@ def generate_ccg10(model, inputs: dict, gate: CCG10ActionGate, think_end_id: int
                 logits = dec.feed(pending)
                 if record is not None and record["pi_act"] is None and gate._split(tail)[1]:   # not at the separator
                     record["pi_act"] = _action_probs_here(dec, logits, gate, gate._split(tail)[1], temperature)
-                tid, lp = _pick(logits, allowed, temperature, generator, inverse_cdf)
+                tid, lp = _pick(logits, allowed, temperature, generator, keyed)
                 stats["decisions"] += 1
                 pending = []
             tail.append(tid)
