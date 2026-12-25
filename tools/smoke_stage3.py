@@ -69,8 +69,7 @@ def setup(run: Path, model: str, device: str, scale: str) -> None:
            "data": f"{run}/fixed_batch.jsonl"}
     rl = {**{k: v for k, v in json.loads((ROOT / "configs/rl/ctde_ccg_v3.json").read_text()).items() if k != "_note"},
           "device": device, "bf16_autocast": autocast, "gradient_checkpointing": False, "conflict_mechanism": "none",
-          # As in the SFT data of the smoke test. The style for the real run is not decided.
-          "prompt_style": "v3", "hist_actions": "full", "smoke_level": LEVEL, "smoke_ref_prefix": True, "verify_forks": True,
+          "smoke_level": LEVEL, "smoke_ref_prefix": True, "verify_forks": True,
           "smoke_partners": PARTNERS, "num_iterations": 3, "save_every": 1, "keep_rollout_frames": True, "group_size": 2,
           "voi_max_extra_ratio": 10.0}                     # episodes of a few steps: every message is forked regardless
     configs = {
@@ -106,7 +105,7 @@ def fixed_batch(run: Path) -> None:
         raise SystemExit("no chunk with a request")
     ts = [s["t"] for s in ask["steps"]]
     other = next(c for c in chunks if c["role"] != ask["role"] and [s["t"] for s in c["steps"]] == ts)
-    # One step to a chunk. In a longer one a step sees every turn before it, but the policy is asked with one turn of history.
+    # One step to a chunk, to choose two steps.
     single = [{**c, "chunk_id": f"{c['chunk_id']}/{s['t']}", "chunk_size": 1, "prefix_steps": [before], "steps": [s], "t_start": s["t"],
                "t_end": s["t"]} for c in (ask, other) for before, s in zip(c["prefix_steps"][-1:] + c["steps"], c["steps"])]
     # Two answers, asking and saying nothing. With an ACK among them the few steps of fitting mix its header with the request,

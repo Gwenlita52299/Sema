@@ -88,6 +88,10 @@ _PAGE_JS = r"""() => {
 }"""
 
 
+class PageError(RuntimeError):
+    """The browser or its page failed (crash, hang, load); another try on a new page may work."""
+
+
 class LiveGameEnv:
     """One episode on one page. Made by `LivePool.open()`; opening the next episode on the page ends this one."""
 
@@ -138,7 +142,7 @@ class LiveGameEnv:
             cap = self._call(
                 "q => window.__semaRec.captureDual({quality: q, mode: 'bitmap', occlude: true, split: true})", JPEG_QUALITY)
             if not cap or not cap.get("frames"):
-                raise RuntimeError(f"level {self.level}: capture failed at step {self.steps_done}")
+                raise PageError(f"level {self.level}: capture failed at step {self.steps_done}")
             f = cap["frames"]
             self._frames = {r: (base64.b64decode(f[f"global_{r}"]), base64.b64decode(f[f"ego_{r}"])) for r in ROLES}
         return self._frames[role]
@@ -213,8 +217,8 @@ class LiveGameEnv:
 class LivePool:
     """The game server and `pages` browsers. Page i must only be used by one thread at a time."""
 
-    def __init__(self, pages: int = 1, headless: bool = True):
-        self.n, self.headless = int(pages), headless
+    def __init__(self, pages: int = 1, headless: bool = True, call_timeout_s: float = CALL_TIMEOUT_S):
+        self.n, self.headless, self.call_timeout_s = int(pages), headless, float(call_timeout_s)
         self._mgrs: list[Any] = [None] * self.n
 
     # ---------------------------------------------------------------- lifetime
@@ -244,7 +248,13 @@ class LivePool:
             self._launcher.stop()
 
     def _wait(self, coro) -> Any:
-        return asyncio.run_coroutine_threadsafe(asyncio.wait_for(coro, CALL_TIMEOUT_S), self._loop).result()
+        from playwright.async_api import Error
+
+        future = asyncio.run_coroutine_threadsafe(asyncio.wait_for(coro, self.call_timeout_s), self._loop)
+        try:
+            return future.result(self.call_timeout_s + 30)  # the loop itself may hang
+        except (Error, TimeoutError, ConnectionError) as exc:
+            raise PageError(f"{type(exc).__name__}: {exc or f'no answer after {self.call_timeout_s:g} s'}") from exc
 
     def discard(self, i: int) -> None:
         """Close browser i; the next `open` starts a new one."""
@@ -308,12 +318,12 @@ class LivePool:
             if clock["playable_at"] is not None:
                 break
             if time.monotonic() - t0 > LOAD_TIMEOUT_S:
-                raise RuntimeError(f"level {level} not playable after {LOAD_TIMEOUT_S:.0f} s: {clock}")
+                raise PageError(f"level {level} not playable after {LOAD_TIMEOUT_S:.0f} s: {clock}")
             await asyncio.sleep(0.05)
         await page.evaluate(INIT_GAME_API_SCRIPT)
         fix = await page.evaluate("() => window.__semaClock.fixAtPlayable(600)")
         if not fix.get("aligned"):
-            raise RuntimeError(f"level {level}: clock not aligned: {fix}")
+            raise PageError(f"level {level}: clock not aligned: {fix}")
 
     def run(
         self,

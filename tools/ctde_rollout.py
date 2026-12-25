@@ -8,15 +8,21 @@ the policy with the same seeds, which are a function of (episode, step, role).
 `Play` is everything an episode carries besides the game itself, so a fork is a copy of it. The prompts are made by
 rl_grpo.step_to_prompt_chat, the same code that prepares the update: what was sampled and what is trained on have the same
 context. The answers are kept as sampled; nothing is written into them for the policy (`close_think` is off).
+
+Several episodes run at once, each in a thread with a page of its own, main steps and forks alike; batch_sampler.py answers
+what they ask in batches. An episode does not depend on the others: its seed, its random numbers and its fork budget are its own.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import io
 import json
+import shutil
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -24,6 +30,7 @@ from typing import Any, Callable, Sequence
 import numpy as np
 
 import batch_rollout as br
+import batch_sampler
 import ccg10
 import conflict_scenarios as cs
 import critic_ccg as cc
@@ -52,7 +59,8 @@ def open_image(image: Any, _height: int = 0) -> Any:
 class LocalCCG10Policy:
     """`policy(step, seed) -> (text, {"token_ids", "logps", "pi_act", "stats"})` for a model in this process.
 
-    One answer at a time: generate_ccg10 has batch size 1. The gate must be the one the update masks with.
+    One answer at a time, by generate_ccg10: the reference for batch_sampler.BatchedPolicy, which training uses. The gate must be
+    the one the update masks with.
     """
 
     def __init__(self, model: Any, processor: Any, gate: ccg10.CCG10ActionGate, think_end_id: int, *, temperature: float,
@@ -74,7 +82,7 @@ class LocalCCG10Policy:
             ids, stats = ccg10.generate_ccg10(
                 self.model, {k: v.to(device) if hasattr(v, "to") else v for k, v in inputs.items()}, self.gate,
                 self.think_end_id, self.eos_ids, temperature=self.temperature, max_new_tokens=self.max_tokens, seed=seed,
-                record=record)
+                record=record, inverse_cdf=True)
         self.calls, self.seconds, self.tokens = self.calls + 1, self.seconds + time.perf_counter() - t0, self.tokens + len(ids)
         text = "<think>" + self.processor.tokenizer.decode(ids, skip_special_tokens=False)
         return text, {"token_ids": ids, "logps": record["logps"], "pi_act": record["pi_act"], "stats": stats}
@@ -135,15 +143,19 @@ class Episode:
 
     # ------------------------------------------------------------ one step
 
-    def ask(self, play: Play, role: str, t: int, frames: tuple[bytes, bytes]) -> tuple[Turn, dict[str, Any]]:
-        """The answer of the policy that plays `role`, and the history turn it leaves."""
-        extra, cfg = play.queue.view(role, t), self.cfg
-        step = rg.StepRecord(
+    def request(self, play: Play, role: str, t: int, frames: tuple[bytes, bytes]) -> rg.StepRecord:
+        """What the policy that plays `role` is asked."""
+        cfg = self.cfg
+        return rg.StepRecord(
             episode_id="", level=self.env.level, role=role, t=t,
             history=play.history[role][-cfg.history:] if cfg.history else [],
-            current_image=frames, current_extra=extra, target_text="", has_msg=False, comm_prompt=sf.comm_enabled(cfg.comm),
+            current_image=frames, current_extra=play.queue.view(role, t), target_text="", has_msg=False, comm_prompt=sf.comm_enabled(cfg.comm),
             hist_actions=cfg.hist_actions != "none", prompt_style=cfg.prompt_style)
-        text, gen = self.policies[role](step, es.request_seed(self.seed, t, role))
+
+    @staticmethod
+    def turn(step: rg.StepRecord, text: str, gen: dict[str, Any]) -> tuple[Turn, dict[str, Any]]:
+        """What an answer does, and the history turn it leaves."""
+        frames, extra = step.current_image, step.current_extra
         aid = ccg10.parse_ccg10_id(text[text.rfind("</think>") + len("</think>"):]) if "</think>" in text else None
         msg = sf.extract_msg(text)
         if msg:
@@ -160,10 +172,13 @@ class Episode:
         rec = self.env.get_step_record()
         frames = {r: self.env.capture_dual_frames(r) for r in ROLES}
         turns, hist = {}, {}
-        for r in ROLES:
-            if reference is None:
-                turns[r], hist[r] = self.ask(play, r, t, frames[r])
-            else:
+        if reference is None:                              # both are asked before anything one of them says is known
+            steps = {r: self.request(play, r, t, frames[r]) for r in ROLES}
+            answers = batch_sampler.ask_all([(self.policies[r], steps[r], es.request_seed(self.seed, t, r)) for r in ROLES])
+            for r, (text, gen) in zip(ROLES, answers):
+                turns[r], hist[r] = self.turn(steps[r], text, gen)
+        else:
+            for r in ROLES:
                 a, _msg, cot = reference(r, rec, play.queue, t, self.seed)
                 act = ccg10.ccg10_string(a)
                 turns[r] = Turn(a, None, {"action": act, "msg": None, "think_chars": 0, "err": None, "extra": "",
@@ -380,23 +395,78 @@ def conflict_of(cfg: Any, level: int, seed: int) -> cs.ConflictConfig:
     return cs.build_conflict_scenario(level, mechanism=mech, seed=seed)
 
 
+class NoEpisodes(RuntimeError):
+    """Every episode of the iteration was lost."""
+
+
 def collect_group(pool: live_env.LivePool, level: int, cfg: Any, learner: Callable, partner: Callable | None,
                   critic: cc.CCGPrivilegedCritic, voi: ve.OnlineVoIEstimator, iter_dir: Path, iter_idx: int,
-                  device: Any = "cpu") -> list[tuple[dict[str, Any], Path]]:
-    """`cfg.group_size` episodes of one level. A partner plays wg and fb in turns; None = self-play."""
+                  device: Any = "cpu", report: dict[str, Any] | None = None) -> list[tuple[dict[str, Any], Path]]:
+    """`cfg.group_size` episodes of one level, on all pages of the pool. A partner plays wg and fb in turns; None = self-play.
+
+    A page that crashes or hangs costs its episode, not the iteration: the episode starts again from its seed on a new page, up
+    to `cfg.rollout_retries` times. One that fails every time is lost. Both are written to <iter_dir>/page_failures.json and
+    counted in `report`. Anything else that goes wrong (the model, this code) stops the run.
+    """
     gtd.assert_train_level(level)
     iter_dir.mkdir(parents=True, exist_ok=True)
-    out = []
     cap = int(cfg.cap or se.load_sidecar(level).get("step_cap") or 300)
-    for k in range(cfg.group_size):
+    done: dict[int, tuple[dict[str, Any], Path, ve.OnlineVoIEstimator]] = {}
+    failures: list[dict[str, Any]] = []
+    todo = deque((k, 0) for k in range(cfg.group_size))
+    lock, fatal = threading.Lock(), []
+    service = getattr(learner, "service", None)
+
+    def play(page: int, k: int) -> tuple[dict[str, Any], Path, ve.OnlineVoIEstimator]:
         seed = es.episode_seed(cfg.seed + iter_idx * 100, level, k)
         frames = iter_dir / f"L{level:02d}_g{k:02d}_frames"
-        frames.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(frames, ignore_errors=True)          # of a try before this one
+        frames.mkdir(parents=True)
         role = None if partner is None else ROLES[(k + iter_idx + 1) % 2]
-        env = pool.open(0, level, br.level_seed(level), conflict=conflict_of(cfg, level, seed))
+        est = voi.for_one_episode()
+        env = pool.open(page, level, br.level_seed(level), conflict=conflict_of(cfg, level, seed))
         ep = Episode(env, cfg, {r: partner if r == role else learner for r in ROLES}, seed=seed, cap=cap, frames_dir=frames,
-                     partner_role=role).run(critic, voi, device)
+                     partner_role=role).run(critic, est, device)
         ep["episode"] = k
         (iter_dir / f"L{level:02d}_g{k:02d}.json").write_text(json.dumps(ep, ensure_ascii=False), encoding="utf-8")
-        out.append((ep, frames))
-    return out
+        return ep, frames, est
+
+    def work(page: int) -> None:
+        while not fatal:
+            with lock:
+                if not todo:
+                    return
+                k, tries = todo.popleft()
+            try:
+                with service.page() if service is not None else contextlib.nullcontext():
+                    done[k] = play(page, k)
+            except live_env.PageError as exc:
+                again = tries < cfg.rollout_retries
+                with lock:
+                    failures.append({"level": level, "episode": k, "try": tries + 1, "page": page, "error": str(exc)[:500], "lost": not again})
+                    if again:
+                        todo.append((k, tries + 1))
+                print(f"[rollout] L{level:02d} episode {k}, try {tries + 1} on page {page}: {str(exc)[:200]}"
+                      + ("" if again else " -- LOST"), flush=True)
+                pool.discard(page)
+            except BaseException as exc:  # noqa: BLE001 - raised again below, in the thread of the caller
+                fatal.append(exc)
+
+    with ThreadPoolExecutor(pool.n, thread_name_prefix="page") as threads:
+        # All workers stay until the queue is empty and nobody can put an episode back into it.
+        running = [threads.submit(work, i) for i in range(min(pool.n, cfg.group_size))]
+        for f in running:
+            f.result()
+        while todo and not fatal:                          # put back by the last worker after the others had left
+            threads.submit(work, 0).result()
+    if failures:
+        (iter_dir / "page_failures.json").write_text(json.dumps(failures, indent=1, ensure_ascii=False), encoding="utf-8")
+    if report is not None:
+        report.update(page_failures=len(failures), episodes_lost=sum(x["lost"] for x in failures), pages=pool.n)
+    if fatal:
+        raise fatal[0]
+    if not done:
+        raise NoEpisodes(f"level {level}: all {cfg.group_size} episodes were lost, see {iter_dir / 'page_failures.json'}")
+    for k in sorted(done):
+        voi.add(done[k][2])
+    return [done[k][:2] for k in sorted(done)]

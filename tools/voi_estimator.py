@@ -602,6 +602,17 @@ class OnlineVoIEstimator:
         self.fork_count: int = 0
         self.cap_fallback_count: int = 0
 
+    COUNTERS = ("total_main_steps", "total_fork_steps", "fork_count", "short_circuit_count", "cap_fallback_count")
+
+    def for_one_episode(self) -> "OnlineVoIEstimator":
+        """An estimator with counters of its own, for episodes that are played at the same time. The share of extra steps then
+        holds for every episode by itself, so it holds for the run, and no episode depends on which others are finished."""
+        return OnlineVoIEstimator(self.cfg, self.critic)
+
+    def add(self, other: "OnlineVoIEstimator") -> None:
+        for k in self.COUNTERS:
+            setattr(self, k, getattr(self, k) + getattr(other, k))
+
     def reset_episode(self) -> None:
         self.forks_used = 0
         self._last_header_step.clear()

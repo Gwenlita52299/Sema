@@ -83,6 +83,9 @@ class TrainGRPOConfig:
     rollout_workers: int = 4                    # concurrent headless browsers sharing the live in-process model
     rollout_batch_size: int = 8                 # micro-batch concurrent fb/wg & cross-episode requests on GPU
     rollout_batch_wait_ms: float = 25.0         # max wait to coalesce concurrent requests into one generate() batch
+    rollout_retries: int = 2                    # live: tries after the first for an episode whose page crashed or hung
+    rollout_page_timeout_s: float = 180.0       # live: a page that does not answer a call for so long counts as crashed
+    rollout_min_free_mb: float = 1024.0         # live, cpu/mps: with less memory free the batch size is halved (0: off)
     rollout_sync_workers: bool = False          # shrink the target batch as headless games finish
     rollout_seed_per_request: bool = False      # keep stochastic draws tied to (episode, step, role) across batches
     rollout_cuda_graph: bool = False            # opt into static-cache Qwen3.5 decoding on CUDA
@@ -1183,7 +1186,7 @@ def critic_state(critic, critic_optimizer, voi_est) -> dict[str, Any] | None:
             "voi": {k: getattr(voi_est, k) for k in VOI_COUNTERS}}
 
 
-VOI_COUNTERS = ("total_main_steps", "total_fork_steps", "fork_count", "short_circuit_count", "cap_fallback_count")
+VOI_COUNTERS = voi.OnlineVoIEstimator.COUNTERS
 
 
 def load_critic_state(ckpt_dir: Path, critic, critic_optimizer, kl_controllers, voi_est, device) -> None:
@@ -1693,19 +1696,25 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
 
     if resume_ckpt is not None and critic is not None:
         load_critic_state(resume_ckpt, critic, critic_optimizer, kl_controllers, voi_est, device)
-    game = learner = partners = None
+    game = learner = partners = service = None
     if live:
+        import batch_sampler
         import ctde_rollout
         import live_env
 
+        service = batch_sampler.BatchService(cfg.rollout_batch_size, cfg.rollout_batch_wait_ms,
+                                             min_free_mb=0.0 if device.type == "cuda" else cfg.rollout_min_free_mb)
+
         def make_policy(m):
-            return ctde_rollout.LocalCCG10Policy(
-                m, processor, labeller.ccg10_gate, labeller.think_end_id, temperature=cfg.temperature,
-                max_tokens=cfg.max_tokens, bf16_autocast=cfg.bf16_autocast)
+            return batch_sampler.BatchedPolicy(service, batch_sampler.BatchedCCG10(
+                m, labeller.ccg10_gate, labeller.think_end_id, rg._tokenizer_eos_ids(processor.tokenizer), temperature=cfg.temperature,
+                max_tokens=cfg.max_tokens, bf16_autocast=cfg.bf16_autocast, pad_id=processor.tokenizer.pad_token_id or 0),
+                processor, image_loader=ctde_rollout.open_image)
 
         learner = make_policy(model)
         partners = Partners(make_policy, device, _norm_path(cfg.ref_model), ref_model)
-        game = None if cfg.smoke_replay else live_env.LivePool(1, headless=cfg.headless).__enter__()
+        game = None if cfg.smoke_replay else live_env.LivePool(
+            max(1, min(cfg.rollout_workers, cfg.group_size)), headless=cfg.headless, call_timeout_s=cfg.rollout_page_timeout_s).__enter__()
     policy = LocalModelPolicy(
         model, processor, temperature=cfg.temperature, max_tokens=cfg.max_tokens,
         bf16_autocast=cfg.bf16_autocast, max_batch=cfg.rollout_batch_size,
@@ -1750,6 +1759,8 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
             policy.reset_batch_stats()
             if live:
                 learner.calls, learner.seconds, learner.tokens = 0, 0.0, 0
+                service.reset_stats()
+                roll_report: dict[str, Any] = {}
 
             level = sample_level(sampler, rng)
             partner_sel = partner_pool.sample_partner(rng)
@@ -1775,7 +1786,7 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
                 rollouts = recorded_group(Path(cfg.smoke_replay) / "rollouts" / iter_dir.name)
             elif live:
                 rollouts = ctde_rollout.collect_group(game, level, cfg, learner, partners.get(partner_sel), critic, voi_est,
-                                                      iter_dir, it, device)
+                                                      iter_dir, it, device, roll_report)
             else:
                 rollouts = asyncio.run(collect_group_rollouts_async(level, cfg, policy, iter_dir, it, prefix=pre_entry))
             _sync_cuda(device)
@@ -1933,6 +1944,7 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
                 "policy_calls": learner.calls if live else None,
                 "policy_seconds": round(learner.seconds, 3) if live else None,
                 "policy_tokens": learner.tokens if live else None,
+                "sampler": {**service.stats(), **roll_report} if live else None,
                 "optimizer_steps": 0 if upd["skipped_zero_adv"] else max(1, cfg.ppo_epochs),
                 **batch_stats,
                 **skip_info,
@@ -1964,6 +1976,8 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
         policy.close()
         if game is not None:
             game.__exit__(None, None, None)
+        if service is not None:
+            service.close()
 
     last_ckpt_tag = f"checkpoint-iter-{cfg.num_iterations:04d}"
     already_saved_full = is_complete_checkpoint(out_dir / last_ckpt_tag)

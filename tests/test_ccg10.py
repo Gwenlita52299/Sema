@@ -298,7 +298,7 @@ class TestEvalAndServe(unittest.TestCase):
     def test_request_field(self):
         import eval_sema as E
         args = E.parse_args([])
-        self.assertEqual(args.action_space, "keys")
+        self.assertEqual(args.action_space, "ccg10")       # the v3 prompt, which is the default now, asks for CCG-10
         self.assertNotIn("action_space", E.request_body([], "/model", 1.0, 8))
         self.assertEqual(E.request_body([], "/model", 1.0, 8, action_space="ccg10")["action_space"], "ccg10")
         text, _, _ = E.NoopPolicy()([{"role": "system", "content": ""}])

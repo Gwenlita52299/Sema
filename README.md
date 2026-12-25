@@ -43,8 +43,9 @@ python tools/gen_teacher_data.py --smoke-ref --levels 6 12 --pages 2 --target-st
 python tools/dagger_rewind.py --round 1 --teacher-ckpt <checkpoint> --base-url http://127.0.0.1:8088/v1 --out results/sft/v3_dagger_r1
 ```
 
-SFT, the server (through the client's `--prompt-style`) and DAgger must use the same system prompt style; the default of both
-tools is `full`.
+SFT, DAgger, evaluation, serving, RL and Stage 4 use one prompt (`tools/prompt_contract.py`): system prompt `v3`, one past turn
+with its action and reasoning, two views. Checkpoints carry `sema_prompt.json`, and every tool that asks a model stops when that
+differs from what it would send. Base weights and older checkpoints do not have the file: pass `--unchecked-prompt`.
 
 ## Smoke run of Stage 2 and 2.5
 

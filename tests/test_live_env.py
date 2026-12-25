@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import conflict_scenarios as cs  # noqa: E402
 import live_env as le  # noqa: E402
+import prompt_contract as pc  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
 
@@ -254,6 +255,13 @@ class EntryPoints(unittest.TestCase):
         asked = []
 
         class Server(BaseHTTPRequestHandler):
+            def do_GET(self):                              # /v1/models: which prompt the model was trained with
+                body = json.dumps({"data": [{"id": "m", "sema_prompt": pc.V31}]}).encode()
+                self.send_response(200)
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
             def do_POST(self):
                 asked.append(json.loads(self.rfile.read(int(self.headers["content-length"]))))
                 text = "<think>\n\n</think>\n\n" + ccg10.ccg10_string(1)
