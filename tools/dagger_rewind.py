@@ -17,7 +17,10 @@ across 2 closed-loop rounds (15k-25k recovery steps/round, 30k-50k total) strict
        - Hands control to frozen native `CCG-10` privileged teacher for `recovery_steps` (`25..35`, default 30).
        - Captures uniform `[Global_t, Ego_t]` frames + 100%-aligned CoT (`0% go:?`) + `CCG-10` labels +
          anti-hallucination-checked `L0-L3` messages.
-       - Validates all emitted messages via `tools/mech_validator.py`; discards segments ending in teacher death.
+       - Validates all emitted messages via `tools/mech_validator.py`.
+       - Keeps the segment only if the teacher wins the level, or if it "recovered": nobody died and no softlock, the problem
+         that triggered the takeover is gone (`trigger_resolved`), and the pair is further than at the snapshot
+         (`SnapshotProgress`). Everything else is counted by reason and leaves no samples.
   4. Merges validated recovery shards into the SFT training dataset with strict holdout-level protection.
 """
 
@@ -61,6 +64,8 @@ DEFAULT_STALL_STEPS: int = 25
 DEFAULT_STALL_EPS_PX: float = 24.0
 DEFAULT_CORRIDOR_THRESH_PX: float = 256.0
 DEFAULT_CORRIDOR_PERSIST: int = 5
+DEFAULT_MIN_PROGRESS_TILES: float = 6.0
+DEFAULT_PROGRESS_SETTLE: int = 5
 MAX_DAGGER_ROUNDS: int = 2
 
 
@@ -85,6 +90,10 @@ class DaggerConfig:
     stall_steps: int = DEFAULT_STALL_STEPS
     stall_eps_px: float = DEFAULT_STALL_EPS_PX
     max_rewinds_per_ep: int = 2
+    # A takeover without a new mechanism step has to bring the two characters this much closer to their subgoals (tiles of
+    # path, both together), held over the last `progress_settle` states. tools/measure_recovery_progress.py says why 6.
+    min_progress_tiles: float = DEFAULT_MIN_PROGRESS_TILES
+    progress_settle: int = DEFAULT_PROGRESS_SETTLE
     history_len: int = 1
     seed: int = 0
     output_dir: str = "results/sft/v3_dagger_r1"
@@ -102,6 +111,8 @@ class DaggerConfig:
             raise ValueError(
                 f"recovery_steps must be in [{MIN_RECOVERY_STEPS}, {MAX_RECOVERY_STEPS}], got {self.recovery_steps}"
             )
+        if self.min_progress_tiles <= 0 or not (1 <= self.progress_settle <= self.recovery_steps):
+            raise ValueError("min_progress_tiles must be > 0 and progress_settle in [1, recovery_steps]")
         if self.ring_capacity < self.rewind_steps + 1:
             raise ValueError("ring_capacity must be >= rewind_steps + 1")
 
@@ -127,6 +138,7 @@ class RingMetaEntry:
     queue_snap: dict[str, Any]
     hist_by_role: dict[str, list[dict[str, Any]]]
     step_rec: dict[str, Any]
+    cleared: frozenset[str] = frozenset()      # DAG nodes done since the start of the episode
 
 
 class SnapshotRingBuffer:
@@ -147,6 +159,7 @@ class SnapshotRingBuffer:
         queue: sf.TaskQueue,
         hist_by_role: dict[str, list[dict[str, Any]]],
         step_rec: dict[str, Any],
+        cleared: frozenset[str] = frozenset(),
     ) -> int:
         self.env.push_ring(self.capacity)
         entry = RingMetaEntry(
@@ -154,6 +167,7 @@ class SnapshotRingBuffer:
             queue_snap=gtd._task_queue_snapshot(queue),
             hist_by_role={r: [dict(h) for h in hs] for r, hs in hist_by_role.items()},
             step_rec=step_rec,
+            cleared=cleared,
         )
         self.entries.append(entry)
         return len(self.entries)
@@ -349,7 +363,120 @@ class FailureDetector:
         return None
 
 
+# ------------------------------------------------------------------ was it a recovery?
+
+def start_devices_of(rec: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The devices of the first state of an episode; doors and platforms count as moved relative to these."""
+    return {d["id"]: d for d in (rec.get("mechanisms") or {}).get("devices") or () if "id" in d}
+
+
+def cleared_nodes(level: int, rec: dict[str, Any], before: frozenset[str], start: dict[str, dict[str, Any]]) -> frozenset[str]:
+    """DAG nodes done so far, `before` included."""
+    return dp.DAGState.from_mechanisms(level, rec.get("mechanisms") or {}, prev_cleared=before, start_devices=start).cleared_nodes
+
+
+class SnapshotProgress:
+    """How far the pair got since a snapshot: new mechanism nodes, and path to the subgoals it had there.
+
+    Subgoals and open gates are those of the snapshot, so that only walking changes the distance. Both characters count
+    together: one that comes closer while the other is led away is no progress. Only states with the feet on something
+    count, from the first one on: the path of a character in the air is a guess. Exit nodes are not mechanism steps
+    (walking to the door shows in the distance).
+
+    `idle` is the same for the pair standing still from the snapshot on: a door that was already opening, a fall, or a ride
+    on a platform is not what the teacher did, and is taken off.
+    """
+
+    def __init__(self, level: int, rec: dict[str, Any], cleared: frozenset[str], start: dict[str, dict[str, Any]]):
+        self.level, self.start = int(level), start
+        self.dag = dp.get_dag_pbrs(self.level)
+        state = dp.DAGState.from_mechanisms(self.level, rec.get("mechanisms") or {}, prev_cleared=cleared, start_devices=start)
+        self.before = self.cleared = state.cleared_nodes
+        self.opened = state.groups_on
+        self.goals = {r: self.dag.role_subgoal(r, state) for r in ("fb", "wg")}
+        self.idle: SnapshotProgress | None = None
+        self.distances: dict[str, list[float]] = {"fb": [], "wg": []}
+        self._look(rec)
+
+    def _look(self, rec: dict[str, Any]) -> None:
+        for r, ds in self.distances.items():
+            pos = mv._char_pos(rec, r)
+            if pos and rec["mechanisms"]["chars"][r].get("grounded"):
+                ds.append(self.dag.d_dag(r, pos, self.goals[r].target_xy, opened=self.opened))
+
+    def update(self, rec: dict[str, Any]) -> None:
+        self.cleared = cleared_nodes(self.level, rec, self.cleared, self.start)
+        self._look(rec)
+
+    @property
+    def new_nodes(self) -> list[str]:
+        kinds = self.dag.skeleton.nodes_by_id
+        return sorted(n for n in self.cleared - self.before - (self.idle.cleared if self.idle else frozenset())
+                      if n in kinds and kinds[n].kind != "exit")
+
+    def gain(self, settle: int) -> float:
+        """Tiles by which the path got shorter. The worst of the last `settle` states counts: it has to last."""
+        mine = sum(ds[0] - max(ds[1:][-settle:], default=ds[0]) for ds in self.distances.values() if ds)
+        return mine - max(0.0, self.idle.gain(settle) if self.idle else 0.0)
+
+
+def idle_progress(env: Any, make: Callable[[], SnapshotProgress], steps: int) -> SnapshotProgress:
+    """What happens from the current state on if both stand still for a takeover. Leaves the game at the end of that."""
+    prog = make()
+    for _ in range(steps):
+        nxt = env.step(0, 0)
+        if nxt["mechanisms"].get("terminal"):
+            break
+        prog.update(nxt)
+    return prog
+
+
+def _alive(rec: dict[str, Any], role: str) -> bool:
+    c = ((rec.get("mechanisms") or {}).get("chars") or {}).get(role) or {}
+    return bool(c) and not (c.get("dying") or c.get("dead"))
+
+
+def trigger_resolved(
+    trigger: FailureTrigger,
+    states: Sequence[dict[str, Any]],
+    first_t: int,
+    *,
+    cfg: DaggerConfig,
+    level: int,
+    sidecar: dict[str, Any],
+    dag_dist_fn: Callable[[int, str, dict[str, Any]], float | None] | None = None,
+) -> tuple[bool, dict[str, Any]]:
+    """Is what triggered the takeover gone at its end? `states[i]` is the state at step `first_t + i`."""
+    last = states[-1]
+    roles = (trigger.role,) if trigger.role in ("fb", "wg") else ("fb", "wg")
+    kind = trigger.trigger_type
+    if kind == "pool_death":
+        # Alive beyond the moment of the death, with the feet on something since then: not just still in the air above the pool.
+        late = [s for i, s in enumerate(states) if first_t + i >= trigger.t]
+        landed = {r: any(s["mechanisms"]["chars"][r].get("grounded") for s in late if _alive(s, r)) for r in roles}
+        alive = all(_alive(last, r) for r in ("fb", "wg"))
+        return bool(late) and alive and all(landed.values()), {"steps_past_death": len(late), "landed": landed}
+    if kind == "softlock":
+        groups = (last.get("mechanisms") or {}).get("groups")
+        still = [r["id"] for r in sidecar.get("softlocks") or () if sl.holds(r, last.get("state"), groups)]
+        return not still, {"still_in": still}
+    if kind == "dag_corridor_deviation":
+        pts = _skeleton_waypoints(level)
+        d = {r: _corridor_distance(level, r, last, pts, dag_dist_fn) for r in roles}
+        return all(x is not None and x <= cfg.corridor_threshold_px for x in d.values()), {"distance_px": d}
+    if kind == "stall_no_help":
+        moved = {}
+        for r in roles:
+            pos, at = mv._char_pos(last, r), trigger.detail.get("pos")
+            moved[r] = round(math.hypot(pos[0] - at[0], pos[1] - at[1]), 1) if pos and at else 0.0
+        return all(m >= cfg.stall_eps_px for m in moved.values()), {"moved_px": moved}
+    raise ValueError(f"unknown trigger {kind!r}")
+
+
 # ------------------------------------------------------------------ snapshot-rewind teacher takeover
+
+KEPT_OUTCOMES = ("recovered", "success")
+
 
 @dataclass
 class RecoverySegment:
@@ -361,9 +488,13 @@ class RecoverySegment:
     rewind_to_t: int
     rewind_steps_actual: int
     teacher_steps: int
-    teacher_outcome: str       # "recovered" | "success" | "death"
+    # "success" (the teacher won the level), "recovered"; without samples: "death", "softlock", "rejected"
+    teacher_outcome: str
     samples: list[dict[str, Any]]
     invalid_msgs_suppressed: int
+    reject_reasons: list[str] = field(default_factory=list)    # "death", "softlock", "trigger_not_resolved", "no_progress"
+    checks: dict[str, Any] = field(default_factory=dict)       # what the decision rests on
+    cleared: frozenset[str] = frozenset()                      # DAG nodes done when the teacher stopped
     # What the episode continues with: the game is in the state the teacher left, not the one the VLM failed in.
     queue: sf.TaskQueue = field(default_factory=sf.TaskQueue, repr=False)
     hist_by_role: dict[str, list[dict[str, Any]]] = field(default_factory=lambda: {"fb": [], "wg": []}, repr=False)
@@ -382,9 +513,11 @@ def run_teacher_takeover(
     seed: int,
     comm_header_fn: Callable[[str, int, dict[str, Any], sf.TaskQueue, dict[str, Any]], tuple[str | None, dict[str, Any] | None]] | None = None,
     conflict: dict[str, Any] | None = None,
+    start_devices: dict[str, dict[str, Any]] | None = None,
+    dag_dist_fn: Callable[[int, str, dict[str, Any]], float | None] | None = None,
 ) -> RecoverySegment | None:
     """Restore `snap_{t - rewind_steps}`, run native CCG-10 privileged teacher for `recovery_steps`,
-    validate with `mech_validator.py`, and return the validated recovery segment."""
+    validate with `mech_validator.py`, and return the segment. It has samples only if it counts as a recovery."""
     gtd.assert_train_level(env.level)
     if not ring.entries:
         return None
@@ -406,7 +539,18 @@ def run_teacher_takeover(
     samples: list[dict[str, Any]] = []
     pending_validations: list[tuple[int, str, str, dict[str, Any] | None, int]] = []
     invalid_suppressed = 0
-    teacher_outcome = "recovered"
+    ended: str | None = None                               # what stopped the teacher before `recovery_steps`
+
+    def new_progress() -> SnapshotProgress:
+        return SnapshotProgress(env.level, entry.step_rec, entry.cleared, start_devices or {})
+
+    progress = new_progress()
+    progress.idle = idle_progress(env, new_progress, cfg.recovery_steps)
+    if ring.restore(ring_steps_ago) is not entry:
+        raise RuntimeError("the snapshot is gone after the idle run")
+    lock = sl.SoftlockWatch(list(sidecar.get("softlocks") or []))
+    lock.update(rewind_to_t, entry.step_rec.get("state"), entry.step_rec.get("mechanisms"))
+    states = [entry.step_rec]                              # one more than steps_rec unless the level ended
 
     for off in range(cfg.recovery_steps):
         t_cur = rewind_to_t + off
@@ -514,13 +658,16 @@ def run_teacher_takeover(
             })
 
         nxt = env.step(act_pair["fb"], act_pair["wg"])
+        states.append(nxt)
+        progress.update(nxt)
         term = (nxt.get("mechanisms") or {}).get("terminal")
-        if term == "death":
-            teacher_outcome = "death"
-            steps_rec.append(nxt)
-            break
-        if term == "success":
-            teacher_outcome = "success"
+        if term in ("death", "success"):
+            ended = term
+        elif not (_alive(nxt, "fb") and _alive(nxt, "wg")):
+            ended = "death"
+        elif lock.update(t_cur + 1, nxt.get("state"), nxt.get("mechanisms")):
+            ended = "softlock"
+        if ended:
             steps_rec.append(nxt)
             break
 
@@ -539,8 +686,19 @@ def run_teacher_takeover(
             samples[sample_idx]["negative_type"] = f"mech_invalid:{vres.reason}"
             invalid_suppressed += 1
 
-    # Discard recovery segments where even the teacher died
-    kept_samples = [] if teacher_outcome == "death" else samples
+    resolved, detail = trigger_resolved(trigger, states, rewind_to_t, cfg=cfg, level=env.level, sidecar=sidecar,
+                                        dag_dist_fn=dag_dist_fn)
+    gain = progress.gain(cfg.progress_settle)
+    checks = {"trigger_resolved": resolved, "trigger_detail": detail, "new_nodes": progress.new_nodes,
+              "path_gain_tiles": round(gain, 2), "idle_gain_tiles": round(progress.idle.gain(cfg.progress_settle), 2)}
+    reasons: list[str] = []
+    if ended in ("death", "softlock"):
+        reasons = [ended]
+    elif ended is None:
+        reasons += [] if resolved else ["trigger_not_resolved"]
+        reasons += [] if progress.new_nodes or gain >= cfg.min_progress_tiles else ["no_progress"]
+    teacher_outcome = ended or ("rejected" if reasons else "recovered")
+    kept_samples = samples if teacher_outcome in KEPT_OUTCOMES else []
     return RecoverySegment(
         segment_id=seg_id,
         round_idx=cfg.round_idx,
@@ -553,6 +711,9 @@ def run_teacher_takeover(
         teacher_outcome=teacher_outcome,
         samples=kept_samples,
         invalid_msgs_suppressed=invalid_suppressed,
+        reject_reasons=reasons,
+        checks=checks,
+        cleared=progress.cleared,
         queue=q,
         hist_by_role=hist_by_role,
     )
@@ -590,12 +751,19 @@ def run_dagger_episode(
     hist_by_role: dict[str, list[dict[str, Any]]] = {"fb": [], "wg": []}
     segments: list[RecoverySegment] = []
     outcome = "timeout"
+    observe = getattr(teacher_fn, "observe", None)         # a teacher that remembers has to see what the VLM plays
+    start = start_devices_of(env.get_step_record())
+    cleared: frozenset[str] = frozenset()
 
     t = 0
     while t < cfg.max_vlm_steps:
         q.deliver(t)
         rec = env.get_step_record()
-        ring.push(t, q, hist_by_role, rec)
+        cleared = cleared_nodes(env.level, rec, cleared, start)
+        ring.push(t, q, hist_by_role, rec, cleared)
+        if observe is not None:                            # after the push: the snapshot is the state before it looked
+            for role in ("fb", "wg"):
+                observe(role, rec, q, t)
 
         actions: dict[str, int] = {}
         emitted: dict[str, str | None] = {}
@@ -632,16 +800,17 @@ def run_dagger_episode(
                 cfg=cfg, episode=episode, sidecar=sidecar,
                 frames_dir=frames_dir / "recovery", seed=seed + len(segments) * 1009,
                 comm_header_fn=comm_header_fn, conflict=gtd.conflict_meta(conflict) if conflict is not None else None,
+                start_devices=start, dag_dist_fn=dag_dist_fn,
             )
             if seg is not None:
                 segments.append(seg)
-                if seg.teacher_outcome != "recovered":     # the level is over, and it was not the VLM that ended it
+                if seg.teacher_outcome not in ("recovered", "rejected"):    # the level is over, and not by the VLM
                     outcome = trig.trigger_type
                     break
                 # Go on from the teacher's last state. The ring still holds the abandoned branch: a later trigger must
                 # not rewind into it. t never goes back, so that ids and frame names stay unique.
                 ring.clear()
-                q, hist_by_role = seg.queue, seg.hist_by_role
+                q, hist_by_role, cleared = seg.queue, seg.hist_by_role, seg.cleared
                 t = max(t, seg.rewind_to_t + seg.teacher_steps - 1)
             if len(segments) >= cfg.max_rewinds_per_ep or trig.trigger_type in ("pool_death", "softlock"):
                 outcome = trig.trigger_type
@@ -783,6 +952,9 @@ def collect_recoveries(
             "episode": res["episode"], "level": res["level"], "vlm_outcome": res["vlm_outcome"],
             "triggers": [t["trigger_type"] for t in res["triggers"]],
             "teacher_outcomes": [s.teacher_outcome for s in res["segments"]],
+            "reject_reasons": [s.reject_reasons for s in res["segments"]],
+            "checks": [s.checks for s in res["segments"]],
+            "rejected_steps": sum(s.teacher_steps for s in res["segments"] if not s.samples),
             "recovery_steps": sum(s.teacher_steps for s in used), "samples": len(res["recovery_samples"]),
         })
         with shard.open("a", encoding="utf-8") as f:
@@ -790,7 +962,8 @@ def collect_recoveries(
         with log.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rows[-1]) + "\n")
         steps = sum(r["recovery_steps"] for r in rows)
-        print(f"{job['episode']} {res['vlm_outcome']} {rows[-1]['triggers']} | {steps}/{cfg.target_recovery_steps} recovery steps",
+        print(f"{job['episode']} {res['vlm_outcome']} {rows[-1]['triggers']} "
+              f"{[s.teacher_outcome + ''.join(' ' + x for x in s.reject_reasons if x != s.teacher_outcome) for s in res['segments']]} | {steps}/{cfg.target_recovery_steps} recovery steps",
               flush=True)
         return steps >= cfg.target_recovery_steps
 
@@ -803,6 +976,7 @@ def collect_recoveries(
             d[x] = d.get(x, 0) + 1
         return d
 
+    outcomes = [o for r in rows for o in r["teacher_outcomes"]]
     summary = {
         "round": cfg.round_idx,
         "not_for_training": unusable,
@@ -811,6 +985,13 @@ def collect_recoveries(
         "vlm_outcomes": count(r["vlm_outcome"] for r in rows),
         "triggers": count(t for r in rows for t in r["triggers"]),
         "teacher_outcomes": count(t for r in rows for t in r["teacher_outcomes"]),
+        "takeovers": len(outcomes),
+        "accepted": sum(o in KEPT_OUTCOMES for o in outcomes),
+        # A segment can have more than one reason, so these may add up to more than the takeovers without samples.
+        "reject_reasons": count(x for r in rows for xs in r["reject_reasons"] for x in xs),
+        "outcomes_by_trigger": {k: count(o for r in rows for t, o in zip(r["triggers"], r["teacher_outcomes"]) if t == k)
+                                for k in sorted({t for r in rows for t in r["triggers"]})},
+        "rejected_steps": sum(r["rejected_steps"] for r in rows),
         "recovery_steps": sum(r["recovery_steps"] for r in rows),
         "target_recovery_steps": cfg.target_recovery_steps,
         "samples": sum(r["samples"] for r in rows),
@@ -833,10 +1014,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-vlm-steps", type=int, default=300, help="step cap of an episode")
     ap.add_argument("--stall-steps", type=int, default=DEFAULT_STALL_STEPS)
     ap.add_argument("--corridor-thresh", type=float, default=DEFAULT_CORRIDOR_THRESH_PX)
+    ap.add_argument("--min-progress", type=float, default=DEFAULT_MIN_PROGRESS_TILES,
+                    help="tiles of path a takeover without a new mechanism step must gain to count as a recovery")
     ap.add_argument("--base-jsonl", type=Path, help="existing SFT jsonl for shard merge")
     ap.add_argument("--merge-shards", type=Path, nargs="*", help="recovery shard jsonls to merge")
     ap.add_argument("--out", type=Path, default=Path("results/sft/v3_dagger_r1"))
-    ap.add_argument("--teacher-ckpt", type=Path, help="Stage 0.5 oracle_comm teacher checkpoint")
+    ap.add_argument("--teacher-ckpt", type=Path, help="Stage 0.5 oracle_comm or oracle_comm_gru teacher, or a folder with one level_XX.pt per level")
     ap.add_argument("--device", default="cpu", help="device of the teacher network")
     ap.add_argument("--base-url", default="http://127.0.0.1:8088/v1", help="server of the VLM being corrected")
     ap.add_argument("--model", default="/model")
@@ -861,6 +1044,7 @@ def main(argv: list[str] | None = None) -> int:
         recovery_steps=a.recovery_steps,
         stall_steps=a.stall_steps,
         corridor_threshold_px=a.corridor_thresh,
+        min_progress_tiles=a.min_progress,
         seed=a.seed,
         output_dir=str(a.out),
     )
@@ -886,7 +1070,7 @@ def main(argv: list[str] | None = None) -> int:
         return live_env.VLMPolicy(env, http.policy, seed=seed, hist_actions=a.hist_actions == "full",
                                   prompt_style=a.prompt_style)
 
-    make_teacher = gtd.load_teacher(a.teacher_ckpt, device=a.device, max_steps=cfg.max_vlm_steps)
+    make_teacher = gtd.load_teacher(a.teacher_ckpt, device=a.device, max_steps=cfg.max_vlm_steps, levels=cfg.levels)
     summary = collect_recoveries(cfg, make_teacher, make_vlm, pages=a.pages, max_episodes=a.max_episodes)
     print(json.dumps(summary, indent=2))
     return 0

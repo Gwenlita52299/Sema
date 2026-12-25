@@ -353,8 +353,12 @@ class TeacherPolicy:
     def comm_enabled(self) -> bool:
         return self.mode != "strong_no_comm"
 
+    @property
+    def recurrent(self) -> bool:
+        return isinstance(self.actor, StrongNoCommGRUActor)
+
     def init_hidden(self, batch_size: int = 1) -> torch.Tensor | None:
-        if isinstance(self.actor, StrongNoCommGRUActor):
+        if self.recurrent:
             return self.actor.init_hidden(batch_size=batch_size, device=self.device)
         return None
 
@@ -450,6 +454,10 @@ class TeacherPolicy:
             comm_l[0].detach().cpu().numpy().astype(np.float32),
             next_h,
         )
+
+    def remember(self, obs_i: np.ndarray | torch.Tensor, hidden: torch.Tensor | None) -> torch.Tensor | None:
+        """The memory after seeing `obs_i`, for steps in which somebody else plays. None for a policy without memory."""
+        return self._eval_logits(obs_i, hidden)[2] if self.recurrent else None
 
     @torch.no_grad()
     def value(self, s_full: np.ndarray | torch.Tensor) -> float:

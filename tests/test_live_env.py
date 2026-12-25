@@ -183,6 +183,31 @@ class SameAsTraining(unittest.TestCase):
                 # Message targets come from mechanisms.js, which rounds to 0.1 px.
                 np.testing.assert_allclose(mine[:, 358:], theirs[:, 358:], atol=1e-4)
 
+    def test_a_request_is_about_the_same_device_as_in_training(self):
+        """nearestGroupTarget(): group of every NEED sent along the reference, in the page and by TeacherComm."""
+        import batch_rollout as br
+        import gen_teacher_data as gtd
+
+        for lv in (5, 20):
+            for kw in ({"mechanism": "none"}, {"mechanism": "mech2", "theta": "A"}):
+                with self.subTest(level=lv, **kw):
+                    acts, conflict = REFS[str(lv)]["actions"][:100], cs.build_conflict_scenario(lv, seed=3, **kw)
+                    env, comm = POOL.open(0, lv, 1000 + lv, conflict=conflict), gtd.TeacherComm(lv, se.load_sidecar(lv), conflict)
+                    mine, sent = [], [[int(t % 12 == 0), int(t % 12 == 6)] for t in range(len(acts))]
+                    for t, a in enumerate(acts):
+                        for i, r in enumerate(le.ROLES):
+                            if sent[t][i]:
+                                near = comm._nearest_group(r, env.get_step_record())
+                                mine.append([t + 1, i, near[0] if near else -1])
+                        env.step(*a)
+                    env = POOL.open(0, lv, 1000 + lv)
+                    ep = env._call("c => window.__semaBatchRollout(null, c)", {
+                        "episodes": [{"seed": 0, "actions": acts, "commActions": sent, "conflict": conflict.to_js_config()}],
+                        "maxSteps": 300, "obsVersion": 2, "comm": True, "dagNodes": br.serialize_dag_nodes(lv)})["episodes"][0]
+                    theirs = [[t, who, g] for t, who, _cid, g in ep["messages"]]
+                    self.assertGreater(len(theirs), 8)
+                    self.assertEqual(theirs, [m for m in mine if m[0] < len(acts)][: len(theirs)])
+
     def test_restore_takes_back_what_the_fog_hid(self):
         import batch_rollout as br
         import gen_teacher_data as gtd
@@ -202,6 +227,63 @@ class SameAsTraining(unittest.TestCase):
         env.load_snapshot("m")
         self.assertEqual(env._seen, seen)
         self.assertEqual(look(0), first)
+
+    def test_teacher_with_a_memory_goes_back_with_the_game(self):
+        """oracle_comm_gru: watched while somebody else plays, rewound, asked twice, and never asked out of turn."""
+        import gen_teacher_data as gtd
+        import torch
+        import train_teacher as tt
+
+        lv = 5
+        torch.manual_seed(0)
+        policy = tt.TeacherPolicy(tt.OracleCommGRUActor(), mode="oracle_comm_gru",
+                                  metadata={"horizon": 450})
+        with tempfile.TemporaryDirectory() as tmp:         # through the loader that DAgger, data generation and VoI use
+            make = gtd.load_teacher(policy.save_checkpoint(Path(tmp) / "level_05.pt"), levels=(5,))
+            with self.assertRaisesRegex(SystemExit, "level_06"):
+                gtd.load_teacher(tmp, levels=(5, 6))       # a folder with one teacher per level
+            policy.metadata["level"] = 5
+            policy.save_checkpoint(Path(tmp) / "level_05.pt")
+            gtd.load_teacher(tmp, levels=(5,))
+            with self.assertRaisesRegex(SystemExit, "teacher of level 5"):
+                gtd.load_teacher(Path(tmp) / "level_05.pt", levels=(6,))
+        env = POOL.open(0, lv, 1000 + lv)
+        fn, _ = make(env, cs.ConflictConfig(level=lv))
+        q, acts, seen = sf.TaskQueue(), REFS[str(lv)]["actions"], []
+        look = env.teacher_obs
+        env.teacher_obs = lambda *a: seen.append(look(*a)) or seen[-1]
+        out = {}
+        for t in range(14):
+            env.push_ring(20)
+            for r in le.ROLES:
+                if t < 10:
+                    fn.observe(r, env.get_step_record(), q, t)
+                else:
+                    out[t, r] = fn(r, env.get_step_record(), q, t)
+            env.step(*acts[t])
+        self.assertAlmostEqual(seen[2 * 9][11], 1 - 9 / 450, places=5)       # the time left, by the limit of its training
+        # The network run over all observations at once gives what the steps gave.
+        obs = torch.tensor(seen, dtype=torch.float32).reshape(14, 2, -1).transpose(0, 1)
+        with torch.no_grad():
+            _, comm, _ = policy.actor(obs)
+        for t in range(10, 14):
+            for i, r in enumerate(le.ROLES):
+                torch.testing.assert_close(torch.from_numpy(out[t, r].comm_logits), comm[i, t], atol=1e-5, rtol=0)
+        end = env.carry
+        self.assertTrue(env.restore_ring(3))               # to the state of step 10, before the teacher looked at it
+        for t in range(10, 14):
+            for _ in range(2):                             # asked twice about a step: the same answer
+                for r in le.ROLES:
+                    again = fn(r, env.get_step_record(), q, t)
+                    self.assertTrue((again.comm_logits == out[t, r].comm_logits).all())
+            env.step(*acts[t])
+        for r in le.ROLES:
+            self.assertTrue(torch.equal(env.carry[r][2], end[r][2]))
+        env.step(0, 0)
+        with self.assertRaisesRegex(ValueError, "last saw step 13"):
+            fn("fb", env.get_step_record(), q, 15)
+        with self.assertRaisesRegex(ValueError, "needs `env`"):
+            gtd.make_teacher_policy_fn(policy, lv)
 
     def test_message_twin(self):
         """Level 20: Watergirl needs a platform; Fireboy moves it only if he gets the message."""
@@ -279,24 +361,45 @@ class EntryPoints(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 ckpt = Path(tmp) / "teacher.pt"
-                tt.TeacherPolicy.from_v8_blob(br.random_weights_v2(0)).save_checkpoint(ckpt, export_blob=False)
+                # Seed 1 gets nowhere. Seed 0 always jumps to the right, which on this level does lead 7 tiles further.
+                tt.TeacherPolicy.from_v8_blob(br.random_weights_v2(1)).save_checkpoint(ckpt, export_blob=False)
                 out = Path(tmp) / "out"
                 args = ["--teacher-ckpt", str(ckpt), "--base-url", f"http://127.0.0.1:{srv.server_port}/v1", "--levels", "6",
                         "--pages", "1", "--max-episodes", "1", "--target-steps", "1", "--seed", "1", "--out", str(out)]
                 self.assertEqual(dr.main(args), 0)
                 s = json.loads((out / "summary.json").read_text())
-                rows = [json.loads(x) for x in (out / "dagger_r1.jsonl").read_text().splitlines()]
+                log = [json.loads(x) for x in (out / "episodes.jsonl").read_text().splitlines()]
+                self.assertEqual((out / "dagger_r1.jsonl").read_text(), "")
                 with self.assertRaises(SystemExit):
                     dr.main(args)
         finally:
             srv.shutdown()
             srv.server_close()
-        self.assertGreater(s["recovery_steps"], 0)
-        self.assertEqual((s["samples"], len(rows)), (2 * s["recovery_steps"],) * 2)
-        self.assertEqual({r["source"] for r in rows}, {"stage2_dagger_r1"})
+        # An untrained teacher recovers nothing; what it did is counted by reason and leaves no samples.
+        self.assertGreater(s["takeovers"], 0)
+        self.assertEqual((s["accepted"], s["samples"], s["recovery_steps"]), (0, 0, 0))
+        self.assertGreater(s["rejected_steps"], 0)
+        self.assertEqual(s["reject_reasons"], {k: sum(k in x for r in log for x in r["reject_reasons"]) for k in s["reject_reasons"]})
+        self.assertGreaterEqual(sum(s["reject_reasons"].values()), s["takeovers"])
+        self.assertTrue(all({"trigger_resolved", "new_nodes", "path_gain_tiles"} <= set(c) for r in log for c in r["checks"]))
         images = [sum(p["type"] == "image_url" for m in b["messages"] if isinstance(m["content"], list) for p in m["content"])
                   for b in asked]
         self.assertEqual((images[0], images[2], asked[0]["action_space"]), (2, 4, "ccg10"))
+
+
+    def test_dagger_keeps_a_recovery(self):
+        """Level 20: the "VLM" stands still, the teacher is the reference; it gets on, and its steps become samples."""
+        import dagger_rewind as dr
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = dr.DaggerConfig(levels=(20,), max_rewinds_per_ep=1, max_vlm_steps=40, output_dir=tmp)
+            s = dr.collect_recoveries(cfg, lambda env, _c: (le.ref_action_teacher(20), None),
+                                      lambda _env, _seed: lambda role, rec, q, t: (0, None), pages=1, max_episodes=1)
+            rows = [json.loads(x) for x in (Path(tmp) / "dagger_r1.jsonl").read_text().splitlines()]
+            log = json.loads((Path(tmp) / "episodes.jsonl").read_text())
+        self.assertEqual((s["takeovers"], s["accepted"], s["teacher_outcomes"]), (1, 1, {"recovered": 1}), log)
+        self.assertEqual((s["samples"], len(rows), s["recovery_steps"], s["rejected_steps"]), (60, 60, 30, 0))
+        self.assertEqual({r["source"] for r in rows}, {"stage2_dagger_r1"})
 
 
 @unittest.skipIf(MISSING, MISSING)

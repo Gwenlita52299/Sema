@@ -260,7 +260,7 @@ def test_offline_critic_learns_the_value_beyond_the_step_limit():
         br = ve.BranchRollout(seed=0, rewards=[1.0] * 40, values=[0.0] * 40, dones=[False] * 39 + [not truncated], truncated=truncated,
                               s_tilde_steps=[s] * 40, s_tilde_start=s, tau_event=8)
         ev = ve.CalibrationEvent(event_id="e", level=5, sender="fb", emit_step=0, msg_text="", deliver_branches=[br], drop_branches=[br], delta_j_inf=0.0)
-        ve.run_offline_calibration_gate([ev], cfg=ve.VoIConfig(horizons=(8,), gamma=0.9), critic=critic, calibrate_critic_steps=300, critic_lr=1e-2)
+        ve.fit_offline_critic([ev], critic, steps=300, lr=1e-2, cfg=ve.VoIConfig(gamma=0.9))
         with torch.no_grad():
             return float(critic.value(torch.from_numpy(s)[None]).reshape(()))
 

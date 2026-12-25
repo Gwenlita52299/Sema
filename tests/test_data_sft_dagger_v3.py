@@ -666,8 +666,12 @@ def test_dagger_rewind_takeover_and_shard_merge(tmp_path):
         return (1, None) if role == "fb" else (0, None)  # FB runs left -> dies around t=15
 
     def safe_teacher(role, rec, q, t):
+        """FB stops at the lever (424, 660) and pulls it: alive at the time of the death, and one mechanism step further."""
+        x = rec["mechanisms"]["chars"]["fb"]["x"]
+        if role == "fb" and abs(x - 424.0) <= 24.0:
+            env.groups["3"] = 1
         probs = [0.01] * 10
-        probs[2 if role == "fb" else 0] = 0.91  # FB runs right away from trap
+        probs[1 if role == "fb" and x > 440.0 else 0] = 0.91
         return {"action_probs": probs, "comm_id": 0}
 
     cfg = dr.DaggerConfig(
@@ -688,7 +692,8 @@ def test_dagger_rewind_takeover_and_shard_merge(tmp_path):
     assert res["num_triggers"] == 1
     seg = res["segments"][0]
     assert seg.rewind_steps_actual == 12
-    assert seg.teacher_outcome == "recovered"
+    assert (seg.teacher_outcome, seg.reject_reasons) == ("recovered", [])
+    assert seg.checks["new_nodes"] == ["group3_on"] and seg.checks["trigger_detail"]["steps_past_death"] > 0
     assert seg.teacher_steps == 28
     assert len(res["recovery_samples"]) == 28 * 2  # both roles recorded with dual-scale + aligned CoT
 
@@ -717,20 +722,29 @@ def _right_teacher(role, rec, q, t):
 
 def test_dagger_goes_on_from_the_teachers_state(tmp_path):
     """A second failure right after a takeover must not rewind into the branch that was given up."""
-    seen_open = []
+    seen_open, far = [], [0.0]
+    env = MockSnapshotEnv(5)
+
+    def teacher(role, rec, q, t):
+        """Back in the corridor, and a mechanism step in each takeover."""
+        far[0] = 0.0
+        env.groups["0" if t < 28 else "2"] = 1
+        return _right_teacher(role, rec, q, t)
 
     def vlm(role, rec, q, t):
+        far[0] = 999.0                                                  # off the corridor all the time: fails every 5 steps
         seen_open.append((t, len(q.open)))
         return 0, "NEED red platform @3,3" if (t, role) == (0, "fb") else None
 
     cfg = dr.DaggerConfig(levels=(5,), recovery_steps=28, max_vlm_steps=80, max_rewinds_per_ep=2)
     res = dr.run_dagger_episode(
-        MockSnapshotEnv(5), vlm, _right_teacher, episode="ep", sidecar=_make_level5_sidecar(), frames_dir=tmp_path,
-        cfg=cfg, seed=7, dag_dist_fn=lambda lv, r, rec: 999.0,        # off the corridor all the time: fails every 5 steps
+        env, vlm, teacher, episode="ep", sidecar=_make_level5_sidecar(), frames_dir=tmp_path,
+        cfg=cfg, seed=7, dag_dist_fn=lambda lv, r, rec: far[0],
         conflict=cs.ConflictConfig(level=5, mechanism="mech1", private_delay_fb=25, delayed_role="fb"))
     first, second = res["segments"]
     assert (first.trigger.t, first.rewind_to_t, first.teacher_steps) == (5, 0, 28)
     assert (second.trigger.t, second.rewind_to_t) == (33, 28)
+    assert (first.checks["new_nodes"], second.checks["new_nodes"]) == (["group0_on"], ["group2_on"])
     ids = [s["id"] for s in res["recovery_samples"]]
     assert len(set(ids)) == len(ids) == 2 * 2 * 28
     assert {s["conflict"]["tau_priv"] for s in res["recovery_samples"]} == {25}
@@ -739,12 +753,11 @@ def test_dagger_goes_on_from_the_teachers_state(tmp_path):
 
 def test_dagger_success_of_the_teacher_is_not_the_vlms(tmp_path):
     env = MockSnapshotEnv(5)
-    step, n = env.step, [0]
+    step = env.step
 
     def step_to_success(a_fb, a_wg):
-        n[0] += 1
         rec = step(a_fb, a_wg)
-        if n[0] >= 15:
+        if env.t >= 10:
             rec = {**rec, "mechanisms": {**rec["mechanisms"], "terminal": "success"}}
         return rec
 
@@ -753,7 +766,117 @@ def test_dagger_success_of_the_teacher_is_not_the_vlms(tmp_path):
         env, _idle_vlm, _right_teacher, episode="ep", sidecar=_make_level5_sidecar(), frames_dir=tmp_path,
         cfg=dr.DaggerConfig(levels=(5,)), seed=7, dag_dist_fn=lambda lv, r, rec: 999.0)
     assert res["segments"][0].teacher_outcome == "success"
-    assert (res["vlm_outcome"], n[0]) == ("dag_corridor_deviation", 15)
+    assert res["segments"][0].reject_reasons == [] and len(res["recovery_samples"]) == 2 * 10
+    assert (res["vlm_outcome"], env.t) == ("dag_corridor_deviation", 10)
+
+
+# What counts as a recovery (user decision): nobody died, the trigger is gone, and the pair is further than at the snapshot.
+
+def _rec(fb=(420.0, 660.0), wg=(820.0, 860.0), groups=None, **fb_flags):
+    env = MockSnapshotEnv(5)
+    env.fb_pos, env.wg_pos = list(fb), list(wg)
+    env.groups.update(groups or {})
+    rec = env.get_step_record()
+    rec["mechanisms"]["chars"]["fb"].update(fb_flags)
+    return rec
+
+
+def _resolved(kind, states, *, t=5, role="fb", first_t=0, detail=None, **kw):
+    return dr.trigger_resolved(dr.FailureTrigger(kind, t, role, detail or {}), states, first_t, cfg=dr.DaggerConfig(levels=(5,)),
+                               level=5, sidecar=_make_level5_sidecar(), **kw)[0]
+
+
+def test_trigger_resolved_after_a_pool_death():
+    air, ground = _rec(grounded=False), _rec()
+    assert _resolved("pool_death", [air] * 5 + [ground])
+    assert not _resolved("pool_death", [ground] * 5)                    # stopped before the moment of the death
+    assert not _resolved("pool_death", [ground] * 5 + [air] * 3)        # beyond it, but still in the air: may fall in yet
+    assert _resolved("pool_death", [ground] * 5 + [air, ground, air])
+    assert not _resolved("pool_death", [ground] * 7 + [_rec(dying=True)])
+
+
+def test_trigger_resolved_after_a_softlock():
+    trapped = _rec(fb=(300.0, 850.0), groups={"3": 1})
+    assert not _resolved("softlock", [trapped])
+    assert _resolved("softlock", [trapped, _rec(groups={"3": 1})]) and _resolved("softlock", [_rec(fb=(300.0, 850.0))])
+
+
+def test_trigger_resolved_back_in_the_corridor():
+    dist = lambda lv, r, rec: rec["mechanisms"]["chars"][r]["x"]  # noqa: E731 - the threshold is 256
+    assert _resolved("dag_corridor_deviation", [_rec(fb=(400.0, 0.0)), _rec(fb=(256.0, 0.0))], dag_dist_fn=dist)
+    assert not _resolved("dag_corridor_deviation", [_rec(fb=(100.0, 0.0)), _rec(fb=(257.0, 0.0))], dag_dist_fn=dist)
+
+
+def test_trigger_resolved_out_of_a_stall():
+    at = {"pos": [420.0, 660.0]}
+    away, back = _rec(fb=(444.0, 660.0)), _rec(fb=(440.0, 660.0))
+    assert _resolved("stall_no_help", [back, away], detail=at)
+    assert not _resolved("stall_no_help", [away, back], detail=at)      # it moved, and is back where it was stuck
+    assert not _resolved("stall_no_help", [_rec(wg=(100.0, 860.0))], detail=at)      # the other one moved
+
+
+def test_progress_since_the_snapshot():
+    start = _rec(fb=(200.0, 860.0))
+    p = dr.SnapshotProgress(5, start, frozenset(), {})
+    for x in (201.0, 199.0, 200.0, 201.0, 200.0):                       # on the spot
+        p.update(_rec(fb=(x, 860.0)))
+    assert p.new_nodes == [] and abs(p.gain(5)) < 1.0
+    # A lever counts, also if it goes back; one that was done before the snapshot does not.
+    p.update(_rec(fb=(200.0, 860.0), groups={"3": 1}))
+    p.update(start)
+    assert p.new_nodes == ["group3_on"]
+    q = dr.SnapshotProgress(5, start, frozenset({"group3_on"}), {})
+    q.update(_rec(fb=(200.0, 860.0), groups={"3": 1}))
+    assert q.new_nodes == []
+    # Nearer to the lever at (424, 660): the gain is the worst of the last states, so one state is not enough.
+    near = _rec(fb=(420.0, 660.0))
+    r = dr.SnapshotProgress(5, start, frozenset(), {})
+    r.update(near)
+    r.update(start)
+    assert r.gain(1) == pytest.approx(0.0) and r.gain(2) == pytest.approx(0.0)
+    r.update(near), r.update(near)
+    assert r.gain(2) > 6.0 and r.gain(3) == pytest.approx(0.0)
+    # Both count: what one gains the other must not lose.
+    w = dr.SnapshotProgress(5, _rec(fb=(200.0, 860.0), wg=(130.0, 860.0)), frozenset(), {})
+    w.update(_rec(fb=(420.0, 660.0), wg=(820.0, 860.0)))
+    assert w.gain(1) < 0
+
+
+@pytest.mark.parametrize("teacher_action, reasons", [(0, ["trigger_not_resolved", "no_progress"]), (4, ["no_progress"])])
+def test_alive_without_progress_is_no_recovery(tmp_path, teacher_action, reasons):
+    """The VLM stands still and so does the teacher, or it walks off to nowhere: both survive, neither is a recovery."""
+    env = MockSnapshotEnv(5)
+    env.activate_group2_when_wg_moves_left = False
+
+    def teacher(role, rec, q, t):
+        return {"action_probs": [0.91 if a == (teacher_action if role == "fb" else 0) else 0.01 for a in range(10)], "comm_id": 0}
+
+    res = dr.run_dagger_episode(
+        env, _idle_vlm, teacher, episode="ep", sidecar=_make_level5_sidecar(), frames_dir=tmp_path,
+        cfg=dr.DaggerConfig(levels=(5,), max_rewinds_per_ep=1, max_vlm_steps=60), seed=7, dag_dist_fn=lambda lv, r, rec: 0.0)
+    seg = res["segments"][0]
+    assert (seg.trigger.trigger_type, seg.teacher_outcome, seg.reject_reasons) == ("stall_no_help", "rejected", reasons)
+    assert seg.samples == [] == res["recovery_samples"] and seg.teacher_steps == 30
+
+
+@pytest.mark.parametrize("how", ["death", "softlock"])
+def test_a_takeover_that_ends_badly_is_counted_as_such(tmp_path, how):
+    env = MockSnapshotEnv(5)
+    if how == "death":
+        env.death_at_x_lt = 300.0
+    else:                                                               # below the ledge with the blue lever pulled
+        env.fb_pos = [700.0, 850.0]
+        env.groups["3"] = 1
+
+    def teacher(role, rec, q, t):
+        return {"action_probs": [0.91 if a == (1 if role == "fb" else 0) else 0.01 for a in range(10)], "comm_id": 0}
+
+    res = dr.run_dagger_episode(
+        env, _idle_vlm, teacher, episode="ep", sidecar=_make_level5_sidecar(), frames_dir=tmp_path,
+        cfg=dr.DaggerConfig(levels=(5,)), seed=7, dag_dist_fn=lambda lv, r, rec: 0.0)
+    assert len(res["segments"]) == 1                                    # the level is over
+    seg = res["segments"][0]
+    assert (seg.teacher_outcome, seg.reject_reasons, seg.samples) == (how, [how], [])
 
 
 def test_dagger_private_freeze_is_not_a_stall():

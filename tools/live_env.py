@@ -105,6 +105,7 @@ class LiveGameEnv:
         self._rec: dict[str, Any] | None = None
         self._frames: dict[str, tuple[bytes, bytes]] | None = None
         self._seen: dict[str, Any] = {}                    # role -> mechanism groups as it last saw them (fog)
+        self.carry: dict[str, Any] = {}                    # what a policy remembers (a GRU state); replace, never modify
         self._named: dict[str, tuple] = {}
         self._ring: deque[tuple] = deque()
 
@@ -171,10 +172,10 @@ class LiveGameEnv:
     # ---------------------------------------------------------------- snapshots
 
     def _memo(self) -> tuple:
-        return self.steps_done, self._rec, self._frames, self._seen
+        return self.steps_done, self._rec, self._frames, self._seen, self.carry
 
     def _recall(self, memo: tuple) -> None:
-        self.steps_done, self._rec, self._frames, self._seen = memo
+        self.steps_done, self._rec, self._frames, self._seen, self.carry = memo
         self.restores += 1
 
     def save_snapshot(self, key: str) -> Any:

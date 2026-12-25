@@ -243,7 +243,7 @@ def play_teacher(c: dict[str, Any], specs: list[tuple[str, em.MatrixCellSpec, in
     if not todo:
         return done
     threads = torch.get_num_threads()
-    make = gtd.load_teacher(c["teacher"], max_steps=c["cap"] or 300)
+    make = gtd.load_teacher(c["teacher"], levels={spec.level for _, spec, _ in todo}, max_steps=c["cap"] or 300)
     try:
         with live_env.LivePool(1) as pool:
             for name, spec, k in todo:

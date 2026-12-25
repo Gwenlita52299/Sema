@@ -108,8 +108,11 @@ def check(run: Path) -> list[tuple[str, bool, str]]:
     cuts = log("play.serve").count("reasoning cut")
     out.append(("play", legal and ep["steps"] > 0, f"L{ep['level']} 走 {ep['steps']} 步，{2 * ep['steps']} 次请求，其中 {cuts} 次思考段被截断并补上 </think>，错误 {ep['errors']}"))
     d = js("dagger/summary.json")
-    out.append(("dagger", d["samples"] > 0 and d["not_for_training"] and not d["failed_loads"],
-                f"{d['episodes']} 局，触发 {d['triggers']}，接管 {d['recovery_steps']} 步，{d['samples']} 条纠偏样本"))
+    # The teacher is untrained: a takeover has to happen, and what is no recovery has to be counted and leave no samples.
+    out.append(("dagger", d["takeovers"] > 0 and d["samples"] == 2 * d["recovery_steps"] and d["not_for_training"] and not d["failed_loads"]
+                and (d["accepted"] == d["takeovers"] or bool(d["reject_reasons"])),
+                f"{d['episodes']} 局，触发 {d['triggers']}，接管 {d['takeovers']} 次，合格 {d['accepted']} 次，{d['samples']} 条纠偏样本，"
+                f"拒绝 {d['rejected_steps']} 步，原因 {d['reject_reasons']}"))
     m = js("merged/merged_r1_merge_summary.json")
     a = last_json(log("check_merged"), "audited_chunks")
     out.append(("merge", m["recovery_samples"] == s["twin_samples"] + d["samples"] and a.get("audited_chunks", 0) > 0
@@ -120,7 +123,7 @@ def check(run: Path) -> list[tuple[str, bool, str]]:
     hs = sorted((v.get("gate") or {}).get("per_horizon") or {})
     out.append(("voi", v["not_for_conclusions"] and hs == sorted(["8", "32", "64", "tau_event"])
                 and fit["critic_loss_total"] < fit["critic_loss_initial"],
-                f"{v['events']} 个事件（{v['events_with_effect']} 个 ΔJ≠0），H={hs}，Critic 损失 {fit['critic_loss_initial']:.3f} → {fit['critic_loss_total']:.3f}"))
+                f"{v['events']} 个事件，结论“{v['gate']['verdict']}”（{v['events_with_effect']} 个 ΔJ≠0），H={hs}，Critic 损失 {fit['critic_loss_initial']:.3f} → {fit['critic_loss_total']:.3f}"))
     return out
 
 

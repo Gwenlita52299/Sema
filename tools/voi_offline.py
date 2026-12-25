@@ -10,8 +10,9 @@ random numbers in both branches: they are a function of (xi_k, step, role), so t
 Rewards are the DAG-PBRS team rewards from the engine's mechanisms; Delta J_inf is the difference of the returns of the
 whole branches. A branch cut off by --max-steps counts as ending with value 0.
 
-The critic is fitted on one part of the episodes and the horizons are scored on the others: scored on the events it was
-fitted to, a critic looks right about any of them. With one episode there is nothing left to score, and the result says so.
+The critic is fitted on a quarter of the episodes, H* is chosen on another quarter, and the gate is scored on the rest: on
+the events it was fitted to, a critic looks right about any horizon. A verdict needs 200 scored messages with Delta J != 0
+from 12 training levels, i.e. about 400 in all; with less the result says that the sample is too small.
 Finished episodes are kept in <out>/episodes, so a run that stops half way continues.
 """
 from __future__ import annotations
@@ -256,26 +257,33 @@ def compare_terminal_potential(events: list[ve.CalibrationEvent], played: list[d
     }
 
 
+def split_episodes(events: list[ve.CalibrationEvent]) -> dict[str, list[ve.CalibrationEvent]]:
+    """Whole episodes to fit the critic (1/4), choose H* (1/4) and score (1/2). The episodes of a level go round the parts,
+    each level starting at another one, so that every part gets as many levels as there are episodes for."""
+    level_of = {e.episode: e.level for e in events}
+    levels = sorted(set(level_of.values()))
+    part, seen = {}, dict.fromkeys(levels, 0)
+    for ep in sorted(level_of):
+        lv = level_of[ep]
+        part[ep] = ("fit", "select", "score", "score")[(levels.index(lv) + seen[lv]) % 4]
+        seen[lv] += 1
+    return {k: [e for e in events if part[e.episode] == k] for k in ("fit", "select", "score")}
+
+
 def calibrate(events: list[ve.CalibrationEvent], *, steps: int, seed: int) -> tuple[dict[str, Any], cc.CCGPrivilegedCritic]:
     torch.manual_seed(seed)
     critic = cc.CCGPrivilegedCritic()
-    episodes = sorted({e.event_id.split("/")[0] for e in events})
-    fit_eps = set(episodes[::2])
-    fit = [e for e in events if e.event_id.split("/")[0] in fit_eps]
-    score = [e for e in events if e.event_id.split("/")[0] not in fit_eps]
-    fitted = ve.run_offline_calibration_gate(fit, critic=critic, calibrate_critic_steps=steps)
-    res: dict[str, Any] = {
-        "events": len(events), "episodes": len(episodes),
-        "critic": {"fitted_on_events": len(fit), **fitted.critic_metrics},
-        "on_fitted_events": fitted.to_dict()["per_horizon"],
-    }
-    if score:
-        for e in score:
-            e.deliver_branches = [ve._rescore_branch_with_critic(b, critic) for b in e.deliver_branches]
-            e.drop_branches = [ve._rescore_branch_with_critic(b, critic) for b in e.drop_branches]
-        res["gate"] = ve.run_offline_calibration_gate(score).to_dict()
-    else:
-        res["gate"] = None                                 # every event was used to fit the critic
+    parts = split_episodes(events)
+    res: dict[str, Any] = {"events": len(events), "episodes": len({e.episode for e in events})}
+    if all(parts.values()):
+        gate = ve.run_offline_calibration_gate(parts["score"], select_events=parts["select"], fit_events=parts["fit"],
+                                               critic=critic, calibrate_critic_steps=steps)
+        res["gate"], metrics = gate.to_dict(), gate.critic_metrics
+    else:                                                  # not enough episodes for three parts: the critic only
+        res["gate"] = None
+        metrics = ve.fit_offline_critic(parts["fit"] or events, critic, steps=steps)
+    res["critic"] = {"fitted_on_events": len(parts["fit"] or events), **metrics}
+    res["split"] = {k: sorted({e.episode for e in v}) for k, v in parts.items()}
     return res, critic
 
 
@@ -311,7 +319,7 @@ def main(argv: list[str] | None = None) -> int:
 
     unusable = a.smoke_ref_comm
     if a.teacher_ckpt:
-        make_teacher = gtd.load_teacher(a.teacher_ckpt, max_steps=a.max_steps)
+        make_teacher = gtd.load_teacher(a.teacher_ckpt, max_steps=a.max_steps, levels=a.levels)
         unusable = make_teacher.not_for_training
     elif a.smoke_ref_comm:
         make_teacher = gtd._smoke_comm_teacher
@@ -352,17 +360,17 @@ def main(argv: list[str] | None = None) -> int:
     res: dict[str, Any] = {"not_for_conclusions": unusable, "holdout_touched": 0, "episodes_played": [without_logs(d["info"]) for d in done]}
     if events:
         fit, critic = calibrate(events, steps=a.critic_steps, seed=a.seed)
-        torch.save({"state_dict": critic.state_dict(), "not_for_training": unusable, "terminal_potential": a.terminal_potential,
+        torch.save({"state_dict": critic.state_dict(), "not_for_training": unusable, "fitted_on_episodes": sorted(getattr(critic, "fitted_on_episodes", ())),
+                    "terminal_potential": a.terminal_potential,
                     "prompt_style": a.prompt_style if a.base_url else None},
                    a.out / "critic.pt")
         res["terminal_potential"] = compare_terminal_potential(events, res["episodes_played"], a.terminal_potential, critic)
         # Messages that change nothing (most ACKs) have Delta J = 0 and do not count for the sign accuracy.
-        res["events_with_effect"] = sum(abs(e.delta_j_inf) > 1e-9 for e in events)
-        if unusable:                                       # the gate has no minimum sample: two events can "pass" it
-            for h in (*fit["on_fitted_events"].values(), *((fit["gate"] or {}).get("per_horizon") or {}).values()):
+        res["events_with_effect"] = sum(abs(e.delta_j_inf) > ve.EFFECT_EPS for e in events)
+        if unusable and fit["gate"]:                       # no verdict from a stand-in policy, however many events
+            fit["gate"].update(passed=None, verdict="试跑数据，未判定")
+            for h in fit["gate"]["per_horizon"].values():
                 h["passes_gate"] = None
-            if fit["gate"]:
-                fit["gate"]["passed"] = None
         res.update(fit, messages=[{
             "event": e.event_id, "msg": e.msg_text, "delta_j_inf": round(e.delta_j_inf, 4),
             "truncated_branches": sum(b.truncated for b in e.deliver_branches + e.drop_branches), "mech_gain": e.mech_completed_gain,

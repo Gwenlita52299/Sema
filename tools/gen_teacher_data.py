@@ -385,19 +385,26 @@ class TeacherComm:
         }
 
     def _nearest_group(self, role: str, rec: dict[str, Any]) -> tuple[int, tuple[float, float]] | None:
-        """nearestGroupTarget() of batch_rollout.js: the nearest device with a group that `role` can see."""
+        """nearestGroupTarget() of batch_rollout.js: the nearest gate that `role` can see, else the nearest button."""
         pos = mv._char_pos(rec, role)
         if pos is None:
             return None
         fog = self.conflict_cfg.fog_radius_px if self.conflict_cfg is not None and self.conflict_cfg.fog_enabled else math.inf
-        best, best_d = None, math.inf
+        best, best_d, gate = None, math.inf, False
         for d in (rec.get("mechanisms") or {}).get("devices") or ():
-            if d.get("g") is None or d.get("x") is None:
+            at = (d.get("x"), d.get("y"))
+            if at[0] is None:                              # buttons and levers have no sprite position; the id has the place
+                at = (str(d.get("id") or "").partition("@")[2].split(",") + [None])[:2]
+            if d.get("g") is None or not at[0] or at[1] is None:
                 continue
             m = re.match(r"\s*([+-]?\d+)", str(d["g"]))
-            dist = math.hypot(float(d["x"]) - pos[0], float(d["y"]) - pos[1])
-            if m and dist <= fog and dist < best_d:
-                best, best_d = (int(m.group(1)), (float(d["x"]), float(d["y"]))), dist
+            xy = (float(at[0]), float(at[1]))
+            dist = math.hypot(xy[0] - pos[0], xy[1] - pos[1])
+            is_gate = not d.get("trig")
+            if not m or dist > fog or (gate and not is_gate):
+                continue
+            if dist < best_d or (is_gate and not gate):
+                best, best_d, gate = (int(m.group(1)), xy), dist, is_gate
         return best
 
     def _target(self, task: dict[str, Any]) -> tuple[int | None, tuple[float, float]]:
@@ -431,6 +438,10 @@ def make_teacher_policy_fn(
 
     With `env` (a `live_env.LiveGameEnv`) observation and safety mask come from the page, i.e. from the code the teacher
     was trained with. The Python versions used otherwise are approximations for tests without a browser.
+
+    What the teacher saw before counts: the groups it knows under fog, and the GRU state of `oracle_comm_gru`. Both are
+    kept in `env` and go back with its snapshots. In steps that somebody else plays call `fn.observe(role, rec, q, t)`;
+    a teacher with a GRU refuses to act if it missed a step.
     """
     lv = assert_train_level(level)
     dag = dp.get_dag_pbrs(lv)
@@ -438,17 +449,47 @@ def make_teacher_policy_fn(
     if comm is None:
         comm = TeacherComm(lv, se.load_sidecar(lv), conflict_cfg)
 
+    recurrent = bool(getattr(teacher_policy, "recurrent", False))
+    if recurrent and env is None:
+        raise ValueError("a teacher with a memory needs `env`: its state has to go back with the snapshots of the game")
+
     if env is not None:
         import batch_rollout as br
 
         dag_nodes = br.serialize_dag_nodes(lv)
 
-        def _live_fn(role: str, step_rec: dict[str, Any], q: sf.TaskQueue, t: int) -> Any:
+        def _look(role: str, step_rec: dict[str, Any], q: sf.TaskQueue, t: int) -> list[float]:
             if step_rec is not env.get_step_record():
                 raise ValueError("the live teacher can only be asked about the current state of the game")
-            obs = env.teacher_obs(role, t, comm.page_queue(q), dag_nodes, max_steps)
-            return teacher_policy.act(obs, greedy=True, safety_mask=env.safety_mask(role) if use_safety_mask else None)
+            return env.teacher_obs(role, t, comm.page_queue(q), dag_nodes, max_steps)
 
+        def _memory(role: str) -> Any:
+            """The GRU state before the current step. Asking twice about one step does not advance it twice."""
+            n = env.steps_done
+            last, before, after = env.carry.get(role, (-1, None, teacher_policy.init_hidden()))
+            if last == n:
+                return before
+            if last != n - 1:
+                raise ValueError(f"the recurrent teacher ({role}) is asked at step {n} but last saw step {last}")
+            return after
+
+        def _live_fn(role: str, step_rec: dict[str, Any], q: sf.TaskQueue, t: int) -> Any:
+            obs = _look(role, step_rec, q, t)
+            mask = env.safety_mask(role) if use_safety_mask else None
+            if not recurrent:
+                return teacher_policy.act(obs, greedy=True, safety_mask=mask)
+            h = _memory(role)
+            out = teacher_policy.act(obs, greedy=True, safety_mask=mask, hidden=h)
+            env.carry = {**env.carry, role: (env.steps_done, h, out.hidden)}
+            return out
+
+        def _observe(role: str, step_rec: dict[str, Any], q: sf.TaskQueue, t: int) -> None:
+            obs = _look(role, step_rec, q, t)
+            if recurrent:
+                h = _memory(role)
+                env.carry = {**env.carry, role: (env.steps_done, h, teacher_policy.remember(obs, h))}
+
+        _live_fn.observe = _observe
         return _live_fn
 
     def _fn(role: str, step_rec: dict[str, Any], q: sf.TaskQueue, t: int) -> Any:
@@ -1594,24 +1635,49 @@ def write_dataset_shards(
 TeacherFactory = Callable[[Any, cs.ConflictConfig], tuple[Callable[..., Any], Callable[..., Any] | None]]
 
 
-def load_teacher(ckpt: str | Path, *, device: str = "cpu", max_steps: int = 300) -> TeacherFactory:
-    """The Stage 0.5 checkpoint as a factory of per-episode teachers."""
+def load_teacher(ckpt: str | Path, *, levels: Sequence[int], device: str = "cpu", max_steps: int = 300) -> TeacherFactory:
+    """Stage 0.5 checkpoints as a factory of per-episode teachers.
+
+    `ckpt` is one checkpoint, or a folder like experiments/stage05/teachers/oracle_comm_gru with a `level_XX.pt` for every
+    level: Stage 0.5 trains one teacher per level, and one that names its level is refused on any other. `levels`: those
+    it will be asked about; refused now rather than in the middle of a run if one of them has no teacher.
+
+    One of the teacher's inputs is the time left, 1 - t / limit. The limit is the one it was trained with (`horizon` in the
+    checkpoint, different per level); `max_steps` is for checkpoints that do not say.
+    """
     import torch
     import train_teacher as tt
 
-    torch.set_num_threads(1)                               # one thread per page is enough for a small MLP
-    policy = tt.TeacherPolicy.from_checkpoint(ckpt, device=device)
-    if not policy.comm_enabled:
-        raise SystemExit(f"{ckpt} is a {policy.mode} teacher: it sends no messages and needs a hidden state; use oracle_comm")
-    if policy.obs_dim != tobs.OBS_DIM_V2:
-        raise SystemExit(f"{ckpt} takes {policy.obs_dim} inputs, not the {tobs.OBS_DIM_V2} of the Stage 0.5 observation")
+    torch.set_num_threads(1)                               # one thread per page is enough for a small network
+    policies: dict[Path, Any] = {}
+
+    def policy_for(level: int) -> Any:
+        path = Path(ckpt) / f"level_{int(level):02d}.pt" if Path(ckpt).is_dir() else Path(ckpt)
+        if path not in policies:
+            if not path.exists():
+                raise SystemExit(f"no teacher {path}")
+            policy = tt.TeacherPolicy.from_checkpoint(path, device=device)
+            if not policy.comm_enabled:
+                raise SystemExit(f"{path} is a {policy.mode} teacher: it sends no messages; use oracle_comm or oracle_comm_gru")
+            if policy.obs_dim != tobs.OBS_DIM_V2:
+                raise SystemExit(f"{path} takes {policy.obs_dim} inputs, not the {tobs.OBS_DIM_V2} of the Stage 0.5 observation")
+            policies[path] = policy
+        policy = policies[path]
+        if int(policy.metadata.get("level") or level) != int(level):
+            raise SystemExit(f"{path} is the teacher of level {policy.metadata['level']}, not of level {level}")
+        return policy
+
+    for lv in levels:
+        policy_for(lv)
 
     def make(env: Any, conflict: cs.ConflictConfig):
+        policy = policy_for(env.level)
         comm = TeacherComm(env.level, se.load_sidecar(env.level), conflict)
-        fn = make_teacher_policy_fn(policy, env.level, conflict_cfg=conflict, max_steps=max_steps, comm=comm, env=env)
+        fn = make_teacher_policy_fn(policy, env.level, conflict_cfg=conflict, comm=comm, env=env,
+                                    max_steps=int(policy.metadata.get("horizon") or max_steps))
         return fn, comm.header
 
-    make.not_for_training = bool(policy.metadata.get("not_for_training"))
+    make.not_for_training = any(p.metadata.get("not_for_training") for p in policies.values())
     return make
 
 
@@ -1789,7 +1855,7 @@ def _join_episodes(out: Path, rows: list[dict[str, Any]], cfg: DataGenConfig, *,
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--teacher-ckpt", help="path to frozen Stage 0.5 privileged teacher checkpoint")
+    ap.add_argument("--teacher-ckpt", help="frozen Stage 0.5 teacher, or a folder with one level_XX.pt per level")
     ap.add_argument("--levels", type=int, nargs="*", default=list(TRAIN_LEVELS))
     ap.add_argument("--target-steps", type=int, default=250_000)
     ap.add_argument("--target-twins", type=int, default=6_000)
@@ -1832,7 +1898,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.smoke_ref or a.smoke_ref_comm:
         make_teacher = _smoke_comm_teacher if a.smoke_ref_comm else _smoke_teacher
     elif a.teacher_ckpt:
-        make_teacher = load_teacher(a.teacher_ckpt, device=a.device, max_steps=cfg.max_steps_per_ep)
+        make_teacher = load_teacher(a.teacher_ckpt, device=a.device, max_steps=cfg.max_steps_per_ep, levels=cfg.levels)
     else:
         raise SystemExit("--teacher-ckpt is required (or --smoke-ref to test the pipeline without a teacher)")
     summary = generate_dataset(cfg, make_teacher, smoke=a.smoke_ref or a.smoke_ref_comm, keep_failed=a.keep_failed,
