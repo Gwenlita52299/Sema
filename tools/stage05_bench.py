@@ -48,12 +48,12 @@ async def run_level(level: int, teachers: Path) -> dict:
             if not path.exists():
                 continue
             pol = tt.TeacherPolicy.from_checkpoint(path, device="cpu")
-            comm, temp = fam == "oracle_comm", float(pol.metadata["temperature"])
+            comm, temp = fam in s5.COMM, float(pol.metadata["temperature"])
             sel = json.loads(path.with_suffix(".json").read_text())
             out["families"][fam] = {"selection": sel["best"], "steps": sel["history"][-1]["steps"], "temperature": temp,
                                     "episodes": await s5.evaluate(env, pol.actor, comm, N_EPISODES, TEST_SEED0, temp)}
             if comm:
-                out["families"]["cut"] = {"episodes": await s5.evaluate(env, pol.actor, False, N_EPISODES, TEST_SEED0, temp)}
+                out["families"][fam + " cut"] = {"episodes": await s5.evaluate(env, pol.actor, False, N_EPISODES, TEST_SEED0, temp)}
     return out
 
 
@@ -61,8 +61,12 @@ def wins(level: dict, family: str, mech: str) -> np.ndarray:
     return np.array([e["win"] for e in level["families"][family]["episodes"][mech]], float)
 
 
-def strong(level: dict) -> str:
-    return max(("no_comm_gru", "no_comm_mlp"), key=lambda f: level["families"][f]["selection"])
+NO_COMM = tuple(f for f in s5.FAMILIES if f not in s5.COMM)
+
+
+def better(level: dict, of: tuple[str, ...]) -> str:
+    """The family of one side that did better in model selection, i.e. on other seeds than those of the table."""
+    return max(of, key=lambda f: level["families"][f]["selection"])
 
 
 def bootstrap(diffs: list[np.ndarray], n: int = 4000, seed: int = 0) -> tuple[float, float]:
@@ -75,31 +79,31 @@ def bootstrap(diffs: list[np.ndarray], n: int = 4000, seed: int = 0) -> tuple[fl
 def summarise(levels: list[dict], solved_at: float = 0.9) -> dict:
     rows = []
     for L in levels:
-        nc = strong(L)
-        row = {"level": L["level"], "control": cs.is_independent_control(L["level"]), "strong_no_comm": nc}
+        nc, orc = better(L, NO_COMM), better(L, s5.COMM)
+        row = {"level": L["level"], "control": cs.is_independent_control(L["level"]), "strong_no_comm": nc, "oracle": orc}
         for m in MECHS:
-            j = {f: float(wins(L, f, m).mean()) for f in ("oracle_comm", "no_comm_gru", "no_comm_mlp", "cut")}
-            row[m] = {**j, "strong": j[nc], "delta": j["oracle_comm"] - j[nc],
-                      "msgs": float(np.mean([e["msgs"] for e in L["families"]["oracle_comm"]["episodes"][m]]))}
+            j = {f: float(wins(L, f, m).mean()) for f in s5.FAMILIES}
+            row[m] = {**j, "best_oracle": j[orc], "cut": float(wins(L, orc + " cut", m).mean()), "strong": j[nc], "delta": j[orc] - j[nc],
+                      "msgs": float(np.mean([e["msgs"] for e in L["families"][orc]["episodes"][m]]))}
         rows.append(row)
     summary = {}
     for m in MECHS:
         for name, pick in (("cooperative", lambda r: not r["control"]), ("controls", lambda r: r["control"]),
-                           ("cooperative, solved", lambda r: not r["control"] and r[m]["oracle_comm"] >= solved_at)):
+                           ("cooperative, solved", lambda r: not r["control"] and r[m]["best_oracle"] >= solved_at)):
             sel = [(r, L) for r, L in zip(rows, levels) if pick(r)]
             if not sel:
                 continue
-            d = [wins(L, "oracle_comm", m) - wins(L, r["strong_no_comm"], m) for r, L in sel]
+            d = [wins(L, r["oracle"], m) - wins(L, r["strong_no_comm"], m) for r, L in sel]
             summary[f"{m} | {name}"] = {
-                "levels": len(sel), "oracle": float(np.mean([r[m]["oracle_comm"] for r, _ in sel])),
+                "levels": len(sel), "oracle": float(np.mean([r[m]["best_oracle"] for r, _ in sel])),
                 "strong_no_comm": float(np.mean([r[m]["strong"] for r, _ in sel])), "delta": float(np.mean([x.mean() for x in d])),
                 "ci95": bootstrap(d), "cut": float(np.mean([r[m]["cut"] for r, _ in sel])),
                 "msgs": float(np.mean([r[m]["msgs"] for r, _ in sel]))}
-    solved = [r["level"] for r in rows if r["none"]["oracle_comm"] >= solved_at]
+    solved = [r["level"] for r in rows if r["none"]["best_oracle"] >= solved_at]
     co = lambda m: summary[f"{m} | cooperative"]["delta"]  # noqa: E731
     gates = {
         "teacher wins >= 90% on every training level (nominal)": len(solved) == len(dp.TRAIN_LEVELS),
-        "teacher mean win rate >= 90% (nominal)": float(np.mean([r["none"]["oracle_comm"] for r in rows])) >= 0.9
+        "teacher mean win rate >= 90% (nominal)": float(np.mean([r["none"]["best_oracle"] for r in rows])) >= 0.9
         and len(rows) == len(dp.TRAIN_LEVELS),
         "levels 1-8 all won": all(lv in solved for lv in CORE),
         "Delta J_oracle >= +25% mech1": co("mech1") >= 0.25, "Delta J_oracle >= +25% mech2": co("mech2") >= 0.25,
@@ -115,12 +119,11 @@ def markdown(rep: dict) -> str:
     for k, s in rep["summary"].items():
         o.append(f"| {k.replace(' | ', ' · ')} | {s['levels']} | {s['oracle']:.3f} | {s['strong_no_comm']:.3f} | {s['delta']:+.3f} | "
                  f"[{s['ci95'][0]:+.3f}, {s['ci95'][1]:+.3f}] | {s['cut']:.3f} | {s['msgs']:.1f} |")
-    o += ["", "Per level: oracle / no-comm GRU / no-comm MLP / oracle with messages cut; * = strong no-comm family.", "",
+    o += ["", "Per level: oracle MLP / oracle GRU / no-comm MLP / no-comm GRU / best oracle with messages cut; * = chosen for its side in model selection.", "",
           "| level | nominal | mech1 | mech2 | ΔJ mech1 | ΔJ mech2 |", "|--:|---|---|---|--:|--:|"]
     for r in rep["rows"]:
-        star = {f: "*" if r["strong_no_comm"] == f else "" for f in ("no_comm_gru", "no_comm_mlp")}
-        cell = lambda m: (f"{r[m]['oracle_comm']:.2f} / {r[m]['no_comm_gru']:.2f}{star['no_comm_gru']} / "  # noqa: E731
-                          f"{r[m]['no_comm_mlp']:.2f}{star['no_comm_mlp']} / {r[m]['cut']:.2f}")
+        cell = lambda m: " / ".join([f"{r[m][f]:.2f}{'*' if f in (r['oracle'], r['strong_no_comm']) else ''}"  # noqa: E731
+                                     for f in ("oracle_comm", "oracle_comm_gru", "no_comm_mlp", "no_comm_gru")] + [f"{r[m]['cut']:.2f}"])
         o.append(f"| {r['level']}{' (control)' if r['control'] else ''} | {cell('none')} | {cell('mech1')} | {cell('mech2')} | "
                  f"{r['mech1']['delta']:+.2f} | {r['mech2']['delta']:+.2f} |")
     return "\n".join(o) + "\n"
@@ -144,7 +147,7 @@ def main() -> int:
     have = [lv for lv in dp.TRAIN_LEVELS if all((a.teachers / f / f"level_{lv:02d}.pt").exists() for f in s5.FAMILIES)]
     missing = sorted(set(dp.TRAIN_LEVELS) - set(have))
     if missing:
-        print(f"WARNING: levels without all three teachers are left out: {missing}")
+        print(f"WARNING: levels without all four teachers are left out: {missing}")
     levels = asyncio.run(run_all(have, a.teachers, a.jobs))
     rep = summarise(levels)
     a.out.mkdir(parents=True, exist_ok=True)

@@ -123,6 +123,21 @@ class Stage05Kernel(unittest.TestCase):
                 np.testing.assert_allclose(e["obs"][0], way["obs"][env.starts[k]["t0"]], atol=1e-3)
         self.run_env(4, fn)
 
+    def test_the_recurrent_oracle_plays_the_same_in_the_page(self):
+        """Actions and messages of oracle_comm_gru: log-probabilities of the kernel against PyTorch, messages arriving."""
+        async def fn(env):
+            learner = s5.Learner("oracle_comm_gru")
+            ep = (await env.play(learner.weights(), [{"seed": 3, "maxLen": 60}], comm=True))[0]
+            actor = s5.merged(learner.actor, learner.k, learner.c)
+            with torch.no_grad():
+                la, lc, _ = actor(torch.from_numpy(ep["obs"].copy()).transpose(0, 1))
+            for logits, acts, lp in ((la, ep["actions"], ep["logp"]), (lc, ep["commActions"], ep["commLogp"])):
+                want = torch.log_softmax(logits, -1).transpose(0, 1).gather(-1, torch.from_numpy(acts.astype(np.int64))[..., None])[..., 0]
+                np.testing.assert_allclose(lp, want.numpy(), atol=2e-3)
+            self.assertGreater(len(ep["messages"]), 0)
+            self.assertGreater(float(np.abs(ep["obs"][:, :, 358:374]).sum()), 0)
+        self.run_env(6, fn)
+
     def test_a_pause_keeps_one_character_still(self):
         async def fn(env):
             w = s5.Learner("no_comm_mlp").weights()

@@ -7,8 +7,9 @@
 Two phases per level. "skill": the MLP without messages learns the level with its nominal physics, some of the time in fog. The three families then all
 start from that one policy and learn the hidden conflicts, so a difference between them is not one of luck in learning to
 jump. Same reward, scenario mix, step budget and stopping rule; only the policy class differs:
-  oracle_comm   3-layer MLP, message primitives delivered through the TaskQueue
-  no_comm_gru   GRU over the whole history + elapsed time, no messages ("strong no-comm" of 4.1)
+  oracle_comm      3-layer MLP, message primitives delivered through the TaskQueue
+  oracle_comm_gru  the same with the memory of no_comm_gru, so that the two sides differ in the channel only
+  no_comm_gru      GRU over the whole history + elapsed time, no messages ("strong no-comm" of 4.1)
   no_comm_mlp   the network of oracle_comm with the channel cut: separates the value of messages from that of the network
 Delta J_oracle is taken against the better of the two no-comm families (tools/stage05_bench.py).
 
@@ -44,7 +45,8 @@ import train_teacher as tt  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REFS = ROOT / "configs" / "stage0" / "ref_actions.json"
-FAMILIES = ("oracle_comm", "no_comm_gru", "no_comm_mlp")
+FAMILIES = ("oracle_comm", "no_comm_gru", "oracle_comm_gru", "no_comm_mlp")
+COMM = ("oracle_comm", "oracle_comm_gru")                  # each side has the same two networks: with and without a memory
 SKILL, FIRST_LEVEL = "skill", 6                            # the skill of level 6, learned from nothing, is where the other levels start
 MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))      # scenarios of the training episodes that start at the beginning
 # How a teacher is played, chosen in model selection: greedy, sharpened, or as trained. Waiting learned as "leave with a small
@@ -141,6 +143,11 @@ class Shaping:
             gone = [np.flatnonzero(np.hypot(*(self.route[t:, 2 * c:2 * c + 2] - self.route[t, 2 * c:2 * c + 2]).T) > 2 * self.REACH_PX)
                     for c in (0, 1)]
             self.stay.append([t + int(g[0]) if len(g) else len(self.route) for g in gone])
+
+    def right(self, g: int, on: frozenset, t: int) -> bool:
+        """Is group g as the route needs it at point t? Wind is only ever in the way: if it is off already, good."""
+        now = (g in on) == (g in self.gates[t])
+        return now or (g not in on and any(d["g"] == g and d["type"] == "wind" for d in self.devices))
 
     def _dist(self, role: str, x: float, y: float, cleared: frozenset, on: frozenset) -> tuple[str, float | None]:
         """(current subgoal, tiles to it along the graph; None where the graph has no node)"""
@@ -241,14 +248,13 @@ class Shaping:
                         if who != c and t_e - 2 <= own[c] <= stay[c] and math.hypot(x - r[4 * c], y - r[4 * c + 1]) <= self.REACH_PX:
                             say[k, c] = 3 if state else 4
                     for d in self.devices if flipped else ():
-                        if d["g"] in flipped and not d["trig"] and (d["g"] in on) != (d["g"] in self.gates[own[c]]) and \
+                        if d["g"] in flipped and not d["trig"] and not self.right(d["g"], on, own[c]) and \
                                 math.hypot(d["x"] - r[4 * c], d["y"] - r[4 * c + 1]) <= conflict.fog_radius_px:
                             say[k, c] = 1
             dist[k] = held
             phi[k] = base + self.W_DOOR * (1.5 * min(r[8], r[9]) + 0.5 * max(r[8], r[9]))
             if flipped and self.gates is not None:
-                need = self.gates[min(at)]
-                phi[k] += self.W_GATE * sum((g in on) == (g in need) for g in flipped)
+                phi[k] += self.W_GATE * sum(self.right(g, on, min(at)) for g in flipped)
             prog[k] = len(cleared) / n_nodes, frontier
             opened.append(on)
             for g in on:
@@ -419,8 +425,8 @@ class Learner:
 
     def __init__(self, family: str, seed: int = 0, lr: float = 5e-4):
         torch.manual_seed(seed)
-        self.family, self.comm, self.gru = family, family == "oracle_comm", family == "no_comm_gru"
-        self.actor = tt.StrongNoCommGRUActor() if self.gru else tt.OracleCommMLPActor()
+        self.family, self.comm, self.gru = family, family in COMM, family.endswith("_gru")
+        self.actor = (tt.OracleCommGRUActor if self.comm else tt.StrongNoCommGRUActor)() if self.gru else tt.OracleCommMLPActor()
         self.critic = tt.CentralizedCritic()
         self.critic.net[-1] = nn.Linear(self.critic.hidden_dim, 2)
         self.V = self.critic.net
@@ -441,7 +447,7 @@ class Learner:
             self.actor.load_state_dict(st["actor"])
         if self.comm:                                        # the skill never used this head; begin by being mostly silent
             with torch.no_grad():
-                self.actor.fc3.bias[to.N_ACTIONS] += 3
+                (self.actor.act_head if self.gru else self.actor.fc3).bias[to.N_ACTIONS] += 3
         self.critic.load_state_dict(st["critic"])
         self.mean, self.var = st["norm"]
 
@@ -454,7 +460,7 @@ class Learner:
             critic.net[-1].weight.copy_(self.V[-1].weight.sum(0, keepdim=True) * std)
             critic.net[-1].bias.copy_(self.V[-1].bias.sum(0, keepdim=True) * std + 2 * self.mean)
         # The format knows two modes; no_comm_mlp is an oracle_comm network whose metadata says comm = False.
-        return tt.TeacherPolicy(merged(self.actor, self.k, self.c), critic, mode="strong_no_comm" if self.gru else "oracle_comm",
+        return tt.TeacherPolicy(merged(self.actor, self.k, self.c), critic, mode=("oracle_comm_gru" if self.comm else "strong_no_comm") if self.gru else "oracle_comm",
                                 metadata=dict(meta, comm=self.comm))
 
     def weights(self) -> np.ndarray:
@@ -511,7 +517,7 @@ class Learner:
                         L = offs[i + 1] - offs[i]
                         x[b, :, :L] = obs[offs[i]:offs[i + 1]].transpose(0, 1)
                         mask[b, :L] = True
-                    la = self.actor(x.flatten(0, 1))[0].view(len(part), 2, T, -1).transpose(1, 2)[mask]
+                    la, lc = (y.view(len(part), 2, T, -1).transpose(1, 2)[mask] for y in self.actor(x.flatten(0, 1))[:2])
                 else:
                     idx = part
                     la, lc, _ = self.actor(obs[idx])
@@ -788,7 +794,7 @@ def main() -> int:
     a = ap.parse_args()
     if a.all:
         skills = sorted(a.levels, key=lambda lv: lv != FIRST_LEVEL)
-        late = [f for f in a.families if f == "no_comm_mlp"]     # the ablation comes last
+        late = [f for f in a.families if f == "no_comm_mlp"]     # the weakest candidate comes last
         return queue([(lv, f) for lv in skills for f in (SKILL, *(f for f in a.families if f not in late))]
                      + [(lv, f) for f in late for lv in skills], a.jobs, a)
     res = asyncio.run(train(a.level, a.family, a.out, max_steps=a.steps if a.family == SKILL else a.tune_steps, seed=a.seed, batch=a.batch, backplay=not a.no_backplay, init=a.init,
