@@ -104,7 +104,10 @@ def leak(model: Any, proc: Any, rows: list[dict]) -> dict[str, Any]:
 def cost(model: Any, proc: Any, rows: list[dict], sizes: list[int]) -> dict[str, Any]:
     import torch
 
+    import smoke_models as sm
+
     lab = ts.Labeller(proc.tokenizer, action_mask=True, action_space="ccg10")
+    fast = sm.bf16_autocast("cpu")
     for n, p in model.named_parameters():
         p.requires_grad_("visual" not in n)
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
@@ -129,14 +132,14 @@ def cost(model: Any, proc: Any, rows: list[dict], sizes: list[int]) -> dict[str,
         for _ in range(2):
             for name, f in (("windows", new_step), ("one_sequence", old_step)):
                 t0 = time.perf_counter()
-                with torch.autocast("cpu", torch.bfloat16):
+                with torch.autocast("cpu", torch.bfloat16, enabled=fast):
                     f()
                 secs[name] = min(secs.get(name, 1e9), time.perf_counter() - t0)
                 model.zero_grad(set_to_none=True)
         real, padded, long = int(win["attention_mask"].sum()), win["input_ids"].numel(), len(ids)
         out[f"{m}_steps"] = {"tokens_windows": real, "tokens_windows_with_padding": padded, "tokens_one_sequence": long, "token_ratio": round(real / long, 2),
                              "pictures_windows": len(win["image_grid_thw"]), "pictures_one_sequence": len(old["image_grid_thw"]),
-                             "seconds": {k: round(v, 2) for k, v in secs.items()}, "time_ratio": round(secs["windows"] / secs["one_sequence"], 2)}
+                             "seconds": {k: round(v, 2) for k, v in secs.items()}, "autocast_bf16": fast, "time_ratio": round(secs["windows"] / secs["one_sequence"], 2)}
         print(json.dumps(out[f"{m}_steps"]), flush=True)
     return out
 
