@@ -668,7 +668,7 @@ async def distill(learner: Learner, env: LevelEnv, path: Path, rng: np.random.Ge
 
 
 async def train(level: int, family: str, out: Path, *, max_steps: float, seed: int, batch: int, backplay: bool = True, init: Path | None = None,
-                target: float = 0.93, direct: bool | None = None, log=print) -> dict:
+                target: float = 0.93, direct: bool | None = None, rounds: int = 6, log=print) -> dict:
     torch.set_num_threads(1)
     rng = np.random.default_rng([seed, level])
     tune = family != SKILL
@@ -691,7 +691,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
         pace = np.zeros(len(starts))                       # per start state: route covered / route that the reference covers
         first, mean_len, steps, it, best, streak, hist = 0.5 if tune and init else 0.0, 150.0, 0, 0, -1.0, 0, []
         if family in FAMILIES and init:
-            await distill(learner, env, init, rng)
+            await distill(learner, env, init, rng, rounds)
         next_eval, eval_every, clock = 200_000, 200_000, np.zeros(3)
         if family in FAMILIES and init:
             next_eval = 0                                  # how far imitation alone gets
@@ -879,6 +879,7 @@ def main() -> int:
     ap.add_argument("--batch", type=int, default=4000, help="decision steps per update")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--no-backplay", action="store_true", help="one run only: all episodes start at the beginning (ablation)")
+    ap.add_argument("--rounds", type=int, default=6, help="rounds of imitation before a family is trained (one run only)")
     ap.add_argument("--init", type=Path, help="start from this .raw.pt of the same family")
     a = ap.parse_args()
     if a.all:
@@ -888,7 +889,7 @@ def main() -> int:
                      + [(lv, f) for f in late for lv in skills], a.jobs, a)
     budget = {SKILL: a.steps, VIEW: a.view_steps}.get(a.family, a.tune_steps)
     res = asyncio.run((train_view if a.family == VIEW else train)(
-        a.level, a.family, a.out, max_steps=budget, seed=a.seed, batch=a.batch, backplay=not a.no_backplay, init=a.init,
+        a.level, a.family, a.out, max_steps=budget, seed=a.seed, batch=a.batch, backplay=not a.no_backplay, init=a.init, rounds=a.rounds,
         log=lambda s: print(s, flush=True)))
     (a.out / a.family / f"level_{a.level:02d}.done").write_text(json.dumps(res))
     return 0
