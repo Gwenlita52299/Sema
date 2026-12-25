@@ -1,0 +1,51 @@
+{
+ "best": 1.0,
+ "history": [
+  {
+   "level": 26,
+   "family": "view",
+   "steps": 203069,
+   "min": 2.6,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "open": 1.0
+   },
+   "temp": 0.0,
+   "first": 1.0,
+   "pace": 0.83,
+   "ok": 1.0,
+   "ent": 0.637,
+   "vloss": 0.001,
+   "kl": 0.0094,
+   "sec": {
+    "play": 92,
+    "reward": 8,
+    "learn": 44
+   }
+  },
+  {
+   "level": 26,
+   "family": "view",
+   "steps": 400183,
+   "min": 5.1,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "open": 1.0
+   },
+   "temp": 0.0,
+   "first": 1.0,
+   "pace": 0.96,
+   "ok": 1.0,
+   "ent": 0.622,
+   "vloss": 0.001,
+   "kl": 0.008,
+   "sec": {
+    "play": 180,
+    "reward": 16,
+    "learn": 95
+   }
+  }
+ ]
+}
