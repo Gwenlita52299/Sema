@@ -1,6 +1,6 @@
 """SEMA v3.1 Stage 0.5: win rates of the trained teachers and the Delta J_oracle table (docs/ARCHITECTURE_V3.md 4.1, 7).
 
-  .venv/bin/python tools/stage05_bench.py --teachers checkpoints/stage05 --out experiments/stage05 [--jobs 4]
+  .venv/bin/python tools/stage05_bench.py --teachers checkpoints/stage05_r2 --out experiments/stage05 [--jobs 4]
 
 For every training level: policy played as chosen in model selection (greedy, temperature 0.5 or 1), start positions jittered by up to 16 px, seeds that neither training nor model
 selection has seen, the same episodes for every family (paired).
@@ -140,7 +140,7 @@ async def run_all(levels: list[int], teachers: Path, jobs: int) -> list[dict]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--teachers", type=Path, default=s5.ROOT / "checkpoints" / "stage05")
+    ap.add_argument("--teachers", type=Path, default=s5.ROOT / "checkpoints" / "stage05_r2")
     ap.add_argument("--out", type=Path, default=s5.ROOT / "experiments" / "stage05")
     ap.add_argument("--jobs", type=int, default=4)
     a = ap.parse_args()

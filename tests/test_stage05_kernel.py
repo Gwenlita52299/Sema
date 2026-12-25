@@ -138,6 +138,34 @@ class Stage05Kernel(unittest.TestCase):
             self.assertGreater(float(np.abs(ep["obs"][:, :, 358:374]).sum()), 0)
         self.run_env(6, fn)
 
+    def test_inverted_gates_can_open_a_direct_way(self):
+        """Level 11: closed gates keep Fireboy from his door, inverted ones let both walk there. Only `direct`
+        accepts a gate that is open too early, and with it standing still earns nothing."""
+        async def fn(env):
+            sh, sp = env.shape, env.shape.spawn
+            flip = frozenset(s5.cs.build_conflict_scenario(11, "mech2", theta="B", seed=0).flip_groups)
+            way = lambda on: [sh.to_door(r, sp[4 * c], sp[4 * c + 1], on) for c, r in enumerate(("fb", "wg"))]  # noqa: E731
+            self.assertIsNone(way(frozenset())[0])
+            self.assertTrue(all(d is not None and d < 60 for d in way(flip)))
+            for direct in (False, True):
+                sh.direct = direct
+                self.assertEqual({sh.right(g, flip, 0) for g in flip}, {direct})
+            e, cc = next(x for x in s5.eval_set(11, "open", 2, 0) if x[1].phase_theta == "B")
+            ep = (await env.play(None, [dict(e, actions=[[0, 0]] * 20)], comm=False))[0]
+            self.assertLess(abs(float(sh.trace(ep, None, cc)["r"].sum())), 0.5)           # sh.direct is still set
+        self.run_env(11, fn)
+
+    def test_the_run_is_the_same_without_the_fog(self):
+        """What the imitation in distill() rests on: the actions of a run in fog, replayed without it, lead to the same states."""
+        async def fn(env):
+            e, cc = s5.scenario(4, "mech2", 5)
+            learner = s5.Learner("oracle_comm")
+            a = (await env.play(learner.weights(), [dict(e, maxLen=80)], comm=True))[0]
+            b = (await env.play(None, [dict(e, conflict=s5.lift(cc).to_js_config(), actions=a["actions"].tolist())], comm=False))[0]
+            np.testing.assert_array_equal(a["states"], b["states"])
+            self.assertGreater(float(np.abs(a["obs"][:, :, 218:358] - b["obs"][:, :, 218:358]).max()), 0)
+        self.run_env(4, fn)
+
     def test_a_pause_keeps_one_character_still(self):
         async def fn(env):
             w = s5.Learner("no_comm_mlp").weights()
