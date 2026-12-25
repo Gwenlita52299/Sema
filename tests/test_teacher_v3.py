@@ -172,6 +172,30 @@ class TestDAGPBRS(unittest.TestCase):
         self.assertGreater(keep.team_reward(s_base, s_d1, won=True, died=False)["r_team"], keep.config.r_win - 0.5)
         self.assertLess(keep.team_reward(s_base, s_base, won=False, died=True)["r_team"], -keep.config.c_death + 0.5)
 
+        rew_win = pbrs.team_reward(s_base, s_d1, won=True, died=False)
+        rew_die = pbrs.team_reward(s_base, s_base, won=False, died=True)
+        # The potential of a finished episode is 0, so the last step gives back what the episode still held.
+        phi, c = pbrs.potential(s_base), pbrs.config
+        self.assertAlmostEqual(rew_win["r_team"], c.r_win - phi - c.c_step, places=6)
+        self.assertAlmostEqual(rew_die["r_team"], -c.c_death - phi - c.c_step, places=6)
+
+    def test_shaping_of_a_finished_episode_does_not_depend_on_how_it_went(self):
+        """Policy invariance: the discounted shaping sums to -Phi(s_0), whatever was cleared and however long it took."""
+        pbrs = dp.get_dag_pbrs(5)
+        sp = pbrs.sidecar["spawn"]
+        start = dp.DAGState(fb_pos=tuple(sp["fb"]), wg_pos=tuple(sp["wg"]))
+        far = dp.DAGState(fb_pos=start.fb_pos, wg_pos=start.wg_pos, cleared_nodes=frozenset(pbrs.skeleton.nodes_by_id))
+        self.assertGreater(pbrs.potential(far), pbrs.config.c_death)
+        for end in ("won", "died"):
+            for last in (start, far):
+                for n in (1, 5, 50):
+                    path = [start] + [last] * n
+                    total = sum(pbrs.config.gamma ** t * pbrs.team_reward(path[t], path[t + 1], **{end: t == n - 1})["r_shape"]
+                                for t in range(n))
+                    self.assertAlmostEqual(total, -pbrs.potential(start), places=6)
+        # The step limit is not an end of the level.
+        self.assertGreater(pbrs.team_reward(far, far)["phi_tp1"], 0.0)
+
 
 # ------------------------------------------------------------------ 2. Information-Shielded Obs & Safety Mask
 
