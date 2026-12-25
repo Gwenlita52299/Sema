@@ -170,6 +170,11 @@ class LiveGameEnv:
 
         return [bool(x) for x in self._wait(tobs.compute_safety_mask_browser(self._page, role))]
 
+    def device_places(self) -> list[list[float] | None]:
+        """Where the body of every device is now, in pixels and in the order of `mechanisms.devices`: as batch_rollout.js looks
+        it up. The recorder has no position for buttons and levers, and the one on the map is some pixels off."""
+        return self._call(_PLACES_JS)
+
     # ---------------------------------------------------------------- snapshots
 
     def _memo(self) -> tuple:
@@ -395,6 +400,15 @@ class LivePool:
 
 
 # ------------------------------------------------------------------ stand-in teacher and VLM client
+
+_PLACES_JS = """() => { const g = window.__fbwg_game || Phaser.GAMES[0], s = g.state.getCurrentState();
+  const bodyOf = o => { const b = o.body || (o.sprite && o.sprite.body) || (o.platform && o.platform.body) || null, j = o.joint;
+    if (b && b.data) return b.data;
+    if (!j || o.platform1) return null;
+    return j.m_bodyB && j.m_bodyB.m_type !== 0 ? j.m_bodyB : j.m_bodyA && j.m_bodyA.m_type !== 0 ? j.m_bodyA : null; };
+  return s.objects.map(o => { if (!o || !o.options) return null; const b = bodyOf(o);
+    return b ? [-b.m_xf.p.x * 32, -b.m_xf.p.y * 32] : [o.options.x, o.options.y]; }); }"""
+
 
 def ref_action_teacher(level: int) -> Callable[[str, dict[str, Any], sf.TaskQueue, int], dict[str, Any]]:
     """The Stage 0 reference episode of a level as a `teacher_fn`, to exercise the pipeline before a teacher exists.

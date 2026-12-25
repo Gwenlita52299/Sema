@@ -320,6 +320,7 @@ class TeacherComm:
         self.sidecar = sidecar
         self.conflict_cfg = conflict_cfg
         self._meant: dict[tuple[str, str], tuple[int, tuple[float, float]]] = {}
+        self.env: Any = None                               # the live game, if there is one: it knows where buttons are
         self.step: int | None = None                       # the step the teacher was last asked about
 
     def _said_lately(self, role: str, prim: str, group: int | None, q: sf.TaskQueue) -> bool:
@@ -409,10 +410,13 @@ class TeacherComm:
         if pos is None:
             return None
         fog = self.conflict_cfg.fog_radius_px if self.conflict_cfg is not None and self.conflict_cfg.fog_enabled else math.inf
-        best, best_d, gate = None, math.inf, False
+        best, best_d, gate, places = None, math.inf, False, None
         for d in (rec.get("mechanisms") or {}).get("devices") or ():
             at = (d.get("x"), d.get("y"))
-            if at[0] is None:                              # buttons and levers have no sprite position; the id has the place
+            if at[0] is None and d.get("g") is not None and self.env is not None:      # buttons and levers have no sprite position
+                places = places or self.env.device_places()
+                at = places[d["i"]] or at
+            if at[0] is None:                              # without the game: the place on the map, in the id
                 at = (str(d.get("id") or "").partition("@")[2].split(",") + [None])[:2]
             if d.get("g") is None or not at[0] or at[1] is None:
                 continue
@@ -505,6 +509,7 @@ def make_teacher_policy_fn(
     if env is not None:
         import batch_rollout as br
 
+        comm.env = env
         dag_nodes = br.serialize_dag_nodes(lv)
         memory = RecurrentMemory(teacher_policy, env) if recurrent else None
 

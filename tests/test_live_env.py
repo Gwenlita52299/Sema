@@ -208,6 +208,39 @@ class SameAsTraining(unittest.TestCase):
                     self.assertGreater(len(theirs), 8)
                     self.assertEqual(theirs, [m for m in mine if m[0] < len(acts)][: len(theirs)])
 
+    def test_a_request_for_a_button_is_about_the_place_of_its_body(self):
+        """The recorder has no position for buttons. What the partner is told is the body's, as in training, not the map's."""
+        import numpy as np
+        import batch_rollout as br
+        import gen_teacher_data as gtd
+
+        found = 0
+        for lv in (5, 20):
+            conflict = cs.build_conflict_scenario(lv, "mech2", theta="A", seed=3)
+            env, comm = POOL.open(0, lv, 1000 + lv, conflict=conflict), gtd.TeacherComm(lv, se.load_sidecar(lv), conflict)
+            comm.env, acts, ask = env, REFS[str(lv)]["actions"][:120], None
+            for t, a in enumerate(acts):
+                rec = env.get_step_record()
+                others = {(d["x"], d["y"]) for d in rec["mechanisms"]["devices"] if d.get("x") is not None}
+                ask = next(((t, i, near[1]) for i, r in enumerate(le.ROLES) if (near := comm._nearest_group(r, rec)) and near[1] not in others), None)
+                if ask:
+                    break
+                env.step(*a)
+            if ask is None:
+                continue
+            found += 1
+            t, who, place = ask
+            env = POOL.open(0, lv, 1000 + lv)
+            ep = br.decode(env._call("c => window.__semaBatchRollout(null, c)", {
+                "episodes": [{"seed": 0, "actions": acts, "conflict": conflict.to_js_config(),
+                              "commActions": [[int((k, i) == (t, who)) for i in range(2)] for k in range(len(acts))]}],
+                "maxSteps": 300, "obsVersion": 2, "comm": True, "obs": True, "dagNodes": br.serialize_dag_nodes(lv)})["episodes"][0], obs_dim=br.OBS_DIM_V2)
+            told = next(k for k in range(t, len(acts)) if ep["obs"][k][1 - who][365])
+            x, y = np.asarray(ep["states"])[told - 1, [4, 5] if who == 0 else [0, 1]]           # the partner, when it hears it
+            theirs = ep["obs"][told][1 - who][368] * 1248 + x, ep["obs"][told][1 - who][369] * 928 + y
+            np.testing.assert_allclose(place, theirs, atol=0.05)
+        self.assertGreater(found, 0)
+
     def test_restore_takes_back_what_the_fog_hid(self):
         import batch_rollout as br
         import gen_teacher_data as gtd
