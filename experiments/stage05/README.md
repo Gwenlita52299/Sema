@@ -37,11 +37,7 @@
 bash scripts/setup_workspace.sh
 ```
 
-```bash
-uv pip install --python .venv/bin/python uvicorn fastapi
-```
-
-缺少 `uvicorn` 和 `fastapi` 时，完整测试会一直挂起，而不是报错。
+安装脚本会装上 `uvicorn` 和 `fastapi`。自己搭环境时别漏掉它们，否则完整测试会一直挂起，而不是报错。
 
 ```bash
 .venv/bin/python tools/stage05_pack.py --restore
