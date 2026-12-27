@@ -110,6 +110,22 @@ class Stage05Kernel(unittest.TestCase):
             self.assertLessEqual(env.shape.trace(ep)["route"], t_lever)
         self.run_env(9, fn)
 
+    def test_a_gate_that_must_stay_open_holds_up_the_route(self):
+        async def fn(env):
+            ref = (await env.play(None, [{"seed": 0, "actions": env.ref["actions"]}], comm=False))[0]
+            loose = env.shape.trace(ref, None, None)
+            env.shape.strict = 2
+            strict = env.shape.trace(ref, None, None)
+            # The reference run never loses one; some progress only counts a few steps later, when the partner is through.
+            self.assertAlmostEqual(float(strict["r"].sum()), float(loose["r"].sum()), places=2)
+            self.assertEqual(strict["route"], loose["route"])
+            t = next(a for a, _, g in env.shape.holds if g == 1) + 20               # group 1 is pushed once and stays open
+            shut = [(s, f, i, 0 if env.shape.group[i] == 1 else v) for s, f, i, v in ref["events"]]
+            without = env.shape.trace(dict(ref, events=shut), None, None)
+            self.assertLess(without["route"], t)
+            self.assertEqual(env.shape.lost(frozenset({3}), t), 1)
+        self.run_env(30, fn)
+
     def test_practice_in_fog_starts_with_what_was_seen_on_the_way(self):
         """Level 4: the first observation of a practice episode is the one that the way from the beginning has there."""
         async def fn(env):
@@ -169,7 +185,11 @@ class Stage05Kernel(unittest.TestCase):
     def test_a_pause_keeps_one_character_still(self):
         async def fn(env):
             w = s5.Learner("no_comm_mlp").weights()
-            ep = (await env.play(w, [{"seed": 1, "pause": [1, 5, 20]}], comm=False))[0]
+            ep, left = await env.play(w, [{"seed": 1, "pause": [1, 5, 20]}, {"seed": 1, "pause": [1, 5, 4, 1]}], comm=False)
+            self.assertTrue((left["actions"][5:9, 1] == 1).all())
+            with torch.no_grad():
+                lp = torch.log_softmax(s5.Learner("no_comm_mlp").policy().actor(torch.from_numpy(left["obs"][:, 1].copy()))[0], -1)
+            self.assertLess(float(np.abs(lp[5:9, 1].numpy() - left["logp"][5:9, 1]).max()), 1e-4)
             self.assertTrue((ep["actions"][5:25, 1] == 0).all())
             self.assertTrue((ep["actions"][5:25, 0] != 0).any())
             self.assertTrue(((ep["logp"][5:25, 1] < 0) & (ep["logp"][5:25, 1] > -6)).all())

@@ -14,6 +14,7 @@
 //       Per episode also: conflict (conflict_scenarios.py), jitter [fb, wg] px, from = snapshot name with t0 = decision steps
 //       played before it (counts for the time left, delays and messages), maxLen = stop after so many steps, explore [n, eps] =
 //       in the first n steps a uniformly random action with probability eps (logp is that of the mixture),
+//       pause [role, first, n, action = 0] = that character does nothing but this action for n steps (logp is the policy's own),
 //       stall = stop when for so many steps neither character has come to a 64 px cell that is new to it.
 //       travel = true: also dev0 (device states at the start), t0 and travel Float32 [T][devices] (pulley difference/928, joint travel/5, else state); privileged.
 // result: {v, obsVersion, steps, frames, episodes: [{seed, outcome, steps, endFrame, actions, logp, states, events, obs?}]}
@@ -1414,13 +1415,13 @@
           else { pick[0] = Math.floor(rand() * N_ACT); pick[1] = -Math.log(N_ACT); }
           if (forced) { pick[0] = forced[T][role]; pick[1] = 0; }
           if (ep.pause && role === ep.pause[0] && T >= ep.pause[1] && T < ep.pause[1] + ep.pause[2]) {
-            // Exploration in one piece: stand still for a while. The log-probability is the policy's own for doing so.
-            pick[0] = 0;
+            // Exploration in one piece: stand still, or go one way, for a while. The log-probability is the policy's own for it.
+            pick[0] = ep.pause[3] || 0;
             if (yOut) {
               var top = -Infinity, sum = 0;
               for (var pa = 0; pa < N_ACT; pa++) top = Math.max(top, yOut[pa]);
               for (pa = 0; pa < N_ACT; pa++) sum += Math.exp(yOut[pa] - top);
-              pick[1] = yOut[0] - top - Math.log(sum);
+              pick[1] = yOut[pick[0]] - top - Math.log(sum);
             }
           }
           if (role === 0) a0 = pick[0]; else a1 = pick[0];

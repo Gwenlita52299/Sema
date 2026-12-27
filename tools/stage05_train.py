@@ -48,6 +48,13 @@ import train_teacher as tt  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REFS = ROOT / "configs" / "stage0" / "ref_actions.json"
+# Levels whose skill was not won once with the reward as it is for the others. All practice begins where the reference run was, so
+# what only goes wrong on the own way there was never met: a button left before its gate stays open (30), or before the partner
+# is through (15), cost nothing; standing on a button, valued by a critic that never sees it end, looked good for ever (23).
+# Here a gate that is lost costs its reward and holds up the route, a button may be left only when the partner is through, and
+# practice that gets nowhere counts as failed; practice may also begin at more places. With 2 (level 30, where a box has to be
+# fetched and pushed onto a button) the place counts too: see elsewhere(), and a detour that ends where it began cannot be left out.
+STRICT = {15: 1, 23: 1, 30: 2}
 FAMILIES = ("oracle_comm", "no_comm_gru", "oracle_comm_gru", "no_comm_mlp")
 VIEW = "view"                                              # sees every gate, also the inverted ones: what the families imitate first
 COMM = ("oracle_comm", "oracle_comm_gru")                  # each side has the same two networks: with and without a memory
@@ -100,6 +107,7 @@ class Shaping:
     W_GATE, W_STRAY = 1.0, 0.5
     REACH_PX, AHEAD, LEAD, BRUSH = 48, 20, 12, 10
     direct = False
+    strict = 0                                             # see STRICT
 
     def __init__(self, level: int, devices: list, gamma: float):
         self.level, self.gamma = level, gamma
@@ -116,7 +124,7 @@ class Shaping:
         self.travel0 = None                                # pulley positions at the start of the level
         self.gates = None                                  # [t] groups that are open along the reference run
         self.route = None                                  # [t][fb x, y, wg x, y] along the reference run
-        self.devices, self.sync, self.stay = devices, [], []       # see find_sync()
+        self.devices, self.sync, self.stay, self.holds = devices, [], [], []       # see find_sync()
         self.cache: dict = {}
         sp = self.p.sidecar["spawn"]
         self.spawn = np.array([sp["fb"][0], sp["fb"][1], 0, 0, sp["wg"][0], sp["wg"][1], 0, 0, 0, 0], np.float32)
@@ -149,6 +157,9 @@ class Shaping:
             if len(moved):
                 self.sync.append((int(moved[0]) + 1, None, i, True, None))
         self.sync.sort(key=lambda e: e[0])
+        # From when until when the reference run needs a group open.
+        self.holds = [(t, next((e[0] for e in self.sync if e[0] > t and e[1] == g and not e[3]), len(opened)), g)
+                      for t, g, _, state, _ in self.sync if g is not None and state]
         self.stay = []                                     # per moment and character: until when it stayed around that place
         for t, *_ in self.sync:
             gone = [np.flatnonzero(np.hypot(*(self.route[t:, 2 * c:2 * c + 2] - self.route[t, 2 * c:2 * c + 2]).T) > 2 * self.REACH_PX)
@@ -160,6 +171,16 @@ class Shaping:
         so is what is open before the reference had opened it."""
         now = (g in on) == (g in self.gates[t]) or (self.direct and g in on and not any(g in x for x in self.gates[:t + 1]))
         return now or (g not in on and any(d["g"] == g and d["type"] == "wind" for d in self.devices))
+
+    def lost(self, on: frozenset, t: int) -> int:
+        """How many groups are shut that the route needs open at point t and for some time after, having been opened before."""
+        return sum(a <= t < b - self.AHEAD and g not in on for a, b, g in self.holds)
+
+    def elsewhere(self, e: tuple, row) -> bool:
+        """Did whoever opens a gate at moment e do so away from where the reference run did it? Then it need not stay open: level 30
+        has a box to be pushed onto the button, and standing on it oneself does not replace that."""
+        t, _, _, state, who = e
+        return state and who is not None and math.hypot(*(self.route[t, 2 * who:2 * who + 2] - row[4 * who:4 * who + 2])) > 1.5 * self.REACH_PX
 
     def to_door(self, role: str, x: float, y: float, on: frozenset) -> float | None:
         """Cost of the way to the character's door on the tile graph as the gates are now; None: no way, or not on the graph."""
@@ -233,18 +254,22 @@ class Shaping:
                 base = sum(w(n) for n in cleared if not n.startswith("exit_"))
                 frontier = min(1.0, len(self.p.frontier_nodes(cleared)) / 4)
             for mine in todo:
-                while mine and ((mine[0][1] in on) == mine[0][3] if mine[0][2] is None else self.pulleys[mine[0][2]] in used):
+                while mine and ((mine[0][1] in on) == mine[0][3] if mine[0][2] is None else self.pulleys[mine[0][2]] in used) and \
+                        not (self.strict > 1 and self.elsewhere(mine[0], r)):
                     mine.pop(0)
             for c, role in enumerate(("fb", "wg")):
                 if at and k:
                     # As far as the next moment that has not happened, or at which it would let the partner down.
                     stop = next((e[0] for e in self.sync if e[0] >= at[c] and (
-                        e in todo[0] or e in todo[1] or (e[4] in (c, None) and (e[1] is None or not e[3]) and at[1 - c] < e[0] - self.LEAD))),
+                        e in todo[0] or e in todo[1] or (e[4] in (c, None) and (e[1] is None or not e[3]) and at[1 - c] < e[0] - (0 if self.strict else self.LEAD)))),
                         len(self.route))
                     lo, hi = at[c] + 1, min(at[c] + self.AHEAD, stop, len(self.route) - 1) + 1
-                    if hi > lo:
+                    if hi > lo and not (self.strict and self.lost(on, at[c])):
                         q = self.route[lo:hi, 2 * c:2 * c + 2]
                         hit = np.flatnonzero((q[:, 0] - r[4 * c]) ** 2 + (q[:, 1] - r[4 * c + 1]) ** 2 <= self.REACH_PX ** 2)
+                        if self.strict > 1 and len(hit):       # a detour that comes back to where it began is not to be left out
+                            off = np.hypot(*(q - self.route[at[c], 2 * c:2 * c + 2]).T)
+                            hit = [h for h in hit if off[h] > 2 * self.REACH_PX or off[:h + 1].max() <= 2 * self.REACH_PX]
                         if len(hit):
                             n = int(hit[-1]) + 1
                             at[c] += n
@@ -291,6 +316,8 @@ class Shaping:
             phi[k] = base + self.W_DOOR * (1.5 * min(r[8], r[9]) + 0.5 * max(r[8], r[9]))
             if flipped and self.gates is not None:
                 phi[k] += self.W_GATE * sum(self.right(g, on, min(at)) for g in flipped)
+            if self.strict and at:
+                phi[k] -= self.W_GATE * self.lost(on, min(at))
             prog[k] = len(cleared) / n_nodes, frontier
             opened.append(on)
             for g in on:
@@ -356,7 +383,7 @@ class LevelEnv:
         dp.assert_train_level(level)
         self.level, self.gamma = level, gamma
         self.ref = json.loads(REFS.read_text())[str(level)]
-        self.H, self.every = horizon(level), max(3, self.ref["steps"] // points)
+        self.H, self.every = horizon(level), 2 if level in STRICT and points >= 80 else max(3, self.ref["steps"] // points)
         self.starts: list[dict] = []
 
     async def __aenter__(self) -> "LevelEnv":
@@ -613,7 +640,7 @@ async def evaluate(env: LevelEnv, actor: nn.Module, comm: bool, n: dict[str, int
     return out
 
 
-async def distill(learner: Learner, env: LevelEnv, path: Path, rng: np.random.Generator, rounds: int = 6, batch: int = 10_000) -> None:
+async def distill(learner: Learner, env: LevelEnv, path: Path, rng: np.random.Generator, rounds: int = 18, batch: int = 10_000) -> None:
     """Every family first learns to act like the policy that sees all gates, from what the family itself gets to see; one that may
     speak also learns to say what is true. Round 0 follows that policy, afterwards the family acts and is told what the policy
     would have done (DAgger). What cannot be known in fog comes out as an average here; the rest is left to reinforcement."""
@@ -668,7 +695,7 @@ async def distill(learner: Learner, env: LevelEnv, path: Path, rng: np.random.Ge
 
 
 async def train(level: int, family: str, out: Path, *, max_steps: float, seed: int, batch: int, backplay: bool = True, init: Path | None = None,
-                target: float = 0.93, direct: bool | None = None, log=print) -> dict:
+                target: float = 0.93, direct: bool | None = None, rounds: int = 18, log=print) -> dict:
     torch.set_num_threads(1)
     rng = np.random.default_rng([seed, level])
     tune = family != SKILL
@@ -685,13 +712,13 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
     if direct is None:                                     # the families keep to what was right for the policy they imitate
         direct = bool(init and torch.load(init, map_location="cpu", weights_only=False).get("direct", False))
     async with env:
-        env.shape.direct = direct
+        env.shape.direct, env.shape.strict = direct, STRICT.get(level, 0)
         env.shape.C_STEP = 0.002 if tune else Shaping.C_STEP
         starts = env.starts if backplay else []
         pace = np.zeros(len(starts))                       # per start state: route covered / route that the reference covers
         first, mean_len, steps, it, best, streak, hist = 0.5 if tune and init else 0.0, 150.0, 0, 0, -1.0, 0, []
         if family in FAMILIES and init:
-            await distill(learner, env, init, rng)
+            await distill(learner, env, init, rng, rounds)
         next_eval, eval_every, clock = 200_000, 200_000, np.zeros(3)
         if family in FAMILIES and init:
             next_eval = 0                                  # how far imitation alone gets
@@ -728,6 +755,9 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                                  "maxLen": SHORT if rng.random() < 0.8 else int(1.3 * left) + 30})
                     if rng.random() < 0.5 * (1 - pace[k]):
                         cfgs[-1]["explore"] = [12, 0.25]
+                    if not tune and level in STRICT and rng.random() < 0.5 * (1 - pace[k]):
+                        # Walking off a button takes several steps the same way, which independent draws hardly ever give (level 23).
+                        cfgs[-1]["pause"] = [int(rng.integers(2)), int(rng.integers(0, 16)), int(rng.integers(2, 6)), int(rng.integers(1, 10))]
                     if rng.random() < 0.5:                   # practice in fog, and for the families also with inverted gates
                         fog = cs.build_conflict_scenario(level, "mech2", theta=rng.choice(["A", "B"]) if tune else "A", seed=s % EVAL_SEED0)
                         fog = lift(fog) if family == VIEW else fog
@@ -741,7 +771,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
             weights, t0 = learner.weights(), time.time()
             eps = await env.play(weights, cfgs, comm=learner.comm)
             t1 = time.time()
-            batch_eps = []
+            batch_eps, before = [], steps
             for ep, (k, cc) in zip(eps, info):
                 T, won = ep["steps"], ep["outcome"] == "success"
                 tr = env.shape.trace(ep, starts[k] if k is not None else None, cc)
@@ -763,7 +793,8 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
                                   "s": env.shape.critic(ep, tr, cc, env.H),
                                   # Practice that ran its length goes on in the critic. An episode stopped because nobody got anywhere
                                   # has failed: with the critic's estimate, standing still would vouch for its own value for ever.
-                                  "cut": k is not None and ep["outcome"] == "timeout" and ep["t0"] + T < env.H})
+                                  "cut": k is not None and ep["outcome"] == "timeout" and ep["t0"] + T < env.H
+                                  and not (env.shape.strict and tr["route"] - starts[k]["t0"] < T // 5)})
                 steps += T
             mean_len = 0.8 * mean_len + 0.2 * float(np.mean([e["steps"] for e in eps]))
             frac = min(1.0, steps / max_steps)
@@ -773,7 +804,7 @@ async def train(level: int, family: str, out: Path, *, max_steps: float, seed: i
             st = learner.update(batch_eps, gamma=env.gamma, ent=0.005 * (1 - 0.8 * max(frac, first)))
             it += 1
             clock += [t1 - t0, t2 - t1, time.time() - t2]
-            if steps >= next_eval or steps >= max_steps:
+            if steps >= next_eval or before < max_steps <= steps or steps >= 2 * max_steps:
                 next_eval += eval_every
                 score = -1.0
                 for tp in TEMPERATURES:
@@ -879,6 +910,7 @@ def main() -> int:
     ap.add_argument("--batch", type=int, default=4000, help="decision steps per update")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--no-backplay", action="store_true", help="one run only: all episodes start at the beginning (ablation)")
+    ap.add_argument("--rounds", type=int, default=18, help="rounds of imitation before a family is trained (one run only); 6 left recurrent networks short of what they imitate")
     ap.add_argument("--init", type=Path, help="start from this .raw.pt of the same family")
     a = ap.parse_args()
     if a.all:
@@ -888,7 +920,7 @@ def main() -> int:
                      + [(lv, f) for f in late for lv in skills], a.jobs, a)
     budget = {SKILL: a.steps, VIEW: a.view_steps}.get(a.family, a.tune_steps)
     res = asyncio.run((train_view if a.family == VIEW else train)(
-        a.level, a.family, a.out, max_steps=budget, seed=a.seed, batch=a.batch, backplay=not a.no_backplay, init=a.init,
+        a.level, a.family, a.out, max_steps=budget, seed=a.seed, batch=a.batch, backplay=not a.no_backplay, init=a.init, rounds=a.rounds,
         log=lambda s: print(s, flush=True)))
     (a.out / a.family / f"level_{a.level:02d}.done").write_text(json.dumps(res))
     return 0

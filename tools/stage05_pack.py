@@ -32,6 +32,8 @@ def main() -> int:
     src, dst, dtype = (a.packed, a.runs, torch.float32) if a.restore else (a.runs, a.packed, torch.float16)
     n = 0
     for done in sorted(src.glob("*/level_*.done")):
+        if done.parent.is_symlink():  # a family borrowed from another directory of runs, which packs it itself
+            continue
         fam, out = done.parent.name, dst / done.parent.name
         weights = done.with_suffix(".raw.pt" if fam in ("skill", "view") else ".pt")
         target = out / weights.name

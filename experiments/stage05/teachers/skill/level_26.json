@@ -1,0 +1,49 @@
+{
+ "best": 1.1,
+ "history": [
+  {
+   "level": 26,
+   "family": "skill",
+   "steps": 203255,
+   "min": 2.5,
+   "win": {
+    "none": 1.0,
+    "fog": 1.0
+   },
+   "temp": 1.0,
+   "first": 0.89,
+   "pace": 0.64,
+   "ok": 0.52,
+   "ent": 1.557,
+   "vloss": 0.1,
+   "kl": 0.0174,
+   "sec": {
+    "play": 89,
+    "reward": 8,
+    "learn": 39
+   }
+  },
+  {
+   "level": 26,
+   "family": "skill",
+   "steps": 403561,
+   "min": 5.0,
+   "win": {
+    "none": 1.0,
+    "fog": 1.0
+   },
+   "temp": 0.5,
+   "first": 1.0,
+   "pace": 0.94,
+   "ok": 1.0,
+   "ent": 0.636,
+   "vloss": 0.001,
+   "kl": 0.0188,
+   "sec": {
+    "play": 177,
+    "reward": 15,
+    "learn": 90
+   }
+  }
+ ]
+}

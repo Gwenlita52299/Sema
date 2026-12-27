@@ -1,0 +1,166 @@
+{
+ "best": 0.6875,
+ "history": [
+  {
+   "level": 15,
+   "family": "oracle_comm_gru",
+   "steps": 8432,
+   "min": 36.3,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "mech2": 0.06
+   },
+   "temp": 0.5,
+   "first": 0.57,
+   "pace": 0.01,
+   "ok": 0.0,
+   "ent": 0.481,
+   "vloss": 0.004,
+   "kl": 0.0171,
+   "sec": {
+    "play": 7,
+    "reward": 1,
+    "learn": 14
+   }
+  },
+  {
+   "level": 15,
+   "family": "oracle_comm_gru",
+   "steps": 203003,
+   "min": 41.4,
+   "win": {
+    "none": 0.88,
+    "mech1": 0.88,
+    "mech2": 0.0
+   },
+   "temp": 0.5,
+   "first": 0.56,
+   "pace": 0.18,
+   "ok": 0.0,
+   "ent": 0.533,
+   "vloss": 0.006,
+   "kl": 0.0256,
+   "sec": {
+    "play": 138,
+    "reward": 21,
+    "learn": 136
+   }
+  },
+  {
+   "level": 15,
+   "family": "oracle_comm_gru",
+   "steps": 402569,
+   "min": 47.1,
+   "win": {
+    "none": 1.0,
+    "mech1": 0.92,
+    "mech2": 0.0
+   },
+   "temp": 0.0,
+   "first": 0.43,
+   "pace": 0.32,
+   "ok": 0.01,
+   "ent": 0.65,
+   "vloss": 0.012,
+   "kl": 0.0142,
+   "sec": {
+    "play": 268,
+    "reward": 40,
+    "learn": 295
+   }
+  },
+  {
+   "level": 15,
+   "family": "oracle_comm_gru",
+   "steps": 602501,
+   "min": 52.5,
+   "win": {
+    "none": 1.0,
+    "mech1": 0.96,
+    "mech2": 0.0
+   },
+   "temp": 0.5,
+   "first": 0.56,
+   "pace": 0.45,
+   "ok": 0.12,
+   "ent": 0.457,
+   "vloss": 0.006,
+   "kl": 0.0277,
+   "sec": {
+    "play": 393,
+    "reward": 58,
+    "learn": 449
+   }
+  },
+  {
+   "level": 15,
+   "family": "oracle_comm_gru",
+   "steps": 802397,
+   "min": 58.1,
+   "win": {
+    "none": 1.0,
+    "mech1": 0.92,
+    "mech2": 0.0
+   },
+   "temp": 0.5,
+   "first": 0.63,
+   "pace": 0.53,
+   "ok": 0.31,
+   "ent": 0.541,
+   "vloss": 0.01,
+   "kl": 0.0048,
+   "sec": {
+    "play": 515,
+    "reward": 76,
+    "learn": 615
+   }
+  },
+  {
+   "level": 15,
+   "family": "oracle_comm_gru",
+   "steps": 1002739,
+   "min": 63.7,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "mech2": 0.0
+   },
+   "temp": 0.5,
+   "first": 0.62,
+   "pace": 0.59,
+   "ok": 0.51,
+   "ent": 0.504,
+   "vloss": 0.007,
+   "kl": 0.0055,
+   "sec": {
+    "play": 643,
+    "reward": 94,
+    "learn": 774
+   }
+  },
+  {
+   "level": 15,
+   "family": "oracle_comm_gru",
+   "steps": 1202318,
+   "min": 70.0,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "mech2": 0.0
+   },
+   "temp": 0.5,
+   "first": 0.52,
+   "pace": 0.64,
+   "ok": 0.64,
+   "ent": 0.635,
+   "vloss": 0.01,
+   "kl": 0.0085,
+   "sec": {
+    "play": 774,
+    "reward": 113,
+    "learn": 976
+   }
+  }
+ ]
+}
