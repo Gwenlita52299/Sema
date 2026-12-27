@@ -547,8 +547,8 @@
     }
     var px = x[0] * 1248, py = x[1] * 928, frozen = x[383] > 0.5;
     var localR = (conflict && (conflict.fog_radius_px || (conflict.fog_radius_tiles || 6) * TILE)) || (6 * TILE);
-    var isMech1 = !!(conflict && ((conflict.private_delay_fb || 0) > 0 || (conflict.private_delay_wg || 0) > 0 ||
-                                  conflict.mechanism === "mech1" || conflict.mechanism === "both"));
+    var ownDelay = conflict ? (role === 0 ? (conflict.private_delay_fb || 0) : (conflict.private_delay_wg || 0)) : 0;
+    var isMech1 = !!(conflict && (ownDelay > 0 || conflict.mechanism === "mech1" || conflict.mechanism === "both"));
     var need = null, hold = null;
     if (!outT && q.open.length < 4) {
       var bestNeedG = null, bestNeedD = Infinity;

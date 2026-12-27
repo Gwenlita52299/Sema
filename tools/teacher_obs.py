@@ -539,8 +539,7 @@ def compute_strict_v3_comm_mask(
         is_mech1 = bool(
             conflict_cfg is not None
             and (
-                conflict_cfg.private_delay_fb > 0
-                or conflict_cfg.private_delay_wg > 0
+                conflict_cfg.effective_private_delay(role) > 0
                 or conflict_cfg.mechanism in ("mech1", "both")
             )
         )

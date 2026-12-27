@@ -364,6 +364,18 @@ class TestTeacherObs(unittest.TestCase):
         self.assertTrue(bits_frz[2])   # HOLD legal in Mech I even while frozen!
         self.assertEqual(info_frz["hold"]["group"], 5)
 
+        # Partner private_delay MUST NEVER leak into ego's commMask (even when mechanism="none")
+        cc_none_0 = cs.ConflictConfig(level=1, mechanism="none", private_delay_fb=0, private_delay_wg=0)
+        cc_none_partner80 = cs.ConflictConfig(level=1, mechanism="none", private_delay_fb=0, private_delay_wg=80)
+        m_fb_0, _ = to.compute_strict_v3_comm_mask(
+            1, "fb", _make_sample_mech(devices=[]), step=0, task_queue=to.TeacherTaskQueue(), conflict_cfg=cc_none_0
+        )
+        m_fb_p80, _ = to.compute_strict_v3_comm_mask(
+            1, "fb", _make_sample_mech(devices=[]), step=0, task_queue=to.TeacherTaskQueue(), conflict_cfg=cc_none_partner80
+        )
+        self.assertEqual(m_fb_0, m_fb_p80)
+        self.assertFalse(bool(to.comm_mask_to_bool(m_fb_p80)[2]))
+
         # Pulley-only level L5 in Mech I: HOLD proactively legal on pulley
         m_p5, info_p5 = to.compute_strict_v3_comm_mask(
             5, "fb", _make_sample_mech(devices=[]), step=0, task_queue=to.TeacherTaskQueue(),
@@ -824,6 +836,19 @@ class TestV8TeacherIntegration(unittest.TestCase):
         self.assertEqual(float(np.abs(ep_cut["obs"][:, :, 358:374]).sum()), 0.0)
         self.assertTrue((ep_cut["commMask"][0, 0] == ep_m1["commMask"][0, 0]))
         self.assertGreater(int((ep_cut["commActions"] > 0).sum()), 0)
+
+        # 4. Partner private_delay MUST NOT leak into receiver's JS commMask even when mechanism="none"
+        cc_n0 = cs.ConflictConfig(level=1, mechanism="none", private_delay_fb=0, private_delay_wg=0).to_js_config()
+        cc_np80 = cs.ConflictConfig(level=1, mechanism="none", private_delay_fb=0, private_delay_wg=80).to_js_config()
+        res_leak = self.go(self.pool.run_page(0, w, {
+            "episodes": [{"seed": 21, "conflict": cc_n0}, {"seed": 21, "conflict": cc_np80}],
+            "maxSteps": 3, "greedy": True, "obs": False, "obsVersion": 2, "comm": True,
+            "protocol": "strict-v3", "dagNodes": br.serialize_dag_nodes(1),
+        }))
+        m_a = br.decode(res_leak["episodes"][0])["commMask"][0, 0]
+        m_b = br.decode(res_leak["episodes"][1])["commMask"][0, 0]
+        self.assertEqual(int(m_a), int(m_b))
+        self.assertFalse(bool((int(m_b) >> 2) & 1))
 
     def test_browser_2step_safety_mask_preserves_snapshot(self):
         page = self.pool.pages[0]

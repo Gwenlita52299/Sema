@@ -16,6 +16,7 @@ try:
     import batch_rollout as br
     import conflict_scenarios as cs
     import stage05_train as s5
+    import teacher_obs as to
     READY = (br.GW / "games" / "benchmark" / "12_fireboy-and-watergirl" / "index.html").exists()
 except ImportError:
     READY = False
@@ -79,25 +80,35 @@ class Stage05Kernel(unittest.TestCase):
             self.assertTrue((fb[first:] > 0).all())
         self.run_env(4, fn)
 
-    def test_messages_the_oracle_is_taught_are_true(self):
-        """Level 4: Fireboy stands on the pulley before Watergirl makes it go up. Frozen for 80 steps, it must not say READY
-        before it is there. Level 3 needs no coordination: nothing to say."""
+    def test_strict_v3_protocol_mech1_freeze_and_silent_control(self):
+        """Level 4 (Mech I, tau=80 on fb): frozen fb cannot emit NEED, can emit proactive HOLD, 0% orphans.
+        Level 3 (silent control): strict-v3 commMask is NONE-only and emits 0 messages."""
         async def fn(env):
-            _, cc = s5.eval_set(4, "mech1", 6, 0)[2]
-            self.assertEqual((cc.private_delay_fb, cc.private_delay_wg), (80, 0))
-            acts = np.array(env.ref["actions"])
-            idle = np.zeros((90, 2), int)
-            eps = await env.play(None, [{"seed": 0, "actions": acts.tolist()},
-                                        {"seed": 0, "actions": idle.tolist(), "conflict": cc.to_js_config()}], comm=False)
-            say = env.shape.trace(eps[0])["say"]
-            pulley = next(e[0] for e in env.shape.sync if e[2] is not None)
-            self.assertIn(3, say[:pulley, 0])
-            self.assertTrue((env.shape.trace(eps[1], None, cc)["say"][:80, 0] == 0).all())
+            learner = s5.Learner("oracle_comm", seed=2)
+            cc = cs.build_conflict_scenario(4, "mech1", tau_priv=80, delayed_role="fb", seed=0)
+            res = await env.pool.run_page(0, learner.weights(), {
+                "episodes": [{"seed": 0, "conflict": cc.to_js_config(), "maxLen": 90}],
+                "maxSteps": env.H, "obsVersion": 2, "obs": True, "comm": True,
+                "protocol": "strict-v3", "dagNodes": br.serialize_dag_nodes(4),
+            })
+            ep = br.decode(res["episodes"][0], obs_dim=br.OBS_DIM_V2)
+            self.assertTrue(((ep["commMask"][:80, 0] & (1 << 1)) == 0).all())   # NEED illegal while frozen
+            self.assertTrue(bool(ep["commMask"][0, 0] & (1 << 2)))              # proactive HOLD legal in Mech I
+            self.assertEqual(to.audit_messages_orphan_rate(ep["messages"])["orphan_rate"], 0.0)
         self.run_env(4, fn)
 
         async def quiet(env):
-            ep = (await env.play(None, [{"seed": 0, "actions": env.ref["actions"]}], comm=False))[0]
-            self.assertEqual(int(env.shape.trace(ep)["say"].sum()), 0)
+            learner = s5.Learner("oracle_comm", seed=2)
+            cc = cs.build_conflict_scenario(3, "mech1", tau_priv=80, delayed_role="fb", seed=0)
+            res = await env.pool.run_page(0, learner.weights(), {
+                "episodes": [{"seed": 0, "conflict": cc.to_js_config(), "maxLen": 60}],
+                "maxSteps": env.H, "obsVersion": 2, "obs": True, "comm": True,
+                "protocol": "strict-v3", "dagNodes": br.serialize_dag_nodes(3),
+            })
+            ep = br.decode(res["episodes"][0], obs_dim=br.OBS_DIM_V2)
+            self.assertTrue((ep["commMask"] == 1).all())
+            self.assertTrue((ep["commActions"] == 0).all())
+            self.assertEqual(len(ep["messages"]), 0)
         self.run_env(3, quiet)
 
     def test_the_route_does_not_go_on_without_the_lever(self):
@@ -140,19 +151,30 @@ class Stage05Kernel(unittest.TestCase):
         self.run_env(4, fn)
 
     def test_the_recurrent_oracle_plays_the_same_in_the_page(self):
-        """Actions and messages of oracle_comm_gru: log-probabilities of the kernel against PyTorch, messages arriving."""
+        """Actions and messages of oracle_comm_gru under strict-v3: masked log-probabilities of the kernel against PyTorch,
+        messages arriving with 0% orphans."""
         async def fn(env):
             learner = s5.Learner("oracle_comm_gru")
-            ep = (await env.play(learner.weights(), [{"seed": 3, "maxLen": 60}], comm=True))[0]
+            cc = cs.build_conflict_scenario(1, "mech1", tau_priv=40, delayed_role="fb", seed=3)
+            res = await env.pool.run_page(0, learner.weights(), {
+                "episodes": [{"seed": 3, "conflict": cc.to_js_config(), "maxLen": 60}],
+                "maxSteps": env.H, "obsVersion": 2, "obs": True, "comm": True,
+                "protocol": "strict-v3", "dagNodes": br.serialize_dag_nodes(1),
+            })
+            ep = br.decode(res["episodes"][0], obs_dim=br.OBS_DIM_V2)
             actor = s5.merged(learner.actor, learner.k, learner.c)
             with torch.no_grad():
                 la, lc, _ = actor(torch.from_numpy(ep["obs"].copy()).transpose(0, 1))
-            for logits, acts, lp in ((la, ep["actions"], ep["logp"]), (lc, ep["commActions"], ep["commLogp"])):
-                want = torch.log_softmax(logits, -1).transpose(0, 1).gather(-1, torch.from_numpy(acts.astype(np.int64))[..., None])[..., 0]
-                np.testing.assert_allclose(lp, want.numpy(), atol=2e-3)
+            want_a = torch.log_softmax(la, -1).transpose(0, 1).gather(-1, torch.from_numpy(ep["actions"].astype(np.int64))[..., None])[..., 0]
+            np.testing.assert_allclose(ep["logp"], want_a.numpy(), atol=2e-3)
+            legal_c = torch.from_numpy(to.comm_mask_to_bool(ep["commMask"])).transpose(0, 1)
+            lc_masked = lc.masked_fill(~legal_c, -1e9)
+            want_c = torch.log_softmax(lc_masked, -1).transpose(0, 1).gather(-1, torch.from_numpy(ep["commActions"].astype(np.int64))[..., None])[..., 0]
+            np.testing.assert_allclose(ep["commLogp"], want_c.numpy(), atol=2e-3)
             self.assertGreater(len(ep["messages"]), 0)
+            self.assertEqual(to.audit_messages_orphan_rate(ep["messages"])["orphan_rate"], 0.0)
             self.assertGreater(float(np.abs(ep["obs"][:, :, 358:374]).sum()), 0)
-        self.run_env(6, fn)
+        self.run_env(1, fn)
 
     def test_inverted_gates_can_open_a_direct_way(self):
         """Level 11: closed gates keep Fireboy from his door, inverted ones let both walk there. Only `direct`
