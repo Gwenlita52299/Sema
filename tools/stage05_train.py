@@ -1,24 +1,31 @@
-"""SEMA v3.1 Stage 0.5: train one privileged CCG-10 teacher on one level in the real Box2D kernel (docs/ARCHITECTURE_V3.md 5.2).
+"""SEMA v3.1 Stage 0.5: train privileged CCG-10 teachers in the real Box2D kernel (docs/ARCHITECTURE_V3.md §4.1, §5.2).
 
-  .venv/bin/python tools/stage05_train.py --all --jobs 4 --out checkpoints/stage05          everything, in a queue (resumable)
-  .venv/bin/python tools/stage05_train.py --level 5 --family skill --out checkpoints/stage05                  one run
-  .venv/bin/python tools/stage05_train.py --level 5 --family oracle_comm --out checkpoints/stage05 --init checkpoints/stage05/skill/level_05.raw.pt
+  .venv/bin/python tools/stage05_train.py --all --jobs 4 --out checkpoints/stage05_v3
+  .venv/bin/python tools/stage05_train.py --level 9 --family view --out checkpoints/stage05_v3 --init checkpoints/stage05/skill/level_09.raw.pt
+  .venv/bin/python tools/stage05_train.py --level 9 --family oracle_comm --out checkpoints/stage05_v3 --init checkpoints/stage05_v3/view/level_09.raw.pt
 
-Two phases per level. "skill": the MLP without messages learns the level with its nominal physics, some of the time in fog. The three families then all
-start from that one policy and learn the hidden conflicts, so a difference between them is not one of luck in learning to
-jump. Same reward, scenario mix, step budget and stopping rule; only the policy class differs:
-  oracle_comm      3-layer MLP, message primitives delivered through the TaskQueue
-  oracle_comm_gru  the same with the memory of no_comm_gru, so that the two sides differ in the channel only
-  no_comm_gru      GRU over the whole history + elapsed time, no messages ("strong no-comm" of 4.1)
-  no_comm_mlp   the network of oracle_comm with the channel cut: separates the value of messages from that of the network
-Delta J_oracle is taken against the better of the two no-comm families (tools/stage05_bench.py).
+Architecture & fairness (strict parity across all four families):
+  - `oracle_comm`      3-layer MLP (384 -> 240 -> 240 -> 16), `strict-v3` grounded `#n` protocol
+  - `no_comm_mlp`      identical 3-layer MLP with channel disabled (separates channel from capacity)
+  - `oracle_comm_gru`  GRU actor (385 -> 240 -> 128 -> GRU(128) -> 16), `strict-v3` grounded `#n` protocol
+  - `no_comm_gru`      identical GRU actor with TaskQueue zeroed and comm disabled ("strong no-comm")
 
-What the teacher is given beyond docs/ARCHITECTURE_V3.md 5.2, and must be reported with the results:
-  - Start states. Part of the training episodes begin at snapshots along the reference run of configs/stage0/ref_actions.json
-    ("backplay"), and the reward pays for getting on along the positions of that run (Shaping). Only the states are used; no
-    recorded action is ever a target or an input of the policy.
-  - Horizon. A level gets max(300, 1.5 x reference length) decision steps; four references alone take 311-438.
-Holdout levels are refused.
+Key v3.1 redesign components:
+  1. `Shaping.trace()` on `theta = B`: no `theta = A` `todo` freeze and no `stray` penalty from `theta = A`'s route;
+     uses true tile-graph `to_door(role, x, y, on)` + DAG-PBRS milestone/door progress + win/death/step reward.
+  2. Self-generated `theta = B` backplay pool (never applies `theta = B` gate inversion onto `theta = A` ref snapshots).
+  3. End-to-end RL communication under `protocol="strict-v3"` (zero rule-supervised comm clamping):
+     - Masked categorical distribution over the 6 primitives using `commMask` (`-1e9` on illegal primitives).
+     - Vectorized COMA counterfactual critic credit assignment `Delta V_comm = V_team(s_{t+1}) - V_team(s_{t+1}^{drop})`
+       reverting TaskQueue critic dims `54:61` to `s_t[54:61]` in one batched critic pass.
+     - Sparse message cost `c_msg` (default `0.015`) so silent controls converge to `0.0 msgs/ep` and chatter vanishes.
+     - Annealed listener-sensitivity auxiliary loss (linearly annealed to 0 over the first 25% of training, KL-capped).
+  4. Matched paired rollouts `(theta_A, theta_B)` and `(tau=0, tau=80)` + causal distillation weighting (masks
+     pre-observation omniscient divergence steps so MLP and GRU inherit locomotion without mode-averaging collapse).
+  5. Mech I active-time budget shaping: per-level frozen `B_L = ceil(T_nom(L) + 25)` with fixed `maxSteps = H_L`
+     (`obs[11]` never leaks `tau`).
+
+Holdout levels `{10, 13, 14, 18, 22, 25, 29, 32}` are strictly refused.
 """
 from __future__ import annotations
 
@@ -33,10 +40,12 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import batch_rollout as br  # noqa: E402
@@ -48,66 +57,322 @@ import train_teacher as tt  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REFS = ROOT / "configs" / "stage0" / "ref_actions.json"
-# Levels whose skill was not won once with the reward as it is for the others. All practice begins where the reference run was, so
-# what only goes wrong on the own way there was never met: a button left before its gate stays open (30), or before the partner
-# is through (15), cost nothing; standing on a button, valued by a critic that never sees it end, looked good for ever (23).
-# Here a gate that is lost costs its reward and holds up the route, a button may be left only when the partner is through, and
-# practice that gets nowhere counts as failed; practice may also begin at more places. With 2 (level 30, where a box has to be
-# fetched and pushed onto a button) the place counts too: see elsewhere(), and a detour that ends where it began cannot be left out.
 STRICT = {15: 1, 23: 1, 30: 2}
 FAMILIES = ("oracle_comm", "no_comm_gru", "oracle_comm_gru", "no_comm_mlp")
-VIEW = "view"                                              # sees every gate, also the inverted ones: what the families imitate first
-COMM = ("oracle_comm", "oracle_comm_gru")                  # each side has the same two networks: with and without a memory
-SKILL, FIRST_LEVEL = "skill", 6                            # the skill of level 6, learned from nothing, is where the other levels start
-MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))      # scenarios of the training episodes that start at the beginning
-# How a teacher is played, chosen in model selection: greedy, sharpened, or as trained. Waiting learned as "leave with a small
-# probability per step" lasts forever once it is sharpened, so without the last one a no-comm teacher can score 0 for no reason.
-TEMPERATURES = (0.0, 0.5, 1.0)
-VIEW_MIX = (("none", 0.2), ("mech1", 0.2), ("open", 0.6))
-JITTER_PX = 16                                             # start positions vary by up to this much (5.3 uses the same)
-EVAL_SEED0 = 1_000_000                                     # model selection; the benchmark uses seeds from 2_000_000
-SHORT = 48                                                 # steps of a practice episode along the route
-QUANT = 8                                                  # px; positions are rounded to this in the distance cache
+VIEW = "view"
+COMM = ("oracle_comm", "oracle_comm_gru")
+SKILL, FIRST_LEVEL = "skill", 6
+PROTOCOL_STRICT = "strict-v3"
 
+# Balanced scenario mixes:
+# - Families train on matched pairs of Mech I (tau=0, tau=80), matched pairs of Mech II (theta=A, theta=B), and nominal.
+MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))
+# - View trains with exact 50% theta=A (20% none + 15% mech1 + 15% open_A) / 50% theta=B (50% open_B).
+VIEW_MIX = (("none", 0.20), ("mech1", 0.15), ("open_A", 0.15), ("open_B", 0.50))
+
+TEMPERATURES = (0.0, 0.5, 1.0)
+JITTER_PX = 16
+EVAL_SEED0 = 1_000_000                                     # model selection; benchmark uses 2_000_000; design uses 3_000_000
+DESIGN_SEED0 = 3_000_000
+SHORT = 48
+QUANT = 8
+BUDGET_DELTA = 25
+MECH1_PAIR_DELAYS: tuple[int, int] = (0, 80)
+DEFAULT_MSG_COST = 0.015
+DEFAULT_BETA_COMA = 1.0
+DEFAULT_ALPHA_LISTEN = 0.02
+LISTEN_ANNEAL_FRAC = 0.25
+LISTEN_KL_CAP = 0.5
+CRITIC_TQ_SLICE = slice(54, 61)                            # 7 TaskQueue dims (54..60 inclusive) in 64-dim critic state
+
+
+# ------------------------------------------------------------------ Sidecar structural helpers (kernel-aligned)
+
+def is_mech1_temporal_conflict(level: int, *, allow_holdout: bool = False) -> bool:
+    """True iff `level` has a momentary `pusher` or `pulley` (16 train levels; False for latch-only & silent controls)."""
+    cs.assert_not_holdout(level, allow_holdout=allow_holdout)
+    if hasattr(cs, "is_mech1_temporal_conflict"):
+        return bool(cs.is_mech1_temporal_conflict(level, allow_holdout=allow_holdout))
+    if cs.is_independent_control(level):
+        return False
+    sc = cs._load_sidecar_optional(level)
+    if not sc:
+        return False
+    return any(str(d.get("type", "")) in ("pusher", "pulley") for d in (sc.get("devices") or ()))
+
+
+def fog_separated_groups(level: int, fog_radius_tiles: int = cs.MECH2_FOG_RADIUS_TILES, *, allow_holdout: bool = False) -> list[int]:
+    """Controllable groups whose min trigger-receiver Euclidean distance strictly exceeds `fog_radius_tiles * 32` px."""
+    cs.assert_not_holdout(level, allow_holdout=allow_holdout)
+    if hasattr(cs, "fog_separated_groups"):
+        return list(cs.fog_separated_groups(level, fog_radius_tiles=fog_radius_tiles, allow_holdout=allow_holdout))
+    sc = cs._load_sidecar_optional(level)
+    if not sc:
+        return []
+    fog_px = float(fog_radius_tiles * cs.TILE_PX)
+    by_id = {d["id"]: d for d in (sc.get("devices") or ())}
+    out: list[int] = []
+    for g in cs._controllable_groups(sc):
+        info = (sc.get("groups") or {}).get(str(g)) or {}
+        trigs = [by_id[i] for i in (info.get("triggers") or ()) if i in by_id]
+        recvs = [by_id[i] for i in (info.get("receivers") or ()) if i in by_id]
+        if not trigs or not recvs:
+            continue
+        md = min(math.hypot(float(t["x"]) - float(r["x"]), float(t["y"]) - float(r["y"])) for t in trigs for r in recvs)
+        if md > fog_px:
+            out.append(int(g))
+    return sorted(out)
+
+
+def select_mech2_flip_group(level: int, fog_radius_tiles: int = cs.MECH2_FOG_RADIUS_TILES, *, allow_holdout: bool = False) -> tuple[int, ...]:
+    """Pure sidecar single-group selector `(g*,)` prioritizing `lever > pusher`, `wind > platform`, largest `min_dist`."""
+    cs.assert_not_holdout(level, allow_holdout=allow_holdout)
+    if hasattr(cs, "select_mech2_flip_group"):
+        return tuple(int(g) for g in cs.select_mech2_flip_group(level, fog_radius_tiles=fog_radius_tiles, allow_holdout=allow_holdout))
+    cands = fog_separated_groups(level, fog_radius_tiles=fog_radius_tiles, allow_holdout=allow_holdout)
+    if not cands:
+        return ()
+    sc = cs._load_sidecar_optional(level)
+    if not sc:
+        return (cands[0],)
+    by_id = {d["id"]: d for d in (sc.get("devices") or ())}
+
+    def score(g: int) -> tuple[int, int, float, int]:
+        info = (sc.get("groups") or {}).get(str(g)) or {}
+        trigs = [by_id[i] for i in (info.get("triggers") or ()) if i in by_id]
+        recvs = [by_id[i] for i in (info.get("receivers") or ()) if i in by_id]
+        has_lever = int(any(str(t.get("type", "")) == "lever" for t in trigs))
+        has_wind = int(any(str(r.get("type", "")) == "wind" for r in recvs))
+        md = min(math.hypot(float(t["x"]) - float(r["x"]), float(t["y"]) - float(r["y"])) for t in trigs for r in recvs)
+        return (has_lever, has_wind, md, -int(g))
+
+    return (max(cands, key=score),)
+
+
+def is_mech2_spatial_conflict(level: int, fog_radius_tiles: int = cs.MECH2_FOG_RADIUS_TILES, *, allow_holdout: bool = False) -> bool:
+    """True iff `level` has at least one fog-separated controllable group under `fog_radius_tiles`."""
+    cs.assert_not_holdout(level, allow_holdout=allow_holdout)
+    if hasattr(cs, "is_mech2_spatial_conflict"):
+        return bool(cs.is_mech2_spatial_conflict(level, fog_radius_tiles=fog_radius_tiles, allow_holdout=allow_holdout))
+    return (not cs.is_independent_control(level)) and bool(select_mech2_flip_group(level, fog_radius_tiles=fog_radius_tiles, allow_holdout=allow_holdout))
+
+
+# ------------------------------------------------------------------ Horizon, Active-Time Budget & Metrics
 
 def horizon(level: int, refs: dict | None = None) -> int:
     n = (refs or json.loads(REFS.read_text()))[str(level)]["steps"]
     return max(300, math.ceil(1.5 * n / 50) * 50)
 
 
+def default_active_budget(level: int, delta: int = BUDGET_DELTA, refs: dict | None = None) -> tuple[int, float]:
+    """Deterministic fallback `(B_L, T_nom)` from reference length when no calibrated nominal policy exists yet."""
+    t_nom = float((refs or json.loads(REFS.read_text()))[str(level)]["steps"])
+    return int(math.ceil(t_nom + delta)), t_nom
+
+
+def active_budget_win(outcome: str, steps: int, tau: int, budget: int) -> bool:
+    """Primary Mech I metric: `J_mech1 = I[win & (T - tau) <= B_L]`."""
+    return outcome == "success" and (int(steps) - int(tau)) <= int(budget)
+
+
+def forest_temple_speed_score(outcome: str, steps: int, tau: int, t_nom: float, horizon_steps: int) -> float:
+    """Continuous Forest Temple speed score `J_speed in [0, 1]`: 0 on failure, 1 at/faster than `T_nom` active steps."""
+    if outcome != "success":
+        return 0.0
+    active = float(int(steps) - int(tau))
+    span = max(1.0, float(horizon_steps) - float(t_nom))
+    return float(max(0.0, min(1.0, 1.0 - max(0.0, active - float(t_nom)) / span)))
+
+
+# ------------------------------------------------------------------ End-to-End RL Comm, COMA & Causal Distillation Math
+
+def masked_comm_distribution(
+    comm_logits: torch.Tensor,
+    comm_mask_bits: torch.Tensor,
+) -> tuple[torch.distributions.Categorical, torch.Tensor]:
+    """Construct masked categorical distribution over the 6 `strict-v3` primitives.
+
+    Illegal primitives (bit `c == 0`) have logits set to `-1e9` so their probability is exactly 0.
+    Bit 0 (`NONE`) is always forced legal as a safety invariant.
+    """
+    bits = torch.arange(to.N_COMM, device=comm_logits.device, dtype=torch.long)
+    legal = ((comm_mask_bits.to(device=comm_logits.device, dtype=torch.long).unsqueeze(-1) >> bits) & 1).bool()
+    legal = legal.clone()
+    legal[..., 0] = True
+    masked_logits = comm_logits.masked_fill(~legal, -1e9)
+    return torch.distributions.Categorical(logits=masked_logits), legal
+
+
+def compute_coma_comm_advantage(
+    critic_net: nn.Module,
+    s_all: torch.Tensor,
+    com_all: torch.Tensor,
+    ep_lengths: list[int],
+    val_std: float,
+    msg_cost: float = DEFAULT_MSG_COST,
+) -> torch.Tensor:
+    """Vectorized COMA counterfactual critic credit assignment `Delta V_comm` in ONE batched critic forward pass.
+
+    For every episode step `t < T - 1` where agent `c` emitted a non-NONE message (`com[t, c] > 0`),
+    constructs counterfactual state `s_drop` at `t + 1` where the TaskQueue block `s[t+1, 54:61]`
+    is reverted to the pre-message state `s[t, 54:61]`, and computes:
+        Delta V_comm(t, c) = [V_team(s_{t+1}) - V_team(s_{t+1}^{drop})] - msg_cost
+    Steps where `com[t, c] == 0` or `t == T - 1` receive `0.0`.
+    """
+    N = int(s_all.shape[0])
+    device = s_all.device
+    delta_v = torch.zeros((N, 2), dtype=torch.float32, device=device)
+    if N == 0:
+        return delta_v
+
+    src_list: list[int] = []
+    nxt_list: list[int] = []
+    offset = 0
+    com_any = (com_all[:, 0] > 0) | (com_all[:, 1] > 0)
+    for L in ep_lengths:
+        if L > 1:
+            local = torch.nonzero(com_any[offset : offset + L - 1], as_tuple=False).squeeze(-1)
+            if local.numel() > 0:
+                idx = (local + offset).tolist()
+                src_list.extend(idx)
+                nxt_list.extend(i + 1 for i in idx)
+        offset += L
+
+    if not src_list:
+        return delta_v
+
+    src_idx = torch.tensor(src_list, dtype=torch.long, device=device)
+    nxt_idx = torch.tensor(nxt_list, dtype=torch.long, device=device)
+    M = int(src_idx.numel())
+    s_next = s_all[nxt_idx]
+    s_drop = s_next.clone()
+    s_drop[:, CRITIC_TQ_SLICE] = s_all[src_idx, CRITIC_TQ_SLICE]
+
+    with torch.no_grad():
+        v_both = critic_net(torch.cat([s_next, s_drop], dim=0))
+        if v_both.dim() == 2:
+            v_team = v_both.sum(dim=-1)
+        else:
+            v_team = v_both
+        v_team = v_team * float(val_std)
+        dv = v_team[:M] - v_team[M:]
+
+    sent_mask = com_all[src_idx] > 0
+    dv_col = dv.unsqueeze(-1).expand(M, 2) - float(msg_cost)
+    delta_v[src_idx] = torch.where(sent_mask, dv_col, torch.zeros_like(dv_col))
+    return delta_v
+
+
+def annealed_listen_alpha(frac: float, alpha0: float = DEFAULT_ALPHA_LISTEN, cutoff: float = LISTEN_ANNEAL_FRAC) -> float:
+    """Linearly anneal listener-sensitivity weight from `alpha0` at `frac=0` to `0.0` at `frac >= cutoff`."""
+    if alpha0 <= 0.0 or cutoff <= 0.0 or frac >= cutoff:
+        return 0.0
+    return float(alpha0) * max(0.0, 1.0 - max(0.0, float(frac)) / float(cutoff))
+
+
+def listener_sensitivity_loss(
+    la: torch.Tensor,
+    la_no_comm: torch.Tensor,
+    has_incoming: torch.Tensor,
+    live: torch.Tensor,
+    kl_cap: float = LISTEN_KL_CAP,
+) -> torch.Tensor:
+    """Bounded KL sensitivity `E[min(kl_cap, KL(pi_act(.|obs) || pi_act(.|obs_no_comm)))]` on incoming-task steps.
+
+    Returns the positive bounded mean KL (caller subtracts `alpha_listen * value` from total loss to encourage
+    receiver responsiveness while preventing policy KL explosion).
+    """
+    mask = (has_incoming > 0.5) & (live > 0.5)
+    if not mask.any():
+        return la.new_tensor(0.0)
+    log_p = F.log_softmax(la, dim=-1)
+    p = log_p.exp()
+    log_q = F.log_softmax(la_no_comm.detach(), dim=-1)
+    kl = (p * (log_p - log_q)).sum(dim=-1).clamp(min=0.0, max=float(kl_cap))
+    return kl[mask].mean()
+
+
+def causal_distill_weights(
+    obs_a: np.ndarray | torch.Tensor,
+    obs_b: np.ndarray | torch.Tensor,
+    y_a: torch.Tensor,
+    y_b: torch.Tensor,
+    live_a: torch.Tensor,
+    live_b: torch.Tensor,
+    *,
+    tv_thresh: float = 0.25,
+    obs_tol: float = 1e-5,
+    from_omniscient: bool = False,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Causal distillation step weights for a matched pair `(A, B)`.
+
+    For each role `r in {0, 1}`:
+      - Finds the first step `t_obs[r]` where `obs_a[t, r]` and `obs_b[t, r]` differ by more than `obs_tol`.
+      - For pre-observation steps `t < t_obs[r]`, computes total variation `tv = 0.5 * |y_a - y_b|_1`
+        between `view`'s target action distributions and downweights/masks divergent steps
+        (`w = live * max(0, 1 - tv / tv_thresh)`), preventing omniscient mode-averaging collapse.
+      - When `from_omniscient=True` (DAgger round 0, where omniscient `view` rolls out `(A, B)`):
+        if `view` diverges (`tv >= tv_thresh`) at any step `t_div < t_obs[r]` BEFORE role `r` has observed
+        any difference between branches, then subsequent kinematic differences at `t > t_div` are non-causal
+        consequences of `view`'s omniscient action — so the ENTIRE post-divergence tail `t >= t_div` is masked
+        to `0.0`!
+      - Otherwise (no pre-observation divergence), steps `t >= t_obs[r]` retain full `live` weight.
+    """
+    oa = torch.as_tensor(obs_a, dtype=torch.float32)
+    ob = torch.as_tensor(obs_b, dtype=torch.float32)
+    wa = live_a.clone().to(dtype=torch.float32)
+    wb = live_b.clone().to(dtype=torch.float32)
+    common = min(int(oa.shape[0]), int(ob.shape[0]), int(y_a.shape[0]), int(y_b.shape[0]))
+    if common <= 0:
+        return wa, wb
+
+    thresh = max(1e-6, float(tv_thresh))
+    for r in (0, 1):
+        diff = (oa[:common, r] - ob[:common, r]).abs().max(dim=-1).values > obs_tol
+        nz = torch.nonzero(diff, as_tuple=False)
+        t_obs = int(nz[0].item()) if nz.numel() > 0 else common
+        if t_obs > 0:
+            tv = 0.5 * (y_a[:t_obs, r] - y_b[:t_obs, r]).abs().sum(dim=-1)
+            if from_omniscient:
+                div_nz = torch.nonzero(tv >= thresh, as_tuple=False)
+                if div_nz.numel() > 0:
+                    t_div = int(div_nz[0].item())
+                    if t_div > 0:
+                        agree_w = (1.0 - tv[:t_div] / thresh).clamp(0.0, 1.0)
+                        wa[:t_div, r] *= agree_w
+                        wb[:t_div, r] *= agree_w
+                    wa[t_div:, r] = 0.0
+                    wb[t_div:, r] = 0.0
+                    continue
+            agree_w = (1.0 - tv / thresh).clamp(0.0, 1.0)
+            wa[:t_obs, r] *= agree_w
+            wb[:t_obs, r] *= agree_w
+    return wa, wb
+
+
+# ------------------------------------------------------------------ Shaping & Centralized Critic State
+
 class Shaping:
     """Reward and centralized critic state, computed for whole episodes.
 
-    The skeleton (milestones, subgoals) is that of tools/dag_pbrs.py; the reward is not its potential difference, because
-    along the winning reference runs that one summed to as little as -18.8 (level 15), and because its tile-graph distance
-    points the wrong way at lifts (level 1: the lift counts as farther from the exit than the floor beside it). Per step:
-      + BETA for every point of the character's reference route reached for the first time. The route is where the character was
-        in the reference run (positions, never keys). It can be picked up again at most AHEAD points further on, and it
-        does not go on past a moment of find_sync() that has not happened yet, nor past one at which the character would let the
-        partner down (lets go of a button, sends the lift up) while that one is more than LEAD points behind it. Everywhere else
-        each goes at its own pace: a general limit on being ahead taught them to wait for each other where nothing depends on it,
-        by looking at far-away doors, and in fog they then waited for ever.
-        OWN of it goes to the character, the rest to the partner.
-      + weight of every skeleton node cleared for the first time, exits aside; + W_DOOR x change of the door progress, of
-        which three quarters are for the door that is less open
-      - change of W_STRAY x how far the character is from the last point of its route it reached (0 to 1, at 4 tiles). Standing
-        on a button for the partner is a stretch of the route where that point does not move. A difference, as the next line
-      + with inverted gates (theta = B): change of W_GATE x number of them that are as the route needs them at the point reached.
-        The route alone is silent about putting a gate right, which is what theta = B is about. A difference: it cannot be farmed
-      + the first line changes with inverted gates, because they can open a way that the reference run did not have (level 11: both
-        doors are free from the start, but its route goes round by the buttons). As soon as the tile graph leads both characters
-        to their doors, what counts is the shorter one of the rest of the route and that way, also when it gets longer. The tile
-        graph can be wrong about it (level 4: a platform is in the way, and taking it away is the task). So this rule, `direct`,
-        is a choice per level: the policy that sees all gates is trained without and, if it fails, with it (train_view)
-      + R_WIN / - C_DEATH at the end, - C_STEP always; these and the line before in equal halves
-    Every term but the last line is bounded by the level, so nothing can be farmed. Group state is that of the doors and
-    platforms (what is open), including its value at the start; pulley nodes are cleared when the pulley has moved.
+    On `theta = A` / nominal / Mech I:
+      - Reference route advancement (`BETA`, `OWN`) with `todo` sync ordering, DAG skeleton milestones,
+        door progress (`W_DOOR`), and route `stray` difference.
+      - Under Mech I with frozen active budget `B_L`, full `R_WIN` is awarded iff `(T - tau) <= B_L`
+        (reduced/zero bonus if `(T - tau) > B_L`, while keeping fixed `maxSteps = H_L` so `obs[11]` never leaks `tau`).
+    On `theta = B` (`flipped` non-empty):
+      - NEVER freezes progress on `theta = A`'s `todo` sync events and NEVER penalizes `stray` from `theta = A`'s route.
+      - Uses true tile-graph shortest distance `to_door(role, x, y, on)` (with finite `D_BLOCKED + subgoal_dist`
+        potential fallback when a flipped gate currently blocks the door) + DAG-PBRS milestones/door progress
+        + win/death/step reward, so `view` freely discovers alternate/direct `theta = B` solutions without reward farming.
     """
     BETA, OWN, W_DOOR, R_WIN, C_DEATH, C_STEP = 0.05, 0.7, 1.0, 10.0, 2.0, 0.01
     W_GATE, W_STRAY = 1.0, 0.5
     REACH_PX, AHEAD, LEAD, BRUSH = 48, 20, 12, 10
-    direct = False
-    strict = 0                                             # see STRICT
+    D_BLOCKED = 80.0
+    LATE_WIN_SCALE = 0.0
+    direct = True
+    strict = 0
 
     def __init__(self, level: int, devices: list, gamma: float):
         self.level, self.gamma = level, gamma
@@ -115,16 +380,17 @@ class Shaping:
         self.group = [d["g"] for d in devices]
         has_recv = {d["g"] for d in devices if d["g"] is not None and not d["trig"]}
         self.counts = [d["g"] is not None and (not d["trig"] or d["g"] not in has_recv) for d in devices]
-        self.pulleys = {}
+        self.pulleys: dict[int, str] = {}
         nodes = [n.id for n in self.p.skeleton.nodes if n.kind == "pulley_used"]
         for nid in nodes:
             x, y = map(float, nid.removesuffix("_used").split("@")[1].split(","))
             cand = [(math.hypot(d["x"] - x, d["y"] - y), i) for i, d in enumerate(devices) if d["type"] == "pulley"]
-            self.pulleys[min(cand)[1]] = nid
-        self.travel0 = None                                # pulley positions at the start of the level
-        self.gates = None                                  # [t] groups that are open along the reference run
-        self.route = None                                  # [t][fb x, y, wg x, y] along the reference run
-        self.devices, self.sync, self.stay, self.holds = devices, [], [], []       # see find_sync()
+            if cand:
+                self.pulleys[min(cand)[1]] = nid
+        self.travel0 = None
+        self.gates = None
+        self.route = None
+        self.devices, self.sync, self.stay, self.holds = devices, [], [], []
         self.cache: dict = {}
         sp = self.p.sidecar["spawn"]
         self.spawn = np.array([sp["fb"][0], sp["fb"][1], 0, 0, sp["wg"][0], sp["wg"][1], 0, 0, 0, 0], np.float32)
@@ -133,8 +399,6 @@ class Shaping:
         return frozenset(int(g) for g, c, s in zip(self.group, self.counts, dev_state) if c and s)
 
     def find_sync(self, ep: dict, opened: list) -> None:
-        """Moments of the reference run at which one character changes something that the other may depend on: (step, group or
-        None, pulley device or None, open?, who does it or None). That is where they have to wait for each other."""
         self.sync = []
         for t in range(1, len(opened)):
             for g in opened[t] ^ opened[t - 1]:
@@ -142,7 +406,7 @@ class Shaping:
                               if d["g"] == g and d["trig"]), default=1e9), c) for c in (0, 1)]
                 self.sync.append((t, g, None, g in opened[t], min(near)[1]))
         k = 0
-        while k < len(self.sync):                          # brushing against a button on the way past is not something to repeat
+        while k < len(self.sync):
             t, g, _, _, who = self.sync[k]
             back = next((e for e in self.sync[k + 1:] if e[1] == g), None)
             if back and back[4] == who and back[0] - t <= self.BRUSH:
@@ -152,46 +416,47 @@ class Shaping:
             else:
                 k += 1
         for i in self.pulleys:
-            way = (ep["travel"][:, i] - self.travel0[i]) * 928               # it first sinks a little under whoever steps on it
+            way = (ep["travel"][:, i] - self.travel0[i]) * 928
             moved = np.flatnonzero(way * np.sign(way[np.abs(way).argmax()]) > 8)
             if len(moved):
                 self.sync.append((int(moved[0]) + 1, None, i, True, None))
         self.sync.sort(key=lambda e: e[0])
-        # From when until when the reference run needs a group open.
         self.holds = [(t, next((e[0] for e in self.sync if e[0] > t and e[1] == g and not e[3]), len(opened)), g)
                       for t, g, _, state, _ in self.sync if g is not None and state]
-        self.stay = []                                     # per moment and character: until when it stayed around that place
+        self.stay = []
         for t, *_ in self.sync:
             gone = [np.flatnonzero(np.hypot(*(self.route[t:, 2 * c:2 * c + 2] - self.route[t, 2 * c:2 * c + 2]).T) > 2 * self.REACH_PX)
                     for c in (0, 1)]
             self.stay.append([t + int(g[0]) if len(g) else len(self.route) for g in gone])
 
     def right(self, g: int, on: frozenset, t: int) -> bool:
-        """Is group g as the route needs it at point t? Wind is only ever in the way: if it is off already, good; with `direct`,
-        so is what is open before the reference had opened it."""
+        """Legacy helper: is group g as the reference route needs it at point t?"""
         now = (g in on) == (g in self.gates[t]) or (self.direct and g in on and not any(g in x for x in self.gates[:t + 1]))
         return now or (g not in on and any(d["g"] == g and d["type"] == "wind" for d in self.devices))
 
     def lost(self, on: frozenset, t: int) -> int:
-        """How many groups are shut that the route needs open at point t and for some time after, having been opened before."""
         return sum(a <= t < b - self.AHEAD and g not in on for a, b, g in self.holds)
 
     def elsewhere(self, e: tuple, row) -> bool:
-        """Did whoever opens a gate at moment e do so away from where the reference run did it? Then it need not stay open: level 30
-        has a box to be pushed onto the button, and standing on it oneself does not replace that."""
         t, _, _, state, who = e
         return state and who is not None and math.hypot(*(self.route[t, 2 * who:2 * who + 2] - row[4 * who:4 * who + 2])) > 1.5 * self.REACH_PX
 
     def to_door(self, role: str, x: float, y: float, on: frozenset) -> float | None:
-        """Cost of the way to the character's door on the tile graph as the gates are now; None: no way, or not on the graph."""
-        key = ("door", role, int(x // rp.TILE), int(y // rp.TILE), on)
+        return self._to_door_status(role, x, y, on)[1]
+
+    def _to_door_status(self, role: str, x: float, y: float, on: frozenset) -> tuple[bool, float | None]:
+        key = ("door_st", role, int(x // rp.TILE), int(y // rp.TILE), on)
         if key not in self.cache:
             n, e = rp.graph(self.level, role, on)[0].node_of(x, y), rp.exit_node(self.level, role, on)
-            self.cache[key] = rp._dijkstra(self.level, role, on, (e,))[0].get(n) if n and e else None
+            if n is None:
+                self.cache[key] = (False, None)
+            elif e is None:
+                self.cache[key] = (True, None)
+            else:
+                self.cache[key] = (True, rp._dijkstra(self.level, role, on, (e,))[0].get(n))
         return self.cache[key]
 
     def _dist(self, role: str, x: float, y: float, cleared: frozenset, on: frozenset) -> tuple[str, float | None]:
-        """(current subgoal, tiles to it along the graph; None where the graph has no node)"""
         key = (role, int(x // QUANT), int(y // QUANT), cleared, on)
         d = self.cache.get(key)
         if d is None:
@@ -206,8 +471,16 @@ class Shaping:
         return dp.DAGState.from_rollout_step(self.level, row, groups_on=on, groups_open=on, pulleys_used=used,
                                              prev_cleared=cleared).cleared_nodes
 
-    def trace(self, ep: dict, start: dict | None = None, conflict=None) -> dict:
-        """r (T, 2: Fireboy's and Watergirl's share), and per state 0..T: progress so far, cleared fraction, distances, groups. State 0 is the start of the episode."""
+    def trace(
+        self,
+        ep: dict,
+        start: dict | None = None,
+        conflict=None,
+        *,
+        active_budget: int | None = None,
+        msg_cost: float = 0.0,
+    ) -> dict:
+        """Compute per-step rewards `r (T, 2)` and critic diagnostics for one episode."""
         T = ep["steps"]
         dev = list(ep["dev0"])
         by_step: dict[int, list] = {}
@@ -218,24 +491,25 @@ class Shaping:
         used: frozenset = frozenset()
         on = self.groups_of(dev)
         n_nodes, w = max(1, len(self.p.skeleton.nodes)), self.p.node_weight
-        phi, prog, dist = np.zeros(T + 1, np.float32), np.zeros((T + 1, 2), np.float32), np.zeros((T + 1, 2), np.float32)
+        phi = np.zeros(T + 1, np.float32)
+        prog = np.zeros((T + 1, 2), np.float32)
+        dist = np.zeros((T + 1, 2), np.float32)
         groups = np.zeros((T + 1, 8), np.float32)
         ground = np.vstack([ep["obs"][:, :, 4], np.zeros((1, 2), np.float32)]) > 0
-        flipped = set(conflict.flip_groups) if conflict and conflict.phase_theta == "B" else ()
-        held = [0.0, 0.0]                                  # distance to the subgoal, for the critic
-        at = [(start or {}).get("t0", 0)] * 2 if self.route is not None else None       # points of the route reached
-        base0 = self.BETA * sum(at) if at else 0.0
+        flipped = set(conflict.flip_groups) if conflict and conflict.phase_theta == "B" else set()
+        held = [0.0, 0.0]
+        at = [(start or {}).get("t0", 0)] * 2 if self.route is not None else None
+        base0 = self.BETA * sum(at) if (at and not flipped) else 0.0
         stray = np.zeros((T + 1, 2), np.float32)
-        door, rest = [None, None], None                    # with inverted gates: way to the door, and what is left to go
-        # What a truthful speaker says (docs 3, 5.2), from where it is itself: READY / RELEASE while it is where the reference
-        # had it at a synchronisation point of the other (whether that has happened it cannot see in fog, so it does not matter);
-        # NEED when a gate in sight is not as its route needs.
-        say, own = np.zeros((T + 1, 2), np.int64), list(at or (0, 0))
-        # What each character still has to do itself, in order. Its route does not go on before that: a detour to a lever could
-        # otherwise be skipped (level 9), and a place that the route passes twice be taken for the second time.
-        todo = [[e for e in self.sync if e[4] in (c, None) and e[0] > own[c]] for c in (0, 1)]
+        door: list[float | None] = [None, None]
+        prev_d_eff: list[float] | None = None
+        d_eff_init: list[float] | None = None
+        d_eff_last: list[float] | None = None
+        todo = [[e for e in self.sync if e[4] in (c, None) and e[0] > (at[c] if at else 0)] for c in (0, 1)]
         sets, opened, exits = [], [], [self.p._exits["fb"], self.p._exits["wg"]]
-        base, frontier, last, gained = 0.0, 0.0, None, np.zeros((T + 1, 2), np.float32)
+        base, frontier, last = 0.0, 0.0, None
+        gained = np.zeros((T + 1, 2), np.float32)
+
         for k in range(T + 1):
             if k:
                 ch = by_step.get(k - 1)
@@ -249,74 +523,79 @@ class Shaping:
             r = rows[k]
             near = tuple(math.hypot(r[a] - e[0], r[a + 1] - e[1]) <= dp.EXIT_CLEAR_DIST_PX for a, e in ((0, exits[0]), (4, exits[1])))
             key = (on, used, near, r[8] >= 0.99, r[9] >= 0.99)
-            if key != last:                                # nothing else can clear a node
+            if key != last:
                 cleared, last = self._clear(cleared, r, on, used), key
                 base = sum(w(n) for n in cleared if not n.startswith("exit_"))
                 frontier = min(1.0, len(self.p.frontier_nodes(cleared)) / 4)
-            for mine in todo:
-                while mine and ((mine[0][1] in on) == mine[0][3] if mine[0][2] is None else self.pulleys[mine[0][2]] in used) and \
-                        not (self.strict > 1 and self.elsewhere(mine[0], r)):
-                    mine.pop(0)
+
+            if not flipped:
+                for mine in todo:
+                    while mine and ((mine[0][1] in on) == mine[0][3] if mine[0][2] is None else self.pulleys[mine[0][2]] in used) and \
+                            not (self.strict > 1 and self.elsewhere(mine[0], r)):
+                        mine.pop(0)
+
             for c, role in enumerate(("fb", "wg")):
-                if at and k:
-                    # As far as the next moment that has not happened, or at which it would let the partner down.
-                    stop = next((e[0] for e in self.sync if e[0] >= at[c] and (
-                        e in todo[0] or e in todo[1] or (e[4] in (c, None) and (e[1] is None or not e[3]) and at[1 - c] < e[0] - (0 if self.strict else self.LEAD)))),
-                        len(self.route))
-                    lo, hi = at[c] + 1, min(at[c] + self.AHEAD, stop, len(self.route) - 1) + 1
-                    if hi > lo and not (self.strict and self.lost(on, at[c])):
-                        q = self.route[lo:hi, 2 * c:2 * c + 2]
-                        hit = np.flatnonzero((q[:, 0] - r[4 * c]) ** 2 + (q[:, 1] - r[4 * c + 1]) ** 2 <= self.REACH_PX ** 2)
-                        if self.strict > 1 and len(hit):       # a detour that comes back to where it began is not to be left out
-                            off = np.hypot(*(q - self.route[at[c], 2 * c:2 * c + 2]).T)
-                            hit = [h for h in hit if off[h] > 2 * self.REACH_PX or off[:h + 1].max() <= 2 * self.REACH_PX]
-                        if len(hit):
-                            n = int(hit[-1]) + 1
-                            at[c] += n
-                            if not flipped:
-                                gained[k, c] += self.OWN * self.BETA * n
-                                gained[k, 1 - c] += (1 - self.OWN) * self.BETA * n
-                if at:
-                    q = self.route[at[c], 2 * c:2 * c + 2]
-                    stray[k, c] = self.W_STRAY * min(1.0, math.hypot(q[0] - r[4 * c], q[1] - r[4 * c + 1]) / 128)
                 if ground[k, c] or not k:
                     d = self._dist(role, r[4 * c], r[4 * c + 1], cleared, on)[1]
                     held[c] = held[c] if d is None else d
-                if at:
-                    q = self.route[own[c] + 1:own[c] + 1 + self.AHEAD, 2 * c:2 * c + 2]
-                    hit = np.flatnonzero((q[:, 0] - r[4 * c]) ** 2 + (q[:, 1] - r[4 * c + 1]) ** 2 <= self.REACH_PX ** 2)
-                    own[c] += int(hit[-1]) + 1 if len(hit) else 0
-                    waits = min((e[0] for mine in todo for e in mine[:1]), default=len(self.route))
-                    own[c] = min(own[c], max(waits, at[c]))
-            if at and flipped:
-                for c, role in enumerate(("fb", "wg")):
-                    if ground[k, c] or not k:
-                        door[c] = self.to_door(role, r[4 * c], r[4 * c + 1], on)
-                left = [len(self.route) - at[c] for c in (0, 1)]
-                if self.direct and None not in door:
-                    stray[k] = [0 if door[c] < left[c] else stray[k, c] for c in (0, 1)]
-                    left = [min(left[c], door[c]) for c in (0, 1)]
-                for c in (0, 1) if rest else ():
-                    gained[k, c] += self.OWN * self.BETA * (rest[c] - left[c])
-                    gained[k, 1 - c] += (1 - self.OWN) * self.BETA * (rest[c] - left[c])
-                if not rest:
-                    base0 = self.BETA * (2 * len(self.route) - sum(left))
-                rest = left
-            if at:
-                for c in (0, 1):
-                    for (t_e, _g, _i, state, who), stay in zip(self.sync, self.stay):
-                        x, y = self.route[t_e, 2 * c:2 * c + 2]
-                        if who != c and t_e - 2 <= own[c] <= stay[c] and math.hypot(x - r[4 * c], y - r[4 * c + 1]) <= self.REACH_PX:
-                            say[k, c] = 3 if state else 4
-                    for d in self.devices if flipped else ():
-                        if d["g"] in flipped and not d["trig"] and not self.right(d["g"], on, own[c]) and \
-                                math.hypot(d["x"] - r[4 * c], d["y"] - r[4 * c + 1]) <= conflict.fog_radius_px:
-                            say[k, c] = 1
+
+                if flipped:
+                    # theta=B: NEVER freeze on theta=A's `todo` sync events and NEVER penalize `stray`!
+                    dev_changed = bool(k and by_step.get(k - 1))
+                    if ground[k, c] or not k or dev_changed:
+                        on_g, d_val = self._to_door_status(role, r[4 * c], r[4 * c + 1], on)
+                        if on_g or not k:
+                            door[c] = d_val
+                    # Unconstrained route index purely for diagnostics (no todo stop, no stray penalty)
+                    if at and k:
+                        lo, hi = at[c] + 1, min(at[c] + self.AHEAD, len(self.route) - 1) + 1
+                        if hi > lo:
+                            q = self.route[lo:hi, 2 * c:2 * c + 2]
+                            hit = np.flatnonzero((q[:, 0] - r[4 * c]) ** 2 + (q[:, 1] - r[4 * c + 1]) ** 2 <= self.REACH_PX ** 2)
+                            if len(hit):
+                                at[c] += int(hit[-1]) + 1
+                    stray[k, c] = 0.0
+                else:
+                    if at and k:
+                        stop = next((e[0] for e in self.sync if e[0] >= at[c] and (
+                            e in todo[0] or e in todo[1] or (e[4] in (c, None) and (e[1] is None or not e[3]) and at[1 - c] < e[0] - (0 if self.strict else self.LEAD)))),
+                            len(self.route))
+                        lo, hi = at[c] + 1, min(at[c] + self.AHEAD, stop, len(self.route) - 1) + 1
+                        if hi > lo and not (self.strict and self.lost(on, at[c])):
+                            q = self.route[lo:hi, 2 * c:2 * c + 2]
+                            hit = np.flatnonzero((q[:, 0] - r[4 * c]) ** 2 + (q[:, 1] - r[4 * c + 1]) ** 2 <= self.REACH_PX ** 2)
+                            if self.strict > 1 and len(hit):
+                                off = np.hypot(*(q - self.route[at[c], 2 * c:2 * c + 2]).T)
+                                hit = [h for h in hit if off[h] > 2 * self.REACH_PX or off[:h + 1].max() <= 2 * self.REACH_PX]
+                            if len(hit):
+                                n = int(hit[-1]) + 1
+                                at[c] += n
+                                gained[k, c] += self.OWN * self.BETA * n
+                                gained[k, 1 - c] += (1 - self.OWN) * self.BETA * n
+                    if at:
+                        q = self.route[at[c], 2 * c:2 * c + 2]
+                        stray[k, c] = self.W_STRAY * min(1.0, math.hypot(q[0] - r[4 * c], q[1] - r[4 * c + 1]) / 128)
+
+            if flipped:
+                # True graph-distance potential progress to each character's exit door on theta=B.
+                d_eff = [
+                    float(door[c]) if door[c] is not None else (self.D_BLOCKED + min(40.0, float(held[c])))
+                    for c in (0, 1)
+                ]
+                if prev_d_eff is not None:
+                    for c in (0, 1):
+                        delta_d = prev_d_eff[c] - d_eff[c]
+                        gained[k, c] += self.OWN * self.BETA * delta_d
+                        gained[k, 1 - c] += (1 - self.OWN) * self.BETA * delta_d
+                else:
+                    d_eff_init = list(d_eff)
+                    base0 = self.BETA * (2.0 * (self.D_BLOCKED + 40.0) - sum(d_eff))
+                prev_d_eff = d_eff
+                d_eff_last = d_eff
+
             dist[k] = held
             phi[k] = base + self.W_DOOR * (1.5 * min(r[8], r[9]) + 0.5 * max(r[8], r[9]))
-            if flipped and self.gates is not None:
-                phi[k] += self.W_GATE * sum(self.right(g, on, min(at)) for g in flipped)
-            if self.strict and at:
+            if (not flipped) and self.strict and at:
                 phi[k] -= self.W_GATE * self.lost(on, min(at))
             prog[k] = len(cleared) / n_nodes, frontier
             opened.append(on)
@@ -324,26 +603,55 @@ class Shaping:
                 if g < 8:
                     groups[k, g] = 1
             sets.append(cleared)
-        if conflict:                                       # whoever cannot move yet is not ready
-            say[:max(0, conflict.private_delay_fb - (start or {}).get("t0", 0)), 0] = 0
-            say[:max(0, conflict.private_delay_wg - (start or {}).get("t0", 0)), 1] = 0
+
         both = phi[1:] - phi[:-1] - self.C_STEP
-        both[-1] += {"success": self.R_WIN, "death": -self.C_DEATH}.get(ep["outcome"], 0.0)
+        if ep["outcome"] == "success":
+            is_mech1 = conflict is not None and conflict.mechanism in ("mech1", "both")
+            from_start = start is None or int(start.get("t0", 0)) == 0
+            if is_mech1 and active_budget is not None and from_start:
+                tau = max(int(conflict.private_delay_fb), int(conflict.private_delay_wg))
+                win_bonus = self.R_WIN if (T - tau) <= int(active_budget) else self.R_WIN * self.LATE_WIN_SCALE
+            else:
+                win_bonus = self.R_WIN
+            both[-1] += win_bonus
+        elif ep["outcome"] == "death":
+            both[-1] -= self.C_DEATH
+
         rew = gained[1:] + 0.5 * both[:, None] - (stray[1:] - stray[:-1])
+        if msg_cost > 0.0 and "commActions" in ep:
+            emitted = (ep["commActions"][:T] > 0).astype(np.float32)
+            rew = rew - float(msg_cost) * emitted
+
         phi = phi + base0 + gained.cumsum(0).sum(1) - stray.sum(1)
-        return {"r": rew, "phi": phi, "prog": prog, "dist": dist, "groups": groups, "rows": rows, "cleared": sets,
-                "route": min(at) if at else 0, "open": opened, "say": say}
+        theta_b_progress = (
+            float((d_eff_init[0] + d_eff_init[1]) - (d_eff_last[0] + d_eff_last[1]))
+            if (d_eff_init is not None and d_eff_last is not None)
+            else 0.0
+        )
+        return {
+            "r": rew,
+            "phi": phi,
+            "prog": prog,
+            "dist": dist,
+            "groups": groups,
+            "rows": rows,
+            "cleared": sets,
+            "route": min(at) if at else 0,
+            "open": opened,
+            "theta_b_progress": theta_b_progress,
+        }
 
     def critic(self, ep: dict, tr: dict, conflict, H: int) -> np.ndarray:
-        """The 64 numbers of teacher_obs.build_critic_state for the states 0..T-1, before each decision."""
+        """The 64 numbers of teacher_obs.build_critic_state for states 0..T-1 before each decision."""
         T, o = ep["steps"], ep["obs"]
         s = np.zeros((T, to.CRITIC_STATE_DIM), np.float32)
         t = ep["t0"] + np.arange(T)
         delays = (conflict.private_delay_fb, conflict.private_delay_wg) if conflict else (0, 0)
+        delay_scale = float(max(80, max(cs.MECH1_DELAY_CHOICES)))
         for a, r in ((0, 0), (12, 1)):
             s[:, a:a + 9] = o[:, r, 0:9]
             s[:, a + 9] = o[:, r, 10]
-            s[:, a + 10] = np.clip((delays[r] - t) / 60, 0, 1)
+            s[:, a + 10] = np.clip((delays[r] - t) / delay_scale, 0, 1)
             s[:, a + 11] = 1
             s[:, 24 + 3 * r:27 + 3 * r] = o[:, r, 14:17]
         s[:, 30:38] = tr["groups"][:-1]
@@ -358,26 +666,32 @@ class Shaping:
             s[:, 50 + k] = np.hypot(tr["rows"][:-1, a] - ex[0], tr["rows"][:-1, a + 1] - ex[1]) <= 40
         s[:, 52] = tr["prog"][:-1, 1]
         s[:, 53] = 1 - t / H
+        # Dims 54..60: TaskQueue state (reverted in COMA counterfactual credit assignment)
         s[:, 54] = o[:, 0, 373]
         s[:, 55], s[:, 56] = o[:, 1, 365] * o[:, 1, 366], o[:, 0, 365] * o[:, 0, 366]
         s[:, 57:59], s[:, 59:61] = o[:, ::-1, 371], o[:, ::-1, 372]
-        s[:, 61], s[:, 62] = min(1, delays[0] / 60), min(1, delays[1] / 60)
-        s[:, 63] = 1 if conflict and conflict.phase_theta == "B" else 0
+        s[:, 61], s[:, 62] = min(1.0, delays[0] / delay_scale), min(1.0, delays[1] / delay_scale)
+        s[:, 63] = 1.0 if conflict and conflict.phase_theta == "B" else 0.0
         return s
 
     def travel_start(self, ep: dict) -> np.ndarray:
         return ep["travel"][0] if len(ep["travel"]) else np.zeros(len(ep["dev0"]), np.float32)
 
 
+# ------------------------------------------------------------------ Browser Environment Wrapper
+
 DEVICES_JS = """() => { const g = window.__fbwg_game || Phaser.GAMES[0], s = g.state.getCurrentState();
   return s.objects.map(o => { const p = o.options.properties || {}, k = p.group == null ? null : parseInt(p.group, 10);
     return {type: o.options.type, g: Number.isNaN(k) ? null : k, trig: o.signal != null, x: o.options.x, y: o.options.y}; }); }"""
 SAVE_JS = """([acts, H, key]) => { const n = window.__semaBatchRollout(null, {episodes: [{seed: 0, actions: acts}], maxSteps: H,
   obsVersion: 2, comm: false, keepEnd: true}).steps; window.__semaSnapshot.save(key); return n; }"""
+SAVE_CONFLICT_JS = """([epCfg, H, key]) => { window.__semaSnapshot.load('level_start');
+  const n = window.__semaBatchRollout(null, {episodes: [epCfg], maxSteps: H, obsVersion: 2, comm: false, keepEnd: true}).episodes[0].steps;
+  window.__semaSnapshot.save(key); window.__semaSnapshot.load('level_start'); return n; }"""
 
 
 class LevelEnv:
-    """One browser page with one training level and snapshots along its reference run."""
+    """One browser page with one training level, nominal ref snapshots, and self-generated theta=B snapshots."""
 
     def __init__(self, level: int, gamma: float = 0.997, points: int = 80):
         dp.assert_train_level(level)
@@ -385,6 +699,9 @@ class LevelEnv:
         self.ref = json.loads(REFS.read_text())[str(level)]
         self.H, self.every = horizon(level), 2 if level in STRICT and points >= 80 else max(3, self.ref["steps"] // points)
         self.starts: list[dict] = []
+        self.b_starts: list[dict] = []                     # self-generated theta=B snapshots (never mixed with theta=A ref)
+        self._b_next_slot = 0
+        self._b_cap = 24
 
     async def __aenter__(self) -> "LevelEnv":
         self.pool = br.RolloutPool(1)
@@ -393,7 +710,7 @@ class LevelEnv:
         self.devices = await self.pool.pages[0].evaluate(DEVICES_JS)
         self.dag = br.serialize_dag_nodes(self.level)
         self.shape = Shaping(self.level, self.devices, self.gamma)
-        ep = (await self.play(None, [{"seed": 0, "actions": self.ref["actions"]}], comm=False))[0]
+        ep = (await self.play(None, [{"seed": 0, "actions": self.ref["actions"]}], comm=False, protocol=None))[0]
         if ep["outcome"] != "success":
             raise RuntimeError(f"level {self.level}: the reference run no longer wins: {ep['outcome']}")
         self.shape.travel0 = ep["travel"][0]
@@ -401,29 +718,52 @@ class LevelEnv:
         tr = self.shape.trace(ep)
         self.shape.gates = tr["open"]
         self.shape.find_sync(ep, tr["open"])
-        say = self.shape.trace(ep)["say"]
         fog = scenario(self.level, "fog", 0)[0]["conflict"]
         page = self.pool.pages[0]
         await page.evaluate("() => window.__semaSnapshot.save('level_start')")
         for t in range(self.every, ep["steps"] - 3, self.every):
             await page.evaluate(SAVE_JS, [self.ref["actions"][t - self.every:t], self.H, f"ref{t}"])
-            self.starts.append({"key": f"ref{t}", "t0": t, "row": ep["states"][t - 1], "cleared": tr["cleared"][t],
-                                "heard": [next(([int(say[u, 1 - c]), t - u - 1] for u in range(t - 1, -1, -1) if say[u, 1 - c]), None)
-                                          for c in (0, 1)]})
+            self.starts.append({"key": f"ref{t}", "t0": t, "row": ep["states"][t - 1], "cleared": tr["cleared"][t]})
         await page.evaluate("() => { window.__semaSnapshot.load('level_start'); }")
-        # What each character has seen by then when it comes from the beginning in fog. Without it, practice in fog showed other
-        # waypoints than the real way there does (level 7: at 54 of 92 starts), and nobody found on after it.
         for k in range(0, len(self.starts), 24):
             part = self.starts[k:k + 24]
-            seen = await self.play(None, [{"seed": 0, "actions": self.ref["actions"][:st["t0"]], "conflict": fog} for st in part], comm=False)
+            seen = await self.play(None, [{"seed": 0, "actions": self.ref["actions"][:st["t0"]], "conflict": fog} for st in part],
+                                   comm=False, protocol=None)
             for st, e in zip(part, seen):
                 st["memory"] = e["memory"]
         return self
 
+    async def save_b_snapshot(self, ep: dict, tr: dict, cc: cs.ConflictConfig, jitter: list[int], t_snap: int) -> dict | None:
+        """Capture a self-generated theta=B snapshot at step `t_snap` from a high-progress theta=B trajectory."""
+        if t_snap < 8 or t_snap >= ep["steps"] - 3:
+            return None
+        slot = self._b_next_slot % self._b_cap
+        self._b_next_slot += 1
+        key = f"b_snap_{slot}"
+        ep_cfg = {
+            "seed": 0,
+            "conflict": cc.to_js_config(),
+            "jitter": list(jitter),
+            "actions": ep["actions"][:t_snap].tolist(),
+        }
+        await self.pool.pages[0].evaluate(SAVE_CONFLICT_JS, [ep_cfg, self.H, key])
+        snap = {
+            "key": key,
+            "t0": int(t_snap),
+            "row": ep["states"][t_snap - 1].copy(),
+            "cleared": tr["cleared"][t_snap],
+            "cc": cc,
+        }
+        if slot < len(self.b_starts):
+            self.b_starts[slot] = snap
+        else:
+            self.b_starts.append(snap)
+        return snap
+
     def known(self, k: int, conflict) -> dict:
-        """What the characters bring along to start k: see `known` in batch_rollout.js."""
+        """What characters have seen before nominal start k (no synthetic `heard` messages)."""
         st = self.starts[k]
-        out: dict = {"heard": st["heard"]}
+        out: dict[str, Any] = {}
         if conflict is not None:
             flip = {str(g) for g in conflict.flip_groups} if conflict.phase_theta == "B" else set()
             out["memory"] = [{"on": m["on"], "recv": {g: 1 - v if g in flip else v for g, v in m["recv"].items()}} for m in st["memory"]]
@@ -432,46 +772,133 @@ class LevelEnv:
     async def __aexit__(self, *exc) -> None:
         await self.pool.__aexit__(*exc)
 
-    async def play(self, weights, episodes: list[dict], *, comm: bool, greedy: bool = False, obs: bool = True) -> list[dict]:
-        res = await self.pool.run_page(0, weights, {
-            "episodes": episodes, "maxSteps": self.H, "greedy": greedy, "obs": obs, "obsVersion": 2, "comm": comm,
-            "dagNodes": self.dag, "travel": True})
+    async def play(
+        self,
+        weights,
+        episodes: list[dict],
+        *,
+        comm: bool,
+        greedy: bool = False,
+        obs: bool = True,
+        protocol: str | None = PROTOCOL_STRICT,
+        cut: bool = False,
+    ) -> list[dict]:
+        cfg: dict[str, Any] = {
+            "episodes": episodes,
+            "maxSteps": self.H,
+            "greedy": greedy,
+            "obs": obs,
+            "obsVersion": 2,
+            "comm": comm,
+            "dagNodes": self.dag,
+            "travel": True,
+        }
+        if protocol is not None:
+            cfg["protocol"] = protocol
+        if cut:
+            cfg["cut"] = True
+        res = await self.pool.run_page(0, weights, cfg)
         return [br.decode(e, obs_dim=br.OBS_DIM_V2) for e in res["episodes"]]
 
 
+# ------------------------------------------------------------------ Scenarios & Matched Pairs
+
 def lift(cc: cs.ConflictConfig) -> cs.ConflictConfig:
-    """The same scenario without the fog."""
-    return dataclasses.replace(cc, fog_enabled=False)
+    """Clear-view version of a conflict config: disable both Mech II fog and Mech I remote partner masking."""
+    updates: dict[str, Any] = {"fog_enabled": False}
+    if hasattr(cc, "mask_remote_partner_signals"):
+        updates["mask_remote_partner_signals"] = False
+    return dataclasses.replace(cc, **updates)
 
 
-def scenario(level: int, mechanism: str, seed: int) -> tuple[dict, cs.ConflictConfig]:
-    """Episode from the start of the level ("fog": Mechanism II's fog with nominal gates, "open": its gates without fog): conflict configuration, start jitter and sampling seed, all from `seed`."""
-    cc = cs.build_conflict_scenario(level, "mech2", theta="A", seed=seed) if mechanism == "fog" else \
-        lift(cs.build_conflict_scenario(level, "mech2", seed=seed)) if mechanism == "open" else \
-        cs.build_conflict_scenario(level, mechanism, seed=seed)
-    j = np.random.default_rng([seed, level]).integers(-JITTER_PX, JITTER_PX + 1, 2)
-    return {"seed": seed, "conflict": cc.to_js_config(), "jitter": [int(j[0]), int(j[1])]}, cc
-
-
-def eval_set(level: int, mechanism: str, n: int, seed0: int) -> list[tuple[dict, cs.ConflictConfig]]:
-    """n balanced episodes: mech1 cycles through delay x delayed role, mech2 through theta."""
-    out = []
-    for k in range(n):
-        ep, cc = scenario(level, mechanism, seed0 + k)
-        if mechanism == "mech1":
-            cc = cs.build_conflict_scenario(level, "mech1", tau_priv=cs.MECH1_DELAY_CHOICES[k % 3],
-                                            delayed_role=("fb", "wg")[k // 3 % 2], seed=seed0 + k)
-        elif mechanism in ("mech2", "open"):
-            cc = cs.build_conflict_scenario(level, "mech2", theta="AB"[k % 2], seed=seed0 + k)
-            cc = lift(cc) if mechanism == "open" else cc
-        out.append((dict(ep, conflict=cc.to_js_config()), cc))
+def _clear_js_conflict(js_conf: dict[str, Any]) -> dict[str, Any]:
+    out = dict(js_conf, fog_enabled=False)
+    if "mask_remote_partner_signals" in out:
+        out["mask_remote_partner_signals"] = False
     return out
 
 
+def _no_double_flip_js_conflict(cc: cs.ConflictConfig) -> dict[str, Any]:
+    """Conflict JS config for a theta=B snapshot whose gates are already inverted (avoids double-inversion)."""
+    out = cc.to_js_config()
+    out["flip_groups"] = []
+    out["group_phase_overrides"] = {}
+    return out
+
+
+def _jitter_for(level: int, seed: int) -> list[int]:
+    j = np.random.default_rng([int(seed), int(level)]).integers(-JITTER_PX, JITTER_PX + 1, 2)
+    return [int(j[0]), int(j[1])]
+
+
+def scenario(level: int, mechanism: str, seed: int) -> tuple[dict, cs.ConflictConfig]:
+    """Single episode from `level_start`."""
+    if mechanism == "fog":
+        cc = cs.build_conflict_scenario(level, "mech2", theta="A", seed=seed)
+    elif mechanism == "open":
+        cc = lift(cs.build_conflict_scenario(level, "mech2", seed=seed))
+    elif mechanism == "open_A":
+        cc = lift(cs.build_conflict_scenario(level, "mech2", theta="A", seed=seed))
+    elif mechanism == "open_B":
+        cc = lift(cs.build_conflict_scenario(level, "mech2", theta="B", seed=seed))
+    elif mechanism == "mech1":
+        tau = MECH1_PAIR_DELAYS[int(seed) % 2]
+        cc = cs.build_conflict_scenario(level, "mech1", tau_priv=tau, seed=seed)
+    else:
+        cc = cs.build_conflict_scenario(level, mechanism, seed=seed)
+    return {"seed": int(seed), "conflict": cc.to_js_config(), "jitter": _jitter_for(level, seed)}, cc
+
+
+def paired_scenario(
+    level: int,
+    mechanism: str,
+    seed: int,
+    *,
+    delayed_role: str | None = None,
+    delays: tuple[int, int] = MECH1_PAIR_DELAYS,
+) -> list[tuple[dict, cs.ConflictConfig]]:
+    """Construct matched paired episodes sharing identical `(seed, jitter)` for fair low-variance training/eval."""
+    jit = _jitter_for(level, seed)
+    if mechanism == "mech1":
+        c0, c1 = cs.paired_conflict_configs(level, "mech1", delayed_role=delayed_role, delays=delays, seed=seed)
+        return [
+            ({"seed": int(seed), "conflict": c0.to_js_config(), "jitter": list(jit)}, c0),
+            ({"seed": int(seed), "conflict": c1.to_js_config(), "jitter": list(jit)}, c1),
+        ]
+    if mechanism in ("mech2", "open"):
+        c_a, c_b = cs.paired_conflict_configs(level, "mech2", seed=seed)
+        if mechanism == "open":
+            c_a, c_b = lift(c_a), lift(c_b)
+        return [
+            ({"seed": int(seed), "conflict": c_a.to_js_config(), "jitter": list(jit)}, c_a),
+            ({"seed": int(seed), "conflict": c_b.to_js_config(), "jitter": list(jit)}, c_b),
+        ]
+    ep, cc = scenario(level, mechanism, seed)
+    return [(ep, cc)]
+
+
+def eval_set(level: int, mechanism: str, n: int, seed0: int) -> list[tuple[dict, cs.ConflictConfig]]:
+    """Balanced paired evaluation set: mech1 uses matched `(0, 80)` pairs; mech2/open use matched `(A, B)` pairs."""
+    if mechanism == "mech1":
+        n_pairs = max(1, (int(n) + 1) // 2)
+        out: list[tuple[dict, cs.ConflictConfig]] = []
+        for k in range(n_pairs):
+            role = ("fb", "wg")[k % 2]
+            out.extend(paired_scenario(level, "mech1", seed0 + k, delayed_role=role, delays=MECH1_PAIR_DELAYS))
+        return out[:n] if n % 2 else out
+    if mechanism in ("mech2", "open"):
+        n_pairs = max(1, (int(n) + 1) // 2)
+        out = []
+        for k in range(n_pairs):
+            out.extend(paired_scenario(level, mechanism, seed0 + k))
+        return out[:n] if n % 2 else out
+    return [scenario(level, mechanism, seed0 + k) for k in range(n)]
+
+
+# ------------------------------------------------------------------ Input Scaling & Learner (MAPPO + COMA)
+
 def input_scale() -> tuple[torch.Tensor, torch.Tensor]:
-    """(scale, shift) of the observation during training. In the observation a whole tile is 0.026, but a jump is decided within
-    a tile; the first layer would have to grow by an order of magnitude to see that. merged() folds both into its weights, so
-    the finished network has the documented layout and reads the plain observation."""
+    """(scale, shift) folded into first linear layer via `merged()` so exported models read raw observations."""
     k, c = torch.ones(br.OBS_DIM_V2), torch.zeros(br.OBS_DIM_V2)
     k[0], k[1], c[0], c[1] = 20, 15, 0.5, 0.5
     k[[12, 13]], k[[374, 375]] = 5, 10
@@ -491,7 +918,7 @@ def merged(actor: nn.Module, k: torch.Tensor, c: torch.Tensor) -> nn.Module:
 
 
 class Learner:
-    """MAPPO; feed-forward or recurrent actor, centralized critic with one value per character (their sum is the team's)."""
+    """CTDE-MAPPO with end-to-end RL `strict-v3` communication + COMA counterfactual critic credit assignment."""
 
     def __init__(self, family: str, seed: int = 0, lr: float = 5e-4):
         torch.manual_seed(seed)
@@ -503,73 +930,118 @@ class Learner:
         self.k, self.c = input_scale()
         self.opt = torch.optim.Adam([{"params": self.actor.parameters(), "lr": lr},
                                      {"params": self.critic.parameters(), "lr": 1e-3}], eps=1e-5)
-        self.lr, self.mean, self.var, self.count = lr, 0.0, 1.0, 1e-4       # running statistics of the returns
+        self.lr, self.mean, self.var, self.count = lr, 0.0, 1.0, 1e-4
         self.gen = np.random.default_rng(seed)
 
     def state(self) -> dict:
-        """Everything another run can start from (before merging, with both value heads)."""
         return {"actor": self.actor.state_dict(), "critic": self.critic.state_dict(), "norm": (self.mean, self.var)}
 
     def load(self, path: Path) -> None:
-        """Continue from another run. A recurrent actor cannot take over an MLP's weights: see distill()."""
         st = torch.load(path, map_location="cpu", weights_only=False)
+        actor_sd = st["actor"]
         if not self.gru:
-            self.actor.load_state_dict(st["actor"])
-        if self.comm:                                        # the skill never used this head; begin by being mostly silent
+            if set(actor_sd.keys()) == set(self.actor.state_dict().keys()):
+                self.actor.load_state_dict(actor_sd)
+        else:
+            # Load GRU weights if source is compatible GRU; otherwise GRU learns cleanly via causal distillation.
+            if set(actor_sd.keys()) == set(self.actor.state_dict().keys()):
+                self.actor.load_state_dict(actor_sd)
+        if self.comm:
+            # Mild initial preference for NONE so legal strict-v3 primitives still get immediate RL exploration.
             with torch.no_grad():
-                (self.actor.act_head if self.gru else self.actor.fc3).bias[to.N_ACTIONS] += 3
+                head = self.actor.act_head if self.gru else self.actor.fc3
+                head.bias[to.N_ACTIONS:].zero_()
+                head.bias[to.N_ACTIONS] = 2.0
         self.critic.load_state_dict(st["critic"])
         self.mean, self.var = st["norm"]
 
     def policy(self, **meta) -> tt.TeacherPolicy:
-        """With the critic in reward units (it is trained on normalised returns)."""
         critic, std = tt.CentralizedCritic(), math.sqrt(self.var)
         with torch.no_grad():
             for a, b in ((0, 0), (2, 2)):
                 critic.net[a].load_state_dict(self.V[b].state_dict())
             critic.net[-1].weight.copy_(self.V[-1].weight.sum(0, keepdim=True) * std)
             critic.net[-1].bias.copy_(self.V[-1].bias.sum(0, keepdim=True) * std + 2 * self.mean)
-        # The format knows two modes; no_comm_mlp is an oracle_comm network whose metadata says comm = False.
-        return tt.TeacherPolicy(merged(self.actor, self.k, self.c), critic, mode=("oracle_comm_gru" if self.comm else "strong_no_comm") if self.gru else "oracle_comm",
-                                metadata=dict(meta, comm=self.comm))
+        mode = ("oracle_comm_gru" if self.comm else "strong_no_comm") if self.gru else "oracle_comm"
+        return tt.TeacherPolicy(merged(self.actor, self.k, self.c), critic, mode=mode, metadata=dict(meta, comm=self.comm))
 
     def weights(self) -> np.ndarray:
         return merged(self.actor, self.k, self.c).export_v8_weights()
 
-    def update(self, eps: list[dict], *, gamma: float, lam: float = 0.95, epochs: int = 8, minibatch: int = 512,
-               clip: float = 0.2, ent: float = 0.005) -> dict:
+    def update(
+        self,
+        eps: list[dict],
+        *,
+        gamma: float,
+        lam: float = 0.95,
+        epochs: int = 8,
+        minibatch: int = 512,
+        clip: float = 0.2,
+        ent: float = 0.005,
+        ent_comm: float = 0.01,
+        beta_coma: float = DEFAULT_BETA_COMA,
+        msg_cost: float = DEFAULT_MSG_COST,
+        alpha_listen: float = 0.0,
+    ) -> dict:
         std = math.sqrt(self.var)
+        sizes = [len(e["r"]) for e in eps]
+        s_cat = torch.from_numpy(np.concatenate([e["s"] for e in eps]))
         with torch.no_grad():
-            sizes = [len(e["r"]) for e in eps]
-            v = torch.split(self.V(torch.from_numpy(np.concatenate([e["s"] for e in eps]))) * std + self.mean, sizes)
+            v = torch.split(self.V(s_cat) * std + self.mean, sizes)
         for e, ve in zip(eps, v):
-            ve, r, adv, last = ve.numpy(), e["r"], np.zeros_like(e["r"]), np.zeros(2, np.float32)
-            nxt = ve[-1] if e["cut"] else np.zeros(2, np.float32)        # stopped early, not by the clock of the level: carry on with V
+            ve_np, r, adv, last = ve.numpy(), e["r"], np.zeros_like(e["r"]), np.zeros(2, np.float32)
+            nxt = ve_np[-1] if e["cut"] else np.zeros(2, np.float32)
             for t in range(len(r) - 1, -1, -1):
-                delta = r[t] + gamma * nxt - ve[t]
+                delta = r[t] + gamma * nxt - ve_np[t]
                 last = delta + gamma * lam * last
-                adv[t], nxt = last, ve[t]
-            e["adv"], e["ret"], e["v"] = adv, adv + ve, ve
+                adv[t], nxt = last, ve_np[t]
+            e["adv"], e["ret"], e["v"] = adv, adv + ve_np, ve_np
+
         ret = np.concatenate([e["ret"] for e in eps])
         n, m, var = len(ret), float(ret.mean()), float(ret.var())
         tot, d = self.count + n, m - self.mean
         self.var = max(1e-2, (self.var * self.count + var * n + d * d * self.count * n / tot) / tot)
         self.mean, self.count = self.mean + d * n / tot, min(tot, 2e5)
+
         cat = lambda k: torch.from_numpy(np.concatenate([e[k] for e in eps]))  # noqa: E731
-        obs, act, com, lpa, live, S = (cat(k) for k in ("obs", "act", "com", "lpa", "live", "s"))
-        obs = (obs - self.c) * self.k
-        A = cat("adv")
-        A = (A - A.mean(0)) / (A.std(0) + 1e-6)
-        R, V0 = (cat("ret") - self.mean) / math.sqrt(self.var), (cat("v") - self.mean) / math.sqrt(self.var)
-        offs = np.concatenate([[0], np.cumsum([len(e["r"]) for e in eps])])
-        stats, kl = [], 0.0
+        obs_raw = cat("obs")
+        act, lpa, live, S = (cat(k) for k in ("act", "lpa", "live", "s"))
+        obs_has_inc = (obs_raw[..., 365] > 0.5).float()
+        obs = (obs_raw - self.c) * self.k
+
+        A_raw = cat("adv")
+        A = (A_raw - A_raw.mean(0)) / (A_raw.std(0) + 1e-6)
+        R = (cat("ret") - self.mean) / math.sqrt(self.var)
+        V0 = (cat("v") - self.mean) / math.sqrt(self.var)
+
+        # End-to-end RL comm advantage = centered team GAE + beta_coma * COMA counterfactual Delta V_comm
+        coma_dv_mean = 0.0
+        if self.comm:
+            com = cat("com").long()
+            comm_mask = cat("comm_mask").long() if "comm_mask" in eps[0] else torch.full_like(com, (1 << to.N_COMM) - 1)
+            old_lpc = cat("comm_logp").float() if "comm_logp" in eps[0] else torch.zeros_like(lpa)
+            team_adv = A_raw.sum(dim=-1, keepdim=True).expand(-1, 2)
+            team_adv_c = team_adv - team_adv.mean()
+            dv_coma = compute_coma_comm_advantage(self.V, S, com, sizes, std, msg_cost=msg_cost)
+            emitted = com > 0
+            if emitted.any():
+                coma_dv_mean = float(dv_coma[emitted].mean().item())
+            a_comm_raw = team_adv_c + float(beta_coma) * dv_coma
+            # Divide by std WITHOUT re-centering dv_coma so zero-value messages keep negative advantage (-msg_cost).
+            a_comm = a_comm_raw / a_comm_raw.std(unbiased=False).clamp_min(1e-6)
+        else:
+            com = comm_mask = old_lpc = a_comm = None
+
+        offs = np.concatenate([[0], np.cumsum(sizes)])
+        stats: list[tuple[float, float, float, float, float]] = []
+        kl = 0.0
         for _ in range(epochs):
-            if self.gru:                                   # whole episodes, padded
+            if self.gru:
                 order = self.gen.permutation(len(eps))
                 parts, cur, size = [], [], 0
                 for i in order:
-                    cur.append(i)
-                    size += len(eps[i]["r"])
+                    cur.append(int(i))
+                    size += sizes[i]
                     if size >= minibatch:
                         parts.append(cur)
                         cur, size = [], 0
@@ -578,11 +1050,13 @@ class Learner:
             else:
                 perm = torch.from_numpy(self.gen.permutation(n))
                 parts = list(perm.split(minibatch))
+
             for part in parts:
                 if self.gru:
                     idx = torch.cat([torch.arange(offs[i], offs[i + 1]) for i in part])
-                    T = max(len(eps[i]["r"]) for i in part)
-                    x, mask = torch.zeros(len(part), 2, T, obs.shape[-1]), torch.zeros(len(part), T, dtype=torch.bool)
+                    T = max(sizes[i] for i in part)
+                    x = torch.zeros(len(part), 2, T, obs.shape[-1])
+                    mask = torch.zeros(len(part), T, dtype=torch.bool)
                     for b, i in enumerate(part):
                         L = offs[i + 1] - offs[i]
                         x[b, :, :L] = obs[offs[i]:offs[i + 1]].transpose(0, 1)
@@ -591,35 +1065,79 @@ class Learner:
                 else:
                     idx = part
                     la, lc, _ = self.actor(obs[idx])
+
                 w = live[idx]
                 da = torch.distributions.Categorical(logits=la)
                 lp = da.log_prob(act[idx])
-                ratio = torch.exp(lp - lpa[idx])
+                ratio = torch.exp((lp - lpa[idx]).clamp(-20.0, 20.0))
                 a = A[idx]
-                k = w.sum().clamp(min=1)
-                loss = -(torch.min(ratio * a, ratio.clamp(1 - clip, 1 + clip) * a) * w).sum() / k - ent * (da.entropy() * w).sum() / k
+                k_live = w.sum().clamp(min=1.0)
+                loss = (
+                    -(torch.min(ratio * a, ratio.clamp(1 - clip, 1 + clip) * a) * w).sum() / k_live
+                    - ent * (da.entropy() * w).sum() / k_live
+                )
+
+                ent_c_val, kl_c_val, listen_val = 0.0, 0.0, 0.0
                 if self.comm:
-                    dc = torch.distributions.Categorical(logits=lc)
-                    loss = loss - 0.5 * dc.log_prob(com[idx]).mean()          # tell the truth; what to do about it is learned
+                    dc, legal = masked_comm_distribution(lc, comm_mask[idx])
+                    # Do NOT mask by `live`: strict-v3 intentionally permits frozen Mech I agents to send proactive HOLD!
+                    has_choice = legal.sum(dim=-1) > 1
+                    if has_choice.any():
+                        lpc = dc.log_prob(com[idx])
+                        log_diff_c = (lpc - old_lpc[idx]).clamp(-20.0, 20.0)
+                        ratio_c = log_diff_c.exp()
+                        ac = a_comm[idx]
+                        comm_obj = torch.minimum(ratio_c * ac, ratio_c.clamp(1 - clip, 1 + clip) * ac)
+                        loss = loss - (comm_obj + ent_comm * dc.entropy())[has_choice].mean()
+                        with torch.no_grad():
+                            ent_c_val = float(dc.entropy()[has_choice].mean().item())
+                            kl_c_val = float(((ratio_c - 1.0) - log_diff_c)[has_choice].mean().item())
+
+                    if alpha_listen > 0.0 and (obs_has_inc[idx] > 0.5).any():
+                        with torch.no_grad():
+                            if self.gru:
+                                x_nc = x.clone()
+                                x_nc[..., to.OBS_DIM_V1 : to.OBS_DIM_V1 + to.TASK_QUEUE_DIM] = 0.0
+                                la_nc = self.actor(x_nc.flatten(0, 1))[0].view(len(part), 2, T, -1).transpose(1, 2)[mask]
+                            else:
+                                obs_nc = obs[idx].clone()
+                                obs_nc[..., to.OBS_DIM_V1 : to.OBS_DIM_V1 + to.TASK_QUEUE_DIM] = 0.0
+                                la_nc = self.actor(obs_nc)[0]
+                        l_sens = listener_sensitivity_loss(la, la_nc, obs_has_inc[idx], w, kl_cap=LISTEN_KL_CAP)
+                        loss = loss - float(alpha_listen) * l_sens
+                        listen_val = float(l_sens.detach().item())
+
                 vp = self.V(S[idx])
                 vc = V0[idx] + (vp - V0[idx]).clamp(-0.2, 0.2)
                 vl = 0.5 * torch.max((vp - R[idx]) ** 2, (vc - R[idx]) ** 2).mean()
+
                 self.opt.zero_grad(set_to_none=True)
                 (loss + vl).backward()
                 nn.utils.clip_grad_norm_(self.actor.parameters(), 0.5)
                 nn.utils.clip_grad_norm_(self.critic.parameters(), 0.5)
                 self.opt.step()
+
                 with torch.no_grad():
-                    kl = float((((ratio - 1) - (lp - lpa[idx])) * w).sum() / k)
-                    stats.append((float(da.entropy().mean()), float(vl), kl))
+                    kl_a = float((((ratio - 1) - (lp - lpa[idx])) * w).sum() / k_live)
+                    kl = max(kl_a, kl_c_val)
+                    stats.append((float(da.entropy().mean()), ent_c_val, float(vl), kl, listen_val))
             if kl > 0.03:
                 break
-        s = np.mean(stats, 0)
-        return {"ent": round(float(s[0]), 3), "vloss": round(float(s[1]), 3), "kl": round(float(s[2]), 4)}
 
+        s = np.mean(stats, 0) if stats else np.zeros(5)
+        return {
+            "ent": round(float(s[0]), 3),
+            "ent_c": round(float(s[1]), 3),
+            "vloss": round(float(s[2]), 3),
+            "kl": round(float(s[3]), 4),
+            "coma_dv": round(coma_dv_mean, 4),
+            "listen_kl": round(float(s[4]), 4),
+        }
+
+
+# ------------------------------------------------------------------ Evaluation & Calibration
 
 def at_temperature(actor: nn.Module, temperature: float) -> np.ndarray:
-    """Weights of the actor whose logits are divided by the temperature (0: unchanged, to be played greedily)."""
     if temperature:
         actor = copy.deepcopy(actor)
         head = actor.act_head if isinstance(actor, tt.StrongNoCommGRUActor) else actor.fc3
@@ -629,232 +1147,579 @@ def at_temperature(actor: nn.Module, temperature: float) -> np.ndarray:
     return actor.export_v8_weights()
 
 
-async def evaluate(env: LevelEnv, actor: nn.Module, comm: bool, n: dict[str, int], seed0: int, temperature: float) -> dict[str, list[dict]]:
-    out, weights = {}, at_temperature(actor, temperature)
+async def calibrate_active_budget(
+    env: LevelEnv,
+    actor: nn.Module,
+    *,
+    temperature: float = 0.0,
+    n: int = 16,
+    seed0: int = DESIGN_SEED0,
+    delta: int = BUDGET_DELTA,
+) -> dict[str, Any]:
+    """Calibrate per-level frozen active-time budget `B_L = ceil(T_nom(L) + delta)` on design seeds."""
+    sets = eval_set(env.level, "none", n, seed0)
+    weights = at_temperature(actor, temperature)
+    eps = await env.play(weights, [e for e, _ in sets], comm=False, greedy=not temperature, obs=False, protocol=None)
+    win_steps = [int(ep["steps"]) for ep in eps if ep["outcome"] == "success"]
+    if len(win_steps) >= max(1, n // 2):
+        t_nom = float(np.median(win_steps))
+        source = "nominal_policy"
+    else:
+        t_nom = float(env.ref["steps"])
+        source = "ref_fallback"
+    budget = int(math.ceil(t_nom + int(delta)))
+    return {
+        "level": env.level,
+        "t_nom": round(t_nom, 2),
+        "budget_delta": int(delta),
+        "active_budget": budget,
+        "horizon": env.H,
+        "win_rate_design": round(len(win_steps) / max(1, len(eps)), 3),
+        "source": source,
+        "seed0": int(seed0),
+        "n": int(n),
+    }
+
+
+async def evaluate(
+    env: LevelEnv,
+    actor: nn.Module,
+    comm: bool,
+    n: dict[str, int],
+    seed0: int,
+    temperature: float,
+    *,
+    protocol: str | None = PROTOCOL_STRICT,
+    cut: bool = False,
+    active_budget: int | None = None,
+    t_nom: float | None = None,
+) -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {}
+    weights = at_temperature(actor, temperature)
+    fallback_budget, fallback_tnom = default_active_budget(env.level)
+    eff_budget = fallback_budget if active_budget is None else int(active_budget)
+    eff_tnom = fallback_tnom if t_nom is None else float(t_nom)
+    play_comm = True if cut else bool(comm)
     for mech, k in n.items():
         sets = eval_set(env.level, mech, k, seed0)
-        eps = await env.play(weights, [e for e, _ in sets], comm=comm, greedy=not temperature, obs=False)
-        out[mech] = [{"seed": c.seed, "win": e["outcome"] == "success", "outcome": e["outcome"], "steps": e["steps"],
-                      "tau_fb": c.private_delay_fb, "tau_wg": c.private_delay_wg, "theta": c.phase_theta,
-                      "msgs": len(e.get("messages") or ())} for e, (_, c) in zip(eps, sets)]
+        eps = await env.play(
+            weights,
+            [e for e, _ in sets],
+            comm=play_comm,
+            greedy=not temperature,
+            obs=False,
+            protocol=protocol if play_comm else None,
+            cut=cut,
+        )
+        rows = []
+        for e, (_, c) in zip(eps, sets):
+            tau = max(int(c.private_delay_fb), int(c.private_delay_wg))
+            msgs = e.get("messages") or []
+            win = e["outcome"] == "success"
+            act_win = active_budget_win(e["outcome"], e["steps"], tau, eff_budget) if mech == "mech1" else win
+            excess_wait = (float(e["steps"] - tau) - eff_tnom) if win else None
+            speed = forest_temple_speed_score(e["outcome"], e["steps"], tau, eff_tnom, env.H)
+            rows.append({
+                "seed": c.seed,
+                "win": win,
+                "active_win": act_win,
+                "outcome": e["outcome"],
+                "steps": int(e["steps"]),
+                "tau_fb": int(c.private_delay_fb),
+                "tau_wg": int(c.private_delay_wg),
+                "tau": tau,
+                "theta": c.phase_theta,
+                "msgs": len(msgs),
+                "messages": msgs,
+                "active_budget": eff_budget,
+                "excess_wait": round(excess_wait, 2) if excess_wait is not None else None,
+                "speed": round(speed, 4),
+            })
+        out[mech] = rows
     return out
 
 
-async def distill(learner: Learner, env: LevelEnv, path: Path, rng: np.random.Generator, rounds: int = 18, batch: int = 10_000) -> None:
-    """Every family first learns to act like the policy that sees all gates, from what the family itself gets to see; one that may
-    speak also learns to say what is true. Round 0 follows that policy, afterwards the family acts and is told what the policy
-    would have done (DAgger). What cannot be known in fog comes out as an average here; the rest is left to reinforcement."""
-    view, data = Learner(VIEW), []
+# ------------------------------------------------------------------ Causal Distillation (MLP & GRU)
+
+async def distill(
+    learner: Learner,
+    env: LevelEnv,
+    path: Path,
+    rng: np.random.Generator,
+    rounds: int = 18,
+    batch: int = 10_000,
+) -> None:
+    """Causal matched-pair DAgger distillation from `view` into MLP or GRU families.
+
+    - Uses matched pairs `(theta_A, theta_B)` and `(tau=0, tau=80)` so pre-observation divergence
+      steps are downweighted/masked via `causal_distill_weights()` (preventing omniscient mode-averaging).
+    - NEVER applies rule-supervised loss on the comm head (comm is trained end-to-end via RL).
+    - Gives GRU actors full sequence unrolls and extra optimization epochs so hidden states initialize cleanly.
+    """
+    view = Learner(VIEW)
     view.load(path)
-    opt = torch.optim.Adam(learner.actor.parameters(), 1e-3 if learner.gru else 5e-4)
+    data: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = []
+    opt = torch.optim.Adam(learner.actor.parameters(), 1e-3 if learner.gru else 5e-4, eps=1e-5)
+
     for i in range(rounds):
-        cfgs, info = [], []
-        for _ in range(batch // 300):
+        pair_groups: list[tuple[list[dict], list[tuple[dict | None, cs.ConflictConfig]]]] = []
+        n_pairs = max(6, batch // 600)
+        for _ in range(n_pairs):
             s = int(rng.integers(1, 2**30))
-            e, cc = scenario(env.level, rng.choice([m for m, _ in MIX], p=[p for _, p in MIX]), s % EVAL_SEED0)
-            cfgs.append(dict(e, seed=s, stall=80)), info.append((None, cc))
-            for _ in range(2):
+            mech = str(rng.choice([m for m, _ in MIX], p=[p for _, p in MIX]))
+            if mech in ("mech1", "mech2"):
+                role = ("fb", "wg")[int(rng.integers(2))]
+                ps = paired_scenario(env.level, mech, s % EVAL_SEED0, delayed_role=role)
+                cfgs_p = [dict(ep_cfg, seed=s, stall=80) for ep_cfg, _ in ps]
+                info_p = [(None, cc) for _, cc in ps]
+                pair_groups.append((cfgs_p, info_p))
+            else:
+                ep_cfg, cc = scenario(env.level, "none", s % EVAL_SEED0)
+                pair_groups.append(([dict(ep_cfg, seed=s, stall=80)], [(None, cc)]))
+            # Nominal A-branch backplay snippets (never apply theta=B onto theta=A ref snapshots)
+            if env.starts:
                 k = int(rng.integers(len(env.starts)))
-                cc = scenario(env.level, "mech2", int(rng.integers(EVAL_SEED0)))[1] if rng.random() < 0.7 else None
-                cfgs.append({"seed": s, "from": env.starts[k]["key"], "t0": env.starts[k]["t0"] + int(rng.integers(0, 40)),
-                             "maxLen": SHORT, "known": env.known(k, cc), **({"conflict": cc.to_js_config()} if cc else {})})
-                info.append((env.starts[k], cc))
-        clear = [dict(c, conflict=dict(c["conflict"], fog_enabled=False)) if "conflict" in c else c for c in cfgs]
-        played = await env.play(view.weights(), clear, comm=False) if not i else await env.play(learner.weights(), cfgs, comm=learner.comm)
-        say = [env.shape.trace(ep, st, cc)["say"][:-1] for ep, (st, cc) in zip(played, info)]
-        again = [dict(c, actions=ep["actions"].tolist(), **({} if i else {"commActions": w.tolist()}))
-                 for c, ep, w in zip(cfgs if not i else clear, played, say)]
-        other = await env.play(None, again, comm=learner.comm and not i)              # the same run as the other side sees it
-        for ep, o, w, (st, cc) in zip(played, other, say, info):
-            mine, seen = (o, ep) if not i else (ep, o)
-            n = min(len(mine["obs"]), len(seen["obs"]))
-            live = torch.ones(n, 2)
-            if cc is not None and st is None:
-                live[:cc.private_delay_fb, 0], live[:cc.private_delay_wg, 1] = 0, 0
-            with torch.no_grad():
-                y = torch.softmax(view.actor((torch.from_numpy(seen["obs"][:n].copy()) - view.c) * view.k)[0], -1)
-            data.append(((torch.from_numpy(mine["obs"][:n].copy()) - learner.c) * learner.k, y, torch.from_numpy(w[:n].copy()), live))
-        for _ in range(2 if i < rounds - 1 else 4):
+                cc_fog = scenario(env.level, "fog", int(rng.integers(EVAL_SEED0)))[1]
+                cfg_bp = {
+                    "seed": s,
+                    "from": env.starts[k]["key"],
+                    "t0": env.starts[k]["t0"] + int(rng.integers(0, 40)),
+                    "maxLen": SHORT,
+                    "known": env.known(k, cc_fog),
+                    "conflict": cc_fog.to_js_config(),
+                }
+                pair_groups.append(([cfg_bp], [(env.starts[k], cc_fog)]))
+
+        flat_cfgs = [c for cfgs_p, _ in pair_groups for c in cfgs_p]
+        flat_info = [inf for _, info_p in pair_groups for inf in info_p]
+        flat_clear = [dict(c, conflict=_clear_js_conflict(c["conflict"])) if "conflict" in c else c for c in flat_cfgs]
+
+        if i == 0:
+            played = await env.play(view.weights(), flat_clear, comm=False, protocol=None)
+            replay_cfgs = [dict(c, actions=ep["actions"].tolist()) for c, ep in zip(flat_cfgs, played)]
+            other = await env.play(None, replay_cfgs, comm=False, protocol=None)
+        else:
+            played = await env.play(learner.weights(), flat_cfgs, comm=learner.comm, protocol=PROTOCOL_STRICT if learner.comm else None)
+            replay_cfgs = [dict(c, actions=ep["actions"].tolist()) for c, ep in zip(flat_clear, played)]
+            other = await env.play(None, replay_cfgs, comm=False, protocol=None)
+
+        # Build causally-weighted distillation trajectories per pair group
+        cursor = 0
+        for cfgs_p, info_p in pair_groups:
+            m_len = len(cfgs_p)
+            sub_played = played[cursor : cursor + m_len]
+            sub_other = other[cursor : cursor + m_len]
+            cursor += m_len
+
+            items = []
+            for ep, o, (st, cc) in zip(sub_played, sub_other, info_p):
+                mine, seen = (o, ep) if i == 0 else (ep, o)
+                n_steps = min(len(mine["obs"]), len(seen["obs"]))
+                if n_steps <= 0:
+                    continue
+                live = torch.ones(n_steps, 2, dtype=torch.float32)
+                if cc is not None and st is None:
+                    live[: min(n_steps, cc.private_delay_fb), 0] = 0.0
+                    live[: min(n_steps, cc.private_delay_wg), 1] = 0.0
+                with torch.no_grad():
+                    y = torch.softmax(view.actor((torch.from_numpy(seen["obs"][:n_steps].copy()) - view.c) * view.k)[0], dim=-1)
+                x_scaled = (torch.from_numpy(mine["obs"][:n_steps].copy()) - learner.c) * learner.k
+                items.append((mine["obs"][:n_steps], x_scaled, y, live))
+
+            if len(items) == 2:
+                w0, w1 = causal_distill_weights(
+                    items[0][0], items[1][0], items[0][2], items[1][2], items[0][3], items[1][3],
+                    from_omniscient=(i == 0),
+                )
+                data.append((items[0][1], items[0][2], w0))
+                data.append((items[1][1], items[1][2], w1))
+            else:
+                for _, x_s, y, live in items:
+                    data.append((x_s, y, live))
+
+        # Keep recent window bounded so RAM/time stay lean while preserving diversity
+        if len(data) > 600:
+            data = data[-600:]
+
+        n_epochs = (6 if learner.gru else 3) if (i == 0 or i == rounds - 1) else (4 if learner.gru else 2)
+        for _ in range(n_epochs):
             order = learner.gen.permutation(len(data))
             for part in np.array_split(order, max(1, len(data) // 16)):
                 T = max(len(data[j][0]) for j in part)
-                x, y, m = torch.zeros(len(part), 2, T, br.OBS_DIM_V2), torch.zeros(len(part), 2, T, to.N_ACTIONS), torch.zeros(len(part), 2, T)
-                w, there = torch.zeros(len(part), 2, T, dtype=torch.long), torch.zeros(len(part), 2, T)
+                x = torch.zeros(len(part), 2, T, br.OBS_DIM_V2)
+                y = torch.zeros(len(part), 2, T, to.N_ACTIONS)
+                m = torch.zeros(len(part), 2, T)
                 for b, j in enumerate(part):
-                    n = len(data[j][0])
-                    x[b, :, :n], y[b, :, :n], w[b, :, :n], m[b, :, :n] = (z.transpose(0, 1) for z in data[j])
-                    there[b, :, :n] = 1
-                la, lc = (z.view(len(part), 2, T, -1) for z in learner.actor(x.flatten(0, 1))[:2])
-                loss = -((y * torch.log_softmax(la, -1)).sum(-1) * m).sum() / m.sum()
-                if learner.comm:
-                    loss = loss - 0.5 * (torch.log_softmax(lc, -1).gather(-1, w[..., None])[..., 0] * there).sum() / there.sum()
+                    n_s = len(data[j][0])
+                    x[b, :, :n_s] = data[j][0].transpose(0, 1)
+                    y[b, :, :n_s] = data[j][1].transpose(0, 1)
+                    m[b, :, :n_s] = data[j][2].transpose(0, 1)
+                la = learner.actor(x.flatten(0, 1))[0].view(len(part), 2, T, -1)
+                denom = m.sum().clamp(min=1.0)
+                loss = -((y * torch.log_softmax(la, -1)).sum(-1) * m).sum() / denom
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
                 nn.utils.clip_grad_norm_(learner.actor.parameters(), 0.5)
                 opt.step()
 
 
-async def train(level: int, family: str, out: Path, *, max_steps: float, seed: int, batch: int, backplay: bool = True, init: Path | None = None,
-                target: float = 0.93, direct: bool | None = None, rounds: int = 18, log=print) -> dict:
+# ------------------------------------------------------------------ Main Training Loop
+
+async def train(
+    level: int,
+    family: str,
+    out: Path,
+    *,
+    max_steps: float,
+    seed: int,
+    batch: int,
+    backplay: bool = True,
+    init: Path | None = None,
+    target: float = 0.93,
+    direct: bool | None = None,
+    rounds: int = 18,
+    msg_cost: float = DEFAULT_MSG_COST,
+    beta_coma: float = DEFAULT_BETA_COMA,
+    alpha_listen: float = DEFAULT_ALPHA_LISTEN,
+    active_budget: int | None = None,
+    t_nom: float | None = None,
+    log=print,
+) -> dict:
     torch.set_num_threads(1)
     rng = np.random.default_rng([seed, level])
     tune = family != SKILL
     learner, t_start = Learner(family, seed, lr=3e-4 if tune else 5e-4), time.time()
-    mix, n_eval = (VIEW_MIX, {"none": 8, "mech1": 12, "open": 16}) if family == VIEW else \
-        (MIX, {"none": 8, "mech1": 24, "mech2": 16}) if tune else ((("none", 0.75), ("fog", 0.25)), {"none": 16, "fog": 8})
+    mix, n_eval = (
+        (VIEW_MIX, {"none": 16, "mech1": 16, "open": 24}) if family == VIEW else
+        (MIX, {"none": 16, "mech1": 32, "mech2": 32}) if tune else
+        ((("none", 0.75), ("fog", 0.25)), {"none": 16, "fog": 8})
+    )
+    init_meta: dict[str, Any] = {}
     if init:
+        init_meta = torch.load(init, map_location="cpu", weights_only=False)
         learner.load(init)
     path = out / family / f"level_{level:02d}.pt"
     path.parent.mkdir(parents=True, exist_ok=True)
-    # J is the win rate, so a family must not trade wins for time: with the skill's discount, always waiting 50 steps for a
-    # partner who may be late costs more than it brings, and the no-comm baseline would look weaker than it is.
+
     env = LevelEnv(level, gamma=0.9995 if tune else 0.997)
-    if direct is None:                                     # the families keep to what was right for the policy they imitate
-        direct = bool(init and torch.load(init, map_location="cpu", weights_only=False).get("direct", False))
+    if direct is None:
+        direct = bool(init_meta.get("direct", True))
+    if active_budget is None and "active_budget" in init_meta:
+        active_budget = int(init_meta["active_budget"])
+        t_nom = float(init_meta.get("t_nom", env.ref["steps"]))
+
     async with env:
         env.shape.direct, env.shape.strict = direct, STRICT.get(level, 0)
         env.shape.C_STEP = 0.002 if tune else Shaping.C_STEP
+
+        # Freeze per-level active budget B_L before distillation/RL/selection when training families
+        cal_info: dict[str, Any] | None = None
+        if active_budget is None:
+            if family in FAMILIES and init:
+                v_tmp = Learner(VIEW)
+                v_tmp.load(init)
+                cal_info = await calibrate_active_budget(env, merged(v_tmp.actor, v_tmp.k, v_tmp.c), temperature=0.0)
+                active_budget = int(cal_info["active_budget"])
+                t_nom = float(cal_info["t_nom"])
+            else:
+                active_budget, t_nom = default_active_budget(level)
+        if t_nom is None:
+            t_nom = float(env.ref["steps"])
+
         starts = env.starts if backplay else []
-        pace = np.zeros(len(starts))                       # per start state: route covered / route that the reference covers
+        pace = np.zeros(len(starts))
         first, mean_len, steps, it, best, streak, hist = 0.5 if tune and init else 0.0, 150.0, 0, 0, -1.0, 0, []
+        b_win_ema = 0.0
+
         if family in FAMILIES and init:
             await distill(learner, env, init, rng, rounds)
-        next_eval, eval_every, clock = 200_000, 200_000, np.zeros(3)
-        if family in FAMILIES and init:
-            next_eval = 0                                  # how far imitation alone gets
+
+        next_eval, eval_every, clock = (0 if family in FAMILIES and init else 200_000), 200_000, np.zeros(3)
+        protocol = PROTOCOL_STRICT if learner.comm else None
+
         while True:
-            p_first = 1.0 if not starts else 0.15 + 0.75 * first
-            cfgs, info = [], []
-            for _ in range(int(np.clip(batch / mean_len, 8, 96))):
+            p_first = 1.0 if not starts else (0.35 + 0.55 * first if family == VIEW else 0.15 + 0.75 * first)
+            cfgs: list[dict] = []
+            info: list[tuple[dict | None, int | None, cs.ConflictConfig | None, list[int] | None]] = []
+            n_target_eps = int(np.clip(batch / max(20.0, mean_len), 8, 96))
+
+            while len(cfgs) < n_target_eps:
                 s = int(rng.integers(1, 2**30))
                 if rng.random() < p_first:
-                    e, cc = scenario(level, rng.choice([m for m, _ in mix], p=[p for _, p in mix]), s % EVAL_SEED0)
-                    e.update(seed=s, stall=80)
-                    if tune and env.shape.sync and rng.random() < (0.5 if cc.mechanism != "none" else 0.1):
-                        # Waiting pays only when it is long enough, which step-by-step sampling never tries.
-                        lags = cc.private_delay_fb, cc.private_delay_wg
-                        if max(lags):                        # one is late: the other waits, most often at the first occasion
-                            who = int(lags[0] > lags[1])
-                            at_t = env.shape.sync[min(int(rng.geometric(0.6)), len(env.shape.sync)) - 1][0]
-                        else:
-                            ends = [x for x in env.shape.sync if not x[3]]      # letting go too early is what fog causes
-                            among = ends if ends and rng.random() < 0.5 else env.shape.sync
-                            at_t, *_, who = among[rng.integers(len(among))]
-                            who = int(rng.integers(2)) if who is None else who
-                        e["pause"] = [who, max(0, at_t - int(rng.integers(0, 25))), max(lags) + int(rng.integers(5, 40))]
-                    if not tune and first < 0.05 and rng.random() < 0.5:
-                        e["explore"] = [80, 0.2]             # no practice episode begins where the level does: get away from there
-                    cfgs.append(e), info.append((None, cc))
-                else:
-                    w = (1.1 - pace) ** 2                           # practise all of the route at once, more where it goes badly
-                    k = int(rng.choice(len(starts), p=w / w.sum()))
-                    left = env.ref["steps"] - starts[k]["t0"]
-                    # The clock must not tell the place: a slower run gets here later than the reference did.
-                    late = int(rng.integers(0, max(1, min(80, env.H - starts[k]["t0"] - left - 20))))
-                    cfgs.append({"seed": s, "from": starts[k]["key"], "t0": starts[k]["t0"] + late,
-                                 "maxLen": SHORT if rng.random() < 0.8 else int(1.3 * left) + 30})
-                    if rng.random() < 0.5 * (1 - pace[k]):
-                        cfgs[-1]["explore"] = [12, 0.25]
-                    if not tune and level in STRICT and rng.random() < 0.5 * (1 - pace[k]):
-                        # Walking off a button takes several steps the same way, which independent draws hardly ever give (level 23).
-                        cfgs[-1]["pause"] = [int(rng.integers(2)), int(rng.integers(0, 16)), int(rng.integers(2, 6)), int(rng.integers(1, 10))]
-                    if rng.random() < 0.5:                   # practice in fog, and for the families also with inverted gates
-                        fog = cs.build_conflict_scenario(level, "mech2", theta=rng.choice(["A", "B"]) if tune else "A", seed=s % EVAL_SEED0)
-                        fog = lift(fog) if family == VIEW else fog
-                        cfgs[-1]["conflict"] = fog.to_js_config()
-                        if fog.phase_theta == "B":
-                            cfgs[-1]["maxLen"] = min(cfgs[-1]["maxLen"], 2 * SHORT)
+                    mech = str(rng.choice([m for m, _ in mix], p=[p for _, p in mix]))
+                    if family in FAMILIES and mech in ("mech1", "mech2"):
+                        # Matched pairs `(tau=0, tau=80)` and `(theta=A, theta=B)` for all 4 families
+                        role = ("fb", "wg")[int(rng.integers(2))]
+                        ps = paired_scenario(level, mech, s % EVAL_SEED0, delayed_role=role)
+                        for ep_cfg, cc in ps:
+                            e = dict(ep_cfg, seed=s, stall=80)
+                            if env.shape.sync and rng.random() < 0.35:
+                                lags = cc.private_delay_fb, cc.private_delay_wg
+                                if max(lags):
+                                    who = int(lags[0] > lags[1])
+                                    at_t = env.shape.sync[min(int(rng.geometric(0.6)), len(env.shape.sync)) - 1][0]
+                                    e["pause"] = [who, max(0, at_t - int(rng.integers(0, 25))), max(lags) + int(rng.integers(5, 30))]
+                            cfgs.append(e)
+                            info.append((None, None, cc, e.get("jitter")))
                     else:
-                        fog = None
-                    cfgs[-1]["known"] = env.known(k, fog)
-                    info.append((k, fog))
+                        e, cc = scenario(level, mech, s % EVAL_SEED0)
+                        e.update(seed=s, stall=80)
+                        if family == VIEW and cc.phase_theta == "B" and b_win_ema < 0.05 and rng.random() < 0.5:
+                            e["explore"] = [80, 0.2]
+                        elif not tune and first < 0.05 and rng.random() < 0.5:
+                            e["explore"] = [80, 0.2]
+                        cfgs.append(e)
+                        info.append((None, None, cc, e.get("jitter")))
+                else:
+                    # Backplay: NEVER put theta=B onto theta=A `ref` snapshots!
+                    use_b_snap = (family == VIEW and len(env.b_starts) > 0 and rng.random() < 0.5)
+                    if use_b_snap:
+                        bs = env.b_starts[int(rng.integers(len(env.b_starts)))]
+                        left = max(SHORT, env.H - bs["t0"])
+                        cfgs.append({
+                            "seed": s,
+                            "from": bs["key"],
+                            "t0": bs["t0"],
+                            "maxLen": SHORT if rng.random() < 0.7 else min(left, 2 * SHORT),
+                            "conflict": _no_double_flip_js_conflict(bs["cc"]),
+                        })
+                        info.append((bs, None, bs["cc"], None))
+                    else:
+                        w = (1.1 - pace) ** 2
+                        k = int(rng.choice(len(starts), p=w / w.sum()))
+                        left = env.ref["steps"] - starts[k]["t0"]
+                        late = int(rng.integers(0, max(1, min(80, env.H - starts[k]["t0"] - left - 20))))
+                        bp_cfg: dict[str, Any] = {
+                            "seed": s,
+                            "from": starts[k]["key"],
+                            "t0": starts[k]["t0"] + late,
+                            "maxLen": SHORT if rng.random() < 0.8 else int(1.3 * left) + 30,
+                        }
+                        if rng.random() < 0.5 * (1 - pace[k]):
+                            bp_cfg["explore"] = [12, 0.25]
+                        if not tune and level in STRICT and rng.random() < 0.5 * (1 - pace[k]):
+                            bp_cfg["pause"] = [int(rng.integers(2)), int(rng.integers(0, 16)), int(rng.integers(2, 6)), int(rng.integers(1, 10))]
+                        if rng.random() < 0.5:
+                            # Strictly theta=A only on theta=A ref snapshots!
+                            fog = cs.build_conflict_scenario(level, "mech2", theta="A", seed=s % EVAL_SEED0)
+                            fog = lift(fog) if family == VIEW else fog
+                            bp_cfg["conflict"] = fog.to_js_config()
+                        else:
+                            fog = None
+                        bp_cfg["known"] = env.known(k, fog)
+                        cfgs.append(bp_cfg)
+                        info.append((starts[k], k, fog, None))
+
             weights, t0 = learner.weights(), time.time()
-            eps = await env.play(weights, cfgs, comm=learner.comm)
+            eps = await env.play(weights, cfgs, comm=learner.comm, protocol=protocol)
             t1 = time.time()
+
             batch_eps, before = [], steps
-            for ep, (k, cc) in zip(eps, info):
+            best_b_candidate: tuple[float, dict, dict, cs.ConflictConfig, list[int]] | None = None
+            for ep, (st_dict, k_ref, cc, jit) in zip(eps, info):
                 T, won = ep["steps"], ep["outcome"] == "success"
-                tr = env.shape.trace(ep, starts[k] if k is not None else None, cc)
+                tr = env.shape.trace(
+                    ep,
+                    st_dict,
+                    cc,
+                    active_budget=active_budget if family in FAMILIES else None,
+                    # Keep movement reward & critic targets 100% identical across all 4 families;
+                    # msg_cost is applied once inside compute_coma_comm_advantage() for the comm head.
+                    msg_cost=0.0,
+                )
                 live = np.ones((T, 2), np.float32)
-                if k is None:
-                    live[:cc.private_delay_fb, 0] = 0        # a frozen character's action does nothing
-                    live[:cc.private_delay_wg, 1] = 0
+                if st_dict is None and cc is not None:
+                    live[: min(T, cc.private_delay_fb), 0] = 0.0
+                    live[: min(T, cc.private_delay_wg), 1] = 0.0
                     first += 0.02 * (won - first)
-                elif cc is None or cc.phase_theta == "A":
-                    a, L = starts[k]["t0"], env.ref["steps"]
-                    # Where the end is in reach only winning counts: standing in front of the doors is not enough.
+                    if cc.phase_theta == "B" and cc.flip_groups:
+                        b_win_ema += 0.05 * (won - b_win_ema)
+                        if family == VIEW and backplay and (won or tr["theta_b_progress"] > 12.0) and T >= 20:
+                            score_b = (1000.0 if won else 0.0) + tr["theta_b_progress"]
+                            if best_b_candidate is None or score_b > best_b_candidate[0]:
+                                best_b_candidate = (score_b, ep, tr, cc, jit or [0, 0])
+                elif k_ref is not None and (cc is None or cc.phase_theta == "A"):
+                    a, L = starts[k_ref]["t0"], env.ref["steps"]
                     got = 1.0 if won else 0.5 if L - a < 0.8 * SHORT else 1.0
                     if not won:
-                        got *= min(1.0, (tr["route"] - a) / min(SHORT if ep["outcome"] == "death" else min(T, 0.8 * SHORT), L - a))
+                        got *= min(1.0, (tr["route"] - a) / max(1, min(SHORT if ep["outcome"] == "death" else min(T, 0.8 * SHORT), L - a)))
                         got *= 0.5 if ep["outcome"] == "death" else 1.0
-                    pace[k] += 0.2 * (got - pace[k])
-                batch_eps.append({"obs": ep["obs"], "act": ep["actions"].astype(np.int64), "com": tr["say"][:-1],
-                                  "lpa": ep["logp"], "live": live, "r": tr["r"],
-                                  "s": env.shape.critic(ep, tr, cc, env.H),
-                                  # Practice that ran its length goes on in the critic. An episode stopped because nobody got anywhere
-                                  # has failed: with the critic's estimate, standing still would vouch for its own value for ever.
-                                  "cut": k is not None and ep["outcome"] == "timeout" and ep["t0"] + T < env.H
-                                  and not (env.shape.strict and tr["route"] - starts[k]["t0"] < T // 5)})
+                    pace[k_ref] += 0.2 * (got - pace[k_ref])
+
+                item: dict[str, Any] = {
+                    "obs": ep["obs"],
+                    "act": ep["actions"].astype(np.int64),
+                    "lpa": ep["logp"],
+                    "live": live,
+                    "r": tr["r"],
+                    "s": env.shape.critic(ep, tr, cc, env.H),
+                    "cut": st_dict is not None and ep["outcome"] == "timeout" and ep["t0"] + T < env.H
+                    and not (k_ref is not None and env.shape.strict and tr["route"] - starts[k_ref]["t0"] < T // 5),
+                }
+                if learner.comm:
+                    item["com"] = ep["commActions"].astype(np.int64) if "commActions" in ep else np.zeros((T, 2), np.int64)
+                    item["comm_logp"] = ep["commLogp"].astype(np.float32) if "commLogp" in ep else np.zeros((T, 2), np.float32)
+                    item["comm_mask"] = ep["commMask"].astype(np.uint8) if "commMask" in ep else np.ones((T, 2), np.uint8)
+                batch_eps.append(item)
                 steps += T
+
+            # Capture one self-generated theta=B snapshot per update when view makes progress on theta=B
+            if best_b_candidate is not None:
+                _, ep_b, tr_b, cc_b, jit_b = best_b_candidate
+                t_snap = int(rng.integers(max(8, ep_b["steps"] // 4), max(9, (3 * ep_b["steps"]) // 4)))
+                await env.save_b_snapshot(ep_b, tr_b, cc_b, jit_b, t_snap)
+
             mean_len = 0.8 * mean_len + 0.2 * float(np.mean([e["steps"] for e in eps]))
-            frac = min(1.0, steps / max_steps)
+            frac = min(1.0, steps / max(1.0, max_steps))
             for g, lr in zip(learner.opt.param_groups, (learner.lr, 1e-3)):
                 g["lr"] = lr * (1 - 0.8 * frac)
+
             t2 = time.time()
-            st = learner.update(batch_eps, gamma=env.gamma, ent=0.005 * (1 - 0.8 * max(frac, first)))
+            cur_alpha_listen = annealed_listen_alpha(frac, alpha_listen) if learner.comm else 0.0
+            st = learner.update(
+                batch_eps,
+                gamma=env.gamma,
+                ent=0.005 * (1 - 0.8 * max(frac, first)),
+                ent_comm=0.01 * (1 - 0.7 * frac),
+                beta_coma=beta_coma,
+                msg_cost=msg_cost,
+                alpha_listen=cur_alpha_listen,
+            )
             it += 1
             clock += [t1 - t0, t2 - t1, time.time() - t2]
+
             if steps >= next_eval or before < max_steps <= steps or steps >= 2 * max_steps:
                 next_eval += eval_every
                 score = -1.0
+                win: dict[str, float] = {}
+                temp = 0.0
                 for tp in TEMPERATURES:
-                    res = await evaluate(env, merged(learner.actor, learner.k, learner.c), learner.comm, n_eval, EVAL_SEED0, tp)
-                    w = {m: float(np.mean([e["win"] for e in r])) for m, r in res.items()}
-                    # Fog can need messages, which the skill does not have: there it only breaks ties.
-                    sc = float(np.mean(list(w.values()))) if tune else w["none"] + 0.1 * w["fog"]
+                    res = await evaluate(
+                        env,
+                        merged(learner.actor, learner.k, learner.c),
+                        learner.comm,
+                        n_eval,
+                        EVAL_SEED0,
+                        tp,
+                        protocol=protocol,
+                        active_budget=active_budget,
+                        t_nom=t_nom,
+                    )
+                    w_eval: dict[str, float] = {}
+                    for m_key, r_list in res.items():
+                        if m_key == "mech1" and family in FAMILIES:
+                            w_eval[m_key] = float(np.mean([e["active_win"] for e in r_list]))
+                        else:
+                            w_eval[m_key] = float(np.mean([e["win"] for e in r_list]))
+                    if family == VIEW:
+                        open_a = [e["win"] for e in res["open"] if e["theta"] == "A"]
+                        open_b = [e["win"] for e in res["open"] if e["theta"] == "B"]
+                        w_eval["open_A"] = float(np.mean(open_a)) if open_a else 0.0
+                        w_eval["open_B"] = float(np.mean(open_b)) if open_b else 0.0
+                        # Protect nominal >= 90% while rewarding balanced A/B mastery
+                        sc = 0.35 * w_eval["none"] + 0.15 * w_eval["mech1"] + 0.25 * w_eval["open_A"] + 0.25 * w_eval["open_B"]
+                        if w_eval["none"] < 0.9:
+                            sc -= 0.2 * (0.9 - w_eval["none"])
+                    elif tune:
+                        sc = float(np.mean([w_eval["none"], w_eval["mech1"], w_eval["mech2"]]))
+                    else:
+                        sc = w_eval["none"] + 0.1 * w_eval["fog"]
                     if sc > score:
-                        score, win, temp = sc, w, tp
-                row = {"level": level, "family": family, "steps": steps, "min": round((time.time() - t_start) / 60, 1),
-                       "win": {m: round(x, 2) for m, x in win.items()}, "temp": temp, "first": round(first, 2),
-                       "pace": round(float(pace.mean()), 2) if len(pace) else None,
-                       "ok": round(float((pace > 0.6).mean()), 2) if len(pace) else None, **st,
-                       "sec": {k: round(float(x)) for k, x in zip(("play", "reward", "learn"), clock)}}
+                        score, win, temp = sc, w_eval, tp
+
+                row = {
+                    "level": level,
+                    "family": family,
+                    "steps": steps,
+                    "min": round((time.time() - t_start) / 60, 1),
+                    "win": {m: round(x, 2) for m, x in win.items()},
+                    "temp": temp,
+                    "first": round(first, 2),
+                    "pace": round(float(pace.mean()), 2) if len(pace) else None,
+                    "ok": round(float((pace > 0.6).mean()), 2) if len(pace) else None,
+                    "b_snaps": len(env.b_starts),
+                    "alpha_listen": round(cur_alpha_listen, 4),
+                    **st,
+                    "sec": {k: round(float(x)) for k, x in zip(("play", "reward", "learn"), clock)},
+                }
                 hist.append(row)
                 log(json.dumps(row))
                 torch.save(learner.state(), path.with_suffix(".last.pt"))
                 if score >= best:
                     best = score
-                    learner.policy(level=level, family=family, win=win, temperature=temp, steps=steps, horizon=env.H, seed=seed,
-                                   backplay=backplay).save_checkpoint(path, export_blob=False)
-                    torch.save(dict(learner.state(), direct=direct), path.with_suffix(".raw.pt"))
-                streak = streak + 1 if (min(win.values()) if tune else win["none"]) >= target else 0
-                path.with_suffix(".json").write_text(json.dumps({"best": best, "history": hist}, indent=1))
-                # The families start from the skill, so a level that is not won yet gets up to twice the budget.
+                    meta_save = {
+                        "level": level,
+                        "family": family,
+                        "win": win,
+                        "temperature": temp,
+                        "steps": steps,
+                        "max_steps": int(max_steps),
+                        "horizon": env.H,
+                        "active_budget": int(active_budget),
+                        "t_nom": float(t_nom),
+                        "budget_delta": BUDGET_DELTA,
+                        "protocol": protocol,
+                        "msg_cost": float(msg_cost) if learner.comm else 0.0,
+                        "beta_coma": float(beta_coma) if learner.comm else 0.0,
+                        "seed": int(seed),
+                        "backplay": bool(backplay),
+                    }
+                    learner.policy(**meta_save).save_checkpoint(path, export_blob=False)
+                    torch.save(
+                        dict(learner.state(), direct=direct, active_budget=int(active_budget), t_nom=float(t_nom)),
+                        path.with_suffix(".raw.pt"),
+                    )
+
+                check_keys = ("none", "open_A", "open_B") if family == VIEW else (("none", "mech1", "mech2") if tune else ("none",))
+                streak = streak + 1 if min(win[k] for k in check_keys) >= target else 0
+                path.with_suffix(".json").write_text(json.dumps({
+                    "best": best,
+                    "max_steps": int(max_steps),
+                    "seed": int(seed),
+                    "active_budget": int(active_budget),
+                    "t_nom": float(t_nom),
+                    "budget_delta": BUDGET_DELTA,
+                    "protocol": protocol,
+                    "history": hist,
+                }, indent=1))
                 if streak >= 2 or steps >= max_steps * (2 if not tune and win["none"] < 0.5 else 1):
                     break
-    return {"level": level, "family": family, "best": best, "steps": steps, "win": max(hist, key=lambda h: sum(h["win"].values()))["win"],
-            "direct": direct}
+
+        # After view finishes, calibrate frozen active_budget B_L from best view checkpoint and persist into metadata
+        if family == VIEW and path.exists():
+            best_pol = tt.TeacherPolicy.from_checkpoint(path, device="cpu")
+            cal = await calibrate_active_budget(env, best_pol.actor, temperature=float(best_pol.metadata.get("temperature", 0.0)))
+            best_pol.save_checkpoint(path, export_blob=False, extra_meta={
+                "active_budget": cal["active_budget"],
+                "t_nom": cal["t_nom"],
+                "budget_delta": cal["budget_delta"],
+                "budget_calibration": cal,
+            })
+            raw_p = path.with_suffix(".raw.pt")
+            if raw_p.exists():
+                raw_st = torch.load(raw_p, map_location="cpu", weights_only=False)
+                raw_st.update(active_budget=cal["active_budget"], t_nom=cal["t_nom"], budget_calibration=cal)
+                torch.save(raw_st, raw_p)
+            active_budget, t_nom = int(cal["active_budget"]), float(cal["t_nom"])
+
+    return {
+        "level": level,
+        "family": family,
+        "best": best,
+        "steps": steps,
+        "win": max(hist, key=lambda h: sum(h["win"].values()))["win"],
+        "direct": direct,
+        "active_budget": int(active_budget),
+        "t_nom": float(t_nom),
+    }
 
 
 async def train_view(level: int, family: str, out: Path, *, target: float = 0.93, **kw) -> dict:
-    """The policy that sees every gate, with either reward for inverted gates (see Shaping): the second is tried only if the first
-    does not reach the target; the better one is kept. Chosen by whether it wins, before any family of the level is trained."""
-    runs = []
-    for direct in (False, True):
-        sub = out / f"{family}_{'direct' if direct else 'route'}"
-        runs.append((await train(level, family, sub, direct=direct, target=target, **kw), sub / family))
-        if min(runs[-1][0]["win"].values()) >= target:
-            break
-    res, best = max(runs, key=lambda x: x[0]["best"])
-    (out / family).mkdir(parents=True, exist_ok=True)
-    for f in best.glob(f"level_{level:02d}.*"):
-        shutil.copy(f, out / family / f.name)
-    return dict(res, tried=[r["win"] for r, _ in runs])
+    """Train clear-view `view` policy with fixed theta=B Shaping & self-generated theta=B backplay."""
+    return await train(level, family, out, direct=True, target=target, **kw)
 
 
 def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
-    """Each (level, family) in its own process, n at a time; finished ones are skipped, so it can be started again. A job waits
-    until the one it starts from is done."""
     raw = lambda j: args.out / j[1] / f"level_{j[0]:02d}.raw.pt"  # noqa: E731
     done = lambda j: (args.out / j[1] / f"level_{j[0]:02d}.done").exists()  # noqa: E731
     running: list[tuple[subprocess.Popen, tuple]] = []
@@ -872,9 +1737,13 @@ def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
             todo.remove(j)
             logf = args.out / fam / f"level_{lv:02d}.log"
             logf.parent.mkdir(parents=True, exist_ok=True)
-            cmd = [sys.executable, __file__, "--level", str(lv), "--family", fam, "--out", str(args.out), "--steps", str(args.steps),
-                   "--tune-steps", str(args.tune_steps), "--view-steps", str(args.view_steps), "--seed", str(args.seed), "--batch", str(args.batch)]
-            if fam == SKILL and raw(j).exists():             # interrupted earlier: go on from its best
+            cmd = [
+                sys.executable, __file__, "--level", str(lv), "--family", fam, "--out", str(args.out),
+                "--steps", str(args.steps), "--tune-steps", str(args.tune_steps), "--view-steps", str(args.view_steps),
+                "--seed", str(args.seed), "--batch", str(args.batch),
+                "--msg-cost", str(args.msg_cost), "--beta-coma", str(args.beta_coma), "--alpha-listen", str(args.alpha_listen),
+            ]
+            if fam == SKILL and raw(j).exists():
                 cmd += ["--init", str(raw(j))]
             else:
                 cmd += ["--init", str(raw(base(j)))] if base(j) else []
@@ -903,25 +1772,44 @@ def main() -> int:
     ap.add_argument("--levels", type=int, nargs="*", default=list(dp.TRAIN_LEVELS))
     ap.add_argument("--families", nargs="*", choices=FAMILIES, default=list(FAMILIES))
     ap.add_argument("--jobs", type=int, default=4)
-    ap.add_argument("--out", type=Path, default=ROOT / "checkpoints" / "stage05_r2")
-    ap.add_argument("--steps", type=float, default=3e6, help="budget of decision steps for the skill of a level")
-    ap.add_argument("--tune-steps", type=float, default=1.2e6, help="budget of each family after that")
-    ap.add_argument("--view-steps", type=float, default=8e5, help="budget of the policy that sees all gates, for each of its two rewards")
-    ap.add_argument("--batch", type=int, default=4000, help="decision steps per update")
+    ap.add_argument("--out", type=Path, default=ROOT / "checkpoints" / "stage05_v3")
+    ap.add_argument("--steps", type=float, default=3e6, help="decision-step budget for skill")
+    ap.add_argument("--tune-steps", type=float, default=1.2e6, help="decision-step budget for each family")
+    ap.add_argument("--view-steps", type=float, default=8e5, help="decision-step budget for clear-view policy")
+    ap.add_argument("--batch", type=int, default=4000, help="decision steps per PPO update")
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--no-backplay", action="store_true", help="one run only: all episodes start at the beginning (ablation)")
-    ap.add_argument("--rounds", type=int, default=18, help="rounds of imitation before a family is trained (one run only); 6 left recurrent networks short of what they imitate")
-    ap.add_argument("--init", type=Path, help="start from this .raw.pt of the same family")
+    ap.add_argument("--no-backplay", action="store_true")
+    ap.add_argument("--rounds", type=int, default=18, help="causal DAgger distillation rounds before RL")
+    ap.add_argument("--msg-cost", type=float, default=DEFAULT_MSG_COST, help="sparse cost per emitted non-NONE message")
+    ap.add_argument("--beta-coma", type=float, default=DEFAULT_BETA_COMA, help="weight on COMA counterfactual Delta V_comm")
+    ap.add_argument("--alpha-listen", type=float, default=DEFAULT_ALPHA_LISTEN, help="initial annealed listener-sensitivity weight")
+    ap.add_argument("--init", type=Path, help="start from this .raw.pt checkpoint")
     a = ap.parse_args()
     if a.all:
         skills = sorted(a.levels, key=lambda lv: lv != FIRST_LEVEL)
-        late = [f for f in a.families if f == "no_comm_mlp"]     # the weakest candidate comes last
-        return queue([(lv, f) for lv in skills for f in (SKILL, *((VIEW,) if a.families else ()), *(f for f in a.families if f not in late))]
-                     + [(lv, f) for f in late for lv in skills], a.jobs, a)
+        late = [f for f in a.families if f == "no_comm_mlp"]
+        return queue(
+            [(lv, f) for lv in skills for f in (SKILL, *((VIEW,) if a.families else ()), *(f for f in a.families if f not in late))]
+            + [(lv, f) for f in late for lv in skills],
+            a.jobs,
+            a,
+        )
     budget = {SKILL: a.steps, VIEW: a.view_steps}.get(a.family, a.tune_steps)
     res = asyncio.run((train_view if a.family == VIEW else train)(
-        a.level, a.family, a.out, max_steps=budget, seed=a.seed, batch=a.batch, backplay=not a.no_backplay, init=a.init, rounds=a.rounds,
-        log=lambda s: print(s, flush=True)))
+        a.level,
+        a.family,
+        a.out,
+        max_steps=budget,
+        seed=a.seed,
+        batch=a.batch,
+        backplay=not a.no_backplay,
+        init=a.init,
+        rounds=a.rounds,
+        msg_cost=a.msg_cost,
+        beta_coma=a.beta_coma,
+        alpha_listen=a.alpha_listen,
+        log=lambda s: print(s, flush=True),
+    ))
     (a.out / a.family / f"level_{a.level:02d}.done").write_text(json.dumps(res))
     return 0
 

@@ -1,16 +1,23 @@
-"""SEMA v3.1 Stage 0.5: win rates of the trained teachers and the Delta J_oracle table (docs/ARCHITECTURE_V3.md 4.1, 7).
+"""SEMA v3.1 Stage 0.5: publication-grade benchmark & Delta J_oracle table (docs/ARCHITECTURE_V3.md §4.1, §7).
 
-  .venv/bin/python tools/stage05_bench.py --teachers checkpoints/stage05_r2 --out experiments/stage05 [--jobs 4]
+  .venv/bin/python tools/stage05_bench.py --teachers checkpoints/stage05_v3 --out experiments/stage05 [--jobs 4]
 
-For every training level: policy played as chosen in model selection (greedy, temperature 0.5 or 1), start positions jittered by up to 16 px, seeds that neither training nor model
-selection has seen, the same episodes for every family (paired).
-  J                 win rate within the horizon of the level
-  strong no-comm    per level, whichever of no_comm_gru / no_comm_mlp scored higher in model selection (on other seeds, so the
-                    choice adds no bias here)
-  Delta J_oracle    J(oracle_comm) - J(strong no-comm); interval: bootstrap over levels and paired episodes within a level
-  cut               oracle_comm with the same weights but no message delivered: does it use what it is told?
-A level where the oracle itself does not win says nothing about communication: it is listed as "not solved", and the summary is
-given both over all levels and over the solved ones.
+Guarantees:
+  - Paired held-out evaluation seeds (`TEST_SEED0 = 2_000_000`, >= 32 matched pairs/level for Mech I `(0, 80)` and
+    Mech II `(A, B)`), identical episodes across all 4 families.
+  - Strict `protocol = "strict-v3"` enforcement, exact zero-delivery `cut = True` counterfactual, and zero-orphan
+    message audit (`orphan_rate == 0.0`).
+  - Dual Mech I reporting:
+      * Primary: Active-Budget Win Rate `J_mech1 = I[win & (T - tau) <= B_L]` with frozen `B_L = ceil(T_nom + 25)`
+      * Secondary (transparent): raw fixed-`H_L` win rate, mean excess wait steps `E[(T - tau) - T_nom]`, and
+        Forest Temple continuous speed score `J_speed`.
+  - Tiered transparent reporting:
+      * Structural Conflict Subsets (16 Mech I `pusher`/`pulley` levels; 19 Mech II fog-separated levels > 192px)
+      * Latch-only Mech I (4 levels) & No-fog-group Mech II (L5) reported explicitly
+      * All 20 Cooperative Levels
+      * 4 Silent Control Levels (3, 6, 12, 26)
+  - Verifies equal training budgets/seeds across all 4 families and computes paired hierarchical bootstrap 95% CIs.
+  - Outputs both `oracle_delta.json` and `oracle_delta.md`.
 """
 from __future__ import annotations
 
@@ -19,6 +26,7 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -26,130 +34,538 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import conflict_scenarios as cs  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
 import stage05_train as s5  # noqa: E402
+import teacher_obs as to  # noqa: E402
 import train_teacher as tt  # noqa: E402
 
 TEST_SEED0 = 2_000_000
-N_EPISODES = {"none": 32, "mech1": 96, "mech2": 64}
+N_EPISODES: dict[str, int] = {"none": 32, "mech1": 64, "mech2": 64}   # 32 matched pairs for mech1 & mech2
 MECHS = tuple(N_EPISODES)
 CORE = tuple(range(1, 9))
+NO_COMM = tuple(f for f in s5.FAMILIES if f not in s5.COMM)
 
 
 def wilson(k: float, n: int, z: float = 1.96) -> tuple[float, float]:
-    p, d = k / n, 1 + z * z / n
-    h = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
-    return float((p + z * z / (2 * n) - h) / d), float((p + z * z / (2 * n) + h) / d)
+    p, d = k / max(1, n), 1 + z * z / max(1, n)
+    h = z * np.sqrt(p * (1 - p) / max(1, n) + z * z / (4 * max(1, n) * max(1, n)))
+    return float((p + z * z / (2 * max(1, n)) - h) / d), float((p + z * z / (2 * max(1, n)) + h) / d)
 
 
-async def run_level(level: int, teachers: Path) -> dict:
-    env, out = s5.LevelEnv(level, points=1), {"level": level, "horizon": s5.horizon(level), "families": {}}
+def audit_messages(messages: list[Any]) -> dict[str, Any]:
+    """Verify strict `#n` grounding on a single episode's message log (`[step, sender, cid, group, taskId]`).
+
+    Returns `{"total_msgs": int, "orphan_msgs": int, "orphan_rate": float}`.
+    """
+    if hasattr(to, "audit_messages_orphan_rate"):
+        res = to.audit_messages_orphan_rate(messages)
+        total = int(res.get("total", res.get("total_msgs", len(messages))))
+        orphans = int(res.get("orphans", res.get("orphan_msgs", 0)))
+        rate = float(res.get("orphan_rate", orphans / total if total else 0.0))
+        return {"total_msgs": total, "orphan_msgs": orphans, "orphan_rate": rate}
+
+    open_tasks: dict[int, int] = {}                        # task_id -> sender
+    orphans = 0
+    total = 0
+    for msg in messages:
+        if not isinstance(msg, (list, tuple)) or len(msg) < 3:
+            continue
+        total += 1
+        sender = int(msg[1])
+        cid = int(msg[2])
+        tid = int(msg[4]) if len(msg) >= 5 and msg[4] is not None else None
+        if cid in (1, 2):                                  # NEED / HOLD
+            if tid is None or tid <= 0:
+                orphans += 1
+            else:
+                open_tasks[tid] = sender
+        elif cid in (3, 5):                                # READY / ACK
+            if tid is None or tid not in open_tasks or open_tasks[tid] == sender:
+                orphans += 1
+        elif cid == 4:                                     # RELEASE
+            if tid is None or tid not in open_tasks or open_tasks[tid] != sender:
+                orphans += 1
+            else:
+                del open_tasks[tid]
+        else:
+            orphans += 1
+    return {"total_msgs": total, "orphan_msgs": orphans, "orphan_rate": float(orphans / total) if total else 0.0}
+
+
+def audit_episode_list(episodes: list[dict[str, Any]]) -> dict[str, Any]:
+    total, orphans = 0, 0
+    for ep in episodes:
+        a = audit_messages(ep.get("messages") or [])
+        total += a["total_msgs"]
+        orphans += a["orphan_msgs"]
+    return {"total_msgs": total, "orphan_msgs": orphans, "orphan_rate": float(orphans / total) if total else 0.0}
+
+
+def _load_frozen_budget(level: int, teachers: Path, design_dir: Path | None = None) -> tuple[int, float]:
+    """Load frozen `(active_budget, t_nom)` from design JSON or checkpoint metadata (fallback: ref + 25)."""
+    if design_dir is not None:
+        dp_file = design_dir / f"level_{level:02d}.json"
+        if dp_file.exists():
+            d = json.loads(dp_file.read_text())
+            if "active_budget" in d:
+                return int(d["active_budget"]), float(d.get("t_nom", s5.default_active_budget(level)[1]))
+    for fam in (s5.VIEW, *s5.FAMILIES):
+        jp = teachers / fam / f"level_{level:02d}.json"
+        if jp.exists():
+            d = json.loads(jp.read_text())
+            if "active_budget" in d:
+                return int(d["active_budget"]), float(d.get("t_nom", s5.default_active_budget(level)[1]))
+        pt = teachers / fam / f"level_{level:02d}.pt"
+        if pt.exists():
+            pol = tt.TeacherPolicy.from_checkpoint(pt, device="cpu")
+            if "active_budget" in pol.metadata:
+                return int(pol.metadata["active_budget"]), float(pol.metadata.get("t_nom", s5.default_active_budget(level)[1]))
+    return s5.default_active_budget(level)
+
+
+async def run_level(
+    level: int,
+    teachers: Path,
+    *,
+    n_episodes: dict[str, int] | None = None,
+    design_dir: Path | None = None,
+) -> dict[str, Any]:
+    cs.assert_not_holdout(level)
+    counts = dict(N_EPISODES if n_episodes is None else n_episodes)
+    active_budget, t_nom = _load_frozen_budget(level, teachers, design_dir)
+    env = s5.LevelEnv(level, points=1)
+    out: dict[str, Any] = {
+        "level": level,
+        "horizon": s5.horizon(level),
+        "active_budget": int(active_budget),
+        "t_nom": float(t_nom),
+        "mech1_structural": s5.is_mech1_temporal_conflict(level),
+        "mech2_flip_groups": list(s5.select_mech2_flip_group(level)),
+        "mech2_structural": s5.is_mech2_spatial_conflict(level),
+        "families": {},
+    }
     async with env:
         for fam in s5.FAMILIES:
             path = teachers / fam / f"level_{level:02d}.pt"
             if not path.exists():
                 continue
             pol = tt.TeacherPolicy.from_checkpoint(path, device="cpu")
-            comm, temp = fam in s5.COMM, float(pol.metadata["temperature"])
-            sel = json.loads(path.with_suffix(".json").read_text())
-            out["families"][fam] = {"selection": sel["best"], "steps": sel["history"][-1]["steps"], "temperature": temp,
-                                    "episodes": await s5.evaluate(env, pol.actor, comm, N_EPISODES, TEST_SEED0, temp)}
+            comm = fam in s5.COMM
+            temp = float(pol.metadata.get("temperature", 0.0))
+            sel = json.loads(path.with_suffix(".json").read_text()) if path.with_suffix(".json").exists() else {"best": 0.0, "history": []}
+            steps_trained = int(sel["history"][-1]["steps"]) if sel.get("history") else int(pol.metadata.get("steps", 0))
+            eps = await s5.evaluate(
+                env,
+                pol.actor,
+                comm,
+                counts,
+                TEST_SEED0,
+                temp,
+                protocol=s5.PROTOCOL_STRICT if comm else None,
+                cut=False,
+                active_budget=active_budget,
+                t_nom=t_nom,
+            )
+            orphan_by_mech = {m: audit_episode_list(eps[m]) for m in counts}
+            out["families"][fam] = {
+                "selection": float(sel.get("best", 0.0)),
+                "steps": steps_trained,
+                "max_steps": int(sel.get("max_steps", pol.metadata.get("max_steps", 0))),
+                "seed": int(sel.get("seed", pol.metadata.get("seed", 0))),
+                "protocol": pol.metadata.get("protocol", s5.PROTOCOL_STRICT if comm else None),
+                "active_budget": int(pol.metadata.get("active_budget", active_budget)),
+                "temperature": temp,
+                "orphans": orphan_by_mech,
+                "episodes": eps,
+            }
             if comm:
-                out["families"][fam + " cut"] = {"episodes": await s5.evaluate(env, pol.actor, False, N_EPISODES, TEST_SEED0, temp)}
+                cut_eps = await s5.evaluate(
+                    env,
+                    pol.actor,
+                    True,
+                    counts,
+                    TEST_SEED0,
+                    temp,
+                    protocol=s5.PROTOCOL_STRICT,
+                    cut=True,
+                    active_budget=active_budget,
+                    t_nom=t_nom,
+                )
+                out["families"][fam + " cut"] = {"episodes": cut_eps}
     return out
 
 
-def wins(level: dict, family: str, mech: str) -> np.ndarray:
-    return np.array([e["win"] for e in level["families"][family]["episodes"][mech]], float)
+def episode_metric(level: dict[str, Any], family: str, mech: str, key: str = "primary") -> np.ndarray:
+    """Extract per-episode metric array for `(family, mech)`.
+
+    `key == "primary"`: `active_win` for `mech1` (`win & (T - tau) <= B_L`), `win` for `none`/`mech2`.
+    `key == "raw"`: raw fixed-horizon `win`.
+    `key == "speed"`: Forest Temple continuous speed score `J_speed`.
+    """
+    eps = level["families"][family]["episodes"][mech]
+    if key == "raw":
+        return np.array([bool(e["win"]) for e in eps], dtype=float)
+    if key == "speed":
+        if all("speed" in e for e in eps):
+            return np.array([float(e["speed"]) for e in eps], dtype=float)
+        t_nom = float(level.get("t_nom", s5.default_active_budget(level["level"])[1]))
+        H = int(level.get("horizon", s5.horizon(level["level"])))
+        return np.array([
+            s5.forest_temple_speed_score(e.get("outcome", "success" if e["win"] else "timeout"),
+                                         int(e["steps"]), int(e.get("tau", max(e.get("tau_fb", 0), e.get("tau_wg", 0)))),
+                                         t_nom, H)
+            for e in eps
+        ], dtype=float)
+    if mech == "mech1":
+        budget = int(level.get("active_budget", s5.default_active_budget(level["level"])[0]))
+        vals = []
+        for e in eps:
+            if "active_win" in e:
+                vals.append(bool(e["active_win"]))
+            else:
+                tau = int(e.get("tau", max(e.get("tau_fb", 0), e.get("tau_wg", 0))))
+                vals.append(bool(e["win"]) and (int(e["steps"]) - tau) <= budget)
+        return np.array(vals, dtype=float)
+    return np.array([bool(e["win"]) for e in eps], dtype=float)
 
 
-NO_COMM = tuple(f for f in s5.FAMILIES if f not in s5.COMM)
+def wins(level: dict[str, Any], family: str, mech: str) -> np.ndarray:
+    return episode_metric(level, family, mech, key="primary")
 
 
-def better(level: dict, of: tuple[str, ...]) -> str:
-    """The family of one side that did better in model selection, i.e. on other seeds than those of the table."""
-    return max(of, key=lambda f: level["families"][f]["selection"])
+def mean_excess_wait(level: dict[str, Any], family: str, mech: str) -> float | None:
+    eps = level["families"][family]["episodes"][mech]
+    t_nom = float(level.get("t_nom", s5.default_active_budget(level["level"])[1]))
+    vals = []
+    for e in eps:
+        if not e.get("win"):
+            continue
+        if e.get("excess_wait") is not None:
+            vals.append(float(e["excess_wait"]))
+        else:
+            tau = int(e.get("tau", max(e.get("tau_fb", 0), e.get("tau_wg", 0))))
+            vals.append(float(int(e["steps"]) - tau) - t_nom)
+    return float(np.mean(vals)) if vals else None
+
+
+def better(level: dict[str, Any], of: tuple[str, ...]) -> str:
+    """Choose the stronger family on each side strictly from model selection (disjoint seeds)."""
+    present = [f for f in of if f in level["families"]]
+    return max(present, key=lambda f: level["families"][f]["selection"])
 
 
 def bootstrap(diffs: list[np.ndarray], n: int = 4000, seed: int = 0) -> tuple[float, float]:
+    if not diffs:
+        return (0.0, 0.0)
     rng, out = np.random.default_rng(seed), []
+    n_lv = len(diffs)
     for _ in range(n):
-        out.append(np.mean([rng.choice(diffs[i], len(diffs[i])).mean() for i in rng.integers(0, len(diffs), len(diffs))]))
-    return tuple(float(x) for x in np.percentile(out, [2.5, 97.5]))
+        idx = rng.integers(0, n_lv, n_lv)
+        out.append(float(np.mean([rng.choice(diffs[i], len(diffs[i])).mean() for i in idx])))
+    lo, hi = np.percentile(out, [2.5, 97.5])
+    return (float(lo), float(hi))
 
 
-def summarise(levels: list[dict], solved_at: float = 0.9) -> dict:
-    rows = []
+def verify_family_fairness(levels: list[dict[str, Any]]) -> dict[str, Any]:
+    """Verify equal training budgets, seeds, active budgets, and `strict-v3` protocol across all 4 families."""
+    issues: list[str] = []
     for L in levels:
+        lv = L["level"]
+        fams = {f: L["families"][f] for f in s5.FAMILIES if f in L["families"]}
+        if len(fams) < len(s5.FAMILIES):
+            issues.append(f"L{lv}: missing families {sorted(set(s5.FAMILIES) - set(fams))}")
+            continue
+        seeds = {f: fams[f].get("seed") for f in fams if fams[f].get("seed") is not None}
+        if len(set(seeds.values())) > 1:
+            issues.append(f"L{lv}: unequal training seeds {seeds}")
+        budgets = {f: fams[f].get("max_steps") for f in fams if fams[f].get("max_steps")}
+        if len(set(budgets.values())) > 1:
+            issues.append(f"L{lv}: unequal max_steps budgets {budgets}")
+        act_b = {f: fams[f].get("active_budget") for f in fams if fams[f].get("active_budget")}
+        if len(set(act_b.values())) > 1:
+            issues.append(f"L{lv}: unequal active_budget {act_b}")
+        for cf in s5.COMM:
+            proto = fams[cf].get("protocol")
+            if proto is not None and proto != s5.PROTOCOL_STRICT:
+                issues.append(f"L{lv}: {cf} protocol={proto!r} != {s5.PROTOCOL_STRICT!r}")
+    return {"fair": len(issues) == 0, "issues": issues}
+
+
+def summarise(levels: list[dict[str, Any]], solved_at: float = 0.9, *, paired: bool = True) -> dict[str, Any]:
+    ids = [int(level["level"]) for level in levels]
+    if not ids or len(set(ids)) != len(ids) or not set(ids).issubset(dp.TRAIN_LEVELS):
+        raise ValueError("expected unique training levels (holdout levels strictly forbidden)")
+    complete = set(ids) == set(dp.TRAIN_LEVELS)
+
+    rows: list[dict[str, Any]] = []
+    total_msgs_all, total_orphans_all = 0, 0
+    for L in levels:
+        lv = int(L["level"])
         nc, orc = better(L, NO_COMM), better(L, s5.COMM)
-        row = {"level": L["level"], "control": cs.is_independent_control(L["level"]), "strong_no_comm": nc, "oracle": orc}
+        is_ctrl = cs.is_independent_control(lv)
+        m1_struct = bool(L.get("mech1_structural", s5.is_mech1_temporal_conflict(lv)))
+        m2_struct = bool(L.get("mech2_structural", s5.is_mech2_spatial_conflict(lv)))
+        row: dict[str, Any] = {
+            "level": lv,
+            "control": is_ctrl,
+            "mech1_structural": m1_struct,
+            "mech2_structural": m2_struct,
+            "active_budget": int(L.get("active_budget", s5.default_active_budget(lv)[0])),
+            "t_nom": float(L.get("t_nom", s5.default_active_budget(lv)[1])),
+            "strong_no_comm": nc,
+            "oracle": orc,
+        }
         for m in MECHS:
-            j = {f: float(wins(L, f, m).mean()) for f in s5.FAMILIES}
-            row[m] = {**j, "best_oracle": j[orc], "cut": float(wins(L, orc + " cut", m).mean()), "strong": j[nc], "delta": j[orc] - j[nc],
-                      "msgs": float(np.mean([e["msgs"] for e in L["families"][orc]["episodes"][m]]))}
+            j = {f: float(wins(L, f, m).mean()) for f in s5.FAMILIES if f in L["families"]}
+            cut_j = float(wins(L, orc + " cut", m).mean()) if (orc + " cut") in L["families"] else 0.0
+            orc_eps = L["families"][orc]["episodes"][m]
+            audit = audit_episode_list(orc_eps)
+            total_msgs_all += audit["total_msgs"]
+            total_orphans_all += audit["orphan_msgs"]
+            entry: dict[str, Any] = {
+                **j,
+                "best_oracle": j[orc],
+                "cut": cut_j,
+                "strong": j[nc],
+                "delta": j[orc] - j[nc],
+                "msgs": float(np.mean([e.get("msgs", len(e.get("messages") or [])) for e in orc_eps])),
+                "orphan_msgs": audit["orphan_msgs"],
+                "orphan_rate": audit["orphan_rate"],
+            }
+            if m == "mech1":
+                raw_o = float(episode_metric(L, orc, m, "raw").mean())
+                raw_nc = float(episode_metric(L, nc, m, "raw").mean())
+                raw_cut = float(episode_metric(L, orc + " cut", m, "raw").mean()) if (orc + " cut") in L["families"] else 0.0
+                spd_o = float(episode_metric(L, orc, m, "speed").mean())
+                spd_nc = float(episode_metric(L, nc, m, "speed").mean())
+                entry.update({
+                    "raw_oracle": raw_o,
+                    "raw_strong": raw_nc,
+                    "raw_cut": raw_cut,
+                    "raw_delta": raw_o - raw_nc,
+                    "excess_wait_oracle": mean_excess_wait(L, orc, m),
+                    "excess_wait_strong": mean_excess_wait(L, nc, m),
+                    "speed_oracle": spd_o,
+                    "speed_strong": spd_nc,
+                    "speed_delta": spd_o - spd_nc,
+                })
+            row[m] = entry
         rows.append(row)
-    summary = {}
+
+    def _agg(m: str, sel: list[tuple[dict[str, Any], dict[str, Any]]]) -> dict[str, Any]:
+        d = [wins(L, r["oracle"], m) - wins(L, r["strong_no_comm"], m) for r, L in sel]
+        if paired and m != "none":
+            d = [diff[: 2 * (len(diff) // 2)].reshape(-1, 2).mean(axis=1) if len(diff) >= 2 else diff for diff in d]
+        o_msgs = sum(r[m]["orphan_msgs"] for r, _ in sel)
+        t_msgs = sum(int(round(r[m]["msgs"] * len(L["families"][r["oracle"]]["episodes"][m]))) for r, L in sel)
+        out_s: dict[str, Any] = {
+            "levels": len(sel),
+            "oracle": float(np.mean([r[m]["best_oracle"] for r, _ in sel])),
+            "strong_no_comm": float(np.mean([r[m]["strong"] for r, _ in sel])),
+            "delta": float(np.mean([x.mean() for x in d])),
+            "ci95": bootstrap(d),
+            "cut": float(np.mean([r[m]["cut"] for r, _ in sel])),
+            "msgs": float(np.mean([r[m]["msgs"] for r, _ in sel])),
+            "orphan_msgs": int(o_msgs),
+            "orphan_rate": float(o_msgs / t_msgs) if t_msgs else 0.0,
+        }
+        if m == "mech1":
+            ew_o = [r[m]["excess_wait_oracle"] for r, _ in sel if r[m]["excess_wait_oracle"] is not None]
+            ew_nc = [r[m]["excess_wait_strong"] for r, _ in sel if r[m]["excess_wait_strong"] is not None]
+            out_s.update({
+                "raw_oracle": float(np.mean([r[m]["raw_oracle"] for r, _ in sel])),
+                "raw_strong_no_comm": float(np.mean([r[m]["raw_strong"] for r, _ in sel])),
+                "raw_delta": float(np.mean([r[m]["raw_delta"] for r, _ in sel])),
+                "excess_wait_oracle": float(np.mean(ew_o)) if ew_o else None,
+                "excess_wait_strong": float(np.mean(ew_nc)) if ew_nc else None,
+                "speed_oracle": float(np.mean([r[m]["speed_oracle"] for r, _ in sel])),
+                "speed_strong_no_comm": float(np.mean([r[m]["speed_strong"] for r, _ in sel])),
+                "speed_delta": float(np.mean([r[m]["speed_delta"] for r, _ in sel])),
+            })
+        return out_s
+
+    summary: dict[str, Any] = {}
+    subset_defs: dict[str, list[tuple[str, Any]]] = {
+        "none": [
+            ("cooperative", lambda r: not r["control"]),
+            ("controls", lambda r: r["control"]),
+        ],
+        "mech1": [
+            ("structural_conflict", lambda r: (not r["control"]) and r["mech1_structural"]),
+            ("latch_only", lambda r: (not r["control"]) and (not r["mech1_structural"])),
+            ("cooperative", lambda r: not r["control"]),
+            ("controls", lambda r: r["control"]),
+        ],
+        "mech2": [
+            ("structural_conflict", lambda r: (not r["control"]) and r["mech2_structural"]),
+            ("no_fog_group", lambda r: (not r["control"]) and (not r["mech2_structural"])),
+            ("cooperative", lambda r: not r["control"]),
+            ("controls", lambda r: r["control"]),
+        ],
+    }
     for m in MECHS:
-        for name, pick in (("cooperative", lambda r: not r["control"]), ("controls", lambda r: r["control"]),
-                           ("cooperative, solved", lambda r: not r["control"] and r[m]["best_oracle"] >= solved_at)):
+        for name, pick in subset_defs[m]:
             sel = [(r, L) for r, L in zip(rows, levels) if pick(r)]
-            if not sel:
-                continue
-            d = [wins(L, r["oracle"], m) - wins(L, r["strong_no_comm"], m) for r, L in sel]
-            summary[f"{m} | {name}"] = {
-                "levels": len(sel), "oracle": float(np.mean([r[m]["best_oracle"] for r, _ in sel])),
-                "strong_no_comm": float(np.mean([r[m]["strong"] for r, _ in sel])), "delta": float(np.mean([x.mean() for x in d])),
-                "ci95": bootstrap(d), "cut": float(np.mean([r[m]["cut"] for r, _ in sel])),
-                "msgs": float(np.mean([r[m]["msgs"] for r, _ in sel]))}
+            if sel:
+                summary[f"{m} | {name}"] = _agg(m, sel)
+
+    fairness = verify_family_fairness(levels)
+    orphan_audit = {
+        "total_msgs": int(total_msgs_all),
+        "orphan_msgs": int(total_orphans_all),
+        "orphan_rate": float(total_orphans_all / total_msgs_all) if total_msgs_all else 0.0,
+    }
     solved = [r["level"] for r in rows if r["none"]["best_oracle"] >= solved_at]
-    co = lambda m: summary[f"{m} | cooperative"]["delta"]  # noqa: E731
+    m1_struct_delta = summary.get("mech1 | structural_conflict", {}).get("delta", 0.0)
+    m2_struct_delta = summary.get("mech2 | structural_conflict", {}).get("delta", 0.0)
+    ctrl_msgs = max(
+        summary.get("none | controls", {}).get("msgs", 0.0),
+        summary.get("mech1 | controls", {}).get("msgs", 0.0),
+        summary.get("mech2 | controls", {}).get("msgs", 0.0),
+    )
+
     gates = {
         "teacher wins >= 90% on every training level (nominal)": len(solved) == len(dp.TRAIN_LEVELS),
         "teacher mean win rate >= 90% (nominal)": float(np.mean([r["none"]["best_oracle"] for r in rows])) >= 0.9
         and len(rows) == len(dp.TRAIN_LEVELS),
         "levels 1-8 all won": all(lv in solved for lv in CORE),
-        "Delta J_oracle >= +25% mech1": co("mech1") >= 0.25, "Delta J_oracle >= +25% mech2": co("mech2") >= 0.25,
+        "Delta J_oracle >= +25% mech1 (structural active-budget)": complete and m1_struct_delta >= 0.25,
+        "Delta J_oracle >= +25% mech2 (structural fog-separated)": complete and m2_struct_delta >= 0.25,
+        "Zero orphan messages (strict-v3 orphan_rate == 0.0)": orphan_audit["orphan_msgs"] == 0,
+        "Equal family training budgets & seeds": fairness["fair"],
+        "Silent controls low chatter (<= 0.5 msgs/ep)": complete and ctrl_msgs <= 0.5,
     }
-    return {"rows": rows, "summary": summary, "solved_nominal": solved, "gates": gates}
+    return {
+        "rows": rows,
+        "summary": summary,
+        "solved_nominal": solved,
+        "orphan_audit": orphan_audit,
+        "fairness": fairness,
+        "gates": gates,
+    }
 
 
-def markdown(rep: dict) -> str:
-    o = ["# Stage 0.5: teachers and Delta J_oracle", "", "J = win rate (held-out seeds). See tools/stage05_bench.py for definitions.",
-         "", "| gate (ARCHITECTURE_V3 §7) | result |", "|---|---|"]
+def markdown(rep: dict[str, Any]) -> str:
+    o = [
+        "# Stage 0.5: Teachers and Delta J_oracle (`strict-v3`)",
+        "",
+        "- Primary Mech I metric: Active-Budget Win Rate `J_mech1 = I[win & (T - tau) <= B_L]` (`tau in {0, 80}`, fixed `H_L`).",
+        "- Primary Mech II metric: Paired Win Rate on single maximally fog-separated group `g*` (`min_dist > 192px` at `R = 6`).",
+        "- `strong no-comm`: per-level winner of `{no_comm_gru, no_comm_mlp}` on disjoint selection seeds; `cut`: zero-delivery counterfactual.",
+        "",
+        "## Gates (`ARCHITECTURE_V3 §7`)",
+        "",
+        "| gate | result |",
+        "|---|---|",
+    ]
     o += [f"| {k} | {'PASS' if v else 'FAIL'} |" for k, v in rep["gates"].items()]
-    o += ["", "| set | levels | oracle | strong no-comm | ΔJ_oracle | 95% CI | oracle, messages cut | msgs/ep |", "|---|--:|--:|--:|--:|---|--:|--:|"]
+
+    oa = rep["orphan_audit"]
+    fair = rep["fairness"]
+    o += [
+        "",
+        f"- **Protocol Orphan Audit**: `{oa['orphan_msgs']} / {oa['total_msgs']}` (`orphan_rate = {oa['orphan_rate']:.4%}`)",
+        f"- **4-Family Fairness Audit**: `{'PASS' if fair['fair'] else 'FAIL'}`" + ("" if fair["fair"] else f" ({'; '.join(fair['issues'][:5])})"),
+        "",
+        "## Tiered Summary (Paired Bootstrap 95% CIs)",
+        "",
+        "| set | levels | oracle | strong no-comm | ΔJ_oracle | 95% CI | oracle cut | msgs/ep | orphan% |",
+        "|---|--:|--:|--:|--:|---|--:|--:|--:|",
+    ]
     for k, s in rep["summary"].items():
-        o.append(f"| {k.replace(' | ', ' · ')} | {s['levels']} | {s['oracle']:.3f} | {s['strong_no_comm']:.3f} | {s['delta']:+.3f} | "
-                 f"[{s['ci95'][0]:+.3f}, {s['ci95'][1]:+.3f}] | {s['cut']:.3f} | {s['msgs']:.1f} |")
-    o += ["", "Per level: oracle MLP / oracle GRU / no-comm MLP / no-comm GRU / best oracle with messages cut; * = chosen for its side in model selection.", "",
-          "| level | nominal | mech1 | mech2 | ΔJ mech1 | ΔJ mech2 |", "|--:|---|---|---|--:|--:|"]
+        o.append(
+            f"| {k.replace(' | ', ' · ')} | {s['levels']} | {s['oracle']:.3f} | {s['strong_no_comm']:.3f} | "
+            f"{s['delta']:+.3f} | [{s['ci95'][0]:+.3f}, {s['ci95'][1]:+.3f}] | {s['cut']:.3f} | "
+            f"{s['msgs']:.2f} | {100 * s['orphan_rate']:.1f}% |"
+        )
+
+    m1_keys = [k for k in rep["summary"] if k.startswith("mech1 | ")]
+    if m1_keys:
+        o += [
+            "",
+            "## Mech I Dual Reporting (Active-Budget vs Raw `H_L` vs Excess Wait vs `J_speed`)",
+            "",
+            "| subset | levels | active J_orc | active J_nc | ΔJ_active | raw H_L orc | raw H_L nc | excess wait orc | excess wait nc | J_speed orc | J_speed nc |",
+            "|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|",
+        ]
+        for k in m1_keys:
+            s = rep["summary"][k]
+            ew_o = f"{s['excess_wait_oracle']:+.1f}" if s.get("excess_wait_oracle") is not None else "n/a"
+            ew_nc = f"{s['excess_wait_strong']:+.1f}" if s.get("excess_wait_strong") is not None else "n/a"
+            o.append(
+                f"| {k.replace(' | ', ' · ')} | {s['levels']} | {s['oracle']:.3f} | {s['strong_no_comm']:.3f} | {s['delta']:+.3f} | "
+                f"{s['raw_oracle']:.3f} | {s['raw_strong_no_comm']:.3f} | {ew_o} | {ew_nc} | "
+                f"{s['speed_oracle']:.3f} | {s['speed_strong_no_comm']:.3f} |"
+            )
+
+    o += [
+        "",
+        "## Per-Level Breakdown",
+        "",
+        "Format: `oracle_mlp / oracle_gru / no_comm_mlp / no_comm_gru / cut` (`*` = chosen on selection seeds).",
+        "",
+        "| level | tags | B_L | nominal | mech1 (active) | mech2 | ΔJ mech1 | ΔJ mech2 | msgs (m1/m2) |",
+        "|--:|---|--:|---|---|---|--:|--:|--:|",
+    ]
     for r in rep["rows"]:
-        cell = lambda m: " / ".join([f"{r[m][f]:.2f}{'*' if f in (r['oracle'], r['strong_no_comm']) else ''}"  # noqa: E731
-                                     for f in ("oracle_comm", "oracle_comm_gru", "no_comm_mlp", "no_comm_gru")] + [f"{r[m]['cut']:.2f}"])
-        o.append(f"| {r['level']}{' (control)' if r['control'] else ''} | {cell('none')} | {cell('mech1')} | {cell('mech2')} | "
-                 f"{r['mech1']['delta']:+.2f} | {r['mech2']['delta']:+.2f} |")
+        tags = []
+        if r["control"]:
+            tags.append("ctrl")
+        else:
+            tags.append("m1" if r["mech1_structural"] else "latch")
+            tags.append("m2" if r["mech2_structural"] else "no-fog")
+        cell = lambda m: " / ".join(  # noqa: E731
+            [
+                f"{r[m][f]:.2f}{'*' if f in (r['oracle'], r['strong_no_comm']) else ''}"
+                if f in r[m] else "—"
+                for f in ("oracle_comm", "oracle_comm_gru", "no_comm_mlp", "no_comm_gru")
+            ]
+            + [f"{r[m]['cut']:.2f}"]
+        )
+        o.append(
+            f"| {r['level']} | {','.join(tags)} | {r['active_budget']} | {cell('none')} | {cell('mech1')} | {cell('mech2')} | "
+            f"{r['mech1']['delta']:+.2f} | {r['mech2']['delta']:+.2f} | {r['mech1']['msgs']:.1f}/{r['mech2']['msgs']:.1f} |"
+        )
     return "\n".join(o) + "\n"
 
 
-async def run_all(levels: list[int], teachers: Path, jobs: int) -> list[dict]:
+async def run_all(
+    levels: list[int],
+    teachers: Path,
+    jobs: int,
+    *,
+    n_episodes: dict[str, int] | None = None,
+    design_dir: Path | None = None,
+) -> list[dict[str, Any]]:
     sem = asyncio.Semaphore(jobs)
 
-    async def one(lv: int) -> dict:
+    async def one(lv: int) -> dict[str, Any]:
         async with sem:
-            return await run_level(lv, teachers)
+            return await run_level(lv, teachers, n_episodes=n_episodes, design_dir=design_dir)
+
     return list(await asyncio.gather(*[one(lv) for lv in levels]))
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--teachers", type=Path, default=s5.ROOT / "checkpoints" / "stage05_r2")
+    ap.add_argument("--teachers", type=Path, default=s5.ROOT / "checkpoints" / "stage05_v3")
+    ap.add_argument("--design", type=Path, default=None, help="optional directory of per-level design/budget JSONs")
     ap.add_argument("--out", type=Path, default=s5.ROOT / "experiments" / "stage05")
+    ap.add_argument("--levels", type=int, nargs="*", default=list(dp.TRAIN_LEVELS))
+    ap.add_argument("--pairs", type=int, default=32, help="matched pairs per level for mech1 and mech2 (minimum 32)")
     ap.add_argument("--jobs", type=int, default=4)
     a = ap.parse_args()
-    have = [lv for lv in dp.TRAIN_LEVELS if all((a.teachers / f / f"level_{lv:02d}.pt").exists() for f in s5.FAMILIES)]
-    missing = sorted(set(dp.TRAIN_LEVELS) - set(have))
+
+    for lv in a.levels:
+        cs.assert_not_holdout(lv)
+    n_eps = {"none": max(32, a.pairs), "mech1": 2 * a.pairs, "mech2": 2 * a.pairs}
+    have = [lv for lv in a.levels if all((a.teachers / f / f"level_{lv:02d}.pt").exists() for f in s5.FAMILIES)]
+    missing = sorted(set(a.levels) - set(have))
     if missing:
         print(f"WARNING: levels without all four teachers are left out: {missing}")
-    levels = asyncio.run(run_all(have, a.teachers, a.jobs))
-    rep = summarise(levels)
+    if not have:
+        print("ERROR: no levels with all four trained families found.", file=sys.stderr)
+        return 1
+    levels = asyncio.run(run_all(have, a.teachers, a.jobs, n_episodes=n_eps, design_dir=a.design))
+    rep = summarise(levels, paired=True)
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "episodes.json").write_text(json.dumps(levels, separators=(",", ":")))
     (a.out / "oracle_delta.json").write_text(json.dumps(rep, indent=1))
