@@ -368,6 +368,21 @@
                x: o.options.x, y: o.options.y, groupInt: isNaN(gRaw) ? null : gRaw, group: (parseInt(pr.group, 10) || 0) / 8 };
     });
     var devObjs = devices.map(function (d) { return d.o; });
+    var groups = {}, pulleys = [];
+    for (var gi = 0; gi < devices.length; gi++) {
+      var gdv = devices[gi];
+      if (gdv.typeName === "pulley") pulleys.push(gdv);
+      if (gdv.groupInt === null) continue;
+      var grp = groups[gdv.groupInt];
+      if (!grp) grp = groups[gdv.groupInt] = { triggers: [], receivers: [], hasPusher: false };
+      if (gdv.o.signal != null) {
+        grp.triggers.push(gdv);
+        if (gdv.typeName === "pusher") grp.hasPusher = true;
+      } else {
+        grp.receivers.push(gdv);
+      }
+    }
+    var groupIds = Object.keys(groups).map(function (k) { return parseInt(k, 10); }).sort(function (a, b) { return a - b; });
     var synced = [], hasPreSolve = false, hasPostSolve = false;
     for (var b = g.physics.box2d.world.m_bodyList; b; b = b.m_next) {
       if (b.m_type !== 0 && b.parent && b.parent.sprite) synced.push(b.parent.sprite);
@@ -389,7 +404,8 @@
     var qPlayInst = function () { return qInst; };
     for (var sk in s.sounds) quietSounds[sk] = { play: silent, stop: silent, playInstance: qPlayInst, volume: 0, loop: false };
     level = { s: s, solid: solid, liquid: liquid, liqFb: liqFb, liqWg: liqWg,
-              devices: devices, devObjs: devObjs, was: new Int32Array(devices.length),
+              devices: devices, devObjs: devObjs, groups: groups, groupIds: groupIds, pulleys: pulleys,
+              was: new Int32Array(devices.length),
               synced: synced, doors: doors, order: updateOrder(s),
               hasPreSolve: hasPreSolve, hasPostSolve: hasPostSolve,
               quietSounds: quietSounds, quietParts0: makeQuietParts(), quietParts1: makeQuietParts() };
@@ -488,7 +504,21 @@
     q.pending = keep;
   }
 
-  function nearestGroupTarget(lv, role, fogR) {              // ego-only nearest group target when sending NEED/HOLD
+  function resolveTriggerCoords(lv, group, refX, refY) {     // static trigger coords of group g (zero partner coord leakage)
+    if (group === null || group === undefined || group < 0) return null;
+    var grp = lv.groups && lv.groups[group];
+    if (!grp || !grp.triggers.length) return null;
+    var trigs = grp.triggers;
+    if (trigs.length === 1 || refX === undefined || refX === null) return [trigs[0].x, trigs[0].y];
+    var best = trigs[0], bestD = Math.hypot(best.x - refX, best.y - refY);
+    for (var i = 1; i < trigs.length; i++) {
+      var d = Math.hypot(trigs[i].x - refX, trigs[i].y - refY);
+      if (d < bestD) { bestD = d; best = trigs[i]; }
+    }
+    return [best.x, best.y];
+  }
+
+  function nearestGroupTarget(lv, role, fogR) {              // ego-only nearest group target; resolves tx,ty to group TRIGGER
     var s = lv.s, p = role === 0 ? s.pers1 : s.pers2, b = p.body.data, px = -b.m_xf.p.x * TILE, py = -b.m_xf.p.y * TILE;
     var bestG = null, bestD = Infinity, bestX = px, bestY = py, gate = false;
     for (var i = 0; i < lv.devices.length; i++) {
@@ -501,7 +531,148 @@
       if (gate && !isGate) continue;
       if (dist < bestD || (isGate && !gate)) { bestD = dist; bestG = d.groupInt; bestX = dx; bestY = dy; gate = isGate; }
     }
+    var txy = resolveTriggerCoords(lv, bestG);
+    if (txy) { bestX = txy[0]; bestY = txy[1]; }
     return { group: bestG, tx: bestX, ty: bestY };
+  }
+
+  // strict-v3 grounded #n protocol: 0% orphan messages, masked categorical over legal primitives only
+  function strictV3Legal(lv, role, x, q, conflict, dagNodes, step, commEnabled) {
+    var mask = 1;                                            // bit 0 (NONE) always legal
+    if (!commEnabled || !q) return { mask: mask, need: null, hold: null, inc: null, outT: null };
+    var inc = null, outT = null;
+    for (var ti = 0; ti < q.open.length; ti++) {
+      if (q.open[ti].sender !== role && !inc) inc = q.open[ti];
+      if (q.open[ti].sender === role && !outT) outT = q.open[ti];
+    }
+    var px = x[0] * 1248, py = x[1] * 928, frozen = x[383] > 0.5;
+    var localR = (conflict && (conflict.fog_radius_px || (conflict.fog_radius_tiles || 6) * TILE)) || (6 * TILE);
+    var isMech1 = !!(conflict && ((conflict.private_delay_fb || 0) > 0 || (conflict.private_delay_wg || 0) > 0 ||
+                                  conflict.mechanism === "mech1" || conflict.mechanism === "both"));
+    var need = null, hold = null;
+    if (!outT && q.open.length < 4) {
+      var bestNeedG = null, bestNeedD = Infinity;
+      var bestHoldG = null, bestHoldD = Infinity;
+      if (!frozen) {
+        for (var i = 0; i < lv.devices.length; i++) {
+          var d = lv.devices[i];
+          if (d.groupInt === null || d.o.signal != null) continue;
+          var grp = lv.groups[d.groupInt];
+          if (!grp || !grp.triggers.length) continue;
+          var db = d.body, dx = db ? -db.m_xf.p.x * TILE : d.x, dy = db ? -db.m_xf.p.y * TILE : d.y;
+          var dist = Math.hypot(dx - px, dy - py);
+          if (dist > localR) continue;
+          var cKey = role + ":" + d.groupInt;
+          var lastSent = q.sent[cKey];
+          if (lastSent !== undefined && step - lastSent < 10) continue;
+          // NEED legal for ANY visible controllable receiver (state 0 OR 1!)
+          if (dist < bestNeedD) { bestNeedD = dist; bestNeedG = d.groupInt; }
+          // HOLD clause (a): local receiver whose group has a pusher trigger
+          if (grp.hasPusher && dist < bestHoldD) { bestHoldD = dist; bestHoldG = d.groupInt; }
+        }
+      }
+      if (bestNeedG !== null) {
+        var nxy = resolveTriggerCoords(lv, bestNeedG);
+        need = { group: bestNeedG, tx: nxy[0], ty: nxy[1], coolKey: role + ":" + bestNeedG };
+        mask |= (1 << 1);
+      }
+      // HOLD clause (b): in Mech I, proactive HOLD on pusher group (or pulley) even while frozen
+      if (bestHoldG === null && isMech1) {
+        var candG = [];
+        if (dagNodes && dagNodes.length) {
+          for (var di = 0; di < dagNodes.length; di++) {
+            var ng = dagNodes[di].group;
+            if (ng !== null && ng !== undefined && candG.indexOf(ng) < 0) candG.push(ng);
+          }
+        }
+        for (var gi = 0; gi < lv.groupIds.length; gi++) {
+          if (candG.indexOf(lv.groupIds[gi]) < 0) candG.push(lv.groupIds[gi]);
+        }
+        for (var ci = 0; ci < candG.length; ci++) {
+          var g = candG[ci], cg = lv.groups[g];
+          if (!cg || !cg.hasPusher || !cg.receivers.length) continue;
+          var hKey = role + ":" + g, hLast = q.sent[hKey];
+          if (hLast !== undefined && step - hLast < 10) continue;
+          bestHoldG = g;
+          break;
+        }
+        if (bestHoldG === null && lv.pulleys && lv.pulleys.length) {
+          var pKey = role + ":pulley", pLast = q.sent[pKey];
+          if (pLast === undefined || step - pLast >= 10) {
+            hold = { group: null, tx: lv.pulleys[0].x, ty: lv.pulleys[0].y, coolKey: pKey };
+          }
+        }
+      }
+      if (bestHoldG !== null) {
+        var hxy = resolveTriggerCoords(lv, bestHoldG);
+        hold = { group: bestHoldG, tx: hxy[0], ty: hxy[1], coolKey: role + ":" + bestHoldG };
+      }
+      if (hold) mask |= (1 << 2);
+    }
+    if (inc && !inc.ready) mask |= (1 << 3);
+    if (outT) mask |= (1 << 4);
+    if (inc && !inc.acked) mask |= (1 << 5);
+    return { mask: mask, need: need, hold: hold, inc: inc, outT: outT };
+  }
+
+  function strictV3Send(q, role, cid, legal, step, cut) {
+    if (!cid || cid <= 0) return;
+    if (cid === 1 && legal.need) {
+      q.sent[legal.need.coolKey] = step;
+      if (!cut) q.pending.push({ deliverAt: step + 1, sender: role, commId: 1, group: legal.need.group, tx: legal.need.tx, ty: legal.need.ty, taskId: null });
+    } else if (cid === 2 && legal.hold) {
+      q.sent[legal.hold.coolKey] = step;
+      if (!cut) q.pending.push({ deliverAt: step + 1, sender: role, commId: 2, group: legal.hold.group, tx: legal.hold.tx, ty: legal.hold.ty, taskId: null });
+    } else if ((cid === 3 || cid === 5) && legal.inc) {
+      if (!cut) q.pending.push({ deliverAt: step + 1, sender: role, commId: cid, group: legal.inc.group, tx: legal.inc.tx, ty: legal.inc.ty, taskId: legal.inc.id });
+    } else if (cid === 4 && legal.outT) {
+      if (!cut) q.pending.push({ deliverAt: step + 1, sender: role, commId: 4, group: legal.outT.group, tx: legal.outT.tx, ty: legal.outT.ty, taskId: legal.outT.id });
+    }
+  }
+
+  function strictV3Deliver(q, step) {
+    var keep = [], due = [], i, m;
+    for (i = 0; i < q.pending.length; i++) {
+      m = q.pending[i];
+      if (m.deliverAt > step) keep.push(m); else due.push(m);
+    }
+    q.pending = keep;
+    if (!due.length) return;
+    // Deliver same-tick ACK/READY before RELEASE before NEED/HOLD so concurrent helper replies never orphan on same-step RELEASE
+    var phase = function (cid) { return (cid === 3 || cid === 5) ? 0 : (cid === 4 ? 1 : 2); };
+    due.sort(function (a, b) { return phase(a.commId) - phase(b.commId); });
+    for (i = 0; i < due.length; i++) {
+      m = due[i];
+      var recv = 1 - m.sender, cid = m.commId;
+      var gVal = m.group === null || m.group === undefined ? -1 : m.group;
+      if (cid === 1 || cid === 2) {
+        var hasOut = false;
+        for (var j = 0; j < q.open.length; j++) if (q.open[j].sender === m.sender) { hasOut = true; break; }
+        if (hasOut || q.open.length >= 4) continue;
+        var tid = q.nextId++;
+        q.open.push({ id: tid, sender: m.sender, commId: cid, group: m.group, tx: m.tx, ty: m.ty, acked: false, ready: false });
+        q.lastRecv[recv] = { commId: cid, step: step, group: m.group, tx: m.tx, ty: m.ty };
+        q.messages.push([step, m.sender, cid, gVal, tid]);
+      } else if (cid === 3 || cid === 5) {
+        var tk = null;
+        for (var a = 0; a < q.open.length; a++) {
+          if (q.open[a].id === m.taskId && q.open[a].sender !== m.sender) { tk = q.open[a]; break; }
+        }
+        if (!tk) continue;
+        if (cid === 3) tk.ready = true; else tk.acked = true;
+        q.lastRecv[recv] = { commId: cid, step: step, group: tk.group, tx: tk.tx, ty: tk.ty };
+        q.messages.push([step, m.sender, cid, tk.group === null || tk.group === undefined ? -1 : tk.group, tk.id]);
+      } else if (cid === 4) {
+        var rIdx = -1;
+        for (var u = 0; u < q.open.length; u++) {
+          if (q.open[u].id === m.taskId && q.open[u].sender === m.sender) { rIdx = u; break; }
+        }
+        if (rIdx < 0) continue;
+        var closed = q.open.splice(rIdx, 1)[0];
+        q.lastRecv[recv] = { commId: 4, step: step, group: closed.group, tx: closed.tx, ty: closed.ty };
+        q.messages.push([step, m.sender, 4, closed.group === null || closed.group === undefined ? -1 : closed.group, closed.id]);
+      }
+    }
   }
 
   function applyConflictStart(lv, conflict, jitter) {
@@ -530,14 +701,15 @@
     observe(x, lv, role, 1 - step / maxSteps);
     var s = lv.s, p = role === 0 ? s.pers1 : s.pers2, b = p.body.data, px = -b.m_xf.p.x * TILE, py = -b.m_xf.p.y * TILE;
     var fogOn = !!(conflict && conflict.fog_enabled);
-    var fogR = fogOn ? (conflict.fog_radius_px || (conflict.fog_radius_tiles || 6) * TILE) : 0;
+    var maskRemote = !!(conflict && (conflict.fog_enabled || conflict.mask_remote_partner_signals));
+    var fogR = maskRemote ? (conflict.fog_radius_px || (conflict.fog_radius_tiles || 6) * TILE) : 0;
     var fogTypes = null;
-    if (fogOn && conflict.fog_dynamic_types) {
+    if (maskRemote && conflict.fog_dynamic_types) {
       fogTypes = {};
       for (var ft = 0; ft < conflict.fog_dynamic_types.length; ft++) fogTypes[conflict.fog_dynamic_types[ft]] = 1;
     }
-    // Mech II fog masking: zero out remote dynamic devices and remote other door beyond fogR
-    if (fogOn) {
+    // Mech I remote masking & Mech II fog masking: zero out remote dynamic devices and remote other door beyond fogR
+    if (maskRemote) {
       var other = lv.doors[1 - role];
       if (Math.hypot(other.d.sprite.x - px, other.d.sprite.y - py) > fogR) { x[17] = 0; x[18] = 0; x[19] = 0; }
       for (var n = 0, oi = 218; n < lv.devices.length; n++, oi += 7) {
@@ -561,28 +733,29 @@
         if (q.open[ti].sender === role && !outT) outT = q.open[ti];
       }
       if (inc) {
+        var incTx = inc.tx, incTy = inc.ty;
+        var trigXY = resolveTriggerCoords(lv, inc.group, px, py);
+        if (trigXY) { incTx = trigXY[0]; incTy = trigXY[1]; }
         x[365] = 1; x[366] = inc.commId === 2 ? 1 : 0;
-        x[367] = inc.group !== null && inc.group !== undefined ? inc.group / 8 : 0;
-        x[368] = (inc.tx - px) / 1248; x[369] = (inc.ty - py) / 928;
+        x[367] = inc.group !== null && inc.group !== undefined && inc.group >= 0 ? inc.group / 8 : 0;
+        x[368] = (incTx - px) / 1248; x[369] = (incTy - py) / 928;
       }
       if (outT) {
         x[370] = 1; x[371] = outT.acked ? 1 : 0; x[372] = outT.ready ? 1 : 0;
       }
       x[373] = Math.min(1, q.open.length / 4);
     }
-    // 374..383: Current DAG stage waypoint & ego context (strictly partner-pos-free!)
+    // 374..383: Current DAG stage waypoint & ego context (strictly partner-pos-free; NEVER overwritten by inc!)
     var ownDoor = lv.doors[role].d.sprite, wpX = ownDoor.x, wpY = ownDoor.y, wpKind = 0; // 0=exit,1=trig,2=hold,3=wait
     var stageFrac = 0;
-    if (inc) {
-      wpX = inc.tx; wpY = inc.ty; wpKind = inc.commId === 2 ? 2 : 1;
-    } else if (dagNodes && dagNodes.length) {
+    if (dagNodes && dagNodes.length) {
       var visOn = memory ? memory.on : {}, visRecv = memory ? memory.recv : {}, cleared = {}, totalMs = 0, clearedMs = 0;
       var trigOn = {};
       for (var di = 0; di < lv.devices.length; di++) {
         var dv = lv.devices[di];
         if (dv.groupInt === null) continue;
         var dvb = dv.body, dvx = dvb ? -dvb.m_xf.p.x * TILE : dv.x, dvy = dvb ? -dvb.m_xf.p.y * TILE : dv.y;
-        if (fogOn && Math.hypot(dvx - px, dvy - py) > fogR) continue;
+        if (maskRemote && Math.hypot(dvx - px, dvy - py) > fogR) continue;
         if (dv.o.signal == null) visRecv[dv.groupInt] = +dv.o.state ? 1 : 0;
         else trigOn[dv.groupInt] = trigOn[dv.groupInt] || (+dv.o.state ? 1 : 0);
       }
@@ -1225,6 +1398,29 @@
     }
     out[0] = best; out[1] = Math.log(probs[best] / sum);
   }
+  function chooseMaskedRange(y, offset, count, maskBits, greedy, rand, out) {
+    // Masked categorical over legal primitives only (zero probability on illegal bits; exact masked log_softmax).
+    var best = 0, bestVal = -Infinity, i, sum = 0;
+    for (i = 0; i < count; i++) {
+      if ((maskBits & (1 << i)) && y[offset + i] > bestVal) { bestVal = y[offset + i]; best = i; }
+    }
+    for (i = 0; i < count; i++) {
+      if (maskBits & (1 << i)) sum += probs[i] = Math.exp(y[offset + i] - bestVal);
+      else probs[i] = 0;
+    }
+    var chosen = best;
+    if (!greedy) {
+      var u = rand() * sum, acc = 0;
+      for (i = 0; i < count; i++) {
+        if (!(maskBits & (1 << i))) continue;
+        chosen = i;
+        acc += probs[i];
+        if (u < acc) break;
+      }
+    }
+    out[0] = chosen;
+    out[1] = (y[offset + chosen] - bestVal) - Math.log(sum);
+  }
   function choose(y, greedy, rand, out) { chooseRange(y, 0, N_ACT, greedy, rand, out); }
   function chooseMixed(y, eps, rand, out) {                // (1 - eps) * policy + eps * uniform; out[1] is the log prob of the mixture
     choose(y, false, rand, out);
@@ -1343,10 +1539,13 @@
 
   // v2 / comm / Mech I & II rollout path: hoisted shortcuts/silence/frame, WASM batch=2 forward2, zero per-step allocs.
   function runV2(s, lv, snaps, start, n, cfg, eps, maxSteps, minSteps, obsVer, curObsDim, commMode, trackComm, dagNodes) {
+    var strictV3 = cfg.protocol === "strict-v3";
+    var cutComm = !!cfg.cut;
     var done = [], total = 0, frames = 0, pick = [0, 0], cPick = [0, 0], NS = STATE_FIELDS.length;
     var actions = new Uint8Array(maxSteps * 2), logp = new Float32Array(maxSteps * 2), states = new Float32Array(maxSteps * NS);
     var commActions = trackComm ? new Uint8Array(maxSteps * 2) : null;
     var commLogp = trackComm ? new Float32Array(maxSteps * 2) : null;
+    var commMask = strictV3 ? new Uint8Array(maxSteps * 2) : null;
     var wantObs = !!cfg.obs, obs = wantObs ? new Float32Array(maxSteps * 2 * curObsDim) : null;
     var scratch0 = n ? n.x : new Float32Array(curObsDim), scratch1 = n ? n.x1 : new Float32Array(curObsDim);
     var travel = cfg.travel ? new Float32Array(maxSteps * lv.devObjs.length) : null;     // for the centralized critic only
@@ -1358,6 +1557,7 @@
     var onFrame = cfg.onFrame || null, greedy = !!cfg.greedy, keepAll = !!cfg.keepAll, fromCfg = !!cfg.from;
     for (var e = 0; e < eps.length || total < minSteps; e++) {
       var ep = eps[e % eps.length], seed = (ep.seed | 0) + Math.imul(Math.floor(e / eps.length), 7919), rand = rng(seed);
+      var commRand = strictV3 ? rng(seed ^ 0x51a7c309) : rand;
       var conflict = ep.conflict || cfg.conflict || null;
       var t0 = ep.t0 | 0;                                  // decision steps already played before the start state
       if (e > 0 || fromCfg || ep.from) {
@@ -1371,7 +1571,8 @@
       var q = trackComm ? makeTaskQueue() : null;
       var delayFb = conflict ? (conflict.private_delay_fb || 0) : 0;
       var delayWg = conflict ? (conflict.private_delay_wg || 0) : 0;
-      var fogR = (conflict && conflict.fog_enabled) ? (conflict.fog_radius_px || (conflict.fog_radius_tiles || 6) * TILE) : 0;
+      var fogR = (conflict && (conflict.fog_enabled || conflict.mask_remote_partner_signals))
+        ? (conflict.fog_radius_px || (conflict.fog_radius_tiles || 6) * TILE) : 0;
       var record = e < eps.length || keepAll, outcome = null, endFrame = null, events = record ? [] : null, T = 0;
       if (record) for (var di = 0; di < nDev; di++) was[di] = +devObjs[di].state || 0;
       var dev0 = record && travel ? Array.from(was) : null;
@@ -1395,8 +1596,8 @@
           }
           if (T - lastNew > ep.stall) break;
         }
-        if (q && commMode) queueDeliver(q, T + t0);
-        if (n || wantObs) {
+        if (q && commMode) (strictV3 ? strictV3Deliver : queueDeliver)(q, T + t0);
+        if (n || wantObs || strictV3) {
           if (obsVer === 2) {
             observeV2(scratch0, lv, 0, T + t0, maxSteps, q, conflict, commMode, dagNodes, mem0);
             observeV2(scratch1, lv, 1, T + t0, maxSteps, q, conflict, commMode, dagNodes, mem1);
@@ -1427,14 +1628,31 @@
           if (role === 0) a0 = pick[0]; else a1 = pick[0];
           if (record) { actions[T * 2 + role] = pick[0]; logp[T * 2 + role] = pick[1]; }
           if (trackComm) {
-            if (!commMode) { cPick[0] = 0; cPick[1] = 0; }
-            else if (forcedComm) { cPick[0] = forcedComm[T][role]; cPick[1] = 0; }
-            else if (yOut) chooseRange(yOut, N_ACT, N_COMM, greedy, rand, cPick);
-            else { cPick[0] = 0; cPick[1] = 0; }
-            if (record) { commActions[T * 2 + role] = cPick[0]; commLogp[T * 2 + role] = cPick[1]; }
-            if (commMode && cPick[0] > 0) {
-              var tgt = (cPick[0] === 1 || cPick[0] === 2) ? nearestGroupTarget(lv, role, fogR) : { group: null, tx: 0, ty: 0 };
-              queueSend(q, role, cPick[0], T + t0, tgt.group, tgt.tx, tgt.ty);
+            if (strictV3) {
+              var legal = strictV3Legal(lv, role, role === 0 ? scratch0 : scratch1, q, conflict, dagNodes, T + t0, commMode);
+              if (record) commMask[T * 2 + role] = legal.mask;
+              if (!commMode) { cPick[0] = 0; cPick[1] = 0; }
+              else if (forcedComm) {
+                var fc = forcedComm[T][role];
+                cPick[0] = (legal.mask & (1 << fc)) ? fc : 0;
+                cPick[1] = 0;
+              } else if (yOut) {
+                chooseMaskedRange(yOut, N_ACT, N_COMM, legal.mask, greedy, commRand, cPick);
+              } else {
+                cPick[0] = 0; cPick[1] = 0;
+              }
+              if (record) { commActions[T * 2 + role] = cPick[0]; commLogp[T * 2 + role] = cPick[1]; }
+              if (commMode && cPick[0] > 0) strictV3Send(q, role, cPick[0], legal, T + t0, cutComm);
+            } else {
+              if (!commMode) { cPick[0] = 0; cPick[1] = 0; }
+              else if (forcedComm) { cPick[0] = forcedComm[T][role]; cPick[1] = 0; }
+              else if (yOut) chooseRange(yOut, N_ACT, N_COMM, greedy, rand, cPick);
+              else { cPick[0] = 0; cPick[1] = 0; }
+              if (record) { commActions[T * 2 + role] = cPick[0]; commLogp[T * 2 + role] = cPick[1]; }
+              if (commMode && cPick[0] > 0 && !cutComm) {
+                var tgt = (cPick[0] === 1 || cPick[0] === 2) ? nearestGroupTarget(lv, role, fogR) : { group: null, tx: 0, ty: 0 };
+                queueSend(q, role, cPick[0], T + t0, tgt.group, tgt.tx, tgt.ty);
+              }
             }
           }
         }
@@ -1482,6 +1700,7 @@
         if (trackComm) {
           rec.commActions = base64(commActions.subarray(0, T * 2));
           rec.commLogp = base64(commLogp.subarray(0, T * 2));
+          if (strictV3) rec.commMask = base64(commMask.subarray(0, T * 2));
           rec.messages = q.messages;
         }
         if (obsVer === 2) rec.memory = [mem0, mem1];
@@ -1502,7 +1721,7 @@
     var curObsDim = obsVer === 2 ? OBS_DIM_V2 : OBS_DIM;
     if (n && n.inDim !== curObsDim) throw new Error("[SemaRollout] weights inDim " + n.inDim + " != obsDim " + curObsDim);
     var commMode = cfg.comm !== undefined ? !!cfg.comm : (obsVer === 2);
-    var trackComm = obsVer === 2 || cfg.comm !== undefined;
+    var trackComm = obsVer === 2 || cfg.comm !== undefined || cfg.protocol === "strict-v3";
     var dagNodes = cfg.dagNodes || null;
     // Capture start snapshot BEFORE binding quiet stubs so originals are preserved inside start
     var start = cfg.from ? snaps.get(cfg.from) : snaps.capture();
@@ -1531,6 +1750,7 @@
   window.__semaBatchRollout = rollout;
   window.__semaBatchRollout.spec = { obsVersion: OBS_VERSION, obsDim: OBS_DIM, obsDimV2: OBS_DIM_V2, hidden: HIDDEN, out: OUT,
                                      nActions: N_ACT, nComm: N_COMM, commPrimitives: COMM_PRIMITIVES,
+                                     protocols: ["legacy", "strict-v3"],
                                      weights: N_WEIGHTS, weightsV2: N_WEIGHTS_V2, weightsGru: N_WEIGHTS_GRU,
                                      stateFields: STATE_FIELDS, framesPerStep: SLOTS * FRAMES_PER_SLOT, actions: ACTIONS };
   window.__semaBatchRollout.bodyOf = bodyOf;

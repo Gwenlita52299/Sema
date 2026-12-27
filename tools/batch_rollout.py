@@ -102,6 +102,8 @@ def decode(ep: dict, obs_dim: int | None = None) -> dict:
         out["travel"] = np.frombuffer(base64.b64decode(ep["travel"]), dtype=np.float32).reshape(ep["steps"], len(ep["dev0"]))
     if "commLogp" in ep:
         out["commLogp"] = arr("commLogp", np.float32, 2)
+    if "commMask" in ep:
+        out["commMask"] = arr("commMask", np.uint8, 2)
     return out
 
 

@@ -80,19 +80,19 @@ class Stage05Kernel(unittest.TestCase):
         self.run_env(4, fn)
 
     def test_messages_the_oracle_is_taught_are_true(self):
-        """Level 4: Fireboy stands on the pulley before Watergirl makes it go up. Frozen for 50 steps, it must not say READY
+        """Level 4: Fireboy stands on the pulley before Watergirl makes it go up. Frozen for 80 steps, it must not say READY
         before it is there. Level 3 needs no coordination: nothing to say."""
         async def fn(env):
             _, cc = s5.eval_set(4, "mech1", 6, 0)[2]
-            self.assertEqual((cc.private_delay_fb, cc.private_delay_wg), (50, 0))
+            self.assertEqual((cc.private_delay_fb, cc.private_delay_wg), (80, 0))
             acts = np.array(env.ref["actions"])
-            idle = np.zeros((60, 2), int)
+            idle = np.zeros((90, 2), int)
             eps = await env.play(None, [{"seed": 0, "actions": acts.tolist()},
                                         {"seed": 0, "actions": idle.tolist(), "conflict": cc.to_js_config()}], comm=False)
             say = env.shape.trace(eps[0])["say"]
             pulley = next(e[0] for e in env.shape.sync if e[2] is not None)
             self.assertIn(3, say[:pulley, 0])
-            self.assertTrue((env.shape.trace(eps[1], None, cc)["say"][:50, 0] == 0).all())
+            self.assertTrue((env.shape.trace(eps[1], None, cc)["say"][:80, 0] == 0).all())
         self.run_env(4, fn)
 
         async def quiet(env):
@@ -159,15 +159,15 @@ class Stage05Kernel(unittest.TestCase):
         accepts a gate that is open too early, and with it standing still earns nothing."""
         async def fn(env):
             sh, sp = env.shape, env.shape.spawn
-            flip = frozenset(s5.cs.build_conflict_scenario(11, "mech2", theta="B", seed=0).flip_groups)
+            flip = frozenset(s5.cs.build_conflict_scenario(11, "mech2", theta="B", flip_groups=(2, 3), seed=0).flip_groups)
             way = lambda on: [sh.to_door(r, sp[4 * c], sp[4 * c + 1], on) for c, r in enumerate(("fb", "wg"))]  # noqa: E731
             self.assertIsNone(way(frozenset())[0])
             self.assertTrue(all(d is not None and d < 60 for d in way(flip)))
             for direct in (False, True):
                 sh.direct = direct
                 self.assertEqual({sh.right(g, flip, 0) for g in flip}, {direct})
-            e, cc = next(x for x in s5.eval_set(11, "open", 2, 0) if x[1].phase_theta == "B")
-            ep = (await env.play(None, [dict(e, actions=[[0, 0]] * 20)], comm=False))[0]
+            cc = s5.lift(s5.cs.build_conflict_scenario(11, "mech2", theta="B", flip_groups=(2, 3), seed=0))
+            ep = (await env.play(None, [{"seed": 0, "conflict": cc.to_js_config(), "actions": [[0, 0]] * 20}], comm=False))[0]
             self.assertLess(abs(float(sh.trace(ep, None, cc)["r"].sum())), 0.5)           # sh.direct is still set
         self.run_env(11, fn)
 
@@ -232,8 +232,10 @@ class Stage05Kernel(unittest.TestCase):
     def test_phase_flip_moves_the_gate_and_leaves_the_trigger(self):
         async def fn(env):
             page = env.pool.pages[0]
-            flipped = cs.build_conflict_scenario(5, "mech2", theta="B").to_js_config()
-            nominal = cs.build_conflict_scenario(5, "mech2", theta="A").to_js_config()
+            # Level 5 has no fog-separated groups at R=6 (all levers <= 189.4px); explicit flip_groups=(0,) tests physics
+            self.assertEqual(cs.build_conflict_scenario(5, "mech2", theta="B").flip_groups, ())
+            flipped = cs.build_conflict_scenario(5, "mech2", theta="B", flip_groups=(0,)).to_js_config()
+            nominal = cs.build_conflict_scenario(5, "mech2", theta="A", flip_groups=(0,)).to_js_config()
             before, after, restored = await page.evaluate(GATES_JS, flipped)
             groups = [str(g) for g in flipped["flip_groups"]]
             self.assertTrue(groups)

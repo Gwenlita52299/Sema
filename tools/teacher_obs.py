@@ -360,18 +360,298 @@ def encode_task_queue(
     return vec
 
 
+def resolve_group_trigger_xy(
+    level: int,
+    group: int | None,
+    ego_xy: tuple[float, float] | None = None,
+) -> tuple[float, float] | None:
+    """Resolve group `g` to its static map TRIGGER (lever/pusher) coordinates nearest to `ego_xy`.
+
+    Pure static sidecar lookup — NEVER reads partner coordinates.
+    """
+    if group is None or int(group) < 0:
+        return None
+    sc = se.load_sidecar(level)
+    info = (sc.get("groups") or {}).get(str(int(group)))
+    if not info:
+        return None
+    by_id = {d["id"]: d for d in sc.get("devices", ()) if "id" in d}
+    trigs = [by_id[i] for i in (info.get("triggers") or ()) if i in by_id]
+    if not trigs:
+        return None
+    if len(trigs) == 1 or ego_xy is None:
+        return (float(trigs[0]["x"]), float(trigs[0]["y"]))
+    ex, ey = float(ego_xy[0]), float(ego_xy[1])
+    best = min(trigs, key=lambda t: math.hypot(float(t["x"]) - ex, float(t["y"]) - ey))
+    return (float(best["x"]), float(best["y"]))
+
+
+def comm_mask_to_bool(mask_bits: int | np.ndarray) -> np.ndarray:
+    """Convert uint8/int 6-bit `commMask` bitmask(s) into a `(..., 6)` boolean legality array."""
+    arr = np.asarray(mask_bits, dtype=np.uint8)
+    bits = np.uint8(1) << np.arange(N_COMM, dtype=np.uint8)
+    return (arr[..., None] & bits) != 0
+
+
+def apply_comm_mask_logits(logits: np.ndarray, mask_bits: int | np.ndarray) -> np.ndarray:
+    """Mask illegal communication primitive logits to -1e9 (exact match to JS `strict-v3`)."""
+    arr = np.asarray(logits, dtype=np.float32).copy()
+    legal = comm_mask_to_bool(mask_bits)
+    if legal.shape != arr.shape:
+        raise ValueError(f"comm mask shape {legal.shape} != logits shape {arr.shape}")
+    arr[~legal] = -1e9
+    return arr
+
+
+def compute_strict_v3_comm_mask(
+    level: int,
+    role: str,
+    mech: dict[str, Any],
+    *,
+    step: int = 0,
+    task_queue: TeacherTaskQueue | None = None,
+    conflict_cfg: cs.ConflictConfig | None = None,
+    comm_enabled: bool = True,
+    cooldown_sent: dict[str, int] | None = None,
+    dag_nodes: Sequence[dict[str, Any]] | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """Pure-Python mirror of `strictV3Legal` in `tools/recorder/batch_rollout.js`.
+
+    Returns `(bitmask, details)` where bit `c` (`1 << c`) is 1 iff primitive `c in 0..5` is legal:
+      - 0 NONE:    always legal (bit 0 = 1).
+      - 1 NEED:    no open outgoing task, queue < 4, not frozen, controllable receiver within `fog_radius_px`
+                   (regardless of receiver state 0 or 1), cooldown (10 steps) elapsed.
+      - 2 HOLD:    no open outgoing task, queue < 4, and either (a) not frozen & pusher-group receiver within
+                   `fog_radius_px` off cooldown, or (b) Mech I active & level/DAG has a pusher group (or pulley)
+                   off cooldown (allowed even while frozen so a delayed requester can open `#n` early).
+      - 3 READY:   open incoming task `#n` with `!ready`.
+      - 4 RELEASE: open outgoing task `#n`.
+      - 5 ACK:     open incoming task `#n` with `!acked`.
+
+    STRICT SHIELDING: NEVER reads partner coordinates or partner freeze delay.
+    """
+    if role not in ("fb", "wg"):
+        raise ValueError(f"role must be 'fb' or 'wg', got {role!r}")
+    mask = 1  # NONE always legal
+    if not comm_enabled or task_queue is None:
+        return mask, {"need": None, "hold": None, "inc": None, "out": None}
+
+    open_sorted = sorted(task_queue.open_tasks.values(), key=lambda z: z.task_id)
+    inc = next((tk for tk in open_sorted if tk.sender != role), None)
+    out_t = next((tk for tk in open_sorted if tk.sender == role), None)
+
+    sc = se.load_sidecar(level)
+    own = (mech.get("chars") or {}).get(role) or {}
+    spawn = sc["spawn"][role]
+    px = float(own["x"]) if own.get("x") is not None else float(spawn[0])
+    py = float(own["y"]) if own.get("y") is not None else float(spawn[1])
+    frozen = bool(conflict_cfg is not None and conflict_cfg.is_role_frozen(role, step))
+    local_r = float(conflict_cfg.fog_radius_px) if conflict_cfg is not None else float(cs.MECH2_FOG_RADIUS_TILES * TILE_PX)
+    sent = cooldown_sent or {}
+
+    by_id = {d["id"]: d for d in sc.get("devices", ()) if "id" in d}
+    groups_meta = sc.get("groups") or {}
+    controllable: dict[int, dict[str, Any]] = {}
+    for gs, info in groups_meta.items():
+        trigs = [by_id[i] for i in (info.get("triggers") or ()) if i in by_id]
+        recvs = [by_id[i] for i in (info.get("receivers") or ()) if i in by_id]
+        if trigs and recvs:
+            g_int = int(gs)
+            controllable[g_int] = {
+                "triggers": trigs,
+                "receivers": recvs,
+                "has_pusher": any(str(t.get("type") or "") == "pusher" for t in trigs),
+            }
+    pulleys = [d for d in sc.get("devices", ()) if str(d.get("type") or "") == "pulley"]
+
+    live_devs = list(mech.get("devices") or ())
+    if not live_devs:
+        live_devs = [
+            {
+                "id": d["id"],
+                "type": d.get("type"),
+                "x": d.get("x"),
+                "y": d.get("y"),
+                "g": d.get("group"),
+                "trig": d.get("type") in ("lever", "pusher", "button"),
+                "state": 0,
+            }
+            for d in sc.get("devices", ())
+        ]
+
+    def _cooldown_ok(key: str) -> bool:
+        last = sent.get(key)
+        return last is None or (int(step) - int(last)) >= 10
+
+    need_info: dict[str, Any] | None = None
+    hold_info: dict[str, Any] | None = None
+
+    if out_t is None and len(task_queue.open_tasks) < task_queue.capacity:
+        # 1. NEED: nearest controllable receiver within local_r (state 0 OR 1), not frozen
+        if not frozen:
+            best_need_g: int | None = None
+            best_need_d = float("inf")
+            for dv in live_devs:
+                g_val = dv.get("g", dv.get("group"))
+                if g_val is None:
+                    continue
+                g_int = int(g_val)
+                if g_int not in controllable:
+                    continue
+                is_trig = bool(dv.get("trig")) or str(dv.get("type") or "") in ("lever", "pusher", "button")
+                if is_trig:
+                    continue
+                dx, dy = dv.get("x"), dv.get("y")
+                if dx is None or dy is None:
+                    continue
+                dist = math.hypot(float(dx) - px, float(dy) - py)
+                if dist <= local_r and _cooldown_ok(f"{role}:{g_int}") and dist < best_need_d:
+                    best_need_d = dist
+                    best_need_g = g_int
+            if best_need_g is not None:
+                txy = resolve_group_trigger_xy(level, best_need_g)
+                assert txy is not None
+                need_info = {"group": best_need_g, "target_xy": txy, "cooldown_key": f"{role}:{best_need_g}"}
+                mask |= 1 << 1
+
+        # 2. HOLD: (a) local pusher-group receiver within local_r, OR (b) Mech I proactive pusher/pulley
+        best_hold_g: int | None = None
+        best_hold_d = float("inf")
+        if not frozen:
+            for dv in live_devs:
+                g_val = dv.get("g", dv.get("group"))
+                if g_val is None:
+                    continue
+                g_int = int(g_val)
+                if g_int not in controllable or not controllable[g_int]["has_pusher"]:
+                    continue
+                is_trig = bool(dv.get("trig")) or str(dv.get("type") or "") in ("lever", "pusher", "button")
+                if is_trig:
+                    continue
+                dx, dy = dv.get("x"), dv.get("y")
+                if dx is None or dy is None:
+                    continue
+                dist = math.hypot(float(dx) - px, float(dy) - py)
+                if dist <= local_r and _cooldown_ok(f"{role}:{g_int}") and dist < best_hold_d:
+                    best_hold_d = dist
+                    best_hold_g = g_int
+
+        is_mech1 = bool(
+            conflict_cfg is not None
+            and (
+                conflict_cfg.private_delay_fb > 0
+                or conflict_cfg.private_delay_wg > 0
+                or conflict_cfg.mechanism in ("mech1", "both")
+            )
+        )
+        if best_hold_g is None and is_mech1:
+            ordered_groups: list[int] = []
+            if dag_nodes:
+                for nd in dag_nodes:
+                    ng = nd.get("group")
+                    if ng is not None and int(ng) not in ordered_groups:
+                        ordered_groups.append(int(ng))
+            for g_int in sorted(controllable):
+                if g_int not in ordered_groups:
+                    ordered_groups.append(g_int)
+            for g_int in ordered_groups:
+                if g_int in controllable and controllable[g_int]["has_pusher"] and _cooldown_ok(f"{role}:{g_int}"):
+                    best_hold_g = g_int
+                    break
+            if best_hold_g is None and pulleys and _cooldown_ok(f"{role}:pulley"):
+                p0 = pulleys[0]
+                hold_info = {
+                    "group": None,
+                    "target_xy": (float(p0["x"]), float(p0["y"])),
+                    "cooldown_key": f"{role}:pulley",
+                }
+
+        if best_hold_g is not None:
+            txy = resolve_group_trigger_xy(level, best_hold_g)
+            assert txy is not None
+            hold_info = {"group": best_hold_g, "target_xy": txy, "cooldown_key": f"{role}:{best_hold_g}"}
+        if hold_info is not None:
+            mask |= 1 << 2
+
+    if inc is not None and not inc.ready:
+        mask |= 1 << 3
+    if out_t is not None:
+        mask |= 1 << 4
+    if inc is not None and not inc.acked:
+        mask |= 1 << 5
+
+    return mask, {"need": need_info, "hold": hold_info, "inc": inc, "out": out_t}
+
+
+def audit_messages_orphan_rate(messages: Sequence[Sequence[int]]) -> dict[str, Any]:
+    """Audit a `strict-v3` message log `[[step, sender, cid, group, taskId], ...]` for orphan/protocol errors."""
+    open_tasks: dict[int, dict[str, Any]] = {}
+    errors: list[str] = []
+    orphans = 0
+    total = len(messages)
+    for idx, msg in enumerate(messages):
+        if len(msg) < 5:
+            orphans += 1
+            errors.append(f"msg[{idx}] missing taskId: {msg}")
+            continue
+        step, sender, cid, group, tid = int(msg[0]), int(msg[1]), int(msg[2]), int(msg[3]), int(msg[4])
+        if tid < 1:
+            orphans += 1
+            errors.append(f"msg[{idx}] invalid taskId {tid}")
+            continue
+        if cid in (1, 2):  # NEED / HOLD
+            if tid in open_tasks:
+                orphans += 1
+                errors.append(f"msg[{idx}] duplicate taskId #{tid}")
+            else:
+                open_tasks[tid] = {"sender": sender, "cid": cid, "group": group, "step": step, "acked": False, "ready": False}
+        elif cid in (3, 5):  # READY / ACK
+            tk = open_tasks.get(tid)
+            if tk is None:
+                orphans += 1
+                errors.append(f"msg[{idx}] orphan {COMM_PRIMITIVES[cid]} #{tid} (not open)")
+            elif tk["sender"] == sender:
+                orphans += 1
+                errors.append(f"msg[{idx}] self-{COMM_PRIMITIVES[cid]} #{tid} by sender {sender}")
+            else:
+                if cid == 3:
+                    tk["ready"] = True
+                else:
+                    tk["acked"] = True
+        elif cid == 4:  # RELEASE
+            tk = open_tasks.get(tid)
+            if tk is None:
+                orphans += 1
+                errors.append(f"msg[{idx}] orphan RELEASE #{tid} (not open)")
+            elif tk["sender"] != sender:
+                orphans += 1
+                errors.append(f"msg[{idx}] non-owner RELEASE #{tid} by {sender} (owner {tk['sender']})")
+            else:
+                del open_tasks[tid]
+        else:
+            orphans += 1
+            errors.append(f"msg[{idx}] invalid commId {cid}")
+    return {
+        "total": total,
+        "orphans": orphans,
+        "orphan_rate": (float(orphans) / float(total)) if total > 0 else 0.0,
+        "open_remaining": len(open_tasks),
+        "errors": errors,
+    }
+
+
 def _visible_groups_from_mech(
     mech: dict[str, Any],
     own_pos: tuple[float, float],
     conflict_cfg: cs.ConflictConfig | None,
     memory: dict[str, dict[int, bool]] | None = None,
 ) -> frozenset[int]:
-    """Return active mechanism group IDs that are observable from `own_pos` (respects Mech II fog).
+    """Return active mechanism group IDs that are observable from `own_pos` (respects Mech I & II remote masking).
 
     `memory` (start with `{}`; one per character and episode) keeps every group as this character last saw it. Without it a
     lever pulled a moment ago counts as not pulled as soon as the fog hides it. `observeV2` in the kernel does the same.
     """
-    if conflict_cfg is None or not conflict_cfg.fog_enabled:
+    if conflict_cfg is None or not conflict_cfg.masks_remote_signals:
         raw_g = mech.get("groups") or {}
         return frozenset(int(g) for g, v in raw_g.items() if int(v) != 0)
     memory = {} if memory is None else memory
@@ -486,9 +766,9 @@ def build_actor_obs(
 
     other_dx = float(other_door["x"]) if other_door.get("x") is not None else float(other_ex[0])
     other_dy = float(other_door["y"]) if other_door.get("y") is not None else float(other_ex[1])
+    mask_remote = bool(conflict_cfg is not None and conflict_cfg.masks_remote_signals)
     other_door_visible = (
-        conflict_cfg is None
-        or not conflict_cfg.fog_enabled
+        not mask_remote
         or conflict_cfg.is_device_visible((px, py), (other_dx, other_dy))
     )
     if other_door_visible:
@@ -513,7 +793,7 @@ def build_actor_obs(
                 x[idx + 99] = 0.0 if lq == 0 else (-1.0 if lq == safe_liq else 1.0)
             idx += 1
 
-    # 218..357: Up to 20 devices x 7 (Mech II fog masks dynamic devices beyond R tiles)
+    # 218..357: Up to 20 devices x 7 (Mech I remote masking & Mech II fog mask dynamic devices beyond R tiles)
     live_devs = list(mech.get("devices") or ())[:MAX_DEVICES]
     fog_on = bool(conflict_cfg is not None and conflict_cfg.fog_enabled)
     fog_types = set(conflict_cfg.fog_dynamic_types) if conflict_cfg is not None else set()
@@ -522,8 +802,8 @@ def build_actor_obs(
         dtype = str(dev.get("type") or "")
         dx = float(dev["x"]) if dev.get("x") is not None else 0.0
         dy = float(dev["y"]) if dev.get("y") is not None else 0.0
-        if fog_on and dtype in fog_types and not conflict_cfg.is_device_visible((px, py), (dx, dy)):
-            # Occluded by Mech II fog-of-war -> zero out all 7 fields
+        if mask_remote and (not fog_types or dtype in fog_types) and not conflict_cfg.is_device_visible((px, py), (dx, dy)):
+            # Occluded by Mech I remote masking or Mech II fog-of-war -> zero out all 7 fields
             idx += 7
             continue
         x[idx] = float(DEVICE_TYPE_CODE.get(dtype, 0)) / 8.0
@@ -544,25 +824,20 @@ def build_actor_obs(
     if version == 1:
         return x
 
-    # 358..373: TaskQueue state q_t^i
+    # 358..373: TaskQueue state q_t^i (resolve incoming target coords to group's static TRIGGER nearest ego)
     if isinstance(task_queue, TeacherTaskQueue):
         q_summary = task_queue.summary_for(role, step)
-        active_reqs = task_queue.active_help_requests() if comm_enabled else ()
     else:
-        q_summary = task_queue
-        active_reqs = ()
-        if comm_enabled and q_summary and q_summary.get("has_incoming") and q_summary.get("incoming_target_xy"):
-            active_reqs = (
-                dp.HelpRequest(
-                    helper_role=role,
-                    group=q_summary.get("incoming_group"),
-                    target_xy=tuple(float(v) for v in q_summary["incoming_target_xy"]),  # type: ignore[arg-type]
-                    is_hold=bool(q_summary.get("incoming_is_hold")),
-                ),
-            )
+        q_summary = dict(task_queue) if task_queue else None
+    if comm_enabled and q_summary and q_summary.get("has_incoming"):
+        inc_g = q_summary.get("incoming_group")
+        trig_xy = resolve_group_trigger_xy(level, inc_g, (px, py))
+        if trig_xy is not None:
+            q_summary = dict(q_summary)
+            q_summary["incoming_target_xy"] = trig_xy
     x[358:374] = encode_task_queue(q_summary, (px, py), comm_enabled=comm_enabled)
 
-    # 374..383: Current DAG stage waypoint & ego context (strictly partner-pos-free!)
+    # 374..383: Current DAG stage waypoint & ego context (strictly partner-pos-free; NEVER overwritten by incoming task!)
     vis_groups = _visible_groups_from_mech(mech, (px, py), conflict_cfg, group_memory)
     pbrs = dag_pbrs_obj
     if pbrs is None and level in dp.TRAIN_LEVELS:
@@ -577,7 +852,8 @@ def build_actor_obs(
                 for n in pbrs.skeleton.nodes
                 if (n.kind in ("group_on", "group_open") and n.group in vis_groups)
             )
-        # Construct an ego-only DAGState: partner pos is set to dummy (0, 0) and NEVER read by role_subgoal(role)
+        # Construct an ego-only DAGState: partner pos is dummy (0, 0), and active_requests=() so incoming
+        # messages NEVER hijack the agent's own DAG navigation waypoint obs[374..381].
         ego_state = dp.DAGState(
             fb_pos=(px, py) if role == "fb" else (0.0, 0.0),
             wg_pos=(px, py) if role == "wg" else (0.0, 0.0),
@@ -586,7 +862,7 @@ def build_actor_obs(
             groups_on=vis_groups,
             groups_open=vis_groups,
             cleared_nodes=vis_clr,
-            active_requests=active_reqs,
+            active_requests=(),
         )
         subgoal = pbrs.role_subgoal(role, ego_state, visible_cleared=vis_clr)
         wp_x, wp_y = subgoal.target_xy
@@ -595,15 +871,9 @@ def build_actor_obs(
         stage_frac = min(1.0, sum(1 for nid in vis_clr if nid in pbrs.skeleton.milestone_node_ids) / float(n_milestones))
         wp_kind = subgoal.kind
     else:
-        # Holdout-safe fallback (zero skeleton touch on holdout levels!)
+        # Holdout-safe fallback (zero skeleton touch on holdout levels; never hijacked by incoming task!)
         wp_x, wp_y = float(own_ex[0]), float(own_ex[1])
         wp_kind = "exit"
-        if active_reqs:
-            for req in active_reqs:
-                if req.helper_role == role:
-                    wp_x, wp_y = req.target_xy
-                    wp_kind = "hold" if req.is_hold else "trigger"
-                    break
         wp_dist = math.hypot(wp_x - px, wp_y - py) / TILE_PX
         stage_frac = 0.0
 
