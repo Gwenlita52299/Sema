@@ -61,16 +61,24 @@ class TestConflictScenarios:
             cs.assert_not_holdout(lv)
 
     def test_mech1_private_delay_and_detour(self):
+        assert cs.MECH1_DELAY_CHOICES == (0, 40, 80)
+        p1, p2 = cs.paired_conflict_configs(1, "mech1", seed=3)
+        assert (p1.effective_private_delay(p1.delayed_role), p2.effective_private_delay(p2.delayed_role)) == (0, 80)
+        assert p1.mask_remote_partner_signals is True and p2.mask_remote_partner_signals is True
+
         for tau in cs.MECH1_DELAY_CHOICES:
             cfg = cs.build_conflict_scenario(
                 5, "mech1", tau_priv=tau, delayed_role="wg", detour_variant="detour_left", seed=7
             )
             assert cfg.mechanism == "mech1"
             assert cfg.occlude_partner is True
+            assert cfg.mask_remote_partner_signals is True
+            assert cfg.masks_remote_signals is True
             assert cfg.private_delay_wg == tau
             assert cfg.private_delay_fb == 0
             assert cfg.detour_variant == "detour_left"
             assert cfg.fog_enabled is False
+            assert cfg.phase_theta == "A"
             if tau > 0:
                 assert cfg.is_role_frozen("wg", 0) is True
                 assert cfg.is_role_frozen("wg", tau - 1) is True
@@ -82,7 +90,14 @@ class TestConflictScenarios:
             js = cfg.to_js_config()
             assert js == cs.to_js_config(cfg)
             assert js["private_delay_wg"] == tau and js["private_delay_fb"] == 0
+            assert js["mask_remote_partner_signals"] is True
             assert cs.ConflictConfig.from_dict(cfg.to_dict()) == cfg
+
+        # Explicit backward-compatible tau_priv and mask_remote_partner_signals=False override
+        legacy_cfg = cs.build_conflict_scenario(5, "mech1", tau_priv=25, mask_remote_partner_signals=False, seed=0)
+        assert legacy_cfg.effective_private_delay(legacy_cfg.delayed_role) == 25
+        assert legacy_cfg.mask_remote_partner_signals is False
+        assert legacy_cfg.masks_remote_signals is False
 
     def test_mech2_fog_radius_and_phase_flip(self):
         c_a, c_b = cs.paired_conflict_configs(8, "mech2", seed=3)
@@ -97,6 +112,54 @@ class TestConflictScenarios:
         # Visibility boundary at R = 6 tiles = 192 px
         assert c_b.is_device_visible((100.0, 100.0), (292.0, 100.0)) is True   # exact 192 px
         assert c_b.is_device_visible((100.0, 100.0), (293.0, 100.0)) is False  # 193 px -> fogged
+
+        # Single maximally fog-separated group selection (lever > pusher, wind > platform, largest min_dist)
+        assert c_b.flip_groups == (2,)
+        # Explicit flip_groups override still works
+        c_custom = cs.build_conflict_scenario(8, "mech2", theta="B", flip_groups=(0, 1), seed=3)
+        assert c_custom.flip_groups == (0, 1)
+
+    def test_pure_sidecar_structural_classifiers_and_holdout_guards(self):
+        # Holdout guard enforced on all classifiers
+        for lv in cs.HOLDOUT_LEVELS:
+            with pytest.raises(ValueError, match="Holdout guard violation"):
+                cs.is_mech1_temporal_conflict(lv)
+            with pytest.raises(ValueError, match="Holdout guard violation"):
+                cs.fog_separated_groups(lv)
+            with pytest.raises(ValueError, match="Holdout guard violation"):
+                cs.select_mech2_flip_group(lv)
+
+        # Mech I structural temporal-conflict classifier: exact 16 train levels
+        mech1_pos = tuple(lv for lv in cs.TRAIN_LEVELS if cs.is_mech1_temporal_conflict(lv))
+        assert mech1_pos == (1, 2, 4, 5, 7, 8, 11, 15, 19, 20, 21, 23, 24, 27, 30, 31)
+        assert len(mech1_pos) == 16
+        for latch_only in (9, 16, 17, 28):
+            assert cs.is_mech1_temporal_conflict(latch_only) is False
+        for ctrl in cs.INDEPENDENT_CONTROL_LEVELS:
+            assert cs.is_mech1_temporal_conflict(ctrl) is False
+
+        # Mech II pure-sidecar fog-separated single-group selection at R=6 (192 px)
+        expected_single = {
+            1: (4,), 2: (0,), 4: (4,), 5: (), 7: (0,), 8: (2,), 9: (4,), 11: (2,),
+            15: (0,), 16: (3,), 17: (2,), 19: (2,), 20: (5,), 21: (1,), 23: (0,),
+            24: (3,), 27: (4,), 28: (4,), 30: (3,), 31: (3,),
+        }
+        mech2_pos = [lv for lv in cs.TRAIN_LEVELS if cs.is_mech2_spatial_conflict(lv)]
+        assert len(mech2_pos) == 19  # all 20 coop levels except L5 (all triggers <= 189.4px)
+        assert 5 not in mech2_pos
+        for ctrl in cs.INDEPENDENT_CONTROL_LEVELS:
+            assert cs.select_mech2_flip_group(ctrl) == ()
+            assert cs.fog_separated_groups(ctrl) == []
+        for lv, exp in expected_single.items():
+            got = cs.select_mech2_flip_group(lv)
+            assert got == exp, f"L{lv}: expected {exp}, got {got}"
+            if got:
+                sc = cs._load_sidecar_optional(lv)
+                dist = cs.group_min_separation_px(sc, got[0])
+                assert dist is not None and dist > 192.0
+        # L5 default mech2 produces empty flip_groups at R=6, non-empty at R=5 (160px)
+        assert cs.build_conflict_scenario(5, "mech2", theta="B", seed=0).flip_groups == ()
+        assert len(cs.select_mech2_flip_group(5, fog_radius_tiles=5)) == 1
 
     def test_decision_conflict_axioms_and_ccr(self):
         c1, c2 = cs.paired_conflict_configs(5, "mech1", delays=(0, 50), seed=1)
@@ -142,6 +205,38 @@ class TestConflictScenarios:
         ctrl_a, ctrl_b = cs.paired_conflict_configs(3, "mech1")
         assert ctrl_a.is_independent_control is True
         assert cs.check_decision_conflict_axioms(ctrl_a, ctrl_b).passed is False
+
+        # Tightened Axiom 1: Mech I without remote masking fails Axiom 1
+        unmasked_a, unmasked_b = cs.paired_conflict_configs(
+            1, "mech1", delays=(0, 80), mask_remote_partner_signals=False, seed=1
+        )
+        r_unmasked = cs.check_decision_conflict_axioms(
+            unmasked_a, unmasked_b,
+            receiver_obs_a=b"x", receiver_obs_b=b"x",
+            optimal_action_a=1, optimal_action_b=2,
+            j_oracle_comm=0.95, j_strong_no_comm=0.50,
+        )
+        assert r_unmasked.passed is False and r_unmasked.axioms["identical_receiver_obs"] is False
+
+        # Tightened Axiom 1: Mech II flipping a fog-leaking group (L1 g=5 at 167px <= 192px) fails Axiom 1
+        leak_a, leak_b = cs.paired_conflict_configs(1, "mech2", flip_groups=(4, 5), seed=1)
+        r_leak = cs.check_decision_conflict_axioms(
+            leak_a, leak_b,
+            receiver_obs_a=b"x", receiver_obs_b=b"x",
+            optimal_action_a=1, optimal_action_b=2,
+            j_oracle_comm=0.95, j_strong_no_comm=0.50,
+        )
+        assert r_leak.passed is False and r_leak.axioms["identical_receiver_obs"] is False
+
+        # Clean Mech II pair (L1 default g=4 at 253px > 192px) passes all 4 axioms
+        clean_a, clean_b = cs.paired_conflict_configs(1, "mech2", seed=1)
+        r_clean = cs.check_decision_conflict_axioms(
+            clean_a, clean_b,
+            receiver_obs_a=b"x", receiver_obs_b=b"x",
+            optimal_action_a="PULL_4", optimal_action_b="SKIP_4",
+            j_oracle_comm=0.95, j_strong_no_comm=0.50, min_delta_j=0.25,
+        )
+        assert r_clean.passed is True and all(r_clean.axioms.values())
 
         # CCR metric
         assert math.isclose(cs.compute_ccr(0.85, 0.55, 0.95), 0.75, abs_tol=1e-9)

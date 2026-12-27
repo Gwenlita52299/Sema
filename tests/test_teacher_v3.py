@@ -271,6 +271,141 @@ class TestTeacherObs(unittest.TestCase):
         self.assertEqual(obs_fog[19], 0.0)
         self.assertEqual(obs_fog[382], 1.0)
 
+    def test_mech1_masks_remote_partner_door_and_devices_while_unflipped(self):
+        """Mech I masks remote other-door (17..19) & remote dynamic devices (>192px) while keeping theta='A' and obs[382]=0."""
+        near_dev = {"id": "lever@200,860", "type": "lever", "x": 200.0, "y": 860.0, "state": 1, "g": 4, "trig": True}
+        far_dev_a = {"id": "pusher@992,352", "type": "pusher", "x": 992.0, "y": 352.0, "state": 0, "g": 5, "trig": True}
+        far_dev_b = {"id": "pusher@992,352", "type": "pusher", "x": 992.0, "y": 352.0, "state": 1, "g": 5, "trig": True}
+        mech_a = _make_sample_mech(fb_xy=(160.0, 860.0), devices=[near_dev, far_dev_a], door2_prog=0.0)
+        mech_b = _make_sample_mech(fb_xy=(160.0, 860.0), devices=[near_dev, far_dev_b], door2_prog=0.9)
+
+        cc_m1 = cs.build_conflict_scenario(1, mechanism="mech1", tau_priv=80, delayed_role="wg", seed=0)
+        self.assertFalse(cc_m1.fog_enabled)
+        self.assertTrue(cc_m1.mask_remote_partner_signals)
+        self.assertEqual(cc_m1.phase_theta, "A")
+
+        obs_a = to.build_actor_obs(1, "fb", mech_a, step=10, conflict_cfg=cc_m1)
+        obs_b = to.build_actor_obs(1, "fb", mech_b, step=10, conflict_cfg=cc_m1)
+        # Bit-identical despite partner's remote door opening and remote pusher flipping!
+        self.assertTrue(np.array_equal(obs_a, obs_b))
+        self.assertEqual(obs_a[17], 0.0)
+        self.assertEqual(obs_a[18], 0.0)
+        self.assertEqual(obs_a[19], 0.0)
+        self.assertGreater(float(np.abs(obs_a[218:225]).sum()), 0.0)  # near device visible
+        self.assertEqual(float(np.abs(obs_a[225:232]).sum()), 0.0)    # far device masked
+        self.assertEqual(obs_a[382], 0.0)                             # fog_enabled is False
+
+    def test_incoming_task_never_hijacks_waypoint_and_resolves_trigger_coords(self):
+        """Receiving NEED/HOLD must NOT overwrite obs[374..381] and obs[368..369] must point to group's static TRIGGER."""
+        mech = _make_sample_mech(fb_xy=(160.0, 860.0), wg_xy=(120.0, 730.0))
+        obs_no_msg = to.build_actor_obs(1, "fb", mech, step=5, task_queue=to.TeacherTaskQueue())
+
+        tq = to.TeacherTaskQueue()
+        # Deliberately pass a bogus gate coordinate (1100, 100); build_actor_obs MUST resolve group 4 to static lever (304, 640)
+        tq.send_primitive("wg", to.COMM_ID_BY_NAME["NEED"], step=4, group=4, target_xy=(1100.0, 100.0))
+        tq.deliver(5)
+        obs_with_msg = to.build_actor_obs(1, "fb", mech, step=5, task_queue=tq)
+
+        # DAG waypoint dims 374..381 MUST remain bit-identical (zero waypoint hijacking!)
+        self.assertTrue(np.array_equal(obs_no_msg[374:382], obs_with_msg[374:382]))
+        # TaskQueue dims 365..369 encode incoming task targeting static lever (304.0, 640.0) of L1 group 4
+        self.assertEqual(obs_with_msg[365], 1.0)
+        self.assertAlmostEqual(float(obs_with_msg[368]), (304.0 - 160.0) / to.MAP_PX_W, places=5)
+        self.assertAlmostEqual(float(obs_with_msg[369]), (640.0 - 860.0) / to.MAP_PX_H, places=5)
+
+        # Multi-trigger group (L1 g=5: pushers at (992, 352) and (352, 480)): picks nearest static trigger to ego
+        tq5 = to.TeacherTaskQueue()
+        tq5.send_primitive("wg", to.COMM_ID_BY_NAME["HOLD"], step=4, group=5, target_xy=(0.0, 0.0))
+        tq5.deliver(5)
+        obs_left = to.build_actor_obs(1, "fb", _make_sample_mech(fb_xy=(200.0, 500.0)), step=5, task_queue=tq5)
+        obs_right = to.build_actor_obs(1, "fb", _make_sample_mech(fb_xy=(950.0, 360.0)), step=5, task_queue=tq5)
+        self.assertAlmostEqual(float(obs_left[368]), (352.0 - 200.0) / to.MAP_PX_W, places=5)
+        self.assertAlmostEqual(float(obs_right[368]), (992.0 - 950.0) / to.MAP_PX_W, places=5)
+
+    def test_strict_v3_comm_mask_and_orphan_auditor(self):
+        """Pure-Python strict-v3 comm mask covers NEED (state 0 & 1), HOLD (local & Mech I frozen), ACK/READY/RELEASE, and silent controls."""
+        # Silent control L3 -> ONLY NONE (bit 0) is ever legal
+        tq_ctrl = to.TeacherTaskQueue()
+        m_ctrl, _ = to.compute_strict_v3_comm_mask(
+            3, "fb", _make_sample_mech(devices=[]), step=0, task_queue=tq_ctrl,
+            conflict_cfg=cs.build_conflict_scenario(3, "mech1", tau_priv=80, delayed_role="fb", seed=0),
+        )
+        self.assertEqual(m_ctrl, 1)
+
+        # L1 group 4 receiver (platform) at (128, 576): NEED legal for BOTH state=0 and state=1!
+        sc1 = se.load_sidecar(1)
+        g4_recv_id = sc1["groups"]["4"]["receivers"][0]
+        g4_recv = next(d for d in sc1["devices"] if d["id"] == g4_recv_id)
+        for recv_state in (0, 1):
+            mech_r = _make_sample_mech(
+                fb_xy=(float(g4_recv["x"]) + 32.0, float(g4_recv["y"])),
+                devices=[{"id": g4_recv_id, "type": g4_recv["type"], "x": g4_recv["x"], "y": g4_recv["y"], "g": 4, "trig": False, "state": recv_state}],
+            )
+            m, info = to.compute_strict_v3_comm_mask(1, "fb", mech_r, step=15, task_queue=to.TeacherTaskQueue())
+            bits = to.comm_mask_to_bool(m)
+            self.assertTrue(bits[0] and bits[1], f"NEED must be legal when receiver state={recv_state}")
+            self.assertEqual(info["need"]["group"], 4)
+            self.assertEqual(info["need"]["target_xy"], (304.0, 640.0))  # static lever coords!
+            # Cooldown blocks NEED for 10 steps
+            m_cool, _ = to.compute_strict_v3_comm_mask(
+                1, "fb", mech_r, step=20, task_queue=to.TeacherTaskQueue(), cooldown_sent={"fb:4": 15}
+            )
+            self.assertFalse(bool(to.comm_mask_to_bool(m_cool)[1]))
+
+        # Mech I frozen delayed agent: NEED blocked while frozen, HOLD proactively legal!
+        cc_m1 = cs.build_conflict_scenario(1, "mech1", tau_priv=80, delayed_role="fb", seed=0)
+        m_frz, info_frz = to.compute_strict_v3_comm_mask(
+            1, "fb", _make_sample_mech(fb_xy=(float(g4_recv["x"]), float(g4_recv["y"])), devices=[]),
+            step=2, task_queue=to.TeacherTaskQueue(), conflict_cfg=cc_m1,
+        )
+        bits_frz = to.comm_mask_to_bool(m_frz)
+        self.assertTrue(bits_frz[0])
+        self.assertFalse(bits_frz[1])  # NEED blocked while frozen
+        self.assertTrue(bits_frz[2])   # HOLD legal in Mech I even while frozen!
+        self.assertEqual(info_frz["hold"]["group"], 5)
+
+        # Partner private_delay MUST NEVER leak into ego's commMask (even when mechanism="none")
+        cc_none_0 = cs.ConflictConfig(level=1, mechanism="none", private_delay_fb=0, private_delay_wg=0)
+        cc_none_partner80 = cs.ConflictConfig(level=1, mechanism="none", private_delay_fb=0, private_delay_wg=80)
+        m_fb_0, _ = to.compute_strict_v3_comm_mask(
+            1, "fb", _make_sample_mech(devices=[]), step=0, task_queue=to.TeacherTaskQueue(), conflict_cfg=cc_none_0
+        )
+        m_fb_p80, _ = to.compute_strict_v3_comm_mask(
+            1, "fb", _make_sample_mech(devices=[]), step=0, task_queue=to.TeacherTaskQueue(), conflict_cfg=cc_none_partner80
+        )
+        self.assertEqual(m_fb_0, m_fb_p80)
+        self.assertFalse(bool(to.comm_mask_to_bool(m_fb_p80)[2]))
+
+        # Pulley-only level L5 in Mech I: HOLD proactively legal on pulley
+        m_p5, info_p5 = to.compute_strict_v3_comm_mask(
+            5, "fb", _make_sample_mech(devices=[]), step=0, task_queue=to.TeacherTaskQueue(),
+            conflict_cfg=cs.build_conflict_scenario(5, "mech1", tau_priv=80, delayed_role="fb", seed=0),
+        )
+        self.assertTrue(bool(to.comm_mask_to_bool(m_p5)[2]))
+        self.assertIsNone(info_p5["hold"]["group"])
+
+        # Task lifecycle bits: ACK/READY for receiver, RELEASE for sender
+        tq_life = to.TeacherTaskQueue()
+        tq_life.send_primitive("fb", 2, step=1, group=5, target_xy=(352.0, 480.0))
+        tq_life.deliver(2)
+        m_sender, _ = to.compute_strict_v3_comm_mask(1, "fb", _make_sample_mech(devices=[]), step=2, task_queue=tq_life)
+        m_helper, _ = to.compute_strict_v3_comm_mask(1, "wg", _make_sample_mech(devices=[]), step=2, task_queue=tq_life)
+        self.assertTrue(bool(to.comm_mask_to_bool(m_sender)[4]))   # RELEASE legal for owner
+        self.assertFalse(bool(to.comm_mask_to_bool(m_sender)[1]))  # no second NEED while outgoing open
+        self.assertTrue(bool(to.comm_mask_to_bool(m_helper)[3]) and bool(to.comm_mask_to_bool(m_helper)[5]))  # READY & ACK legal
+
+        # Masked logits zero out illegal primitives
+        masked_lg = to.apply_comm_mask_logits(np.zeros(6, dtype=np.float32), m_sender)
+        self.assertEqual(float(masked_lg[0]), 0.0)
+        self.assertEqual(float(masked_lg[4]), 0.0)
+        self.assertLess(float(masked_lg[5]), -1e8)
+
+        # Orphan auditor: clean lifecycle = 0% orphan; broken logs caught
+        clean = [[2, 0, 2, 5, 1], [3, 1, 5, 5, 1], [5, 1, 3, 5, 1], [8, 0, 4, 5, 1]]
+        self.assertEqual(to.audit_messages_orphan_rate(clean)["orphan_rate"], 0.0)
+        bad = [[2, 1, 5, 5, 1], [3, 0, 4, 5, 1]]
+        self.assertEqual(to.audit_messages_orphan_rate(bad)["orphans"], 2)
+
     def test_task_queue_lifecycle_and_sema_msg_compat(self):
         tq = to.TeacherTaskQueue()
         sc = se.load_sidecar(1)
@@ -606,6 +741,114 @@ class TestV8TeacherIntegration(unittest.TestCase):
         self.assertTrue((ep2["obs"][:, :, 382] == 1.0).all())  # fog flag set
         self.assertTrue((ep2["commActions"] == 0).all())  # comm=False forces NONE
         self.assertEqual(float(np.abs(ep2["obs"][:, :, 358:374]).sum()), 0.0)  # TaskQueue zeroed
+
+    def test_v8_strict_v3_protocol_zero_orphans_parity_and_cut(self):
+        """V8 strict-v3: 0% orphan rate, exact masked commLogp vs PyTorch, waypoint non-hijack, Mech I remote mask, cut=True."""
+        page = self.pool.pages[0]
+        # 1. Verify JS observeV2 vs Python build_actor_obs parity under Mech I remote masking & incoming task non-hijack
+        mech_snap, js_obs_plain, js_obs_inc = self.go(
+            page.evaluate(
+                """(conf) => {
+                  const B = __semaBatchRollout, M = window.__semaMechanisms();
+                  const g = window.__fbwg_game || (window.Phaser && window.Phaser.GAMES && window.Phaser.GAMES[0]);
+                  const s = g.state.getCurrentState(), b1 = s.pers1.body.data;
+                  // Use exact unrounded Box2D coords (mechanisms.js rounds display coords to 0.1px)
+                  M.chars.fb.x = -b1.m_xf.p.x * 32; M.chars.fb.y = -b1.m_xf.p.y * 32;
+                  M.chars.fb.vx = -b1.m_linearVelocity.x; M.chars.fb.vy = -b1.m_linearVelocity.y;
+                  const a = B.observeV2(0, { step: 5, maxSteps: 300, conflict: conf, comm: true });
+                  const q = {
+                    open: [{ id: 1, sender: 1, commId: 1, group: 4, tx: 1100, ty: 100, acked: false, ready: false }],
+                    lastRecv: [{ commId: 1, step: 4, group: 4, tx: 1100, ty: 100 }, null],
+                  };
+                  const b = B.observeV2(0, { step: 5, maxSteps: 300, queue: q, conflict: conf, comm: true });
+                  return [M, a, b];
+                }""",
+                cs.build_conflict_scenario(1, "mech1", tau_priv=80, delayed_role="wg", seed=0).to_js_config(),
+            )
+        )
+        js_plain = np.array(js_obs_plain, dtype=np.float32)
+        js_inc = np.array(js_obs_inc, dtype=np.float32)
+        cc_m1 = cs.build_conflict_scenario(1, "mech1", tau_priv=80, delayed_role="wg", seed=0)
+        tq = to.TeacherTaskQueue()
+        tq.send_primitive("wg", 1, step=3, group=4, target_xy=(1100.0, 100.0))
+        tq.deliver(4)
+        py_inc = to.build_actor_obs(1, "fb", mech_snap, step=5, max_steps=300, task_queue=tq, conflict_cfg=cc_m1)
+        # Bit-exact parity on physics + doors + terrain + masked remote devices (0..357), TaskQueue (358..373), flags (382..383)
+        np.testing.assert_allclose(js_inc[:358], py_inc[:358], atol=1e-6)
+        np.testing.assert_allclose(js_inc[358:374], py_inc[358:374], atol=1e-6)
+        np.testing.assert_allclose(js_inc[382:384], py_inc[382:384], atol=1e-6)
+        # Waypoint dims 374..381 MUST NOT be hijacked by incoming task!
+        self.assertTrue(np.array_equal(js_plain[374:382], js_inc[374:382]))
+        # Incoming target coords in obs[368..369] resolved to L1 g=4 static lever (304, 640), NOT (1100, 100)
+        self.assertAlmostEqual(float(js_inc[368]), (304.0 - float(mech_snap["chars"]["fb"]["x"])) / to.MAP_PX_W, places=4)
+        self.assertAlmostEqual(float(js_inc[369]), (640.0 - float(mech_snap["chars"]["fb"]["y"])) / to.MAP_PX_H, places=4)
+
+        # 2. Stochastic strict-v3 rollout: exact masked commLogp vs PyTorch, 0 illegal commActions, 0% orphan rate!
+        torch.manual_seed(17)
+        actor = tt.OracleCommMLPActor(obs_dim=br.OBS_DIM_V2)
+        actor.eval()
+        w = actor.export_v8_weights()
+        cc_m1_fb = cs.build_conflict_scenario(1, "mech1", tau_priv=40, delayed_role="fb", seed=1)
+        cc_m2_b = cs.build_conflict_scenario(1, "mech2", theta="B", seed=1)
+        cfg_strict = {
+            "episodes": [
+                {"seed": 11, "conflict": cc_m1_fb.to_js_config()},
+                {"seed": 12, "conflict": cc_m2_b.to_js_config()},
+            ],
+            "maxSteps": 45,
+            "greedy": False,
+            "obs": True,
+            "obsVersion": 2,
+            "comm": True,
+            "protocol": "strict-v3",
+            "dagNodes": br.serialize_dag_nodes(1),
+        }
+        res_s = self.go(self.pool.run_page(0, w, cfg_strict))
+        for ep_raw in res_s["episodes"]:
+            ep = br.decode(ep_raw, obs_dim=br.OBS_DIM_V2)
+            self.assertIn("commMask", ep)
+            self.assertEqual(ep["commMask"].shape, (ep["steps"], 2))
+            self.assertTrue(((ep["commMask"] & 1) == 1).all())
+            # Every sampled commAction must have its legal bit set
+            chosen_bits = (ep["commMask"] >> ep["commActions"]) & 1
+            self.assertTrue((chosen_bits == 1).all(), "strict-v3 sampled an illegal comm primitive!")
+            # Zero orphan rate
+            audit = to.audit_messages_orphan_rate(ep["messages"])
+            self.assertEqual(audit["orphan_rate"], 0.0, f"Orphan messages found: {audit}")
+            # Exact PyTorch masked log_softmax parity on commLogp
+            with torch.no_grad():
+                _, c_logits, _ = actor(torch.from_numpy(ep["obs"].copy()).reshape(-1, br.OBS_DIM_V2))
+            c_logits = c_logits.reshape(ep["steps"], 2, to.N_COMM)
+            legal_bool = torch.from_numpy(to.comm_mask_to_bool(ep["commMask"]))
+            masked = c_logits.masked_fill(~legal_bool, -1e9)
+            pt_lp = torch.log_softmax(masked, dim=-1).gather(-1, torch.from_numpy(ep["commActions"].astype(np.int64))[..., None])[..., 0].numpy()
+            np.testing.assert_allclose(ep["commLogp"], pt_lp, atol=1e-4)
+
+        # Mech I episode: frozen fb MUST have HOLD (bit 2) legal at step 0, NEED (bit 1) illegal
+        ep_m1 = br.decode(res_s["episodes"][0], obs_dim=br.OBS_DIM_V2)
+        self.assertTrue(bool((ep_m1["commMask"][0, 0] >> 2) & 1))
+        self.assertFalse(bool((ep_m1["commMask"][0, 0] >> 1) & 1))
+
+        # 3. cfg.cut=True counterfactual: commActions/commMask logged, ZERO messages delivered, TaskQueue zeroed
+        res_cut = self.go(self.pool.run_page(0, w, dict(cfg_strict, cut=True)))
+        ep_cut = br.decode(res_cut["episodes"][0], obs_dim=br.OBS_DIM_V2)
+        self.assertEqual(len(ep_cut["messages"]), 0)
+        self.assertEqual(float(np.abs(ep_cut["obs"][:, :, 358:374]).sum()), 0.0)
+        self.assertTrue((ep_cut["commMask"][0, 0] == ep_m1["commMask"][0, 0]))
+        self.assertGreater(int((ep_cut["commActions"] > 0).sum()), 0)
+
+        # 4. Partner private_delay MUST NOT leak into receiver's JS commMask even when mechanism="none"
+        cc_n0 = cs.ConflictConfig(level=1, mechanism="none", private_delay_fb=0, private_delay_wg=0).to_js_config()
+        cc_np80 = cs.ConflictConfig(level=1, mechanism="none", private_delay_fb=0, private_delay_wg=80).to_js_config()
+        res_leak = self.go(self.pool.run_page(0, w, {
+            "episodes": [{"seed": 21, "conflict": cc_n0}, {"seed": 21, "conflict": cc_np80}],
+            "maxSteps": 3, "greedy": True, "obs": False, "obsVersion": 2, "comm": True,
+            "protocol": "strict-v3", "dagNodes": br.serialize_dag_nodes(1),
+        }))
+        m_a = br.decode(res_leak["episodes"][0])["commMask"][0, 0]
+        m_b = br.decode(res_leak["episodes"][1])["commMask"][0, 0]
+        self.assertEqual(int(m_a), int(m_b))
+        self.assertFalse(bool((int(m_b) >> 2) & 1))
 
     def test_browser_2step_safety_mask_preserves_snapshot(self):
         page = self.pool.pages[0]

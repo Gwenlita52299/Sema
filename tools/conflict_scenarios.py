@@ -1,11 +1,13 @@
 """SEMA v3.1 Decision-Conflict Scenarios (docs/ARCHITECTURE_V3.md §4.1).
 
 Implements the two runtime conflict mechanisms without modifying original Forest Temple maps:
-  - Mechanism I  (Temporal Sync Conflict): partner occlusion + private start freeze delay
-                 `tau_priv in {0, 25, 50}` steps (or detour variant) visible only to the delayed role.
+  - Mechanism I  (Temporal Sync Conflict): partner occlusion + remote partner door/device masking
+                 beyond `R = 6` tiles (`192 px`) + private start freeze delay
+                 `tau_priv in {0, 40, 80}` steps (paired benchmark `(0, 80)`, or detour variant)
+                 visible only to the delayed role (keeping `phase_theta="A"` unflipped).
   - Mechanism II (Spatial Aggregation Conflict): render-layer fog-of-war masking remote dynamic
                  mechanisms beyond `R = 6` tiles (`192 px`) from ego + fog-region initial door/group
-                 phase flip `theta in {"A", "B"}`.
+                 phase flip `theta in {"A", "B"}` on a single pure-sidecar fog-separated group `g*`.
 
 Also enforces the strict 8-level zero-touch holdout split `{10, 13, 14, 18, 22, 25, 29, 32}`,
 tags the 4 zero-conflict independent silent controls `(3, 6, 12, 26)`, and provides the
@@ -35,7 +37,8 @@ INDEPENDENT_CONTROL_LEVELS: tuple[int, ...] = (3, 6, 12, 26)
 INDEPENDENT_CONTROL_SET: frozenset[int] = frozenset(INDEPENDENT_CONTROL_LEVELS)
 
 MECHANISMS: tuple[str, ...] = ("none", "mech1", "mech2", "both")
-MECH1_DELAY_CHOICES: tuple[int, ...] = (0, 25, 50)
+MECH1_DELAY_CHOICES: tuple[int, ...] = (0, 40, 80)
+MECH1_TEMPORAL_DEVICE_TYPES: tuple[str, ...] = ("pusher", "pulley")
 MECH1_DETOUR_VARIANTS: tuple[str | None, ...] = (None, "detour_left", "detour_right", "detour_gem")
 MECH2_FOG_RADIUS_TILES: int = 6
 MECH2_THETA_CHOICES: tuple[str, ...] = ("A", "B")
@@ -101,6 +104,107 @@ def _controllable_groups(sidecar: dict[str, Any] | None) -> list[int]:
     return sorted(out)
 
 
+def is_mech1_temporal_conflict(level: int, *, allow_holdout: bool = False) -> bool:
+    """Pure sidecar classifier: True iff level has a momentary `pusher` or counterweight `pulley`.
+
+    Zero holdout touch (enforces `assert_not_holdout`) and zero test-set peeking:
+    classifies 16 train levels as temporal-conflict, False for latch-only levels (9, 16, 17, 28)
+    and silent controls (3, 6, 12, 26).
+    """
+    assert_not_holdout(level, allow_holdout=allow_holdout)
+    sidecar = _load_sidecar_optional(level)
+    if not sidecar:
+        return False
+    return any(str(d.get("type") or "") in MECH1_TEMPORAL_DEVICE_TYPES for d in (sidecar.get("devices") or ()))
+
+
+def group_min_separation_px(sidecar: dict[str, Any] | None, group: int) -> float | None:
+    """Return min Euclidean distance (px) between any trigger and any receiver of `group`."""
+    if not sidecar:
+        return None
+    info = (sidecar.get("groups") or {}).get(str(int(group)))
+    if not info:
+        return None
+    by_id = {d["id"]: d for d in (sidecar.get("devices") or ()) if "id" in d}
+    trigs = [by_id[i] for i in (info.get("triggers") or ()) if i in by_id]
+    recvs = [by_id[i] for i in (info.get("receivers") or ()) if i in by_id]
+    if not trigs or not recvs:
+        return None
+    return min(
+        math.hypot(float(t["x"]) - float(r["x"]), float(t["y"]) - float(r["y"]))
+        for t in trigs
+        for r in recvs
+    )
+
+
+def fog_separated_groups(
+    level: int,
+    fog_radius_tiles: int = MECH2_FOG_RADIUS_TILES,
+    *,
+    allow_holdout: bool = False,
+) -> list[int]:
+    """Pure sidecar classifier: sorted controllable groups with `min_dist(trig, recv) > fog_radius_px`."""
+    assert_not_holdout(level, allow_holdout=allow_holdout)
+    if int(fog_radius_tiles) <= 0:
+        raise ValueError(f"fog_radius_tiles must be > 0, got {fog_radius_tiles}")
+    fog_radius_px = float(int(fog_radius_tiles) * TILE_PX)
+    sidecar = _load_sidecar_optional(level)
+    if not sidecar:
+        return []
+    out: list[int] = []
+    for g in _controllable_groups(sidecar):
+        dist = group_min_separation_px(sidecar, g)
+        if dist is not None and dist > fog_radius_px:
+            out.append(g)
+    return out
+
+
+def select_mech2_flip_group(
+    level: int,
+    fog_radius_tiles: int = MECH2_FOG_RADIUS_TILES,
+    *,
+    allow_holdout: bool = False,
+) -> tuple[int, ...]:
+    """Pure sidecar selector for Mech II: choose ONE maximally fog-separated group `(g*,)` (or `()`).
+
+    Filters controllable groups to strictly `min_dist(trig, recv) > fog_radius_px` (`192 px` at `R=6`),
+    prioritizing:
+      1. `lever` trigger over `pusher` trigger (avoids momentary / ball-pressed traps),
+      2. `wind` receiver over `platform`/other receivers,
+      3. largest `min_dist(trig, recv)` (deterministic tie-break: smaller group ID).
+    """
+    assert_not_holdout(level, allow_holdout=allow_holdout)
+    candidates = fog_separated_groups(level, fog_radius_tiles=fog_radius_tiles, allow_holdout=allow_holdout)
+    if not candidates:
+        return ()
+    sidecar = _load_sidecar_optional(level)
+    assert sidecar is not None
+    by_id = {d["id"]: d for d in (sidecar.get("devices") or ()) if "id" in d}
+    groups = sidecar.get("groups") or {}
+
+    def _rank(g: int) -> tuple[int, int, float, int]:
+        info = groups.get(str(g)) or {}
+        trigs = [by_id[i] for i in (info.get("triggers") or ()) if i in by_id]
+        recvs = [by_id[i] for i in (info.get("receivers") or ()) if i in by_id]
+        has_lever = 1 if any(str(t.get("type") or "") == "lever" for t in trigs) else 0
+        has_wind = 1 if any(str(r.get("type") or "") == "wind" for r in recvs) else 0
+        dist = group_min_separation_px(sidecar, g) or 0.0
+        return (has_lever, has_wind, dist, -g)
+
+    best = max(candidates, key=_rank)
+    return (int(best),)
+
+
+def is_mech2_spatial_conflict(
+    level: int,
+    fog_radius_tiles: int = MECH2_FOG_RADIUS_TILES,
+    *,
+    allow_holdout: bool = False,
+) -> bool:
+    """Pure sidecar classifier: True iff level has at least one fog-separated controllable group."""
+    return bool(select_mech2_flip_group(level, fog_radius_tiles=fog_radius_tiles, allow_holdout=allow_holdout))
+
+
 def _preferred_delayed_role(sidecar: dict[str, Any] | None, rng: random.Random) -> str:
     """Prefer delaying the stuck/requester role if known from sidecar, else choose via rng."""
     if sidecar:
@@ -123,6 +227,7 @@ class ConflictConfig:
     private_delay_wg: int = 0
     delayed_role: str | None = None
     detour_variant: str | None = None
+    mask_remote_partner_signals: bool = False
     # Mechanism II: spatial fog-of-war + initial phase flip conflict
     fog_enabled: bool = False
     fog_radius_tiles: int = MECH2_FOG_RADIUS_TILES
@@ -154,6 +259,11 @@ class ConflictConfig:
         return float(self.fog_radius_tiles * TILE_PX)
 
     @property
+    def masks_remote_signals(self) -> bool:
+        """True if remote partner door and dynamic devices beyond `fog_radius_px` are masked."""
+        return bool(self.fog_enabled or self.mask_remote_partner_signals)
+
+    @property
     def is_independent_control(self) -> bool:
         return self.level in INDEPENDENT_CONTROL_SET
 
@@ -170,7 +280,7 @@ class ConflictConfig:
 
     def is_device_visible(self, ego_xy: tuple[float, float], device_xy: tuple[float, float]) -> bool:
         """True if a dynamic mechanism at `device_xy` is visible to an ego agent at `ego_xy`."""
-        if not self.fog_enabled:
+        if not self.masks_remote_signals:
             return True
         return math.hypot(float(ego_xy[0]) - float(device_xy[0]), float(ego_xy[1]) - float(device_xy[1])) <= self.fog_radius_px
 
@@ -182,6 +292,7 @@ class ConflictConfig:
             int(self.private_delay_wg),
             self.delayed_role,
             self.detour_variant,
+            bool(self.mask_remote_partner_signals),
             bool(self.fog_enabled),
             int(self.fog_radius_tiles),
             self.phase_theta,
@@ -199,6 +310,7 @@ class ConflictConfig:
             "private_delay_wg": int(self.private_delay_wg),
             "delayed_role": self.delayed_role,
             "detour_variant": self.detour_variant,
+            "mask_remote_partner_signals": bool(self.mask_remote_partner_signals),
             "fog_enabled": bool(self.fog_enabled),
             "fog_radius_tiles": int(self.fog_radius_tiles),
             "fog_radius_px": self.fog_radius_px,
@@ -224,6 +336,7 @@ class ConflictConfig:
             private_delay_wg=int(d.get("private_delay_wg", 0)),
             delayed_role=d.get("delayed_role"),
             detour_variant=d.get("detour_variant"),
+            mask_remote_partner_signals=bool(d.get("mask_remote_partner_signals", False)),
             fog_enabled=bool(d.get("fog_enabled", False)),
             fog_radius_tiles=int(d.get("fog_radius_tiles", MECH2_FOG_RADIUS_TILES)),
             phase_theta=str(d.get("phase_theta", "A")),
@@ -246,6 +359,7 @@ def to_js_config(cfg: ConflictConfig | None) -> dict[str, Any]:
             "private_delay_wg": 0,
             "delayed_role": None,
             "detour_variant": None,
+            "mask_remote_partner_signals": False,
             "fog_enabled": False,
             "fog_radius_tiles": MECH2_FOG_RADIUS_TILES,
             "fog_radius_px": float(MECH2_FOG_RADIUS_TILES * TILE_PX),
@@ -264,6 +378,7 @@ def build_conflict_scenario(
     tau_priv: int | None = None,
     delayed_role: str | None = None,
     detour_variant: str | None = None,
+    mask_remote_partner_signals: bool | None = None,
     theta: str | None = None,
     fog_radius_tiles: int = MECH2_FOG_RADIUS_TILES,
     flip_groups: Sequence[int] | None = None,
@@ -276,12 +391,15 @@ def build_conflict_scenario(
     Args:
         level: Forest Temple level index in 1..32.
         mechanism: One of "none", "mech1", "mech2", "both".
-        tau_priv: Mech I private freeze delay in steps (default sampled from {0, 25, 50}).
+        tau_priv: Mech I private freeze delay in steps (default sampled from {0, 40, 80}).
         delayed_role: Which role ("fb" or "wg") receives `tau_priv` (default inferred from sidecar or rng).
         detour_variant: Optional Mech I detour variant (None, "detour_left", "detour_right", "detour_gem").
+        mask_remote_partner_signals: Mask remote other-door & dynamic devices beyond `fog_radius_px`
+            (default True for "mech1"/"both" to close Axiom 1 global side-channel while keeping `phase_theta="A"`).
         theta: Mech II initial phase branch ("A" = nominal, "B" = flipped fog-region group phase).
-        fog_radius_tiles: Mech II fog visibility radius in 32px tiles (default 6 = 192px).
-        flip_groups: Explicit group IDs eligible for phase flip under Mech II (default controllable groups).
+        fog_radius_tiles: Fog/local visibility radius in 32px tiles (default 6 = 192px).
+        flip_groups: Explicit group IDs eligible for phase flip under Mech II (default: pure-sidecar
+            `select_mech2_flip_group(level, fog_radius_tiles=fog_radius_tiles)`).
         occlude_partner: Whether partner sprite is hidden from each agent's frames (default True).
         seed: Optional RNG seed for reproducible sampling of `tau_priv`, `delayed_role`, and `theta`.
         allow_holdout: Must be False everywhere except Stage 4 final evaluation.
@@ -310,6 +428,12 @@ def build_conflict_scenario(
         else:
             delay_wg = tau_val
 
+    eff_mask_remote = (
+        bool(mask_remote_partner_signals)
+        if mask_remote_partner_signals is not None
+        else (mechanism in ("mech1", "both"))
+    )
+
     fog_enabled = mechanism in ("mech2", "both")
     eff_theta = "A"
     eff_flip_groups: tuple[int, ...] = ()
@@ -318,14 +442,12 @@ def build_conflict_scenario(
         eff_theta = theta if theta is not None else rng.choice(MECH2_THETA_CHOICES)
         if eff_theta not in MECH2_THETA_CHOICES:
             raise ValueError(f"theta must be one of {MECH2_THETA_CHOICES}, got {eff_theta!r}")
-        candidate_groups = (
-            tuple(sorted(set(int(g) for g in flip_groups)))
-            if flip_groups is not None
-            else tuple(_controllable_groups(sidecar))
-        )
-        # Choose up to 2 controllable groups for clean A/B branch contrast:
-        # theta="A" keeps default initial phases (0); theta="B" flips the target group(s) (1).
-        target_groups = candidate_groups[:2] if len(candidate_groups) >= 2 else candidate_groups
+        if flip_groups is not None:
+            target_groups = tuple(sorted(set(int(g) for g in flip_groups)))
+        else:
+            target_groups = select_mech2_flip_group(
+                level, fog_radius_tiles=fog_radius_tiles, allow_holdout=allow_holdout
+            )
         if eff_theta == "B":
             eff_flip_groups = target_groups
             group_overrides = {str(g): 1 for g in target_groups}
@@ -341,6 +463,7 @@ def build_conflict_scenario(
         private_delay_wg=delay_wg,
         delayed_role=eff_delayed_role,
         detour_variant=eff_detour,
+        mask_remote_partner_signals=eff_mask_remote,
         fog_enabled=fog_enabled,
         fog_radius_tiles=int(fog_radius_tiles),
         phase_theta=eff_theta,
@@ -356,7 +479,8 @@ def paired_conflict_configs(
     mechanism: str = "mech1",
     *,
     delayed_role: str | None = None,
-    delays: tuple[int, int] = (0, 50),
+    delays: tuple[int, int] = (0, 80),
+    mask_remote_partner_signals: bool | None = None,
     fog_radius_tiles: int = MECH2_FOG_RADIUS_TILES,
     flip_groups: Sequence[int] | None = None,
     seed: int = 0,
@@ -365,10 +489,24 @@ def paired_conflict_configs(
     """Construct a matched conflict pair (theta_1, theta_2) for counterfactual / Delta J_oracle tests."""
     if mechanism == "mech1":
         c1 = build_conflict_scenario(
-            level, "mech1", tau_priv=delays[0], delayed_role=delayed_role, seed=seed, allow_holdout=allow_holdout
+            level,
+            "mech1",
+            tau_priv=delays[0],
+            delayed_role=delayed_role,
+            mask_remote_partner_signals=mask_remote_partner_signals,
+            fog_radius_tiles=fog_radius_tiles,
+            seed=seed,
+            allow_holdout=allow_holdout,
         )
         c2 = build_conflict_scenario(
-            level, "mech1", tau_priv=delays[1], delayed_role=c1.delayed_role, seed=seed, allow_holdout=allow_holdout
+            level,
+            "mech1",
+            tau_priv=delays[1],
+            delayed_role=c1.delayed_role,
+            mask_remote_partner_signals=mask_remote_partner_signals,
+            fog_radius_tiles=fog_radius_tiles,
+            seed=seed,
+            allow_holdout=allow_holdout,
         )
         return c1, c2
     if mechanism == "mech2":
@@ -376,6 +514,7 @@ def paired_conflict_configs(
             level,
             "mech2",
             theta="A",
+            mask_remote_partner_signals=mask_remote_partner_signals,
             fog_radius_tiles=fog_radius_tiles,
             flip_groups=flip_groups,
             seed=seed,
@@ -385,6 +524,7 @@ def paired_conflict_configs(
             level,
             "mech2",
             theta="B",
+            mask_remote_partner_signals=mask_remote_partner_signals,
             fog_radius_tiles=fog_radius_tiles,
             flip_groups=flip_groups,
             seed=seed,
@@ -397,6 +537,7 @@ def paired_conflict_configs(
             "both",
             tau_priv=delays[0],
             delayed_role=delayed_role,
+            mask_remote_partner_signals=mask_remote_partner_signals,
             theta="A",
             fog_radius_tiles=fog_radius_tiles,
             flip_groups=flip_groups,
@@ -408,6 +549,7 @@ def paired_conflict_configs(
             "both",
             tau_priv=delays[1],
             delayed_role=c1.delayed_role,
+            mask_remote_partner_signals=mask_remote_partner_signals,
             theta="B",
             fog_radius_tiles=fog_radius_tiles,
             flip_groups=flip_groups,
@@ -447,6 +589,14 @@ def compute_ccr(j_policy: float, j_strong_no_comm: float, j_oracle_comm: float, 
     return (float(j_policy) - float(j_strong_no_comm)) / delta
 
 
+def _obs_equal(a: Any, b: Any) -> bool:
+    if isinstance(a, (bytes, bytearray)) and isinstance(b, (bytes, bytearray)):
+        return bytes(a) == bytes(b)
+    if hasattr(a, "shape") and hasattr(b, "shape") and hasattr(a, "tobytes") and hasattr(b, "tobytes"):
+        return a.shape == b.shape and getattr(a, "dtype", None) == getattr(b, "dtype", None) and a.tobytes() == b.tobytes()
+    return bool(a == b)
+
+
 def check_decision_conflict_axioms(
     cfg_a: ConflictConfig,
     cfg_b: ConflictConfig,
@@ -461,7 +611,8 @@ def check_decision_conflict_axioms(
 ) -> AxiomCheckResult:
     """Verify the four decision-conflict axioms from ARCHITECTURE_V3.md §4.1:
 
-    1. identical_receiver_obs:        receiver visible history o_{<=t}^j is identical under theta_1 and theta_2.
+    1. identical_receiver_obs:        receiver visible history o_{<=t}^j is identical under theta_1 and theta_2,
+                                      partner & remote signals are shielded, and Mech II flipped groups are fog-separated.
     2. distinct_sender_private_state: sender possesses distinct private states theta_1 != theta_2.
     3. divergent_optimal_actions:     optimal receiver actions differ: a*(theta_1) != a*(theta_2).
     4. no_low_cost_pooling:           oracle communication strictly beats Bayesian-strong no-comm
@@ -473,32 +624,57 @@ def check_decision_conflict_axioms(
     if not same_level:
         reasons.append(f"level mismatch: {cfg_a.level} != {cfg_b.level}")
 
-    # Axiom 1: identical receiver visible observation
-    if receiver_obs_a is not None or receiver_obs_b is not None:
-        if isinstance(receiver_obs_a, (bytes, bytearray)) and isinstance(receiver_obs_b, (bytes, bytearray)):
-            ax1 = bytes(receiver_obs_a) == bytes(receiver_obs_b)
-        else:
-            ax1 = receiver_obs_a == receiver_obs_b
-    else:
-        # Structural check when raw observations are not supplied: partner must be occluded
-        # (and for Mech II, fog must be enabled so remote flipped mechanisms are hidden).
-        ax1 = same_level and cfg_a.occlude_partner and cfg_b.occlude_partner
-        if cfg_a.mechanism in ("mech2", "both") or cfg_b.mechanism in ("mech2", "both"):
-            ax1 = ax1 and cfg_a.fog_enabled and cfg_b.fog_enabled
-    if not ax1:
-        reasons.append("axiom 1 failed: receiver visible observations differ or partner/fog not occluded")
+    same_setup = same_level and cfg_a.mechanism == cfg_b.mechanism and cfg_a.seed == cfg_b.seed
+
+    # Axiom 1: identical receiver visible observation + structural shielding (zero side-channel leakage)
+    shield_ok = same_setup and cfg_a.occlude_partner and cfg_b.occlude_partner
+    if cfg_a.mechanism in ("mech1", "both"):
+        shield_ok = shield_ok and cfg_a.masks_remote_signals and cfg_b.masks_remote_signals
+    if cfg_a.mechanism in ("mech2", "both"):
+        shield_ok = shield_ok and cfg_a.fog_enabled and cfg_b.fog_enabled
+        flipped_union = set(cfg_a.flip_groups) | set(cfg_b.flip_groups)
+        sidecar = _load_sidecar_optional(cfg_a.level) if same_level else None
+        if sidecar is not None and flipped_union:
+            fog_px = min(cfg_a.fog_radius_px, cfg_b.fog_radius_px)
+            for g in flipped_union:
+                dist = group_min_separation_px(sidecar, g)
+                if dist is None or dist <= fog_px:
+                    shield_ok = False
+                    reasons.append(
+                        f"axiom 1 failed: flipped group {g} separation {dist}px <= fog_radius {fog_px}px"
+                    )
+                    break
+
+    ax1 = (
+        shield_ok
+        and receiver_obs_a is not None
+        and receiver_obs_b is not None
+        and _obs_equal(receiver_obs_a, receiver_obs_b)
+    )
+    if not ax1 and not any(r.startswith("axiom 1 failed:") for r in reasons):
+        reasons.append("axiom 1 failed: receiver visible observations differ or partner/remote signals not shielded")
 
     # Axiom 2: distinct sender private state
-    ax2 = same_level and (cfg_a.private_state_signature() != cfg_b.private_state_signature())
+    delay_a = (cfg_a.private_delay_fb, cfg_a.private_delay_wg)
+    delay_b = (cfg_b.private_delay_fb, cfg_b.private_delay_wg)
+    temporal = (
+        cfg_a.mechanism in ("mech1", "both")
+        and cfg_a.delayed_role == cfg_b.delayed_role
+        and delay_a != delay_b
+    )
+    spatial = (
+        cfg_a.mechanism in ("mech2", "both")
+        and cfg_a.phase_theta != cfg_b.phase_theta
+        and set(cfg_a.flip_groups) != set(cfg_b.flip_groups)
+    )
+    ax2 = same_setup and (temporal or spatial)
     if not ax2:
         reasons.append("axiom 2 failed: sender private states theta_1 and theta_2 are identical")
 
     # Axiom 3: divergent optimal receiver actions a*(theta_1) != a*(theta_2)
-    if optimal_action_a is not None or optimal_action_b is not None:
-        ax3 = optimal_action_a != optimal_action_b
-    else:
-        # Structural check: independent controls have no cross-agent decision conflict
-        ax3 = (not cfg_a.is_independent_control) and ax2
+    ax3 = optimal_action_a is not None and optimal_action_b is not None and optimal_action_a != optimal_action_b
+    if isinstance(optimal_action_a, (set, frozenset)) and isinstance(optimal_action_b, (set, frozenset)):
+        ax3 = bool(optimal_action_a and optimal_action_b and optimal_action_a.isdisjoint(optimal_action_b))
     if not ax3:
         reasons.append("axiom 3 failed: optimal receiver actions do not diverge across private states")
 
@@ -506,9 +682,14 @@ def check_decision_conflict_axioms(
     delta_j: float | None = None
     if j_oracle_comm is not None and j_strong_no_comm is not None:
         delta_j = compute_delta_j_oracle(j_oracle_comm, j_strong_no_comm)
-        ax4 = delta_j > float(min_delta_j)
+        ax4 = (
+            not cfg_a.is_independent_control
+            and 0.0 <= float(j_strong_no_comm) <= 1.0
+            and 0.0 <= float(j_oracle_comm) <= 1.0
+            and delta_j > float(min_delta_j)
+        )
     else:
-        ax4 = (not cfg_a.is_independent_control) and ax1 and ax2
+        ax4 = False
     if not ax4:
         reasons.append(
             f"axiom 4 failed: Delta J_oracle ({delta_j}) does not exceed min_delta_j ({min_delta_j})"
