@@ -139,12 +139,15 @@ class TestConflictScenarios:
             assert cs.is_mech1_temporal_conflict(ctrl) is False
 
         # Mech II pure-sidecar fog-separated single-group selection at R=6 (192 px):
-        # - L21 g=1 has an initially-OFF wind directly below WG spawn shaft -> picks g=3 (820.4px, lever+wind).
+        # Ranking: (spawn_safe, recv_outside_spawn_fog, has_lever, multi_pusher, min_dist, -g).
+        # - L21 g=1 has an initially-OFF wind directly below WG spawn shaft -> picks g=3 (820.4px).
+        # - L15 g=0 receiver is within 192px of spawn (164.7px) -> picks g=2 (609.3px, hidden at spawn).
         # - L19 has no lever; multi-trigger symmetric pusher g=5 (368.3px) beats single-pusher ball-pit g=2.
+        # - L28 picks largest-separation lever g=0 (1017.1px) without arbitrary wind bias.
         expected_single = {
             1: (4,), 2: (0,), 4: (4,), 5: (), 7: (0,), 8: (2,), 9: (4,), 11: (2,),
-            15: (0,), 16: (3,), 17: (2,), 19: (5,), 20: (5,), 21: (3,), 23: (0,),
-            24: (3,), 27: (4,), 28: (4,), 30: (3,), 31: (3,),
+            15: (2,), 16: (3,), 17: (2,), 19: (5,), 20: (5,), 21: (3,), 23: (0,),
+            24: (3,), 27: (4,), 28: (0,), 30: (3,), 31: (3,),
         }
         mech2_pos = [lv for lv in cs.TRAIN_LEVELS if cs.is_mech2_spatial_conflict(lv)]
         assert len(mech2_pos) == 19  # all 20 coop levels except L5 (all triggers <= 189.4px)

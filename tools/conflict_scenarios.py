@@ -180,6 +180,28 @@ def _has_spawn_shaft_wind(sidecar: dict[str, Any], recvs: Sequence[dict[str, Any
     return False
 
 
+def _receivers_outside_spawn_fog(
+    sidecar: dict[str, Any],
+    recvs: Sequence[dict[str, Any]],
+    fog_radius_px: float,
+) -> bool:
+    """Pure sidecar geometry: True iff every receiver is strictly beyond `fog_radius_px` from both spawns."""
+    spawn = sidecar.get("spawn") or {}
+    spawn_pts = [
+        (float(pt[0]), float(pt[1]))
+        for role in ("fb", "wg")
+        for pt in (spawn.get(role),)
+        if isinstance(pt, (list, tuple)) and len(pt) >= 2
+    ]
+    if not spawn_pts or not recvs:
+        return False
+    return all(
+        math.hypot(float(r["x"]) - sx, float(r["y"]) - sy) > fog_radius_px
+        for r in recvs
+        for sx, sy in spawn_pts
+    )
+
+
 def select_mech2_flip_group(
     level: int,
     fog_radius_tiles: int = MECH2_FOG_RADIUS_TILES,
@@ -192,8 +214,9 @@ def select_mech2_flip_group(
     prioritizing:
       1. spawn-safe groups strictly above groups with an initially-OFF wind receiver directly below a
          spawn drop shaft (`|wind_x - spawn_x| <= 128px` and `0 < wind_y - spawn_y <= 320px`),
-      2. `lever` trigger over `pusher` trigger (avoids momentary / ball-pressed traps),
-      3. `wind` receiver over `platform`/other receivers,
+      2. receivers strictly outside `fog_radius_px` of both `spawn["fb"]` and `spawn["wg"]`
+         (avoids `t = 0` spawn visibility whenever an alternative exists),
+      3. `lever` trigger over `pusher` trigger (avoids momentary / ball-pressed traps),
       4. among `pusher`-only groups, multi-trigger symmetric hold groups (`len(trigs) >= 2`) over
          single-trigger pushers (avoids irreversible single-pusher ball-pit traps such as L19 `g=2`),
       5. largest `min_dist(trig, recv)` (deterministic tie-break: smaller group ID).
@@ -204,6 +227,7 @@ def select_mech2_flip_group(
         return ()
     sidecar = _load_sidecar_optional(level)
     assert sidecar is not None
+    fog_radius_px = float(int(fog_radius_tiles) * TILE_PX)
     by_id = {d["id"]: d for d in (sidecar.get("devices") or ()) if "id" in d}
     groups = sidecar.get("groups") or {}
 
@@ -212,11 +236,11 @@ def select_mech2_flip_group(
         trigs = [by_id[i] for i in (info.get("triggers") or ()) if i in by_id]
         recvs = [by_id[i] for i in (info.get("receivers") or ()) if i in by_id]
         spawn_safe = 0 if _has_spawn_shaft_wind(sidecar, recvs) else 1
+        recv_outside_spawn_fog = 1 if _receivers_outside_spawn_fog(sidecar, recvs, fog_radius_px) else 0
         has_lever = 1 if any(str(t.get("type") or "") == "lever" for t in trigs) else 0
-        has_wind = 1 if any(str(r.get("type") or "") == "wind" for r in recvs) else 0
         multi_pusher = 1 if (not has_lever and len(trigs) >= 2) else 0
         dist = group_min_separation_px(sidecar, g) or 0.0
-        return (spawn_safe, has_lever, has_wind, multi_pusher, dist, -g)
+        return (spawn_safe, recv_outside_spawn_fog, has_lever, multi_pusher, dist, -g)
 
     best = max(candidates, key=_rank)
     return (int(best),)
