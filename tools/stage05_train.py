@@ -79,10 +79,14 @@ QUANT = 8
 BUDGET_DELTA = 25
 MECH1_PAIR_DELAYS: tuple[int, int] = (0, 80)
 DEFAULT_MSG_COST = 0.015
+MSG_COST_WARMUP_START = 0.30
+MSG_COST_WARMUP_END = 0.65
 DEFAULT_BETA_COMA = 1.0
 DEFAULT_ALPHA_LISTEN = 0.02
-LISTEN_ANNEAL_FRAC = 0.25
+LISTEN_ANNEAL_FRAC = 0.45
 LISTEN_KL_CAP = 0.5
+DEFAULT_ALPHA_SIG = 0.15
+SIG_ANNEAL_FRAC = 0.45
 CRITIC_TQ_SLICE = slice(54, 61)                            # 7 TaskQueue dims (54..60 inclusive) in 64-dim critic state
 
 
@@ -268,6 +272,69 @@ def annealed_listen_alpha(frac: float, alpha0: float = DEFAULT_ALPHA_LISTEN, cut
     if alpha0 <= 0.0 or cutoff <= 0.0 or frac >= cutoff:
         return 0.0
     return float(alpha0) * max(0.0, 1.0 - max(0.0, float(frac)) / float(cutoff))
+
+
+def scheduled_msg_cost(
+    frac: float,
+    msg_cost: float = DEFAULT_MSG_COST,
+    warmup_start: float = MSG_COST_WARMUP_START,
+    warmup_end: float = MSG_COST_WARMUP_END,
+) -> float:
+    """Message-cost warmup schedule: `0.0` for `frac < warmup_start`, linear ramp to `msg_cost` over
+    `[warmup_start, warmup_end]`, and full `msg_cost` thereafter (so silent controls converge to `0.0 msgs/ep`).
+    """
+    f = float(frac)
+    if msg_cost <= 0.0 or f < float(warmup_start):
+        return 0.0
+    if f >= float(warmup_end):
+        return float(msg_cost)
+    return float(msg_cost) * (f - float(warmup_start)) / max(1e-6, float(warmup_end) - float(warmup_start))
+
+
+def annealed_sig_alpha(frac: float, alpha0: float = DEFAULT_ALPHA_SIG, cutoff: float = SIG_ANNEAL_FRAC) -> float:
+    """Linearly anneal positive-signaling weight from `alpha0` at `frac=0` to `0.0` at `frac >= cutoff`."""
+    if alpha0 <= 0.0 or cutoff <= 0.0 or frac >= cutoff:
+        return 0.0
+    return float(alpha0) * max(0.0, 1.0 - max(0.0, float(frac)) / float(cutoff))
+
+
+def paired_signaling_loss(
+    lc_a: torch.Tensor,
+    lc_b: torch.Tensor,
+    mask_a: torch.Tensor,
+    mask_b: torch.Tensor,
+    obs_a: torch.Tensor,
+    obs_b: torch.Tensor,
+    *,
+    alpha_sig: float = DEFAULT_ALPHA_SIG,
+    obs_tol: float = 1e-3,
+) -> torch.Tensor:
+    """Eccles et al. (NeurIPS 2019) Positive-Signaling Loss `L_sig` on matched pairs `(A, B)`.
+
+    For sender steps where at least one branch has a legal non-NONE comm primitive (`has_choice`) AND the
+    sender's own local observation differs across the pair (`||obs_A - obs_B||_inf > obs_tol`, excluding
+    TaskQueue dims `358:374` so silent controls and pre-observation steps get exact `0.0`), returns:
+        L_sig = -alpha_sig * E[ ||pi_comm(.|o_A) - pi_comm(.|o_B)||_1 ]
+    Strictly `0.0` when `obs_A == obs_B`, when no non-NONE comm is legal, or when `alpha_sig <= 0.0`.
+    """
+    if alpha_sig <= 0.0 or lc_a.numel() == 0 or lc_b.numel() == 0:
+        return lc_a.new_tensor(0.0)
+    da, legal_a = masked_comm_distribution(lc_a, mask_a)
+    db, legal_b = masked_comm_distribution(lc_b, mask_b)
+    has_choice_any = (legal_a.sum(dim=-1) > 1) | (legal_b.sum(dim=-1) > 1)
+    # Compare sender's own local observation (exclude incoming TaskQueue slice 358:374)
+    oa = obs_a.to(device=lc_a.device, dtype=torch.float32)
+    ob = obs_b.to(device=lc_a.device, dtype=torch.float32)
+    diff = (oa - ob).abs()
+    if diff.shape[-1] >= to.OBS_DIM_V1 + to.TASK_QUEUE_DIM:
+        diff = diff.clone()
+        diff[..., to.OBS_DIM_V1 : to.OBS_DIM_V1 + to.TASK_QUEUE_DIM] = 0.0
+    obs_diff = diff.max(dim=-1).values > float(obs_tol)
+    eligible = has_choice_any & obs_diff
+    if not eligible.any():
+        return lc_a.new_tensor(0.0)
+    l1_div = (da.probs - db.probs).abs().sum(dim=-1)
+    return -float(alpha_sig) * l1_div[eligible].mean()
 
 
 def listener_sensitivity_loss(
@@ -982,6 +1049,7 @@ class Learner:
         beta_coma: float = DEFAULT_BETA_COMA,
         msg_cost: float = DEFAULT_MSG_COST,
         alpha_listen: float = 0.0,
+        alpha_sig: float = 0.0,
     ) -> dict:
         std = math.sqrt(self.var)
         sizes = [len(e["r"]) for e in eps]
@@ -1033,15 +1101,51 @@ class Learner:
             com = comm_mask = old_lpc = a_comm = None
 
         offs = np.concatenate([[0], np.cumsum(sizes)])
-        stats: list[tuple[float, float, float, float, float]] = []
+
+        # Identify matched episode pairs `(ep_i, ep_j)` tagged with the same `pair_id` for positive-signaling loss L_sig
+        ep_pairs: list[tuple[int, int]] = []
+        pair_groups_ep: list[list[int]] = []
+        if self.comm and alpha_sig > 0.0:
+            by_pid: dict[Any, list[int]] = {}
+            singles: list[int] = []
+            for idx_e, e in enumerate(eps):
+                pid = e.get("pair_id")
+                if pid is not None:
+                    by_pid.setdefault(pid, []).append(idx_e)
+                else:
+                    singles.append(idx_e)
+            for grp in by_pid.values():
+                if len(grp) == 2:
+                    ep_pairs.append((grp[0], grp[1]))
+                pair_groups_ep.append(grp)
+            for idx_e in singles:
+                pair_groups_ep.append([idx_e])
+        else:
+            pair_groups_ep = [[i] for i in range(len(eps))]
+
+        # Precompute flat paired step indices for fast MLP L_sig evaluation
+        mlp_pair_a = mlp_pair_b = None
+        if self.comm and alpha_sig > 0.0 and (not self.gru) and ep_pairs:
+            pa_list, pb_list = [], []
+            for i_a, i_b in ep_pairs:
+                L_c = min(sizes[i_a], sizes[i_b])
+                if L_c > 0:
+                    pa_list.append(torch.arange(offs[i_a], offs[i_a] + L_c))
+                    pb_list.append(torch.arange(offs[i_b], offs[i_b] + L_c))
+            if pa_list:
+                mlp_pair_a = torch.cat(pa_list)
+                mlp_pair_b = torch.cat(pb_list)
+
+        stats: list[tuple[float, float, float, float, float, float]] = []
         kl = 0.0
         for _ in range(epochs):
             if self.gru:
-                order = self.gen.permutation(len(eps))
+                g_order = self.gen.permutation(len(pair_groups_ep))
                 parts, cur, size = [], [], 0
-                for i in order:
-                    cur.append(int(i))
-                    size += sizes[i]
+                for gi in g_order:
+                    grp = pair_groups_ep[int(gi)]
+                    cur.extend(grp)
+                    size += sum(sizes[i] for i in grp)
                     if size >= minibatch:
                         parts.append(cur)
                         cur, size = [], 0
@@ -1061,7 +1165,8 @@ class Learner:
                         L = offs[i + 1] - offs[i]
                         x[b, :, :L] = obs[offs[i]:offs[i + 1]].transpose(0, 1)
                         mask[b, :L] = True
-                    la, lc = (y.view(len(part), 2, T, -1).transpose(1, 2)[mask] for y in self.actor(x.flatten(0, 1))[:2])
+                    la_raw, lc_raw = (y.view(len(part), 2, T, -1).transpose(1, 2) for y in self.actor(x.flatten(0, 1))[:2])
+                    la, lc = la_raw[mask], lc_raw[mask]
                 else:
                     idx = part
                     la, lc, _ = self.actor(obs[idx])
@@ -1077,7 +1182,7 @@ class Learner:
                     - ent * (da.entropy() * w).sum() / k_live
                 )
 
-                ent_c_val, kl_c_val, listen_val = 0.0, 0.0, 0.0
+                ent_c_val, kl_c_val, listen_val, sig_val = 0.0, 0.0, 0.0, 0.0
                 if self.comm:
                     dc, legal = masked_comm_distribution(lc, comm_mask[idx])
                     # Do NOT mask by `live`: strict-v3 intentionally permits frozen Mech I agents to send proactive HOLD!
@@ -1107,6 +1212,46 @@ class Learner:
                         loss = loss - float(alpha_listen) * l_sens
                         listen_val = float(l_sens.detach().item())
 
+                    if alpha_sig > 0.0:
+                        l_sig = None
+                        if self.gru and ep_pairs:
+                            pos_in_part = {ep_i: b for b, ep_i in enumerate(part)}
+                            lca_l, lcb_l, mka_l, mkb_l, oa_l, ob_l = [], [], [], [], [], []
+                            for i_a, i_b in ep_pairs:
+                                if i_a in pos_in_part and i_b in pos_in_part:
+                                    ba, bb = pos_in_part[i_a], pos_in_part[i_b]
+                                    L_c = min(sizes[i_a], sizes[i_b])
+                                    if L_c > 0:
+                                        lca_l.append(lc_raw[ba, :L_c])
+                                        lcb_l.append(lc_raw[bb, :L_c])
+                                        mka_l.append(comm_mask[offs[i_a]:offs[i_a] + L_c])
+                                        mkb_l.append(comm_mask[offs[i_b]:offs[i_b] + L_c])
+                                        oa_l.append(obs_raw[offs[i_a]:offs[i_a] + L_c])
+                                        ob_l.append(obs_raw[offs[i_b]:offs[i_b] + L_c])
+                            if lca_l:
+                                l_sig = paired_signaling_loss(
+                                    torch.cat(lca_l), torch.cat(lcb_l),
+                                    torch.cat(mka_l), torch.cat(mkb_l),
+                                    torch.cat(oa_l), torch.cat(ob_l),
+                                    alpha_sig=alpha_sig,
+                                )
+                        elif (not self.gru) and mlp_pair_a is not None and len(mlp_pair_a) > 0:
+                            n_p = len(mlp_pair_a)
+                            if n_p > minibatch:
+                                sel_p = torch.from_numpy(self.gen.choice(n_p, minibatch, replace=False))
+                                pa, pb = mlp_pair_a[sel_p], mlp_pair_b[sel_p]
+                            else:
+                                pa, pb = mlp_pair_a, mlp_pair_b
+                            lc_a = self.actor(obs[pa])[1]
+                            lc_b = self.actor(obs[pb])[1]
+                            l_sig = paired_signaling_loss(
+                                lc_a, lc_b, comm_mask[pa], comm_mask[pb], obs_raw[pa], obs_raw[pb],
+                                alpha_sig=alpha_sig,
+                            )
+                        if l_sig is not None:
+                            loss = loss + l_sig
+                            sig_val = float((-l_sig.detach() / max(1e-8, float(alpha_sig))).item())
+
                 vp = self.V(S[idx])
                 vc = V0[idx] + (vp - V0[idx]).clamp(-0.2, 0.2)
                 vl = 0.5 * torch.max((vp - R[idx]) ** 2, (vc - R[idx]) ** 2).mean()
@@ -1120,11 +1265,11 @@ class Learner:
                 with torch.no_grad():
                     kl_a = float((((ratio - 1) - (lp - lpa[idx])) * w).sum() / k_live)
                     kl = max(kl_a, kl_c_val)
-                    stats.append((float(da.entropy().mean()), ent_c_val, float(vl), kl, listen_val))
+                    stats.append((float(da.entropy().mean()), ent_c_val, float(vl), kl, listen_val, sig_val))
             if kl > 0.03:
                 break
 
-        s = np.mean(stats, 0) if stats else np.zeros(5)
+        s = np.mean(stats, 0) if stats else np.zeros(6)
         return {
             "ent": round(float(s[0]), 3),
             "ent_c": round(float(s[1]), 3),
@@ -1132,6 +1277,7 @@ class Learner:
             "kl": round(float(s[3]), 4),
             "coma_dv": round(coma_dv_mean, 4),
             "listen_kl": round(float(s[4]), 4),
+            "sig_l1": round(float(s[5]), 4),
         }
 
 
@@ -1147,6 +1293,33 @@ def at_temperature(actor: nn.Module, temperature: float) -> np.ndarray:
     return actor.export_v8_weights()
 
 
+def compute_calibrated_budget(
+    win_steps: list[int],
+    ref_steps: int,
+    horizon_steps: int,
+    *,
+    n_trials: int,
+    delta: int = BUDGET_DELTA,
+    max_delay: int = MECH1_PAIR_DELAYS[1],
+) -> tuple[int, float, str]:
+    """Compute frozen `(active_budget, t_nom_view, source)` from design-seed nominal wins.
+
+    Uses `t_nom_view = ceil(p90(win_steps))` when at least half of design trials win, else `ref_steps`,
+    and sets `active_budget = min(horizon - max_delay, t_nom_view + delta)` (clamped `<= ref_steps + delta`
+    when calibrated from the nominal policy so `B_L` never gives extra slack above the reference run).
+    """
+    if len(win_steps) >= max(1, n_trials // 2):
+        t_nom_view = float(math.ceil(float(np.percentile(win_steps, 90))))
+        source = "nominal_policy"
+        raw_budget = min(int(math.ceil(t_nom_view + int(delta))), int(ref_steps) + int(delta))
+    else:
+        t_nom_view = float(ref_steps)
+        source = "ref_fallback"
+        raw_budget = int(math.ceil(t_nom_view + int(delta)))
+    budget = min(max(int(t_nom_view) + 10, int(horizon_steps) - int(max_delay)), raw_budget)
+    return int(budget), float(t_nom_view), source
+
+
 async def calibrate_active_budget(
     env: LevelEnv,
     actor: nn.Module,
@@ -1156,24 +1329,21 @@ async def calibrate_active_budget(
     seed0: int = DESIGN_SEED0,
     delta: int = BUDGET_DELTA,
 ) -> dict[str, Any]:
-    """Calibrate per-level frozen active-time budget `B_L = ceil(T_nom(L) + delta)` on design seeds."""
+    """Calibrate per-level frozen active-time budget `B_L = min(H_L - 80, t_nom_view + delta)` on design seeds."""
     sets = eval_set(env.level, "none", n, seed0)
     weights = at_temperature(actor, temperature)
     eps = await env.play(weights, [e for e, _ in sets], comm=False, greedy=not temperature, obs=False, protocol=None)
     win_steps = [int(ep["steps"]) for ep in eps if ep["outcome"] == "success"]
-    if len(win_steps) >= max(1, n // 2):
-        t_nom = float(np.median(win_steps))
-        source = "nominal_policy"
-    else:
-        t_nom = float(env.ref["steps"])
-        source = "ref_fallback"
-    budget = int(math.ceil(t_nom + int(delta)))
+    budget, t_nom_view, source = compute_calibrated_budget(
+        win_steps, int(env.ref["steps"]), int(env.H), n_trials=len(eps), delta=delta,
+    )
     return {
         "level": env.level,
-        "t_nom": round(t_nom, 2),
+        "t_nom": round(t_nom_view, 2),
+        "t_nom_view": round(t_nom_view, 2),
         "budget_delta": int(delta),
-        "active_budget": budget,
-        "horizon": env.H,
+        "active_budget": int(budget),
+        "horizon": int(env.H),
         "win_rate_design": round(len(win_steps) / max(1, len(eps)), 3),
         "source": source,
         "seed0": int(seed0),
@@ -1381,6 +1551,7 @@ async def train(
     msg_cost: float = DEFAULT_MSG_COST,
     beta_coma: float = DEFAULT_BETA_COMA,
     alpha_listen: float = DEFAULT_ALPHA_LISTEN,
+    alpha_sig: float = DEFAULT_ALPHA_SIG,
     active_budget: int | None = None,
     t_nom: float | None = None,
     log=print,
@@ -1406,25 +1577,33 @@ async def train(
         direct = bool(init_meta.get("direct", True))
     if active_budget is None and "active_budget" in init_meta:
         active_budget = int(init_meta["active_budget"])
-        t_nom = float(init_meta.get("t_nom", env.ref["steps"]))
+        t_nom = float(init_meta.get("t_nom_view", init_meta.get("t_nom", env.ref["steps"])))
 
     async with env:
         env.shape.direct, env.shape.strict = direct, STRICT.get(level, 0)
         env.shape.C_STEP = 0.002 if tune else Shaping.C_STEP
 
         # Freeze per-level active budget B_L before distillation/RL/selection when training families
-        cal_info: dict[str, Any] | None = None
-        if active_budget is None:
+        cal_info: dict[str, Any] | None = init_meta.get("budget_calibration") if isinstance(init_meta, dict) else None
+        t_nom_view: float | None = (
+            float(init_meta["t_nom_view"])
+            if isinstance(init_meta, dict) and "t_nom_view" in init_meta
+            else None
+        )
+        if active_budget is None or (family in FAMILIES and t_nom_view is None and init):
             if family in FAMILIES and init:
                 v_tmp = Learner(VIEW)
                 v_tmp.load(init)
                 cal_info = await calibrate_active_budget(env, merged(v_tmp.actor, v_tmp.k, v_tmp.c), temperature=0.0)
                 active_budget = int(cal_info["active_budget"])
-                t_nom = float(cal_info["t_nom"])
-            else:
+                t_nom = float(cal_info["t_nom_view"])
+                t_nom_view = float(cal_info["t_nom_view"])
+            elif active_budget is None:
                 active_budget, t_nom = default_active_budget(level)
         if t_nom is None:
-            t_nom = float(env.ref["steps"])
+            t_nom = float(t_nom_view if t_nom_view is not None else env.ref["steps"])
+        if t_nom_view is None:
+            t_nom_view = float(t_nom)
 
         starts = env.starts if backplay else []
         pace = np.zeros(len(starts))
@@ -1440,8 +1619,9 @@ async def train(
         while True:
             p_first = 1.0 if not starts else (0.35 + 0.55 * first if family == VIEW else 0.15 + 0.75 * first)
             cfgs: list[dict] = []
-            info: list[tuple[dict | None, int | None, cs.ConflictConfig | None, list[int] | None]] = []
+            info: list[tuple[dict | None, int | None, cs.ConflictConfig | None, list[int] | None, int | None]] = []
             n_target_eps = int(np.clip(batch / max(20.0, mean_len), 8, 96))
+            pair_counter = 0
 
             while len(cfgs) < n_target_eps:
                 s = int(rng.integers(1, 2**30))
@@ -1451,6 +1631,8 @@ async def train(
                         # Matched pairs `(tau=0, tau=80)` and `(theta=A, theta=B)` for all 4 families
                         role = ("fb", "wg")[int(rng.integers(2))]
                         ps = paired_scenario(level, mech, s % EVAL_SEED0, delayed_role=role)
+                        pid = pair_counter
+                        pair_counter += 1
                         for ep_cfg, cc in ps:
                             e = dict(ep_cfg, seed=s, stall=80)
                             if env.shape.sync and rng.random() < 0.35:
@@ -1460,7 +1642,7 @@ async def train(
                                     at_t = env.shape.sync[min(int(rng.geometric(0.6)), len(env.shape.sync)) - 1][0]
                                     e["pause"] = [who, max(0, at_t - int(rng.integers(0, 25))), max(lags) + int(rng.integers(5, 30))]
                             cfgs.append(e)
-                            info.append((None, None, cc, e.get("jitter")))
+                            info.append((None, None, cc, e.get("jitter"), pid))
                     else:
                         e, cc = scenario(level, mech, s % EVAL_SEED0)
                         e.update(seed=s, stall=80)
@@ -1469,7 +1651,7 @@ async def train(
                         elif not tune and first < 0.05 and rng.random() < 0.5:
                             e["explore"] = [80, 0.2]
                         cfgs.append(e)
-                        info.append((None, None, cc, e.get("jitter")))
+                        info.append((None, None, cc, e.get("jitter"), None))
                 else:
                     # Backplay: NEVER put theta=B onto theta=A `ref` snapshots!
                     use_b_snap = (family == VIEW and len(env.b_starts) > 0 and rng.random() < 0.5)
@@ -1483,7 +1665,7 @@ async def train(
                             "maxLen": SHORT if rng.random() < 0.7 else min(left, 2 * SHORT),
                             "conflict": _no_double_flip_js_conflict(bs["cc"]),
                         })
-                        info.append((bs, None, bs["cc"], None))
+                        info.append((bs, None, bs["cc"], None, None))
                     else:
                         w = (1.1 - pace) ** 2
                         k = int(rng.choice(len(starts), p=w / w.sum()))
@@ -1508,7 +1690,7 @@ async def train(
                             fog = None
                         bp_cfg["known"] = env.known(k, fog)
                         cfgs.append(bp_cfg)
-                        info.append((starts[k], k, fog, None))
+                        info.append((starts[k], k, fog, None, None))
 
             weights, t0 = learner.weights(), time.time()
             eps = await env.play(weights, cfgs, comm=learner.comm, protocol=protocol)
@@ -1516,7 +1698,7 @@ async def train(
 
             batch_eps, before = [], steps
             best_b_candidate: tuple[float, dict, dict, cs.ConflictConfig, list[int]] | None = None
-            for ep, (st_dict, k_ref, cc, jit) in zip(eps, info):
+            for ep, (st_dict, k_ref, cc, jit, pid) in zip(eps, info):
                 T, won = ep["steps"], ep["outcome"] == "success"
                 tr = env.shape.trace(
                     ep,
@@ -1560,6 +1742,8 @@ async def train(
                     item["com"] = ep["commActions"].astype(np.int64) if "commActions" in ep else np.zeros((T, 2), np.int64)
                     item["comm_logp"] = ep["commLogp"].astype(np.float32) if "commLogp" in ep else np.zeros((T, 2), np.float32)
                     item["comm_mask"] = ep["commMask"].astype(np.uint8) if "commMask" in ep else np.ones((T, 2), np.uint8)
+                if pid is not None:
+                    item["pair_id"] = pid
                 batch_eps.append(item)
                 steps += T
 
@@ -1576,14 +1760,17 @@ async def train(
 
             t2 = time.time()
             cur_alpha_listen = annealed_listen_alpha(frac, alpha_listen) if learner.comm else 0.0
+            cur_alpha_sig = annealed_sig_alpha(frac, alpha_sig) if learner.comm else 0.0
+            eff_msg_cost = scheduled_msg_cost(frac, msg_cost) if learner.comm else 0.0
             st = learner.update(
                 batch_eps,
                 gamma=env.gamma,
                 ent=0.005 * (1 - 0.8 * max(frac, first)),
-                ent_comm=0.01 * (1 - 0.7 * frac),
+                ent_comm=0.04 * (1.0 - 0.85 * frac),
                 beta_coma=beta_coma,
-                msg_cost=msg_cost,
+                msg_cost=eff_msg_cost,
                 alpha_listen=cur_alpha_listen,
+                alpha_sig=cur_alpha_sig,
             )
             it += 1
             clock += [t1 - t0, t2 - t1, time.time() - t2]
@@ -1639,6 +1826,8 @@ async def train(
                     "ok": round(float((pace > 0.6).mean()), 2) if len(pace) else None,
                     "b_snaps": len(env.b_starts),
                     "alpha_listen": round(cur_alpha_listen, 4),
+                    "alpha_sig": round(cur_alpha_sig, 4),
+                    "eff_msg_cost": round(eff_msg_cost, 4),
                     **st,
                     "sec": {k: round(float(x)) for k, x in zip(("play", "reward", "learn"), clock)},
                 }
@@ -1657,16 +1846,18 @@ async def train(
                         "horizon": env.H,
                         "active_budget": int(active_budget),
                         "t_nom": float(t_nom),
+                        "t_nom_view": float(t_nom_view),
                         "budget_delta": BUDGET_DELTA,
                         "protocol": protocol,
                         "msg_cost": float(msg_cost) if learner.comm else 0.0,
                         "beta_coma": float(beta_coma) if learner.comm else 0.0,
+                        "alpha_sig": float(alpha_sig) if learner.comm else 0.0,
                         "seed": int(seed),
                         "backplay": bool(backplay),
                     }
                     learner.policy(**meta_save).save_checkpoint(path, export_blob=False)
                     torch.save(
-                        dict(learner.state(), direct=direct, active_budget=int(active_budget), t_nom=float(t_nom)),
+                        dict(learner.state(), direct=direct, active_budget=int(active_budget), t_nom=float(t_nom), t_nom_view=float(t_nom_view)),
                         path.with_suffix(".raw.pt"),
                     )
 
@@ -1678,6 +1869,7 @@ async def train(
                     "seed": int(seed),
                     "active_budget": int(active_budget),
                     "t_nom": float(t_nom),
+                    "t_nom_view": float(t_nom_view),
                     "budget_delta": BUDGET_DELTA,
                     "protocol": protocol,
                     "history": hist,
@@ -1685,22 +1877,39 @@ async def train(
                 if streak >= 2 or steps >= max_steps * (2 if not tune and win["none"] < 0.5 else 1):
                     break
 
-        # After view finishes, calibrate frozen active_budget B_L from best view checkpoint and persist into metadata
+        # After view finishes, calibrate frozen active_budget B_L from best view checkpoint and persist into .pt, .raw.pt, AND .json!
         if family == VIEW and path.exists():
             best_pol = tt.TeacherPolicy.from_checkpoint(path, device="cpu")
             cal = await calibrate_active_budget(env, best_pol.actor, temperature=float(best_pol.metadata.get("temperature", 0.0)))
             best_pol.save_checkpoint(path, export_blob=False, extra_meta={
                 "active_budget": cal["active_budget"],
-                "t_nom": cal["t_nom"],
+                "t_nom": cal["t_nom_view"],
+                "t_nom_view": cal["t_nom_view"],
                 "budget_delta": cal["budget_delta"],
                 "budget_calibration": cal,
             })
             raw_p = path.with_suffix(".raw.pt")
             if raw_p.exists():
                 raw_st = torch.load(raw_p, map_location="cpu", weights_only=False)
-                raw_st.update(active_budget=cal["active_budget"], t_nom=cal["t_nom"], budget_calibration=cal)
+                raw_st.update(
+                    active_budget=cal["active_budget"],
+                    t_nom=cal["t_nom_view"],
+                    t_nom_view=cal["t_nom_view"],
+                    budget_calibration=cal,
+                )
                 torch.save(raw_st, raw_p)
-            active_budget, t_nom = int(cal["active_budget"]), float(cal["t_nom"])
+            json_p = path.with_suffix(".json")
+            if json_p.exists():
+                j_data = json.loads(json_p.read_text())
+                j_data.update(
+                    active_budget=cal["active_budget"],
+                    t_nom=cal["t_nom_view"],
+                    t_nom_view=cal["t_nom_view"],
+                    budget_delta=cal["budget_delta"],
+                    budget_calibration=cal,
+                )
+                json_p.write_text(json.dumps(j_data, indent=1))
+            active_budget, t_nom, t_nom_view = int(cal["active_budget"]), float(cal["t_nom_view"]), float(cal["t_nom_view"])
 
     return {
         "level": level,
@@ -1711,6 +1920,7 @@ async def train(
         "direct": direct,
         "active_budget": int(active_budget),
         "t_nom": float(t_nom),
+        "t_nom_view": float(t_nom_view),
     }
 
 
@@ -1741,7 +1951,8 @@ def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
                 sys.executable, __file__, "--level", str(lv), "--family", fam, "--out", str(args.out),
                 "--steps", str(args.steps), "--tune-steps", str(args.tune_steps), "--view-steps", str(args.view_steps),
                 "--seed", str(args.seed), "--batch", str(args.batch),
-                "--msg-cost", str(args.msg_cost), "--beta-coma", str(args.beta_coma), "--alpha-listen", str(args.alpha_listen),
+                "--msg-cost", str(args.msg_cost), "--beta-coma", str(args.beta_coma),
+                "--alpha-listen", str(args.alpha_listen), "--alpha-sig", str(args.alpha_sig),
             ]
             if fam == SKILL and raw(j).exists():
                 cmd += ["--init", str(raw(j))]
@@ -1783,6 +1994,7 @@ def main() -> int:
     ap.add_argument("--msg-cost", type=float, default=DEFAULT_MSG_COST, help="sparse cost per emitted non-NONE message")
     ap.add_argument("--beta-coma", type=float, default=DEFAULT_BETA_COMA, help="weight on COMA counterfactual Delta V_comm")
     ap.add_argument("--alpha-listen", type=float, default=DEFAULT_ALPHA_LISTEN, help="initial annealed listener-sensitivity weight")
+    ap.add_argument("--alpha-sig", type=float, default=DEFAULT_ALPHA_SIG, help="initial annealed positive-signaling weight")
     ap.add_argument("--init", type=Path, help="start from this .raw.pt checkpoint")
     a = ap.parse_args()
     if a.all:
@@ -1808,6 +2020,7 @@ def main() -> int:
         msg_cost=a.msg_cost,
         beta_coma=a.beta_coma,
         alpha_listen=a.alpha_listen,
+        alpha_sig=a.alpha_sig,
         log=lambda s: print(s, flush=True),
     ))
     (a.out / a.family / f"level_{a.level:02d}.done").write_text(json.dumps(res))

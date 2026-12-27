@@ -11,8 +11,10 @@
 from __future__ import annotations
 
 import inspect
+import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -112,10 +114,12 @@ class TestMaskedCommAndCOMA(unittest.TestCase):
         self.assertEqual(float(dv[4, 0]), 0.0)
 
     def test_annealed_listener_sensitivity_and_cap(self):
-        self.assertAlmostEqual(s5.annealed_listen_alpha(0.0, alpha0=0.02, cutoff=0.25), 0.02, places=6)
-        self.assertAlmostEqual(s5.annealed_listen_alpha(0.125, alpha0=0.02, cutoff=0.25), 0.01, places=6)
-        self.assertEqual(s5.annealed_listen_alpha(0.25, alpha0=0.02, cutoff=0.25), 0.0)
-        self.assertEqual(s5.annealed_listen_alpha(0.9, alpha0=0.02, cutoff=0.25), 0.0)
+        # Default cutoff is now 0.45 (co-adapting with paired positive-signaling loss)
+        self.assertAlmostEqual(s5.annealed_listen_alpha(0.0, alpha0=0.02), 0.02, places=6)
+        self.assertAlmostEqual(s5.annealed_listen_alpha(0.225, alpha0=0.02), 0.01, places=6)
+        self.assertGreater(s5.annealed_listen_alpha(0.30, alpha0=0.02), 0.0)
+        self.assertEqual(s5.annealed_listen_alpha(0.45, alpha0=0.02), 0.0)
+        self.assertEqual(s5.annealed_listen_alpha(0.9, alpha0=0.02), 0.0)
 
         la = torch.tensor([[[10.0] + [-10.0] * 9, [0.0] * 10]], requires_grad=True)
         la_nc = torch.tensor([[[-10.0] * 9 + [10.0], [0.0] * 10]])
@@ -126,6 +130,57 @@ class TestMaskedCommAndCOMA(unittest.TestCase):
         # Zero when no incoming message
         val_empty = s5.listener_sensitivity_loss(la, la_nc, torch.zeros_like(has_inc), live, kl_cap=0.5)
         self.assertEqual(float(val_empty.item()), 0.0)
+
+    def test_msg_cost_warmup_schedule(self):
+        c = 0.015
+        self.assertEqual(s5.scheduled_msg_cost(0.0, c), 0.0)
+        self.assertEqual(s5.scheduled_msg_cost(0.299, c), 0.0)
+        self.assertAlmostEqual(s5.scheduled_msg_cost(0.30, c), 0.0, places=7)
+        self.assertAlmostEqual(s5.scheduled_msg_cost(0.475, c), 0.5 * c, places=6)
+        self.assertAlmostEqual(s5.scheduled_msg_cost(0.65, c), c, places=7)
+        self.assertAlmostEqual(s5.scheduled_msg_cost(0.95, c), c, places=7)
+        self.assertEqual(s5.scheduled_msg_cost(0.95, 0.0), 0.0)
+
+    def test_paired_signaling_loss_and_annealing(self):
+        self.assertAlmostEqual(s5.annealed_sig_alpha(0.0), 0.15, places=6)
+        self.assertAlmostEqual(s5.annealed_sig_alpha(0.225), 0.075, places=6)
+        self.assertEqual(s5.annealed_sig_alpha(0.45), 0.0)
+        self.assertEqual(s5.annealed_sig_alpha(0.8), 0.0)
+
+        T = 4
+        obs_a = torch.zeros((T, 2, to.OBS_DIM_V2), dtype=torch.float32)
+        obs_b = torch.zeros((T, 2, to.OBS_DIM_V2), dtype=torch.float32)
+        mask = torch.full((T, 2), 0b000011, dtype=torch.uint8)  # NONE + NEED legal
+        lc_a = torch.tensor([[[2.0, 0.0, 0.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]]] * T, requires_grad=True)
+        lc_b = torch.tensor([[[0.0, 2.0, 0.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]]] * T, requires_grad=True)
+
+        # 1. Identical obs -> exact 0.0 (silent controls & pre-observation steps)
+        loss_eq = s5.paired_signaling_loss(lc_a, lc_b, mask, mask, obs_a, obs_b, alpha_sig=0.15)
+        self.assertEqual(float(loss_eq.item()), 0.0)
+
+        # 2. Differing ONLY in incoming TaskQueue slice 358:374 -> still exact 0.0
+        obs_b_tq = obs_b.clone()
+        obs_b_tq[:, 0, 365] = 1.0
+        loss_tq = s5.paired_signaling_loss(lc_a, lc_b, mask, mask, obs_a, obs_b_tq, alpha_sig=0.15)
+        self.assertEqual(float(loss_tq.item()), 0.0)
+
+        # 3. Differing in sender's local device observation -> strictly negative (encourages divergence!)
+        obs_b_loc = obs_b.clone()
+        obs_b_loc[:, 0, 221] = 1.0
+        loss_div = s5.paired_signaling_loss(lc_a, lc_b, mask, mask, obs_a, obs_b_loc, alpha_sig=0.15)
+        self.assertLess(float(loss_div.item()), -0.1)
+        loss_div.backward()
+        self.assertGreater(float(lc_a.grad[:, 0, :2].abs().max()), 1e-4)
+
+        # 4. Only NONE legal -> exact 0.0 even when obs differ
+        mask_none = torch.ones((T, 2), dtype=torch.uint8)
+        loss_none = s5.paired_signaling_loss(lc_a.detach(), lc_b.detach(), mask_none, mask_none, obs_a, obs_b_loc, alpha_sig=0.15)
+        self.assertEqual(float(loss_none.item()), 0.0)
+
+        # 5. For frac >= 0.45 -> alpha_sig == 0.0 -> exact 0.0
+        a_late = s5.annealed_sig_alpha(0.45)
+        loss_late = s5.paired_signaling_loss(lc_a.detach(), lc_b.detach(), mask, mask, obs_a, obs_b_loc, alpha_sig=a_late)
+        self.assertEqual(float(loss_late.item()), 0.0)
 
     def test_learner_update_rl_comm_mlp_and_gru(self):
         for fam in ("oracle_comm", "oracle_comm_gru", "no_comm_mlp", "no_comm_gru"):
@@ -141,7 +196,7 @@ class TestMaskedCommAndCOMA(unittest.TestCase):
                 live = np.ones((T, 2), dtype=np.float32)
                 r = rng.normal(0, 0.1, (T, 2)).astype(np.float32)
                 s = rng.normal(0, 0.1, (T, to.CRITIC_STATE_DIM)).astype(np.float32)
-                ep = {"obs": obs, "act": act, "lpa": lpa, "live": live, "r": r, "s": s, "cut": False}
+                ep = {"obs": obs, "act": act, "lpa": lpa, "live": live, "r": r, "s": s, "cut": False, "pair_id": 0}
                 if learner.comm:
                     mask = np.full((T, 2), 0b000011, dtype=np.uint8)  # NONE + NEED legal
                     com = rng.integers(0, 2, (T, 2)).astype(np.int64)
@@ -149,9 +204,17 @@ class TestMaskedCommAndCOMA(unittest.TestCase):
                     ep["com"] = com
                     ep["comm_logp"] = np.full((T, 2), -0.693, dtype=np.float32)
                 eps.append(ep)
-            stats = learner.update(eps, gamma=0.99, epochs=2, minibatch=16, alpha_listen=0.02 if learner.comm else 0.0)
+            stats = learner.update(
+                eps,
+                gamma=0.99,
+                epochs=2,
+                minibatch=16,
+                alpha_listen=0.02 if learner.comm else 0.0,
+                alpha_sig=0.15 if learner.comm else 0.0,
+            )
             self.assertIn("coma_dv", stats)
             self.assertIn("listen_kl", stats)
+            self.assertIn("sig_l1", stats)
             self.assertTrue(np.isfinite(stats["vloss"]))
 
     def test_frozen_mech1_agent_receives_proactive_hold_comm_gradient(self):
@@ -204,6 +267,44 @@ class TestMech1BudgetAndCausalDistill(unittest.TestCase):
         self.assertAlmostEqual(s5.forest_temple_speed_score("success", 200, 80, 120.0, 300), 1.0, places=6)
         mid = s5.forest_temple_speed_score("success", 210, 0, 120.0, 300)
         self.assertAlmostEqual(mid, 0.5, places=5)
+
+    def test_active_budget_calibration_and_bench_metadata_loading(self):
+        # Nominal view wins much faster than ref (ref=247, H=400, view wins ~100..110 -> p90=109 -> B_L=134 << 272!)
+        win_steps = [100, 102, 103, 104, 105, 106, 107, 108, 109, 110]
+        budget, t_nom_view, source = s5.compute_calibrated_budget(win_steps, ref_steps=247, horizon_steps=400, n_trials=10)
+        self.assertEqual(source, "nominal_policy")
+        self.assertEqual(t_nom_view, 110.0)
+        self.assertEqual(budget, 135)
+        self.assertLess(budget, 247 + 25)
+
+        # Clamped to H - 80 when t_nom_view + 25 would exceed H - 80
+        b_clamp, t_c, _ = s5.compute_calibrated_budget([210] * 10, ref_steps=250, horizon_steps=300, n_trials=10)
+        self.assertEqual(t_c, 210.0)
+        self.assertEqual(b_clamp, 220)  # min(300 - 80, 210 + 25) = 220
+
+        # stage05_bench._load_frozen_budget MUST prefer calibrated family `.pt` metadata over stale `view.json` (`ref+25`)!
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Write stale uncalibrated `view/level_24.json` with ref+25 = 272
+            (root / "view").mkdir(parents=True)
+            (root / "view" / "level_24.json").write_text(json.dumps({"active_budget": 272, "t_nom": 247.0}))
+            # Write all 4 family checkpoints carrying calibrated `active_budget=135, t_nom_view=110.0`
+            for fam in s5.FAMILIES:
+                pol = s5.Learner(fam, seed=0).policy(
+                    level=24, family=fam, temperature=0.0, active_budget=135, t_nom=110.0, t_nom_view=110.0,
+                )
+                pol.save_checkpoint(root / fam / "level_24.pt", export_blob=False)
+            loaded_b, loaded_tn = s5b._load_frozen_budget(24, root)
+            self.assertEqual(loaded_b, 135)
+            self.assertEqual(loaded_tn, 110.0)
+
+            # Inconsistent active_budget across families must raise ValueError!
+            bad_pol = s5.Learner("no_comm_mlp", seed=0).policy(
+                level=24, family="no_comm_mlp", temperature=0.0, active_budget=272, t_nom=247.0, t_nom_view=247.0,
+            )
+            bad_pol.save_checkpoint(root / "no_comm_mlp" / "level_24.pt", export_blob=False)
+            with self.assertRaises(ValueError):
+                s5b._load_frozen_budget(24, root)
 
     def test_causal_distill_weights_masks_pre_observation_divergence(self):
         T = 12
