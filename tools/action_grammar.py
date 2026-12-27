@@ -257,11 +257,14 @@ class SemaGrammar:
         vocab_size = len(tokenizer) if hasattr(tokenizer, "__len__") else None
         self._token_strings: list[str] = []
         self._msg_start_banned_ids: tuple[int, ...] = ()
+        self._msg_after_bracket_ids: tuple[int, ...] = ()
         if vocab_size is not None:
             self._token_strings = [self._decode_one(i) for i in range(vocab_size)]
             self._msg_start_banned_ids = tuple(
-                i for i, s in enumerate(self._token_strings) if MSG_START in s or s == "<msg"
+                i for i, s in enumerate(self._token_strings) if "<m" in s
             )
+            # The released tokenizer has no token for the tag: it writes "<", "msg", ">".
+            self._msg_after_bracket_ids = tuple(i for i, s in enumerate(self._token_strings) if s.startswith("m"))
             self._msg_buckets: dict[str, list[tuple[int, str]]] = defaultdict(list)
             for tid, s in enumerate(self._token_strings):
                 if s and "\n" not in s and "\r" not in s:
@@ -340,14 +343,18 @@ class SemaGrammar:
             tail.append(tid)
         return tuple(chunk), self.gate.action_id(tail)
 
+    def _ban_msg_start(self, text: str, logits):
+        ids = self._msg_start_banned_ids + (self._msg_after_bracket_ids if text.endswith("<") else ())
+        if ids:
+            logits = logits.clone()
+            logits[list(ids)] = float("-inf")
+        return logits
+
     def score_hook_think(self, new_ids: Sequence[int], logits):
         """Logit mask applied strictly BEFORE `</think>` (compatible with `ccg10.generate_ccg10`)."""
         text = self._decode_seq(new_ids)
         if not self.allow_msg:
-            if self._msg_start_banned_ids:
-                logits = logits.clone()
-                logits[list(self._msg_start_banned_ids)] = float("-inf")
-            return logits
+            return self._ban_msg_start(text, logits)
         # Check if currently inside an unclosed <msg>...</msg>
         last_open = text.rfind(MSG_START)
         if last_open < 0:
@@ -355,10 +362,7 @@ class SemaGrammar:
         last_close = text.rfind(MSG_END)
         if last_close > last_open:
             # Already emitted one <msg> this turn -> forbid emitting a second <msg>
-            if self._msg_start_banned_ids:
-                logits = logits.clone()
-                logits[list(self._msg_start_banned_ids)] = float("-inf")
-            return logits
+            return self._ban_msg_start(text, logits)
         msg_tail = text[last_open + len(MSG_START):]
         allowed = self.allowed_msg_tokens(msg_tail)
         if not allowed:

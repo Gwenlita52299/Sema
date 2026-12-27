@@ -139,11 +139,16 @@ def main(argv=None) -> int:
     ap.add_argument("--clock", choices=["wall", "fixed"], default="wall", help="passed to eval_sema.py")
     ap.add_argument("--policy", choices=["http", "noop"], default="http")
     ap.add_argument("--cap", type=int, default=None)
-    ap.add_argument("--hist-actions", choices=["full", "none"], default="full", help="must match how the checkpoint was trained")
-    ap.add_argument("--history", type=int, default=E.HISTORY, help="passed to eval_sema.py (Step 1: 1)")
+    ap.add_argument("--hist-actions", choices=["full", "none"], default=E.pc.V31["hist_actions"],
+                    help="must match how the checkpoint was trained")
+    ap.add_argument("--vision-mode", choices=list(E.sf.VISION_MODES), default=E.pc.V31["vision_mode"], help="passed to eval_sema.py")
+    ap.add_argument("--action-space", choices=["keys", "ccg10"], default="ccg10", help="for the servers and eval_sema.py")
+    E.pc.add_unchecked_flag(ap)
+    ap.add_argument("--history", type=int, default=E.pc.V31["history"], help="passed to eval_sema.py")
     ap.add_argument("--image-height", type=int, default=E.sf.IMAGE_HEIGHT, help="passed to eval_sema.py (Step 1: 288)")
     ap.add_argument("--crop-viewport", action="store_true", help="passed to eval_sema.py (Step 1)")
-    ap.add_argument("--prompt-style", choices=["full", "compact"], default="full", help="passed to eval_sema.py")
+    ap.add_argument("--prompt-style", choices=["full", "compact", "v3"], default=E.pc.V31["prompt_style"],
+                    help="passed to eval_sema.py")
     ap.add_argument("--trace", choices=["off", "basic", "frames"], default="basic", help="passed to eval_sema.py")
     ap.add_argument("--softlock", choices=["stop", "tag", "off"], default="stop", help="passed to eval_sema.py")
     ap.add_argument("--prefix", default=None, help="passed to eval_sema.py: replay the first steps of this episode")
@@ -165,6 +170,8 @@ def main(argv=None) -> int:
     else:
         if not a.ckpt:
             raise SystemExit("--ckpt is required with --policy http")
+        E.pc.check_checkpoint(a.ckpt, E.pc.contract(a.prompt_style, a.hist_actions, a.history, a.vision_mode),
+                              unchecked=a.unchecked_prompt)
         if a.device == "cuda":
             slots = [(w, f"cuda:{g}") for w, g in enumerate(g for g in parse_gpus(a.gpus) for _ in range(a.workers_per_gpu))]
         else:
@@ -177,7 +184,7 @@ def main(argv=None) -> int:
         log = open(out / "logs" / f"serve_w{w}_{role}.log", "a")
         p = subprocess.Popen(
             [sys.executable, "tools/serve_gamescaling_mps.py", "--model", a.ckpt, "--device", devices[w],
-             "--port", str(port), "--action-keys", "W,A,D", "--quiet"],
+             "--port", str(port), "--quiet", *(["--ccg10"] if a.action_space == "ccg10" else ["--action-keys", "W,A,D"])],
             cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
         servers.append(p)
         by_worker.setdefault(w, {})[role] = p
@@ -237,8 +244,10 @@ def main(argv=None) -> int:
                            "--history", str(a.history), "--image-height", str(a.image_height),
                            "--prompt-style", a.prompt_style, "--trace", a.trace,
                            "--softlock", a.softlock, "--seed", str(a.seed), "--episode-offset", str(k),
-                           "--clock", a.clock,
+                           "--clock", a.clock, "--vision-mode", a.vision_mode, "--action-space", a.action_space,
                            "--out", str(out / "items" / name)]
+                    if a.unchecked_prompt:
+                        cmd.append("--unchecked-prompt")
                     if a.crop_viewport:
                         cmd.append("--crop-viewport")
                     if a.policy == "http":

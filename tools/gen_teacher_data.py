@@ -30,17 +30,16 @@ Runs a frozen native CCG-10 information-shielded privileged teacher with uniform
 from __future__ import annotations
 
 import argparse
-import asyncio
-import base64
 import hashlib
 import io
 import json
 import math
 import random
 import re
+import shutil
 import sys
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Protocol, Sequence
 
@@ -68,6 +67,7 @@ TRAIN_LEVELS: tuple[int, ...] = cs.TRAIN_LEVELS
 GLOBAL_SIZE: tuple[int, int] = (448, 320)   # 140 visual tokens (de-letterboxed, partner hidden)
 EGO_SIZE: tuple[int, int] = (256, 256)      # 64 visual tokens (1:1 native pixel crop, partner hidden)
 STEP_FRAMES: int = 12                       # 6 slots * 2 frames = 200ms; render frame 12 only
+DEFAULT_MAX_STEPS: int = 300             # step cap where no teacher says what it was trained with
 DEFAULT_JITTER_PX: float = 16.0
 DEFAULT_TAU_CHOICES: tuple[int, ...] = cs.MECH1_DELAY_CHOICES
 DEFAULT_THETA_CHOICES: tuple[str, ...] = cs.MECH2_THETA_CHOICES
@@ -139,7 +139,7 @@ class DataGenConfig:
     target_steps: int = 250_000
     target_twin_pairs: int = 6_000
     num_pages: int = 16
-    max_steps_per_ep: int = 300
+    max_steps_per_ep: int | None = None     # None: the horizon the level's teacher was trained with
     history_len: int = 1
     jitter_px: float = DEFAULT_JITTER_PX
     tau_priv_choices: tuple[int, ...] = DEFAULT_TAU_CHOICES
@@ -294,13 +294,185 @@ def compute_teacher_safety_mask(level: int, role: str, step_rec: dict[str, Any])
         role,
         pos[0],
         pos[1],
-        vx=float(c.get("vx") or 0.0),
-        vy=float(c.get("vy") or 0.0),
+        vx=-float(c.get("vx") or 0.0),                     # mechanisms.js gives Box2D's velocity, which points the other way
+        vy=-float(c.get("vy") or 0.0),
         grounded=bool(c.get("grounded", True)),
         prohibit_jump=bool(c.get("prohibitJump", False)),
         horizon=2,
     )
     return [bool(x) for x in mask]
+
+
+class TeacherComm:
+    """Connects the teacher's discrete primitives to the text messages of `sema_format.TaskQueue`, both ways.
+
+    The teacher was trained on the queue inside batch_rollout.js, where a NEED/HOLD carries a mechanism group and its
+    exact position. A text header has only colour, object and a 128 px cell, so what the teacher meant is remembered
+    here per header; for messages it did not write itself (the VLM's, in DAgger) it is looked up in the sidecar.
+    One instance per episode. What was said when is read from the queue, so it goes back with a snapshot.
+    """
+
+    REPEAT_STEPS = 10                                      # as queueSend(): the same again within 10 steps is not a message
+    COMM_ID = {"NEED": 1, "DO": 1, "HOLD": 2, "READY": 3, "RELEASE": 4, "DONE": 4, "ACK": 5}
+
+    def __init__(self, level: int, sidecar: dict[str, Any], conflict_cfg: cs.ConflictConfig | None = None):
+        self.level = assert_train_level(level)
+        self.sidecar = sidecar
+        self.conflict_cfg = conflict_cfg
+        self._meant: dict[tuple[str, str], tuple[int, tuple[float, float]]] = {}
+        self.env: Any = None                               # the live game, if there is one: it knows where buttons are
+        self.step: int | None = None                       # the step the teacher was last asked about
+
+    def _said_lately(self, role: str, prim: str, group: int | None, q: sf.TaskQueue) -> bool:
+        """Did `role` say this within the last REPEAT_STEPS steps? As in the kernel, READY/RELEASE/ACK count whatever they are about."""
+        if self.step is None:
+            return False
+        said = [(ev["t"] - q.delay, ev["from"], ev["msg"]) for ev in q.log] + [(at - q.delay, who, msg) for at, who, msg in q.pending]
+        for t, who, msg in said:
+            p = sf.parse_header(msg) if who == role and 0 <= self.step - t < self.REPEAT_STEPS else None
+            if p and self.COMM_ID.get(p["type"]) == self.COMM_ID[prim] and (
+                    group is None or self._target({**p, "from": who})[0] == group):
+                return True
+        return False
+
+    def header(
+        self, role: str, comm_id: int, rec: dict[str, Any], q: sf.TaskQueue, _sidecar: dict[str, Any] | None = None,
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        """`comm_header_fn` of the collectors: primitive -> `(header, task_info)`, `(None, None)` if it has no object.
+
+        References are resolved as in batch_rollout.js: READY/ACK mean the partner's oldest open task, RELEASE the
+        sender's own oldest one.
+        """
+        prim = COMM_PRIMITIVES[comm_id] if 0 <= comm_id < len(COMM_PRIMITIVES) else "NONE"
+        if prim in ("NEED", "HOLD"):
+            near = self._nearest_group(role, rec)
+            if near is None:
+                return None, None
+            group, xy = near
+            pos = mv._char_pos(rec, role) or xy
+            by_id = {d["id"]: d for d in self.sidecar.get("devices", ())}
+            info = (self.sidecar.get("groups") or {}).get(str(group)) or {}
+            # Ask for the thing that has to move, not for its button, even if the button is what is nearest.
+            objs = [by_id[k] for k in (info.get("receivers") or info.get("triggers") or ()) if k in by_id]
+            if not objs:
+                return None, None
+            dev = min(objs, key=lambda d: math.hypot(float(d["x"]) - pos[0], float(d["y"]) - pos[1]))
+            hdr = build_comm_header(prim, color=se.group_color(group), obj=str(dev["type"]),
+                                    cell=(int(float(dev["x"]) // 128), int(float(dev["y"]) // 128)))
+            if hdr is None or mv.parse_msg_header(hdr) is None or self._said_lately(role, prim, group, q):
+                return None, None
+            if not any(t["from"] == role and t["header"] == hdr for t in q.open.values()):
+                self._meant[(role, hdr)] = (group, xy)
+            return hdr, {"group": group}
+        if prim in ("READY", "ACK", "RELEASE"):
+            mine = prim == "RELEASE"
+            ref = next((n for n, t in sorted(q.open.items()) if (t["from"] == role) == mine), None)
+            if ref is None or self._said_lately(role, prim, None, q):
+                return None, None
+            return build_comm_header(prim, task_ref=ref), {"open": True, "group": self._target(q.open[ref])[0]}
+        return None, None
+
+    def queue(self, q: sf.TaskQueue) -> tobs.TeacherTaskQueue:
+        """The queue as the teacher's observation encoder expects it."""
+        tq = tobs.TeacherTaskQueue(capacity=q.capacity, delay=q.delay, next_id=q.next_id)
+        for n, t in q.open.items():
+            group, xy = self._target(t)
+            same = (t["from"], self.COMM_ID[t["kind"]], group)     # asking again for the same thing is one task in the kernel
+            if any((k.sender, k.comm_id, k.group) == same for k in tq.open_tasks.values()):
+                continue
+            tq.open_tasks[n] = tobs.QueueTask(
+                task_id=n, sender=t["from"], comm_id=self.COMM_ID[t["kind"]], group=group, target_xy=xy,
+                created_step=t["step"], acked=bool(t.get("acked")), ready=bool(t.get("ready")))
+        for ev in q.log:
+            parsed = sf.parse_header(ev["msg"])
+            cid = self.COMM_ID.get(parsed["type"]) if parsed else None
+            if cid is not None and ev["event"] != "rejected":
+                receiver = "wg" if ev["from"] == "fb" else "fb"
+                tq.last_received[receiver] = {"step": ev["t"], "sender": ev["from"], "comm_id": cid}
+        return tq
+
+    def page_queue(self, q: sf.TaskQueue) -> dict[str, Any]:
+        """The same queue in the form of makeTaskQueue() in batch_rollout.js (roles are 0 and 1 there)."""
+        tq = self.queue(q)
+        num = {"fb": 0, "wg": 1}
+        last = [tq.last_received[r] for r in ("fb", "wg")]
+        return {
+            "nextId": tq.next_id, "pending": [], "messages": [],
+            "open": [{"id": n, "sender": num[k.sender], "commId": k.comm_id, "group": k.group, "tx": k.target_xy[0],
+                      "ty": k.target_xy[1], "acked": k.acked, "ready": k.ready} for n, k in sorted(tq.open_tasks.items())],
+            "lastRecv": [None if m is None else {"commId": m["comm_id"], "step": m["step"]} for m in last],
+        }
+
+    def _nearest_group(self, role: str, rec: dict[str, Any]) -> tuple[int, tuple[float, float]] | None:
+        """nearestGroupTarget() of batch_rollout.js: the nearest device with a group that `role` can see; a gate, if there is
+        one, before the levers and buttons that move it."""
+        pos = mv._char_pos(rec, role)
+        if pos is None:
+            return None
+        fog = self.conflict_cfg.fog_radius_px if self.conflict_cfg is not None and self.conflict_cfg.fog_enabled else math.inf
+        best, best_d, gate, places = None, math.inf, False, None
+        for d in (rec.get("mechanisms") or {}).get("devices") or ():
+            at = (d.get("x"), d.get("y"))
+            if at[0] is None and d.get("g") is not None and self.env is not None:      # buttons and levers have no sprite position
+                places = places or self.env.device_places()
+                at = places[d["i"]] or at
+            if at[0] is None:                              # without the game: the place on the map, in the id
+                at = (str(d.get("id") or "").partition("@")[2].split(",") + [None])[:2]
+            if d.get("g") is None or not at[0] or at[1] is None:
+                continue
+            xy = (float(at[0]), float(at[1]))
+            m = re.match(r"\s*([+-]?\d+)", str(d["g"]))
+            dist = math.hypot(xy[0] - pos[0], xy[1] - pos[1])
+            is_gate = not d.get("trig")
+            if not m or dist > fog or (gate and not is_gate):
+                continue
+            if dist < best_d or (is_gate and not gate):
+                best, best_d, gate = (int(m.group(1)), xy), dist, is_gate
+        return best
+
+    def _target(self, task: dict[str, Any]) -> tuple[int | None, tuple[float, float]]:
+        known = self._meant.get((task["from"], task["header"]))
+        if known is not None:
+            return known
+        cell = task.get("cell") or (0, 0)
+        centre = (cell[0] * 128.0 + 64.0, cell[1] * 128.0 + 64.0)
+        hits = mv._match_device(self.sidecar, cell, color=task.get("color"), obj_type=task.get("obj"))
+        hits = [d for d in hits if d.get("group") is not None]
+        if not hits:
+            return None, centre
+        dev = min(hits, key=lambda d: math.hypot(float(d["x"]) - centre[0], float(d["y"]) - centre[1]))
+        return int(dev["group"]), (float(dev["x"]), float(dev["y"]))
+
+
+def teacher_horizon(teacher_policy: Any, default: int) -> int:
+    """Decision steps the teacher was trained to have. Its clock input is 1 - step / horizon, and horizons differ per level."""
+    return int((getattr(teacher_policy, "metadata", None) or {}).get("horizon") or default)
+
+
+class RecurrentMemory:
+    """Hidden states of a recurrent teacher, per role, for one episode on one `live_env.LiveGameEnv`.
+
+    They are kept in `env.carried`, which every snapshot of the environment saves and restores together with the game: a
+    rewind, a fork or a replay goes on with the memory the teacher had in that state. An entry holds the memory before and
+    after its step, so asking again about the same step (the branches of a twin start where the teacher has already been
+    asked) does not count that step twice. A step that the teacher did not see is an error, never a zero state.
+    """
+
+    def __init__(self, policy: Any, env: Any):
+        self.policy, self.env = policy, env
+
+    def before(self, role: str, t: int) -> Any:
+        last = self.env.carried.get(role)
+        if last is None:
+            if t:
+                raise ValueError(f"{role}: the teacher has a memory and saw nothing before step {t}; call observe() at every step")
+            return self.policy.init_hidden(1)
+        if last["t"] not in (t, t - 1):
+            raise ValueError(f"{role}: the teacher last saw step {last['t']}, not {t - 1}; call observe() at every step")
+        return last["before" if last["t"] == t else "after"]
+
+    def store(self, role: str, t: int, before: Any, after: Any) -> None:
+        self.env.carried = {**self.env.carried, role: {"t": t, "before": before, "after": after}}
 
 
 def make_teacher_policy_fn(
@@ -310,17 +482,71 @@ def make_teacher_policy_fn(
     conflict_cfg: cs.ConflictConfig | None = None,
     max_steps: int = 300,
     use_safety_mask: bool = True,
+    comm: TeacherComm | None = None,
+    env: Any = None,
 ) -> Callable[[str, dict[str, Any], sf.TaskQueue, int], Any]:
-    """Wrap a Stage 0.5 `train_teacher.TeacherPolicy` for direct use in Stage 1 data gen & Stage 2 DAgger."""
+    """Wrap a Stage 0.5 `train_teacher.TeacherPolicy` for direct use in Stage 1 data gen & Stage 2 DAgger.
+
+    Pass the episode's `TeacherComm` and its `header` as the collector's `comm_header_fn`; without it the teacher still
+    sees the queue, with the targets of messages taken from the sidecar.
+
+    With `env` (a `live_env.LiveGameEnv`) observation and safety mask come from the page, i.e. from the code the teacher
+    was trained with. The Python versions used otherwise are approximations for tests without a browser.
+
+    While somebody else plays (the VLM in DAgger), call `fn.observe(role, step_rec, q, t)` for both roles at every step:
+    the teacher then looks without acting. What it saw in fog and, for a recurrent teacher, its hidden state are after that
+    the same as if it had been fed the observations of this episode from the start, which is what a takeover needs.
+    The clock runs over the horizon in the checkpoint; `max_steps` only counts for a teacher without one.
+    """
     lv = assert_train_level(level)
     dag = dp.get_dag_pbrs(lv)
+    comm_enabled = bool(getattr(teacher_policy, "comm_enabled", True))
+    max_steps = teacher_horizon(teacher_policy, max_steps)
+    recurrent = getattr(teacher_policy, "recurrent", False)
+    if comm is None:
+        comm = TeacherComm(lv, se.load_sidecar(lv), conflict_cfg)
 
-    def _fn(role: str, step_rec: dict[str, Any], _q: sf.TaskQueue, t: int) -> Any:
+    if env is not None:
+        import batch_rollout as br
+
+        comm.env = env
+        dag_nodes = br.serialize_dag_nodes(lv)
+        memory = RecurrentMemory(teacher_policy, env) if recurrent else None
+
+        def _look(role: str, step_rec: dict[str, Any], q: sf.TaskQueue, t: int) -> tuple[Any, Any]:
+            if step_rec is not env.get_step_record():
+                raise ValueError("the live teacher can only be asked about the current state of the game")
+            comm.step = t
+            before = memory.before(role, t) if memory else None
+            return env.teacher_obs(role, t, comm.page_queue(q), dag_nodes, max_steps), before
+
+        def _live_fn(role: str, step_rec: dict[str, Any], q: sf.TaskQueue, t: int) -> Any:
+            obs, before = _look(role, step_rec, q, t)
+            out = teacher_policy.act(obs, greedy=True, safety_mask=env.safety_mask(role) if use_safety_mask else None,
+                                     hidden=before)
+            if memory:
+                memory.store(role, t, before, out.hidden)
+            return out
+
+        def observe(role: str, step_rec: dict[str, Any], q: sf.TaskQueue, t: int) -> None:
+            obs, before = _look(role, step_rec, q, t)
+            if memory:
+                memory.store(role, t, before, teacher_policy.act(obs, hidden=before).hidden)
+
+        _live_fn.observe = observe
+        return _live_fn
+
+    if recurrent:
+        raise ValueError(f"a {teacher_policy.mode} teacher has a memory, which is saved with the snapshots of a live environment: pass env")
+
+    def _fn(role: str, step_rec: dict[str, Any], q: sf.TaskQueue, t: int) -> Any:
+        comm.step = t
         obs_i = build_teacher_actor_obs(
             lv, role, step_rec,
             step=t, max_steps=max_steps,
+            task_queue=comm.queue(q) if comm_enabled else None,
             conflict_cfg=conflict_cfg,
-            comm_enabled=bool(getattr(teacher_policy, "comm_enabled", True)),
+            comm_enabled=comm_enabled,
             dag_pbrs_obj=dag,
         )
         smask = compute_teacher_safety_mask(lv, role, step_rec) if use_safety_mask else None
@@ -727,6 +953,7 @@ def should_suppress_message(
 
     Returns `(suppress: bool, negative_type: str | None)`:
       - `("at_exit")` when sender is already at exit door.
+      - `("own_request")` when `ACK` answers a request of the sender itself.
       - `("duplicate_task")` when an identical active task is already open in `TaskQueue`.
       - `("unblocked")` when `NEED`/`HOLD` targets a non-existent, far-away, or already-active group.
       - `("false_done_suppressed")` / `("false_release_suppressed")` when `mech_validator.py`
@@ -744,6 +971,9 @@ def should_suppress_message(
 
     mtype = parsed["type"]
     tasks = open_tasks or {}
+
+    if mtype == "ACK" and (tasks.get(parsed["ref"]) or {}).get("from") == sender:
+        return True, "own_request"
 
     if _has_duplicate_active_task(sender, parsed, tasks):
         return True, "duplicate_task"
@@ -1083,9 +1313,8 @@ def generate_counterfactual_twin(
             comm_r = COMM_PRIMITIVES[out_r["comm_id"]] if 0 <= out_r["comm_id"] < len(COMM_PRIMITIVES) else "NONE"
             msg_r = None
             tier_r = None
-            if comm_r == "ACK" and q.open:
-                ref_id = max(q.open.keys())
-                hdr = build_comm_header("ACK", task_ref=ref_id)
+            if comm_r == "ACK":
+                hdr = build_comm_header("ACK", task_ref=q.task_to_ack(receiver))
                 if hdr:
                     tier_r = sample_msg_tier(rng)
                     msg_r = format_tiered_message(hdr, tier_r, rng)
@@ -1142,6 +1371,7 @@ def generate_counterfactual_twin(
         samples_a, steps_a, hashes_a = _run_branch(branch_a_label, msg_a)
         samples_b, _steps_b, hashes_b = _run_branch(branch_b_label, msg_b)
     finally:
+        env.load_snapshot(snap_key)                        # the episode goes on from the fork, not from the end of a branch
         env.drop_snapshot(snap_key)
 
     frames_identical = hashes_a == hashes_b
@@ -1222,7 +1452,7 @@ def collect_episode_from_env(
     silent_neg_count = 0
     outcome = "timeout"
 
-    for t in range(cfg.max_steps_per_ep):
+    for t in range(cfg.max_steps_per_ep or DEFAULT_MAX_STEPS):
         q.deliver(t)
         rec = env.get_step_record()
         steps_records.append(rec)
@@ -1256,9 +1486,9 @@ def collect_episode_from_env(
                 if comm_header_fn is not None:
                     raw_header, task_info = comm_header_fn(role, comm_id, rec, q, sidecar)
                 elif comm_prim in ("ACK", "READY", "RELEASE") and q.open:
-                    ref_id = max(q.open.keys())
+                    ref_id = q.task_to_ack(role) if comm_prim == "ACK" else max(q.open)
                     raw_header = build_comm_header(comm_prim, task_ref=ref_id)
-                    task_info = {"open": True, "group": q.open[ref_id].get("group")}
+                    task_info = {"open": True, "group": q.open[ref_id].get("group"), "from": q.open[ref_id]["from"]} if raw_header else None
 
             tier: str | None = None
             proposed_msg: str | None = None
@@ -1388,122 +1618,6 @@ def collect_episode_from_env(
     }
 
 
-# ------------------------------------------------------------------ Playwright parallel page adapter
-
-class PlaywrightDualScaleEnv:
-    """Chromium page adapter rendering frame 12 per step with `[Global_t, Ego_t]` dual-scale capture."""
-
-    def __init__(self, page, level: int, conflict_js_cfg: dict[str, Any] | None = None):
-        self.page = page
-        self.level = assert_train_level(level)
-        self.conflict_js_cfg = conflict_js_cfg or {}
-
-    async def apply_initial_jitter(self, jitter_px: float, rng: random.Random) -> dict[str, float]:
-        """Apply slight horizontal jitter `[-jitter_px, +jitter_px]` on initial playable frame."""
-        dx_fb = rng.uniform(-jitter_px, jitter_px) if jitter_px > 0 else 0.0
-        dx_wg = rng.uniform(-jitter_px, jitter_px) if jitter_px > 0 else 0.0
-        await self.page.evaluate(
-            """([dxFb, dxWg]) => {
-                const g = window.__fbwg_game || (window.Phaser && window.Phaser.GAMES && window.Phaser.GAMES[0]);
-                const s = g && g.state && g.state.getCurrentState ? g.state.getCurrentState() : null;
-                if (!g || !s || !g.physics || !g.physics.box2d) return false;
-                const pxm = g.physics.box2d.pxm(1);
-                [[s.pers1, dxFb], [s.pers2, dxWg]].forEach(([p, dx]) => {
-                    if (!p || !p.body || !p.body.data || !dx) return;
-                    const xf = p.body.data.GetPosition();
-                    p.body.data.SetPositionXY(xf.x - dx * pxm, xf.y);
-                });
-                return true;
-            }""",
-            [dx_fb, dx_wg],
-        )
-        return {"dx_fb": round(dx_fb, 2), "dx_wg": round(dx_wg, 2)}
-
-    async def step_render_frame12(self, action_fb: int, action_wg: int) -> dict[str, Any]:
-        """Advance 11 frames without render + 1 rendered frame (frame 12) for 6-slot CCG-10 actions."""
-        slots_fb = ccg10.ccg10_slots(action_fb)
-        slots_wg = ccg10.ccg10_slots(action_wg)
-        return await self.page.evaluate(
-            """([sFb, sWg]) => {
-                const g = window.__fbwg_game || (window.Phaser && window.Phaser.GAMES && window.Phaser.GAMES[0]);
-                const s = g.state.getCurrentState();
-                const setKeys = (pers, slotStr) => {
-                    const ks = new Set((slotStr || "").split(" ").filter(Boolean));
-                    pers.cursors.up.isDown = ks.has("W");
-                    pers.cursors.left.isDown = ks.has("A");
-                    pers.cursors.right.isDown = ks.has("D");
-                };
-                for (let i = 0; i < 6; i++) {
-                    setKeys(s.pers1, sFb[i]);
-                    setKeys(s.pers2, sWg[i]);
-                    if (i < 5) {
-                        window.__semaClock.stepNoRender(2);
-                    } else {
-                        window.__semaClock.stepNoRender(1);
-                        window.__semaClock.step(1);  // render frame 12 only
-                    }
-                }
-                return {
-                    state: window.gameAPI && window.gameAPI.getState ? window.gameAPI.getState() : null,
-                    mechanisms: window.__semaMechanisms ? window.__semaMechanisms() : null,
-                };
-            }""",
-            [list(slots_fb), list(slots_wg)],
-        )
-
-    async def apply_conflict_hooks(self) -> dict[str, Any]:
-        """Install Mech I private delay & Mech II fog/phase-flip config in `page_recorder.js`."""
-        return await self.page.evaluate(
-            """(cfg) => {
-                if (!window.__semaRec) return { ok: false };
-                if (typeof window.__semaRec.setConflictConfig === "function") {
-                    window.__semaRec.setConflictConfig(cfg);
-                }
-                const flip = typeof window.__semaRec.applyInitialPhaseFlip === "function"
-                    ? window.__semaRec.applyInitialPhaseFlip(cfg)
-                    : null;
-                return { ok: true, phase_flip: flip };
-            }""",
-            self.conflict_js_cfg,
-        )
-
-    async def capture_dual_frames_async(self, role: str, quality: float = 0.90) -> tuple[bytes, bytes]:
-        """Capture uniform `[Global_t (448x320), Ego_t (256x256)]` via `page_recorder.js` (`captureDual`)."""
-        res = await self.page.evaluate(
-            """async ([role, q, cfg]) => {
-                if (window.__semaRec && typeof window.__semaRec.captureDual === "function") {
-                    const c = await window.__semaRec.captureDual({
-                        quality: q,
-                        occlude: true,
-                        fog_config: cfg,
-                        split: true,
-                    });
-                    if (c && c.frames && c.frames["global_" + role] && c.frames["ego_" + role]) {
-                        return { global: c.frames["global_" + role], ego: c.frames["ego_" + role] };
-                    }
-                }
-                if (window.__semaRec && typeof window.__semaRec.capture3 === "function") {
-                    const c = await window.__semaRec.capture3(q, "bitmap", [1280, 720]);
-                    const key = role === "fb" ? "hide_wg" : "hide_fb";
-                    const mech = window.__semaMechanisms ? window.__semaMechanisms() : null;
-                    return { fallback_frame: c && c.frames ? c.frames[key] : null, mech: mech };
-                }
-                return null;
-            }""",
-            [role, quality, self.conflict_js_cfg],
-        )
-        if not res:
-            raise RuntimeError("page_recorder.js capture unavailable")
-        if "global" in res and "ego" in res:
-            return base64.b64decode(res["global"]), base64.b64decode(res["ego"])
-        from PIL import Image
-        raw = base64.b64decode(res["fallback_frame"])
-        im = Image.open(io.BytesIO(raw)).convert("RGB")
-        ch = ((res.get("mech") or {}).get("chars") or {}).get(role) or {}
-        pos = (float(ch.get("x") or 624.0), float(ch.get("y") or 464.0))
-        return render_dual_scale_from_image(im, pos, jpeg_quality=int(round(quality * 100)))
-
-
 # ------------------------------------------------------------------ writer & CLI
 
 def write_dataset_shards(
@@ -1565,9 +1679,280 @@ def write_dataset_shards(
     return summary
 
 
+# (live environment, conflict scenario) -> (teacher_fn, comm_header_fn) for one episode
+TeacherFactory = Callable[[Any, cs.ConflictConfig], tuple[Callable[..., Any], Callable[..., Any] | None]]
+
+
+TEACHER_HELP = ("Stage 0.5 teachers with messages: the directory of a run (oracle_comm/ and oracle_comm_gru/ with level_NN.pt), "
+                "which gives every level the better of the two, or one checkpoint")
+PARTIAL_HELP = "with a directory: also take levels of which only one of the two teachers is finished"
+COMM_FAMILIES = ("oracle_comm", "oracle_comm_gru")         # Stage 0.5 teachers with messages, without and with a memory
+
+
+def _choose_checkpoint(root: Path, level: int, allow_partial: bool) -> tuple[Path, dict[str, float]]:
+    """The better of the two finished teachers with messages of a level, by the score of Stage 0.5's own model selection
+    (win rate on its selection seeds; as in stage05_bench.better, a tie goes to the network without memory)."""
+    scores: dict[str, float] = {}
+    for fam in COMM_FAMILIES:
+        ckpt = root / fam / f"level_{level:02d}.pt"
+        if ckpt.exists() and ckpt.with_suffix(".done").exists():
+            scores[fam] = float(json.loads(ckpt.with_suffix(".json").read_text(encoding="utf-8"))["best"])
+    if not scores or (len(scores) < len(COMM_FAMILIES) and not allow_partial):
+        raise SystemExit(f"level {level}: {sorted(scores) or 'none'} of {COMM_FAMILIES} finished in {root}"
+                         + ("; --partial-teachers takes what is there" if scores else ""))
+    return root / max(scores, key=scores.__getitem__) / f"level_{level:02d}.pt", scores
+
+
+def load_teacher(ckpt: str | Path, *, device: str = "cpu", max_steps: int = 300, levels: Sequence[int] | None = None,
+                 allow_partial: bool = False) -> TeacherFactory:
+    """Stage 0.5 teachers with messages, with or without a memory, as a factory of per-episode teachers.
+
+    `ckpt` is one checkpoint, or the directory of a Stage 0.5 run (`<family>/level_NN.pt`): then every one of `levels` gets the
+    better of its two families. All are read and checked here, before a browser starts. A checkpoint that names its level is
+    refused for any other. `make.manifest` says which weights each level uses; `make.horizon(level)` is its step limit.
+    """
+    import hashlib
+
+    import torch
+    import train_teacher as tt
+
+    torch.set_num_threads(1)                               # one thread per page is enough for a small network
+    root = Path(ckpt)
+    policies: dict[int | None, Any] = {}
+    manifest: dict[str, dict[str, Any]] = {}
+
+    def read(path: Path, level: int | None, scores: dict[str, float] | None) -> None:
+        policy = tt.TeacherPolicy.from_checkpoint(path, device=device)
+        meta = policy.metadata
+        # no_comm_mlp is stored as an oracle_comm network whose metadata says that the channel was cut.
+        if not policy.comm_enabled or not meta.get("comm", True):
+            raise SystemExit(f"{path} is a teacher without messages ({meta.get('family', policy.mode)}); use oracle_comm or oracle_comm_gru")
+        if policy.obs_dim != tobs.OBS_DIM_V2:
+            raise SystemExit(f"{path} takes {policy.obs_dim} inputs, not the {tobs.OBS_DIM_V2} of the Stage 0.5 observation")
+        if level is not None and int(meta.get("level", level)) != level:
+            raise SystemExit(f"{path} was trained on level {meta['level']}, not on level {level}")
+        policies[level] = policy
+        manifest["all" if level is None else str(level)] = {
+            "path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()[:16], "mode": policy.mode,
+            "selection": scores, "temperature": meta.get("temperature"), "horizon": teacher_horizon(policy, max_steps)}
+
+    if root.is_dir():
+        if not levels:
+            raise ValueError("a directory of teachers needs the levels to read")
+        for lv in levels:
+            path, scores = _choose_checkpoint(root, assert_train_level(lv), allow_partial)
+            read(path, lv, scores)
+    else:
+        read(root, None, None)
+        own = policies[None].metadata.get("level")
+        wrong = [lv for lv in levels or () if own is not None and lv != int(own)]
+        if wrong:
+            raise SystemExit(f"{root} was trained on level {own}, not on {wrong}; give the directory with the teachers of all levels")
+
+    def policy_of(level: int) -> Any:
+        p = policies.get(level, policies.get(None))
+        if p is None:
+            raise ValueError(f"no teacher was loaded for level {level}")
+        if int(p.metadata.get("level", level)) != level:
+            raise ValueError(f"the teacher of level {p.metadata['level']} cannot play level {level}")
+        return p
+
+    def make(env: Any, conflict: cs.ConflictConfig):
+        comm = TeacherComm(env.level, se.load_sidecar(env.level), conflict)
+        fn = make_teacher_policy_fn(policy_of(env.level), env.level, conflict_cfg=conflict, max_steps=max_steps, comm=comm, env=env)
+        return fn, comm.header
+
+    make.not_for_training = any(p.metadata.get("not_for_training") for p in policies.values())
+    make.manifest = manifest
+    make.policy = policy_of
+    make.horizon = lambda level: teacher_horizon(policy_of(level), max_steps)
+    return make
+
+
+def _smoke_teacher(env: Any, _conflict: cs.ConflictConfig):
+    import live_env
+
+    return live_env.ref_action_teacher(env.level), None
+
+
+def _smoke_comm_teacher(env: Any, _conflict: cs.ConflictConfig):
+    import live_env
+
+    return live_env.ref_comm_teacher(env)
+
+
+def mark_not_for_training(samples: Sequence[dict[str, Any]]) -> None:
+    """Smoke-run rows. pack_sft.py keeps the mark and train_sft.py refuses it unless told that this is a smoke run."""
+    for s in samples:
+        s["not_for_training"] = True
+
+
+def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+
+
+def generate_dataset(
+    cfg: DataGenConfig,
+    make_teacher: TeacherFactory,
+    *,
+    teacher: str,
+    smoke: bool = False,
+    keep_failed: bool = False,
+    headless: bool = True,
+) -> dict[str, Any]:
+    """Play teacher episodes in the real game until the targets are met; writes the Stage 1 dataset to `cfg.output_dir`.
+
+    Every kept episode is written to `episodes/<id>/` as soon as it ends, and the shards are joined at the end, so a run
+    that stops half way continues when started again with the same settings (targets and page count may change).
+    Runs until both targets are met, but not beyond twice the step target if twins stay rare. Levels take turns.
+    """
+    import batch_rollout as br
+    import live_env
+
+    cfg.validate()
+    unusable = smoke or bool(getattr(make_teacher, "not_for_training", False))
+    horizon = getattr(make_teacher, "horizon", None)
+    out = ROOT / cfg.output_dir
+    ep_dir, frames = out / "episodes", out / "frames"
+    settings = {k: v for k, v in asdict(cfg).items() if k not in ("target_steps", "target_twin_pairs", "num_pages")}
+    settings = json.loads(json.dumps({**settings, "teacher": teacher, "smoke": smoke, "keep_failed": keep_failed,
+                                      "teachers": getattr(make_teacher, "manifest", None)}))
+    outside = {lv: m["temperature"] for lv, m in (getattr(make_teacher, "manifest", None) or {}).items()
+               if m["temperature"] is not None and not cfg.temp_min <= m["temperature"] <= cfg.temp_max}
+    if outside:
+        print(f"selected with another temperature than the {cfg.temp_min}-{cfg.temp_max} played here (level: temperature): {outside}", flush=True)
+    ep_dir.mkdir(parents=True, exist_ok=True)
+    run_file = out / "run.json"
+    if run_file.exists():
+        if json.loads(run_file.read_text(encoding="utf-8")) != settings:
+            raise SystemExit(f"{out} holds a run with other settings; choose another --out")
+    else:
+        run_file.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+
+    # Every episode that ended is one line here, kept or not; the line is written last.
+    log = out / "episodes.jsonl"
+    done = {r["episode"]: r for r in _read_jsonl(log)} if log.exists() else {}
+    rows = list(done.values())
+
+    def totals() -> tuple[int, int]:
+        kept = [r for r in rows if r["kept"]]
+        return sum(r["n_steps"] for r in kept), sum(r["twins"] for r in kept)
+
+    def enough() -> bool:
+        steps, twins = totals()
+        return steps >= cfg.target_steps and (twins >= cfg.target_twin_pairs or steps >= 2 * cfg.target_steps)
+
+    def jobs():
+        n = 0
+        while True:
+            lv = cfg.levels[n % len(cfg.levels)]
+            ep = f"L{lv:02d}_s{cfg.seed}_{n:06d}"
+            if ep not in done:
+                yield {"episode": ep, "level": lv, "n": n}
+            n += 1
+
+    def play(i: int, job: dict[str, Any]) -> dict[str, Any]:
+        lv, ep = job["level"], job["episode"]
+        rng = random.Random(f"{cfg.seed}/{job['n']}")
+        if smoke:                                          # the reference actions only work from the reference start
+            conflict, jitter = cs.ConflictConfig(level=lv), (0.0, 0.0)
+        else:
+            conflict = sample_conflict_config(lv, cfg, rng)
+            jitter = tuple(rng.uniform(-cfg.jitter_px, cfg.jitter_px) for _ in range(2))
+        env = pool.open(i, lv, br.level_seed(lv), conflict=conflict, jitter_px=jitter)
+        teacher_fn, header_fn = make_teacher(env, conflict)
+        cap = horizon(lv) if horizon else DEFAULT_MAX_STEPS
+        ep_cfg = replace(cfg, max_steps_per_ep=min(cap, cfg.max_steps_per_ep or cap) if horizon else cfg.max_steps_per_ep)
+        shutil.rmtree(frames / ep, ignore_errors=True)     # left by an interrupted run
+        res = collect_episode_from_env(
+            env, teacher_fn, episode=ep, sidecar=se.load_sidecar(lv), frames_dir=frames / ep, cfg=ep_cfg,
+            seed=rng.randrange(2**31), conflict=conflict_meta(conflict), comm_header_fn=header_fn)
+        kept = keep_failed or res["outcome"] == "success"
+        twins = [tw for tw in res["twins"] if tw.action_diverged]
+        if kept:
+            if smoke:
+                for s in res["samples"]:
+                    s["source"] = "smoke_ref"
+            if unusable:
+                for rows_ in (res["samples"], *(b for tw in twins for b in (tw.samples_a, tw.samples_b))):
+                    mark_not_for_training(rows_)
+            write_dataset_shards(ep_dir / ep, res["samples"], twins, cfg=cfg)
+        else:
+            shutil.rmtree(frames / ep, ignore_errors=True)
+        return {"episode": ep, "level": lv, "outcome": res["outcome"], "kept": kept, "n_steps": res["n_steps"],
+                "twins": len(twins) if kept else 0, "twins_same_actions": len(res["twins"]) - len(twins),
+                "messages": sum(1 for s in res["samples"] if s["msg"]), "conflict": conflict_meta(conflict),
+                "jitter_px": [round(x, 2) for x in jitter]}
+
+    t0 = time.time()
+
+    def on_result(_job: dict[str, Any], row: dict[str, Any]) -> bool:
+        rows.append(row)
+        with log.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+        steps, twins = totals()
+        print(f"[{time.time() - t0:6.0f}s] {row['episode']} {row['outcome']} {row['n_steps']} steps, {row['twins']} twins | "
+              f"kept {steps}/{cfg.target_steps} steps, {twins}/{cfg.target_twin_pairs} twins", flush=True)
+        if len(rows) >= max(50, 3 * len(cfg.levels)) and not steps:
+            raise SystemExit(f"none of {len(rows)} episodes succeeded: is this teacher trained? (--keep-failed keeps them)")
+        return enough()
+
+    failed = 0
+    if not enough():
+        with live_env.LivePool(cfg.num_pages, headless=headless) as pool:
+            failed = pool.run(jobs(), play, on_result)
+    return _join_episodes(out, rows, cfg, failed_loads=failed, smoke=unusable)
+
+
+def conflict_meta(c: cs.ConflictConfig) -> dict[str, Any]:
+    """The `conflict` field of a sample."""
+    return {"mechanism": c.mechanism, "tau_priv": max(c.private_delay_fb, c.private_delay_wg), "delayed_role": c.delayed_role,
+            "theta": c.phase_theta if c.mechanism == "mech2" else None, "flip_groups": list(c.flip_groups)}
+
+
+def _join_episodes(out: Path, rows: list[dict[str, Any]], cfg: DataGenConfig, *, failed_loads: int, smoke: bool) -> dict[str, Any]:
+    """Concatenate the shards of all kept episodes, in episode order, and add up their summaries."""
+    kept = sorted((r for r in rows if r["kept"]), key=lambda r: r["episode"])
+    parts = [out / "episodes" / r["episode"] for r in kept]
+    for name in ("stage1_main.jsonl", "stage1_twins.jsonl", "twins_manifest.jsonl"):
+        with (out / name).open("w", encoding="utf-8") as f:
+            for p in parts:
+                f.write((p / name).read_text(encoding="utf-8"))
+    sums = [json.loads((p / "summary.json").read_text(encoding="utf-8")) for p in parts]
+    n = sum(s["main_samples"] for s in sums)
+    outcomes: dict[str, int] = {}
+    for r in rows:
+        outcomes[r["outcome"]] = outcomes.get(r["outcome"], 0) + 1
+    summary = {
+        "schema_version": "v3.1",
+        "not_for_training": smoke,
+        "episodes_played": len(rows),
+        "episodes_kept": len(kept),
+        "outcomes": outcomes,
+        "failed_loads": failed_loads,
+        "env_steps": sum(r["n_steps"] for r in kept),
+        "target_steps": cfg.target_steps,
+        "main_samples": n,
+        "twin_pairs": sum(s["twin_pairs"] for s in sums),
+        "target_twin_pairs": cfg.target_twin_pairs,
+        "twins_dropped_same_actions": sum(r["twins_same_actions"] for r in rows),
+        "twin_samples": sum(s["twin_samples"] for s in sums),
+        "levels": sorted({lv for s in sums for lv in s["levels"]}),
+        "holdout_touched": 0,
+        "cot_ccg10_aligned_rate": round(sum(s["cot_ccg10_aligned_rate"] * s["main_samples"] for s in sums) / max(1, n), 6),
+        "airborne_go_q_rate": round(sum(s["airborne_go_q_rate"] * s["main_samples"] for s in sums) / max(1, n), 6),
+        "msg_tier_counts": {t: sum(s["msg_tier_counts"][t] for s in sums) for t in MSG_TIERS},
+        "silent_negatives": sum(s["silent_negatives"] for s in sums),
+        "config": asdict(cfg),
+    }
+    (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    return summary
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--teacher-ckpt", help="path to frozen Stage 0.5 privileged teacher checkpoint")
+    ap.add_argument("--teacher-ckpt", help=TEACHER_HELP)
+    ap.add_argument("--partial-teachers", action="store_true", help=PARTIAL_HELP)
     ap.add_argument("--levels", type=int, nargs="*", default=list(TRAIN_LEVELS))
     ap.add_argument("--target-steps", type=int, default=250_000)
     ap.add_argument("--target-twins", type=int, default=6_000)
@@ -1578,6 +1963,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--temp-max", type=float, default=DEFAULT_TEMP_RANGE[1])
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default="results/sft/v3_stage1")
+    ap.add_argument("--max-steps", type=int, help="step cap of an episode; by default, and at most, what the teacher was trained with")
+    ap.add_argument("--device", default="cpu", help="device of the teacher network")
+    ap.add_argument("--keep-failed", action="store_true", help="keep episodes that ended in death or at the step cap")
+    ap.add_argument("--smoke-ref", action="store_true",
+                    help="no teacher: replay the Stage 0 reference episodes to test the pipeline; NOT training data")
+    ap.add_argument("--smoke-ref-comm", action="store_true",
+                    help="as --smoke-ref, but the roles ask each other for help, so that there are messages and twins")
     ap.add_argument("--dry-run", action="store_true", help="validate config, holdout guard, and teacher wiring only")
     a = ap.parse_args(argv)
 
@@ -1586,6 +1978,7 @@ def main(argv: list[str] | None = None) -> int:
         target_steps=a.target_steps,
         target_twin_pairs=a.target_twins,
         num_pages=a.pages,
+        max_steps_per_ep=a.max_steps,
         jitter_px=a.jitter_px,
         delta_safe=a.delta_safe,
         temp_min=a.temp_min,
@@ -1599,12 +1992,16 @@ def main(argv: list[str] | None = None) -> int:
                           "target_steps": cfg.target_steps, "target_twin_pairs": cfg.target_twin_pairs}, indent=2))
         return 0
 
-    if not a.teacher_ckpt:
-        raise SystemExit("--teacher-ckpt is required unless --dry-run is set")
-    tt = _try_import("train_teacher")
-    if tt is None or not hasattr(tt, "TeacherPolicy"):
-        raise SystemExit("train_teacher.TeacherPolicy not available; run Stage 0.5 first")
-    print(f"Loaded Stage 1 DataGenConfig for {len(cfg.levels)} train levels -> {cfg.output_dir}", flush=True)
+    if a.smoke_ref or a.smoke_ref_comm:
+        make_teacher = _smoke_comm_teacher if a.smoke_ref_comm else _smoke_teacher
+    elif a.teacher_ckpt:
+        make_teacher = load_teacher(a.teacher_ckpt, device=a.device, max_steps=cfg.max_steps_per_ep or DEFAULT_MAX_STEPS,
+                                    levels=cfg.levels, allow_partial=a.partial_teachers)
+    else:
+        raise SystemExit("--teacher-ckpt is required (or --smoke-ref to test the pipeline without a teacher)")
+    summary = generate_dataset(cfg, make_teacher, smoke=a.smoke_ref or a.smoke_ref_comm, keep_failed=a.keep_failed,
+                               teacher="reference replay with messages" if a.smoke_ref_comm else str(a.teacher_ckpt or "reference replay"))
+    print(json.dumps(summary, indent=2))
     return 0
 
 

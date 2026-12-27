@@ -163,6 +163,19 @@ class Stage0Engine(unittest.TestCase):
                 self.assertEqual(r["first"], r["last"])                      # every number of every frame
                 self.assertEqual(r["left"], [])
 
+    def test_a_load_navigates_once(self):
+        """gameAPI.init used to reload the page by itself after every load, which could interrupt the next page.goto."""
+        async def navigations():
+            seen = []
+            async with br.RolloutPool(1) as pool:
+                pool.on_request = lambda q: q.is_navigation_request() and seen.append(q.url)
+                for level in (12, 6):                                        # the first load of a browser, then a reload
+                    await pool.load(0, level)
+                return seen, pool.pages[0].url
+        seen, url = self.go(navigations())
+        self.assertEqual([u.split("?")[1] for u in seen], [f"level={lv}&sema_seed={br.level_seed(lv)}&sema_clock=fixed" for lv in (12, 6)])
+        self.assertEqual(url, seen[-1])
+
     def test_holdout_levels_are_refused(self):
         for level in v.se.HOLDOUT:
             with self.assertRaises(PermissionError):

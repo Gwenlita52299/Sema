@@ -29,6 +29,7 @@ import conflict_scenarios as cs  # noqa: E402
 import critic_ccg as ccg_critic  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
 import eval_matrix as em  # noqa: E402
+import prompt_contract as pc  # noqa: E402
 import rl_grpo as rg  # noqa: E402
 import sidecar_events as se  # noqa: E402
 import train_grpo as tg  # noqa: E402
@@ -218,9 +219,10 @@ def test_event_truncation_and_paired_crn_voi():
 def test_stage25_offline_calibration_gate_pass_and_fail():
     rng = random.Random(7)
     events: list[voi.CalibrationEvent] = []
-    # Construct 30 realistic events with K=4 CRN pairs where H=8 is too short (delayed effect at step 14),
-    # while H=32 / tau_event accurately captures Delta J_inf (sign acc >= 85%, rho >= 0.75)
-    for i in range(30):
+    # Construct realistic events with K=4 CRN pairs where H=8 is too short (delayed effect at step 14),
+    # while H=32 / tau_event accurately captures Delta J_inf (sign acc >= 85%, rho >= 0.75).
+    # Five per episode; 48 episodes on 12 levels give the verdict, 6 others select H*.
+    for i in range(270):
         true_gain = rng.uniform(-2.0, 3.0)
         if abs(true_gain) < 0.25:
             true_gain = 1.0 if i % 2 == 0 else -1.0
@@ -240,13 +242,14 @@ def test_stage25_offline_calibration_gate_pass_and_fail():
             delivs.append(voi.BranchRollout(seed=seed_k, rewards=r_d, values=v_d, dones=[False] * 40, tau_event=22))
             drops.append(voi.BranchRollout(seed=seed_k, rewards=r_p, values=v_p, dones=[False] * 40, tau_event=22))
         events.append(voi.CalibrationEvent(
-            event_id=f"ev_{i}", level=5, sender="wg", emit_step=20,
+            event_id=f"ep{i // 5}/{i % 5:04d}/wg", level=cs.TRAIN_LEVELS[i // 5 % 12], sender="wg", emit_step=20,
             msg_text="NEED blue platform @4,6", deliver_branches=delivs, drop_branches=drops,
             delta_j_inf=true_gain, mech_completed_gain=(true_gain > 0),
         ))
 
-    res = voi.run_offline_calibration_gate(events, cfg=voi.VoIConfig(gamma=0.99))
-    assert res.passed is True
+    events, select = events[:240], events[240:]
+    res = voi.run_offline_calibration_gate(events, select_events=select, cfg=voi.VoIConfig(gamma=0.99))
+    assert res.passed is True and res.status == "passed"
     assert set(res.per_horizon.keys()) == {"8", "32", "64", "tau_event"}
     assert res.per_horizon["32"].sign_accuracy >= 0.85
     assert res.per_horizon["32"].spearman_rho >= 0.75
@@ -262,8 +265,12 @@ def test_stage25_offline_calibration_gate_pass_and_fail():
         )
         for e in events
     ]
-    bad_res = voi.run_offline_calibration_gate(bad_events, cfg=voi.VoIConfig(gamma=0.99))
-    assert bad_res.passed is False
+    bad_res = voi.run_offline_calibration_gate(bad_events, select_events=select, cfg=voi.VoIConfig(gamma=0.99))
+    assert bad_res.passed is False and bad_res.status == "failed"
+
+    # The same good events, but too few of them: no verdict either way
+    few = voi.run_offline_calibration_gate(events[:30], select_events=select, cfg=voi.VoIConfig(gamma=0.99))
+    assert few.passed is None and few.status == "insufficient" and few.per_horizon["32"].passes_gate is None
 
 
 def test_stage3_online_voi_short_circuit_fork_cap_control_variate_and_overhead():
@@ -637,10 +644,12 @@ def test_behavior_metrics_mech_validator_and_silent_control_audits():
 
 
 def test_stage4_oral_matrix_plan_ccr_cross_seed_pareto_and_report(tmp_path):
-    # 1. Exact 8 baselines x 2 mechanisms x 3 seeds x 8 holdout levels = 384 specs
+    # 1. Exact 7 baselines x 2 mechanisms x 3 seeds x 8 holdout levels = 336 specs: oracle_comm is for training levels only,
+    #    where the plan has all 8 baselines.
     plan = em.build_oral_matrix_plan()
-    assert len(plan) == 8 * 2 * 3 * 8
-    assert {s.baseline for s in plan} == set(em.ORAL_BASELINES)
+    assert len(plan) == 7 * 2 * 3 * 8
+    assert {s.baseline for s in plan} == set(em.ORAL_BASELINES) - {"oracle_comm"}
+    assert {s.baseline for s in em.build_oral_matrix_plan(levels=[5], allow_holdout=False)} == set(em.ORAL_BASELINES)
     assert {s.mechanism for s in plan} == {"mech1", "mech2"}
     assert {s.seed for s in plan} == {0, 1, 2}
     assert {s.level for s in plan} == set(cs.HOLDOUT_LEVELS)
@@ -650,7 +659,6 @@ def test_stage4_oral_matrix_plan_ccr_cross_seed_pareto_and_report(tmp_path):
 
     # 2. Synthetic full Oral matrix run via run_matrix_eval
     sr_by_baseline = {
-        "oracle_comm": 0.95,
         "sema": 0.88,
         "sft_dagger": 0.65,
         "frozen_comm_rule_rl": 0.55,
@@ -686,7 +694,7 @@ def test_stage4_oral_matrix_plan_ccr_cross_seed_pareto_and_report(tmp_path):
         )
 
     main_records = em.run_matrix_eval(fake_runner)
-    assert len(main_records) == 384
+    assert len(main_records) == 336
 
     # 3. 3x3 cross-seed pairing records
     cs_records = []
@@ -725,7 +733,8 @@ def test_stage4_oral_matrix_plan_ccr_cross_seed_pareto_and_report(tmp_path):
     )
 
     assert summary["oral_gate_verdict"]["all_oral_gates_passed"] is True
-    assert summary["main_matrix"]["cells"]["mech1"]["sema"]["ccr"] > 0.7
+    assert summary["main_matrix"]["cells"]["mech1"]["sema"]["ccr"] == "not measured"
+    assert "ccr" in summary["not_measured"] and "oracle_comm" not in summary["main_matrix"]["baselines"]
     assert summary["cross_seed_matrix"]["passes_no_degradation"] is True
     assert summary["rate_distortion_pareto"]["n_pareto_optimal"] >= 4
     assert summary["grounding_and_silent_audit"]["passes_false_done_release_gate"] is True
@@ -761,7 +770,8 @@ def test_stage25_offline_gate_rescores_branch_values_after_critic_calibration():
 
     # Payoff occurs at step 15 (past H=8), so at H=8 VoI_8 depends ENTIRELY on terminal bootstrap value V_phi(s_tilde_8).
     # Initial branch.values are intentionally inverted (-true_gain) -> MUST FAIL without critic calibration/rescoring.
-    for i in range(28):
+    # The first 28 are for the critic, the others give the verdict.
+    for i in range(28 + 240):
         gain = rng.uniform(-2.5, 2.5)
         if abs(gain) < 0.4:
             gain = 1.2 if i % 2 == 0 else -1.2
@@ -793,20 +803,21 @@ def test_stage25_offline_gate_rescores_branch_values_after_critic_calibration():
                 tau_event=8, s_tilde_start=s_p_step.copy(), s_tilde_steps=st_p,
             ))
         events.append(voi.CalibrationEvent(
-            event_id=f"cal_{i}", level=5, sender="wg", emit_step=10,
+            event_id=f"cal{i // 4}/{i % 4:04d}/wg", level=5 if i < 28 else cs.TRAIN_LEVELS[i // 4 % 12], sender="wg", emit_step=10,
             msg_text="NEED blue platform @4,6", deliver_branches=delivs, drop_branches=drops,
             delta_j_inf=gain, s_tilde_deliver=s_d_step, s_tilde_drop=s_p_step,
         ))
 
     cfg_h8 = voi.VoIConfig(horizons=(8,), gamma=0.99)
     # Without calibration, inverted values fail gate completely
+    fit, events = events[:28], events[28:]
     res_uncal = voi.run_offline_calibration_gate(events, cfg=cfg_h8, critic=critic, calibrate_critic_steps=0)
     assert res_uncal.passed is False
     assert res_uncal.per_horizon["8"].sign_accuracy < 0.2
 
     # With calibration, V_phi learns the future return AND re-scores branch.values from s_tilde_steps -> gate PASSES!
     res_cal = voi.run_offline_calibration_gate(
-        events, cfg=cfg_h8, critic=critic, calibrate_critic_steps=160, critic_lr=5e-3,
+        events, fit_events=fit, cfg=cfg_h8, critic=critic, calibrate_critic_steps=160, critic_lr=5e-3,
     )
     assert res_cal.critic_calibrated is True
     assert res_cal.passed is True
@@ -924,10 +935,14 @@ def test_train_grpo_ctde_ccg_end_to_end_wiring(tmp_path, monkeypatch):
     monkeypatch.setattr(rg.OtherPlayPartnerPool, "sample_partner", spy_partner)
 
     out_dir = tmp_path / "ctde_run"
+    sft = tmp_path / "sft"                                 # the checkpoint has to say that it was trained with the v3.1 prompt
+    sft.mkdir()
+    pc.write(sft, pc.V31)
     cfg = tg.load_config(
         ROOT / "configs/rl/ctde_ccg_v3.json",
         {
-            "output_dir": str(out_dir),
+            "output_dir": str(out_dir), "model": str(sft), "ref_model": str(sft), "frozen_sft_partner": str(sft),
+            "rollout_env": "eval",                         # the rollouts are made up here; tests/test_stage3.py has real ones
             "device": "cpu",
             "bf16_autocast": False,
             "gradient_checkpointing": False,
@@ -954,4 +969,6 @@ def test_train_grpo_ctde_ccg_end_to_end_wiring(tmp_path, monkeypatch):
     # Verify checkpoint grpo_state.json records kl_betas
     st = json.loads((out_dir / "checkpoint-iter-0001" / "grpo_state.json").read_text())
     assert set(st["kl_betas"].keys()) == {"act", "gate", "msg"}
+    assert (st["terminal_potential"], st["prompt_style"], st["hist_actions"], st["history"]) == ("zero", "v3", "full", 1)
+    assert pc.read(out_dir / "checkpoint-iter-0001") == pc.V31
 

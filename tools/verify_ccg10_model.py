@@ -66,7 +66,7 @@ def main(argv=None) -> int:
     eos = [tok.convert_tokens_to_ids(s) for s in ("<|im_end|>", "<|endoftext|>")]
 
     def inputs_for(image, tail: str):
-        msgs = [{"role": "system", "content": [{"type": "text", "text": sf.system_prompt("wg", a.level, False)}]},
+        msgs = [{"role": "system", "content": [{"type": "text", "text": sf.system_prompt("wg", a.level, False, style="full")}]},
                 {"role": "user", "content": [{"type": "text", "text": sf.USER_TURN_TEXT},
                                              {"type": "image", "image": image}]},
                 {"role": "assistant", "content": [{"type": "text", "text": tail}]}]

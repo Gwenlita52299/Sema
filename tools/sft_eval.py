@@ -29,6 +29,7 @@ import ccg10  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import gen_teacher_data as gtd  # noqa: E402
 import mech_validator as mv  # noqa: E402
+import prompt_contract as pc  # noqa: E402
 import sema_format as sf  # noqa: E402
 
 SLICES = ("start", "hazard", "hazard_jump", "transition", "change", "msg", "counterfactual", "silent_neg", "steady")
@@ -565,16 +566,42 @@ def summary_table(path: Path) -> str:
     return head + rows
 
 
+def score_checkpoint(model_dir: str, eval_sets: dict[str, list[dict]], out: Path, device: str, dtype: str,
+                     max_new: int) -> dict:
+    """What the training callback measures, for a saved checkpoint. Returns the line added to `<out>/eval_slices.jsonl`."""
+    from types import SimpleNamespace
+
+    import torch
+    import train_sft as ts
+    from transformers import AutoModelForImageTextToText, AutoProcessor
+
+    processor = AutoProcessor.from_pretrained(model_dir)
+    model = AutoModelForImageTextToText.from_pretrained(model_dir, dtype=getattr(torch, dtype)).to(device).eval()
+    labeller = ts.Labeller(processor.tokenizer, True, action_space="ccg10")
+    out.mkdir(parents=True, exist_ok=True)
+    cb = make_callback(eval_sets, ts.SFTDataset, processor, labeller, sf.IMAGE_HEIGHT, out, 0, max_new)
+    cb.final(model, SimpleNamespace(global_step=0, epoch=None))
+    return json.loads((out / "eval_slices.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+
+
 if __name__ == "__main__":
     import argparse
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description="Show the held-out split of an SFT jsonl; with --model, score a checkpoint on it.")
     ap.add_argument("data")
     ap.add_argument("--levels", default="1,2,3,4,5,6,7,8")
     ap.add_argument("--heldout", type=int, default=1)
     ap.add_argument("--per-slice", type=int, default=48)
+    ap.add_argument("--model", help="v3.1 checkpoint to score (one history turn, as it is served)")
+    ap.add_argument("--device", default="cpu")
+    ap.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float16", "float32"])
+    ap.add_argument("--prompt-style", choices=("full", "compact", "v3"), default=pc.V31["prompt_style"], help="as in training")
+    pc.add_unchecked_flag(ap)
+    ap.add_argument("--max-new-tokens", type=int, default=96)
+    ap.add_argument("--out", type=Path, help="with --model: where eval_slices.jsonl goes")
     a = ap.parse_args()
     rows = [json.loads(l) for l in open(a.data) if l.strip()]
-    tr, ho = split_rows(rows, [int(x) for x in a.levels.split(",")], a.heldout)
+    rows = [dict(r, prompt_style=a.prompt_style) for r in rows]
+    tr, ho = split_rows(rows, [int(x) for x in a.levels.split(",")], a.heldout, enforce_no_holdout_levels=bool(a.model))
     ev = pick_eval(ho, a.per_slice)
     cnt = defaultdict(int)
     for r in ev:
@@ -588,3 +615,10 @@ if __name__ == "__main__":
         "eval_rows": len(ev),
         "eval_slices": dict(cnt),
     }, indent=1))
+    if a.model:
+        if not a.out:
+            ap.error("--model needs --out")
+        pc.check_checkpoint(a.model, pc.contract(a.prompt_style, True, 1, "dual"), unchecked=a.unchecked_prompt)
+        sets = {"train": pick_eval(tr, a.per_slice), "heldout": ev}
+        print(json.dumps(score_checkpoint(a.model, {k: v for k, v in sets.items() if v}, a.out, a.device, a.dtype,
+                                          a.max_new_tokens), indent=1))

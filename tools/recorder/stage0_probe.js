@@ -67,7 +67,7 @@
 
   function terminal(s) {
     if (s.pers1.dying || s.pers2.dying) return "death";
-    return s.ended && s.door1.isUp && s.door2.isUp ? "success" : null;
+    return s.ended ? "success" : null;                     // ended is set in the frame in which both doors are up; a door may sink again within that same frame
   }
 
   // Normal frames, one by one. steps: [[fb, wg], ...] CCG-10 ids, or lists of 6 key bits. Stops after the terminal step.

@@ -37,6 +37,7 @@ from transformers import AutoModelForImageTextToText, AutoProcessor, LogitsProce
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ccg10  # noqa: E402
+import prompt_contract as pc  # noqa: E402
 from action_grammar import ActionGrammar, make_logits_processor  # noqa: E402
 
 EOS_STRINGS = ("<|im_end|>", "<|endoftext|>")
@@ -76,12 +77,13 @@ def _convert_messages(messages: list[dict]) -> list[dict]:
 
 @app.get("/v1/models")
 def models():
-    return {"object": "list", "data": [{"id": STATE["served_name"], "object": "model", "owned_by": "local"}]}
+    return {"object": "list", "data": [{"id": STATE["served_name"], "object": "model", "owned_by": "local", "root": STATE.get("path"),
+                                        "sema_prompt": STATE.get("sema_prompt")}]}
 
 
 @app.get("/health")
 def health():
-    return {"ok": True}
+    return {"ok": True, "sema_prompt": STATE.get("sema_prompt")}
 
 
 @app.post("/v1/chat/completions")
@@ -134,6 +136,7 @@ def _generate_ccg10(inputs, tok, body: dict, eos_ids: list[int], stop_strs: list
         return any(tok.decode(new_ids[-32:], skip_special_tokens=False).endswith(s) for s in stop_strs)
 
     return ccg10.generate_ccg10(STATE["model"], inputs, gate, think_end, eos_ids, temperature=temperature,
+                                close_think=bool(STATE.get("close_think")),
                                 max_new_tokens=max_new, seed=body.get("seed"), score_hook=score_hook, stop_fn=stop_fn,
                                 jump_ahead=bool(body.get("jump_ahead", True)))
 
@@ -215,7 +218,8 @@ def _generate(body: dict) -> dict:
                 text = text[: -len(s)]
 
     if STATE["verbose"]:
-        print(f"[serve] {prompt_len} prompt tok, {len(new_ids)} new tok, {dt:.1f}s, finish={finish}", flush=True)
+        print(f"[serve] {prompt_len} prompt tok, {len(new_ids)} new tok, {dt:.1f}s, finish={finish}"
+              f"{', reasoning cut' if ccg10_stats and ccg10_stats['think_closed'] else ''}", flush=True)
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
         "object": "chat.completion",
@@ -239,6 +243,9 @@ def main() -> None:
     ap.add_argument("--action-keys", default="", help="comma-separated model-space keys for the action mask, e.g. W,A,D")
     ap.add_argument("--ccg10", action="store_true",
                     help="default action space = the 10 CCG-10 actions with jump-ahead decoding (tools/ccg10.py)")
+    ap.add_argument("--close-think", action="store_true",
+                    help="with --ccg10: end a reasoning that would use up max_tokens, so that every answer has an action. "
+                         "Not for RL rollouts: that </think> is not sampled")
     ap.add_argument("--ccg10-separator", choices=ccg10.SEPARATORS, default="optional",
                     help="blank line between </think> and the action: model's choice, always (SFT format) or never")
     args = ap.parse_args()
@@ -272,7 +279,10 @@ def main() -> None:
               flush=True)
     STATE.update(processor=processor, model=model, served_name=args.served_model_name,
                  eos_ids=eos_ids, verbose=not args.quiet, grammar=grammar, ccg10=args.ccg10,
-                 ccg10_separator=args.ccg10_separator)
+                 ccg10_separator=args.ccg10_separator, close_think=args.close_think,
+                 path=str(Path(args.model).resolve()), sema_prompt=pc.read(args.model))
+    # The messages come ready made, so the clients compare; see prompt_contract.check_server.
+    print(f"[serve] trained with prompt {STATE['sema_prompt'] or '(the checkpoint does not say)'}", flush=True)
     if args.ccg10:
         _ccg10_gate()
         print(f"[serve] CCG-10 on: {STATE['ccg10_gate'][0].trie.verify_structure()}", flush=True)

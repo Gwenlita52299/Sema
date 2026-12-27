@@ -1,0 +1,72 @@
+"""The prompt of SEMA v3.1, and the check that a model is asked with the prompt it was trained on.
+
+SFT, DAgger, evaluation, serving, RL and Stage 4 all use `V31`: system prompt "v3", one past turn that carries its action,
+message and reasoning, two views per turn. train_sft.py and train_grpo.py write what they trained with into the checkpoint
+(`sema_prompt.json`); serve_gamescaling_mps.py passes it on in /v1/models. Whoever asks a model compares that with what it is
+about to send. A difference is an error, and so is a checkpoint that does not say: `unchecked` is for base weights and for
+checkpoints from before this file.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+V31: dict[str, Any] = {"prompt_style": "v3", "hist_actions": "full", "history": 1, "vision_mode": "dual"}
+FILE = "sema_prompt.json"
+
+
+class PromptMismatch(ValueError):
+    """A model would see another prompt than in training."""
+
+
+def contract(prompt_style: str, hist_actions: str | bool, history: int, vision_mode: str) -> dict[str, Any]:
+    if isinstance(hist_actions, bool):
+        hist_actions = "full" if hist_actions else "none"
+    return {"prompt_style": prompt_style, "hist_actions": hist_actions, "history": int(history), "vision_mode": vision_mode}
+
+
+def compare(trained: dict[str, Any] | None, asked: dict[str, Any], where: str, *, unchecked: bool = False) -> None:
+    """Raises PromptMismatch unless a model trained with `trained` may be asked with `asked`."""
+    if trained is None:
+        if not unchecked:
+            raise PromptMismatch(f"{where} does not say which prompt it was trained with ({FILE} is missing); asked with {asked}. "
+                                 "If that is known to be right, say so: --unchecked-prompt, or prompt_unchecked in a config")
+        print(f"[prompt] WARNING: {where} does not say which prompt it was trained with; asked with {asked}", flush=True)
+        return
+    bad = {k: (trained.get(k), v) for k, v in asked.items() if trained.get(k) != v}
+    if bad:                                                # `unchecked` does not excuse a difference that is known
+        raise PromptMismatch(f"{where}: " + ", ".join(f"{k} was {a!r} in training, is {b!r} now" for k, (a, b) in bad.items()))
+
+
+def require_v31(asked: dict[str, Any], where: str) -> None:
+    compare(V31, asked, f"{where} (the v3.1 prompt)")
+
+
+def write(ckpt: Path, trained: dict[str, Any]) -> None:
+    (Path(ckpt) / FILE).write_text(json.dumps(trained, indent=1) + "\n", encoding="utf-8")
+
+
+def read(ckpt: str | Path) -> dict[str, Any] | None:
+    f = Path(ckpt) / FILE
+    return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
+
+
+def check_checkpoint(ckpt: str | Path, asked: dict[str, Any], *, unchecked: bool = False) -> None:
+    compare(read(ckpt), asked, str(ckpt), unchecked=unchecked)
+
+
+def check_server(base_url: str, asked: dict[str, Any], *, unchecked: bool = False) -> None:
+    """Our server says it in /v1/models. vLLM gives the path of the model there (`root`), which is read if it is on this machine."""
+    import requests
+
+    url = base_url.rstrip("/") + "/models"
+    r = requests.get(url, timeout=30)
+    r.raise_for_status()
+    m = (r.json().get("data") or [{}])[0]
+    compare(m.get("sema_prompt") or read(m.get("root") or ""), asked, f"the model behind {base_url}", unchecked=unchecked)
+
+
+def add_unchecked_flag(ap: Any) -> None:
+    ap.add_argument("--unchecked-prompt", action="store_true",
+                    help="ask a model that does not say which prompt it was trained with (base weights, old checkpoints)")

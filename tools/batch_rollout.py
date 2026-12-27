@@ -31,6 +31,9 @@ OBS_DIM_V2, N_ACT, N_COMM = 384, 10, 6                    # observation version 
 COMM_PRIMITIVES: tuple[str, ...] = ("NONE", "NEED", "HOLD", "READY", "RELEASE", "ACK")
 N_WEIGHTS = OBS_DIM * HIDDEN + HIDDEN + HIDDEN * HIDDEN + HIDDEN + HIDDEN * OUT + OUT
 N_WEIGHTS_V2 = OBS_DIM_V2 * HIDDEN + HIDDEN + HIDDEN * HIDDEN + HIDDEN + HIDDEN * OUT + OUT
+GRU_HIDDEN = 128                                           # no-communication teacher, observation version 2 + elapsed time
+N_WEIGHTS_GRU = ((OBS_DIM_V2 + 1) * HIDDEN + HIDDEN + HIDDEN * GRU_HIDDEN + GRU_HIDDEN
+                 + 2 * (GRU_HIDDEN * 3 * GRU_HIDDEN + 3 * GRU_HIDDEN) + GRU_HIDDEN * N_ACT + N_ACT)
 STEP_FRAMES = 12
 
 
@@ -95,6 +98,8 @@ def decode(ep: dict, obs_dim: int | None = None) -> dict:
         out["obs"] = raw.reshape(ep["steps"], 2, inferred)
     if "commActions" in ep:
         out["commActions"] = arr("commActions", np.uint8, 2)
+    if "travel" in ep:
+        out["travel"] = np.frombuffer(base64.b64decode(ep["travel"]), dtype=np.float32).reshape(ep["steps"], len(ep["dev0"]))
     if "commLogp" in ep:
         out["commLogp"] = arr("commLogp", np.float32, 2)
     return out

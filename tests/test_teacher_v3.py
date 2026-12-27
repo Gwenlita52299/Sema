@@ -157,10 +157,42 @@ class TestDAGPBRS(unittest.TestCase):
         self.assertAlmostEqual(pbrs.potential(s_d1) - pbrs.potential(s_base), pbrs.config.w_door * 0.5, places=6)
         self.assertAlmostEqual(pbrs.potential(s_d2) - pbrs.potential(s_base), pbrs.config.w_door * 0.5, places=6)
 
-        rew_win = pbrs.team_reward(s_base, s_d1, won=True, died=False)
-        rew_die = pbrs.team_reward(s_base, s_base, won=False, died=True)
-        self.assertGreater(rew_win["r_team"], pbrs.config.r_win - 0.5)
-        self.assertLess(rew_die["r_team"], -pbrs.config.c_death + 0.5)
+        # Phi = 0 where the episode ends (the default): the last step takes back all of Phi(s_t), gamma * 0 - Phi(s_t), and what
+        # the end state itself is worth (s_d1 or s_base) does not enter.
+        phi = pbrs.potential(s_base)
+        self.assertGreater(abs(phi), 1.0)
+        for end in (s_base, s_d1):
+            rew_win = pbrs.team_reward(s_base, end, won=True, died=False)
+            rew_die = pbrs.team_reward(s_base, end, won=False, died=True)
+            self.assertAlmostEqual(rew_win["r_team"], pbrs.config.r_win - phi - pbrs.config.c_step, places=9)
+            self.assertAlmostEqual(rew_die["r_team"], -pbrs.config.c_death - phi - pbrs.config.c_step, places=9)
+
+        # "keep": the last step is shaped like any other, so win and death stay within half a point of their rewards.
+        keep = dp.get_dag_pbrs(6, dp.DAGPBRSConfig(terminal_potential="keep"))
+        self.assertGreater(keep.team_reward(s_base, s_d1, won=True, died=False)["r_team"], keep.config.r_win - 0.5)
+        self.assertLess(keep.team_reward(s_base, s_base, won=False, died=True)["r_team"], -keep.config.c_death + 0.5)
+
+    def test_shaping_of_a_finished_episode_does_not_depend_on_how_it_went(self):
+        """Policy invariance: the discounted shaping sums to -Phi(s_0), whatever was cleared and however long it took."""
+        pbrs = dp.get_dag_pbrs(5)
+        sp = pbrs.sidecar["spawn"]
+        start = dp.DAGState(fb_pos=tuple(sp["fb"]), wg_pos=tuple(sp["wg"]))
+        far = dp.DAGState(fb_pos=start.fb_pos, wg_pos=start.wg_pos, cleared_nodes=frozenset(pbrs.skeleton.nodes_by_id))
+        self.assertGreater(pbrs.potential(far), pbrs.config.c_death)
+        for end in ("won", "died"):
+            for last in (start, far):
+                for n in (1, 5, 50):
+                    path = [start] + [last] * n
+                    total = sum(pbrs.config.gamma ** t * pbrs.team_reward(path[t], path[t + 1], **{end: t == n - 1})["r_shape"]
+                                for t in range(n))
+                    self.assertAlmostEqual(total, -pbrs.potential(start), places=6)
+        # The step limit is not an end of the level.
+        self.assertGreater(pbrs.team_reward(far, far)["phi_tp1"], 0.0)
+
+        # "keep" is the counter-example: the end state stays in the return.
+        keep = dp.get_dag_pbrs(5, dp.DAGPBRSConfig(terminal_potential="keep"))
+        total = keep.team_reward(start, far, died=True)["r_shape"]
+        self.assertAlmostEqual(total + keep.potential(start), keep.config.gamma * keep.potential(far), places=6)
 
 
 # ------------------------------------------------------------------ 2. Information-Shielded Obs & Safety Mask
@@ -225,6 +257,15 @@ class TestTeacherObs(unittest.TestCase):
         # Device 1 (far, dist > 900px > 192px) visible in clear, strictly zeroed in fog
         self.assertGreater(float(np.abs(obs_clear[225:232]).sum()), 0.0)
         self.assertEqual(float(np.abs(obs_fog[225:232]).sum()), 0.0)
+        # With a memory: what was seen stays known when the fog hides it, what was never seen stays unknown
+        memory: dict = {}
+        see = lambda xy, on, mem: to._visible_groups_from_mech(  # noqa: E731
+            {"devices": [{"g": 4, "x": 300.0, "y": 640.0, "state": on, "trig": True}]}, xy, cc_fog, mem)
+        self.assertEqual(see((900.0, 100.0), 1, memory), frozenset())
+        self.assertEqual(see((310.0, 640.0), 1, memory), frozenset({4}))
+        self.assertEqual(see((900.0, 100.0), 1, memory), frozenset({4}))
+        self.assertEqual(see((900.0, 100.0), 1, None), frozenset())
+        self.assertEqual(see((310.0, 640.0), 0, memory), frozenset())
         # Remote other door also masked in fog
         self.assertGreater(obs_clear[19], 0.0)
         self.assertEqual(obs_fog[19], 0.0)

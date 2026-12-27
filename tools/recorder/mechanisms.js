@@ -106,9 +106,9 @@
         facing: p.facing != null ? p.facing : null,
       };
     });
-    const terminalWin = !!(s.ended && s.door1 && s.door1.isUp && s.door2 && s.door2.isUp);
     const terminalDeath = !!((s.pers1 && (s.pers1.dying || s.pers1.isDead)) ||
                              (s.pers2 && (s.pers2.dying || s.pers2.isDead)));
+    const terminalWin = !!s.ended && !terminalDeath;       // ended is set in the frame in which both doors are up; a door may sink again within that same frame
     return {
       v: 2,
       ended: !!s.ended,
@@ -121,4 +121,22 @@
   }
 
   window.__semaMechanisms = snapshot;
+  // Mechanism II, theta = "B" (docs/ARCHITECTURE_V3.md 4.1): the doors, platforms and fans ("receivers") of the groups
+  // answer their trigger the other way round, from now on: open while the lever or button is off, closed while it is on.
+  // Writing `state` of a lever or button instead does nothing: the engine derives it again from the joint in every frame.
+  // Whoever stands at the trigger sees nothing unusual; only somebody near the receiver can tell (theta is private).
+  // Undone by restoring a snapshot taken before. Returns the number of receivers.
+  window.__semaInvertGroups = function (s, groups) {
+    const want = new Set((groups || []).map(String));
+    let n = 0;
+    s.objects.forEach(function (o) {
+      const gid = o && o.options && o.options.properties ? o.options.properties.group : null;
+      if (gid == null || !want.has(String(gid)) || o.signal != null || typeof o._updateState !== "function") return;
+      const update = o._updateState;
+      o._updateState = function () { o.state = o.state ? 0 : 1; return update(); };       // MechManager has just set o.state
+      o._updateState();
+      n += 1;
+    });
+    return n;
+  };
 })();

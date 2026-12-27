@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from record_demo import assemble_steps, episode_outcome  # noqa: E402
+from record_demo import assemble_steps, episode_outcome, free_port  # noqa: E402
 
 
 def step(i, t, terminal=None):
@@ -46,6 +46,13 @@ class Outcome(unittest.TestCase):
 
     def test_abort_without_terminal_or_death(self):
         self.assertEqual(episode_outcome([step(0, 0)], [], aborted=True)["outcome"], "abort")
+
+
+class FreePort(unittest.TestCase):
+    def test_programs_started_together_are_not_all_given_the_same_port(self):
+        ports = [free_port() for _ in range(20)]
+        self.assertTrue(all(8101 <= p < 8200 for p in ports))
+        self.assertGreater(len(set(ports)), 5)
 
 
 if __name__ == "__main__":

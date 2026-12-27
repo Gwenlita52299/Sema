@@ -1,0 +1,166 @@
+{
+ "best": 0.8541666666666666,
+ "history": [
+  {
+   "level": 1,
+   "family": "no_comm_mlp",
+   "steps": 4318,
+   "min": 10.5,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "mech2": 0.56
+   },
+   "temp": 1.0,
+   "first": 0.57,
+   "pace": 0.03,
+   "ok": 0.0,
+   "ent": 0.647,
+   "vloss": 0.005,
+   "kl": 0.0208,
+   "sec": {
+    "play": 2,
+    "reward": 0,
+    "learn": 1
+   }
+  },
+  {
+   "level": 1,
+   "family": "no_comm_mlp",
+   "steps": 200322,
+   "min": 12.9,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "mech2": 0.44
+   },
+   "temp": 0.5,
+   "first": 0.69,
+   "pace": 0.44,
+   "ok": 0.08,
+   "ent": 0.668,
+   "vloss": 0.009,
+   "kl": 0.0145,
+   "sec": {
+    "play": 97,
+    "reward": 12,
+    "learn": 29
+   }
+  },
+  {
+   "level": 1,
+   "family": "no_comm_mlp",
+   "steps": 403338,
+   "min": 15.5,
+   "win": {
+    "none": 1.0,
+    "mech1": 0.79,
+    "mech2": 0.38
+   },
+   "temp": 0.5,
+   "first": 0.69,
+   "pace": 0.68,
+   "ok": 0.77,
+   "ent": 0.479,
+   "vloss": 0.043,
+   "kl": 0.0074,
+   "sec": {
+    "play": 189,
+    "reward": 24,
+    "learn": 71
+   }
+  },
+  {
+   "level": 1,
+   "family": "no_comm_mlp",
+   "steps": 601646,
+   "min": 18.0,
+   "win": {
+    "none": 1.0,
+    "mech1": 0.96,
+    "mech2": 0.44
+   },
+   "temp": 1.0,
+   "first": 0.73,
+   "pace": 0.8,
+   "ok": 0.92,
+   "ent": 0.461,
+   "vloss": 0.019,
+   "kl": 0.0088,
+   "sec": {
+    "play": 283,
+    "reward": 35,
+    "learn": 112
+   }
+  },
+  {
+   "level": 1,
+   "family": "no_comm_mlp",
+   "steps": 802154,
+   "min": 20.7,
+   "win": {
+    "none": 1.0,
+    "mech1": 0.88,
+    "mech2": 0.56
+   },
+   "temp": 0.5,
+   "first": 0.71,
+   "pace": 0.83,
+   "ok": 0.97,
+   "ent": 0.247,
+   "vloss": 0.06,
+   "kl": 0.008,
+   "sec": {
+    "play": 376,
+    "reward": 47,
+    "learn": 158
+   }
+  },
+  {
+   "level": 1,
+   "family": "no_comm_mlp",
+   "steps": 1001052,
+   "min": 23.3,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "mech2": 0.44
+   },
+   "temp": 0.5,
+   "first": 0.64,
+   "pace": 0.84,
+   "ok": 0.95,
+   "ent": 0.542,
+   "vloss": 0.033,
+   "kl": 0.0137,
+   "sec": {
+    "play": 469,
+    "reward": 58,
+    "learn": 204
+   }
+  },
+  {
+   "level": 1,
+   "family": "no_comm_mlp",
+   "steps": 1200246,
+   "min": 25.9,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "mech2": 0.31
+   },
+   "temp": 0.5,
+   "first": 0.79,
+   "pace": 0.86,
+   "ok": 0.93,
+   "ent": 0.536,
+   "vloss": 0.019,
+   "kl": 0.0089,
+   "sec": {
+    "play": 562,
+    "reward": 69,
+    "learn": 250
+   }
+  }
+ ]
+}

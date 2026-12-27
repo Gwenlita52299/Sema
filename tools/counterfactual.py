@@ -143,7 +143,7 @@ def build_dual_scale_counterfactual(
     sample_drop: dict[str, Any],
     *,
     history_len: int = 1,
-    prompt_style: str = "full",
+    prompt_style: str = "v3",
     hist_actions: bool = True,
 ) -> dict[str, Any]:
     """Build uniform `[Global_t, Ego_t]` OpenAI chat requests for a same-snapshot twin pair.
@@ -168,7 +168,7 @@ def build_dual_scale_counterfactual(
             eb = _read_bytes(h["ego_image"])
             hashes.extend([hashlib.sha256(gb).hexdigest(), hashlib.sha256(eb).hexdigest()])
             msgs.append(_dual_turn_openai(gb, eb, h.get("extra", "")))
-            msgs.append({"role": "assistant", "content": sf.history_text(h["action"], h.get("msg"), hist_actions)})
+            msgs.append({"role": "assistant", "content": sf.history_text(h["action"], h.get("msg"), hist_actions, cot=h.get("cot"))})
         cur = sample["current"]
         gb_c = _read_bytes(cur["global_image"])
         eb_c = _read_bytes(cur["ego_image"])

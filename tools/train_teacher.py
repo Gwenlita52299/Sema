@@ -189,6 +189,18 @@ class StrongNoCommGRUActor(nn.Module):
         nn.init.orthogonal_(self.act_head.weight, gain=0.1)
         nn.init.zeros_(self.act_head.bias)
 
+    def export_v8_weights(self) -> np.ndarray:
+        """Flat `float32` weights for the in-page GRU of `batch_rollout.js` (`loadGru`)."""
+        def flat(*ts: torch.Tensor) -> list[np.ndarray]:
+            return [t.detach().to(device="cpu", dtype=torch.float32).numpy() for t in ts]
+        g, parts = self.gru, []
+        for w, b in ((self.enc[0].weight, self.enc[0].bias), (self.enc[2].weight, self.enc[2].bias),
+                     (g.weight_ih_l0, g.bias_ih_l0), (g.weight_hh_l0, g.bias_hh_l0),
+                     (self.act_head.weight, self.act_head.bias)):
+            w_np, b_np = flat(w, b)
+            parts += [w_np.T.reshape(-1), b_np.reshape(-1)]
+        return np.concatenate(parts).astype("<f4")
+
     def init_hidden(self, batch_size: int = 1, device: torch.device | None = None) -> torch.Tensor:
         dev = device or next(self.parameters()).device
         return torch.zeros(1, batch_size, self.gru_hidden, device=dev, dtype=torch.float32)
@@ -242,6 +254,28 @@ class StrongNoCommGRUActor(nn.Module):
             act_logits = act_logits.squeeze(0)
             comm_logits = comm_logits.squeeze(0)
         return act_logits, comm_logits, next_h
+
+
+class OracleCommGRUActor(StrongNoCommGRUActor):
+    """The same recurrent network with the TaskQueue as input and the message primitives as output.
+
+    `StrongNoCommGRUActor` has a memory and `OracleCommMLPActor` has none, so their difference is not the value of messages
+    alone; with this one the two sides can be compared at equal capacity.
+    """
+
+    def __init__(self, obs_dim: int = to.OBS_DIM_V2, hidden_dim: int = to.HIDDEN_DIM, gru_hidden: int = 128,
+                 n_actions: int = to.N_ACTIONS, n_comm: int = to.N_COMM):
+        super().__init__(obs_dim, hidden_dim, gru_hidden, n_actions, n_comm)
+        self.act_head = nn.Linear(self.gru_hidden, self.n_actions + self.n_comm)
+        nn.init.orthogonal_(self.act_head.weight, gain=0.1)
+        nn.init.zeros_(self.act_head.bias)
+
+    def _mask_comm_channels(self, obs: torch.Tensor) -> torch.Tensor:
+        return torch.cat([obs, (1.0 - obs[..., 11:12]).clamp(0.0, 1.0)], dim=-1)
+
+    def forward(self, obs: torch.Tensor, hidden: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        both, _, next_h = super().forward(obs, hidden)
+        return both[..., : self.n_actions], both[..., self.n_actions :], next_h
 
 
 class CentralizedCritic(nn.Module):
@@ -303,8 +337,8 @@ class TeacherPolicy:
         device: str | torch.device = "cpu",
         metadata: dict[str, Any] | None = None,
     ):
-        if mode not in ("oracle_comm", "strong_no_comm"):
-            raise ValueError(f"mode must be 'oracle_comm' or 'strong_no_comm', got {mode!r}")
+        if mode not in ("oracle_comm", "oracle_comm_gru", "strong_no_comm"):
+            raise ValueError(f"mode must be 'oracle_comm', 'oracle_comm_gru' or 'strong_no_comm', got {mode!r}")
         self.mode = mode
         self.device = select_device(device) if isinstance(device, str) else device
         self.actor = actor.to(self.device)
@@ -317,7 +351,11 @@ class TeacherPolicy:
 
     @property
     def comm_enabled(self) -> bool:
-        return self.mode == "oracle_comm"
+        return self.mode != "strong_no_comm"
+
+    @property
+    def recurrent(self) -> bool:
+        return isinstance(self.actor, StrongNoCommGRUActor)
 
     def init_hidden(self, batch_size: int = 1) -> torch.Tensor | None:
         if isinstance(self.actor, StrongNoCommGRUActor):
@@ -325,8 +363,6 @@ class TeacherPolicy:
         return None
 
     def export_v8_weights(self) -> np.ndarray:
-        if not isinstance(self.actor, OracleCommMLPActor):
-            raise TypeError(f"export_v8_weights() requires OracleCommMLPActor, not {type(self.actor).__name__}")
         return self.actor.export_v8_weights()
 
     def save_checkpoint(self, path: str | Path, *, export_blob: bool = True, extra_meta: dict[str, Any] | None = None) -> Path:
@@ -367,7 +403,7 @@ class TeacherPolicy:
         if mode == "oracle_comm":
             actor: nn.Module = OracleCommMLPActor(obs_dim=obs_dim, hidden_dim=hidden_dim)
         else:
-            actor = StrongNoCommGRUActor(
+            actor = (OracleCommGRUActor if mode == "oracle_comm_gru" else StrongNoCommGRUActor)(
                 obs_dim=obs_dim,
                 hidden_dim=hidden_dim,
                 gru_hidden=int(ckpt.get("gru_hidden", 128)),
@@ -946,12 +982,9 @@ async def collect_v8_rollouts(
     mechanism: str = "mech1",
     seed: int = 0,
 ) -> TrajectoryBatch:
-    """Collect a batch of in-page V8 rollouts using `oracle_comm` MLP weights."""
+    """Collect a batch of in-page V8 rollouts in the real physics, for either teacher mode."""
     for lv in levels:
         dp.assert_train_level(lv)
-    if not isinstance(trainer.actor, OracleCommMLPActor):
-        raise TypeError("In-page V8 rollout requires OracleCommMLPActor (`oracle_comm` mode)")
-
     weights = trainer.actor.export_v8_weights()
     n_pages = min(pool.n, len(levels))
     cfgs: list[dict[str, Any]] = []
@@ -973,7 +1006,7 @@ async def collect_v8_rollouts(
             "maxSteps": int(max_steps),
             "obs": True,
             "obsVersion": 2 if trainer.cfg.obs_dim == to.OBS_DIM_V2 else 1,
-            "comm": True,
+            "comm": trainer.cfg.mode == "oracle_comm",
             "dagNodes": br.serialize_dag_nodes(lv),
         })
 
@@ -1141,7 +1174,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     trainer = CTDEMAPPOTrainer(cfg)
 
     history: list[dict[str, float]] = []
-    if args.dry_run or args.mode == "strong_no_comm":
+    if args.dry_run:
         for u in range(args.updates):
             lv = args.levels[u % len(args.levels)]
             batch = collect_synthetic_rollout_batch(

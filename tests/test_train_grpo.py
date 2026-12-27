@@ -645,6 +645,10 @@ def test_classify_update_skip_distinguishes_zero_variance_vs_empty_data():
     r1 = tg.classify_update_skip([ep_a, ep_b], {"e0": [object()], "e1": [object()]}, cfg, {"skipped_zero_adv": True})
     assert r1 == {"tokenized_steps": 2, "skipped_zero_variance": True, "skipped_empty_data": False, "skip_reason": "zero_variance"}
 
+    # The same returns do not stop an update whose advantages come from the critic
+    r = tg.classify_update_skip([ep_a, ep_b], {"e0": [object()], "e1": [object()]}, rg.GRPOConfig(stage="ctde_ccg"), {"skipped_zero_adv": False})
+    assert r["skip_reason"] == "none" and not r["skipped_zero_variance"]
+
     # Non-zero variance but empty tokenized data
     r2 = tg.classify_update_skip([ep_a, ep_c], {"e0": [], "e1": []}, cfg, {"skipped_zero_adv": True})
     assert r2 == {"tokenized_steps": 0, "skipped_zero_variance": False, "skipped_empty_data": True, "skip_reason": "empty_data"}
@@ -784,14 +788,14 @@ def test_resume_from_specific_iter_lr_override_ref_mismatch_and_metrics_dedup(tm
     c10 = tg.save_checkpoint(
         out_dir, "checkpoint-iter-0010", m, DummyProc(),
         {"iteration": 10, "var_ema": sampler.var_ema, "stage": "rl_a",
-         "ref_model": str(sft_ref.resolve()), "comm": "msg", "prompt_style": "compact",
+         "ref_model": str(sft_ref.resolve()), "comm": "msg", "prompt_style": "v3",
          "levels": [1, 2, 3], "lr": 2e-6},
         optimizer=opt, rng=rng,
     )
     c20 = tg.save_checkpoint(
         out_dir, "checkpoint-iter-0020", m, DummyProc(),
         {"iteration": 20, "var_ema": sampler.var_ema, "stage": "rl_a",
-         "ref_model": str(sft_ref.resolve()), "comm": "msg", "prompt_style": "compact",
+         "ref_model": str(sft_ref.resolve()), "comm": "msg", "prompt_style": "v3",
          "levels": [1, 2, 3], "lr": 2e-6},
         optimizer=opt, rng=rng,
     )
