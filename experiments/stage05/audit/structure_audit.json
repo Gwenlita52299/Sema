@@ -1,0 +1,1150 @@
+{
+ "levels": [
+  {
+   "level": 1,
+   "is_control": false,
+   "mech1_temporal_conflict": true,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    4
+   ],
+   "mech2_flip_group": [
+    4
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "4": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 253.0,
+     "fog_separated": true
+    },
+    "5": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 167.0,
+     "fog_separated": false
+    }
+   },
+   "ref_steps": 227,
+   "horizon": 350,
+   "default_active_budget": 252
+  },
+  {
+   "level": 2,
+   "is_control": false,
+   "mech1_temporal_conflict": true,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    0
+   ],
+   "mech2_flip_group": [
+    0
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "0": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 405.1,
+     "fog_separated": true
+    },
+    "2": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 129.0,
+     "fog_separated": false
+    }
+   },
+   "ref_steps": 233,
+   "horizon": 350,
+   "default_active_budget": 258
+  },
+  {
+   "level": 3,
+   "is_control": true,
+   "mech1_temporal_conflict": false,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [],
+   "mech2_flip_group": [],
+   "mech2_spatial_conflict": false,
+   "groups": {},
+   "ref_steps": 194,
+   "horizon": 300,
+   "default_active_budget": 219
+  },
+  {
+   "level": 4,
+   "is_control": false,
+   "mech1_temporal_conflict": true,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    4,
+    5
+   ],
+   "mech2_flip_group": [
+    4
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "4": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 648.0,
+     "fog_separated": true
+    },
+    "5": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 860.1,
+     "fog_separated": true
+    }
+   },
+   "ref_steps": 158,
+   "horizon": 300,
+   "default_active_budget": 183
+  },
+  {
+   "level": 5,
+   "is_control": false,
+   "mech1_temporal_conflict": true,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [],
+   "mech2_flip_group": [],
+   "mech2_spatial_conflict": false,
+   "groups": {
+    "0": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 189.4,
+     "fog_separated": false
+    },
+    "2": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 181.2,
+     "fog_separated": false
+    },
+    "3": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 188.0,
+     "fog_separated": false
+    }
+   },
+   "ref_steps": 116,
+   "horizon": 300,
+   "default_active_budget": 141
+  },
+  {
+   "level": 6,
+   "is_control": true,
+   "mech1_temporal_conflict": false,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [],
+   "mech2_flip_group": [],
+   "mech2_spatial_conflict": false,
+   "groups": {},
+   "ref_steps": 88,
+   "horizon": 300,
+   "default_active_budget": 113
+  },
+  {
+   "level": 7,
+   "is_control": false,
+   "mech1_temporal_conflict": true,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    0,
+    3,
+    5
+   ],
+   "mech2_flip_group": [
+    0
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "0": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 562.1,
+     "fog_separated": true
+    },
+    "1": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 81.6,
+     "fog_separated": false
+    },
+    "2": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 67.9,
+     "fog_separated": false
+    },
+    "3": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 407.9,
+     "fog_separated": true
+    },
+    "5": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 336.4,
+     "fog_separated": true
+    }
+   },
+   "ref_steps": 281,
+   "horizon": 450,
+   "default_active_budget": 306
+  },
+  {
+   "level": 8,
+   "is_control": false,
+   "mech1_temporal_conflict": true,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    0,
+    1,
+    2
+   ],
+   "mech2_flip_group": [
+    2
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "0": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 656.2,
+     "fog_separated": true
+    },
+    "1": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 616.6,
+     "fog_separated": true
+    },
+    "2": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 665.5,
+     "fog_separated": true
+    },
+    "5": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 176.7,
+     "fog_separated": false
+    }
+   },
+   "ref_steps": 292,
+   "horizon": 450,
+   "default_active_budget": 317
+  },
+  {
+   "level": 9,
+   "is_control": false,
+   "mech1_temporal_conflict": false,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    4
+   ],
+   "mech2_flip_group": [
+    4
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "4": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "wind"
+     ],
+     "min_dist_px": 694.3,
+     "fog_separated": true
+    }
+   },
+   "ref_steps": 196,
+   "horizon": 300,
+   "default_active_budget": 221
+  },
+  {
+   "level": 11,
+   "is_control": false,
+   "mech1_temporal_conflict": true,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    2,
+    5
+   ],
+   "mech2_flip_group": [
+    2
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "2": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 371.1,
+     "fog_separated": true
+    },
+    "3": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 137.6,
+     "fog_separated": false
+    },
+    "5": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 434.7,
+     "fog_separated": true
+    }
+   },
+   "ref_steps": 281,
+   "horizon": 450,
+   "default_active_budget": 306
+  },
+  {
+   "level": 12,
+   "is_control": true,
+   "mech1_temporal_conflict": false,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [],
+   "mech2_flip_group": [],
+   "mech2_spatial_conflict": false,
+   "groups": {},
+   "ref_steps": 43,
+   "horizon": 300,
+   "default_active_budget": 68
+  },
+  {
+   "level": 15,
+   "is_control": false,
+   "mech1_temporal_conflict": true,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    51
+   ],
+   "mech2_flip_group": [
+    2
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "0": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 1014.2,
+     "fog_separated": true
+    },
+    "1": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 240.0,
+     "fog_separated": true
+    },
+    "2": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 609.3,
+     "fog_separated": true
+    },
+    "3": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 556.6,
+     "fog_separated": true
+    },
+    "4": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 426.6,
+     "fog_separated": true
+    },
+    "5": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 227.4,
+     "fog_separated": true
+    },
+    "51": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 530.2,
+     "fog_separated": true
+    }
+   },
+   "ref_steps": 438,
+   "horizon": 700,
+   "default_active_budget": 463
+  },
+  {
+   "level": 16,
+   "is_control": false,
+   "mech1_temporal_conflict": false,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    3,
+    4
+   ],
+   "mech2_flip_group": [
+    3
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "3": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 320.4,
+     "fog_separated": true
+    },
+    "4": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 208.6,
+     "fog_separated": true
+    }
+   },
+   "ref_steps": 413,
+   "horizon": 650,
+   "default_active_budget": 438
+  },
+  {
+   "level": 17,
+   "is_control": false,
+   "mech1_temporal_conflict": false,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    0,
+    1,
+    2,
+    3,
+    5
+   ],
+   "mech2_flip_group": [
+    2
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "0": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 208.6,
+     "fog_separated": true
+    },
+    "1": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 368.3,
+     "fog_separated": true
+    },
+    "2": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 494.2,
+     "fog_separated": true
+    },
+    "3": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 248.9,
+     "fog_separated": true
+    },
+    "5": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 432.3,
+     "fog_separated": true
+    }
+   },
+   "ref_steps": 284,
+   "horizon": 450,
+   "default_active_budget": 309
+  },
+  {
+   "level": 19,
+   "is_control": false,
+   "mech1_temporal_conflict": true,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    1,
+    2,
+    5
+   ],
+   "mech2_flip_group": [
+    5
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "1": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 229.1,
+     "fog_separated": true
+    },
+    "2": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 466.5,
+     "fog_separated": true
+    },
+    "5": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 368.3,
+     "fog_separated": true
+    }
+   },
+   "ref_steps": 311,
+   "horizon": 500,
+   "default_active_budget": 336
+  },
+  {
+   "level": 20,
+   "is_control": false,
+   "mech1_temporal_conflict": true,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    2,
+    4,
+    5
+   ],
+   "mech2_flip_group": [
+    5
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "0": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 113.1,
+     "fog_separated": false
+    },
+    "1": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 93.3,
+     "fog_separated": false
+    },
+    "2": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 466.5,
+     "fog_separated": true
+    },
+    "3": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 93.3,
+     "fog_separated": false
+    },
+    "4": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 351.3,
+     "fog_separated": true
+    },
+    "5": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 534.0,
+     "fog_separated": true
+    },
+    "21": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "wind"
+     ],
+     "min_dist_px": 147.0,
+     "fog_separated": false
+    },
+    "31": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 112.0,
+     "fog_separated": false
+    }
+   },
+   "ref_steps": 138,
+   "horizon": 300,
+   "default_active_budget": 163
+  },
+  {
+   "level": 21,
+   "is_control": false,
+   "mech1_temporal_conflict": true,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    1,
+    3,
+    4
+   ],
+   "mech2_flip_group": [
+    3
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "1": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "wind"
+     ],
+     "min_dist_px": 851.7,
+     "fog_separated": true
+    },
+    "3": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "wind"
+     ],
+     "min_dist_px": 820.4,
+     "fog_separated": true
+    },
+    "4": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "wind"
+     ],
+     "min_dist_px": 819.9,
+     "fog_separated": true
+    }
+   },
+   "ref_steps": 129,
+   "horizon": 300,
+   "default_active_budget": 154
+  },
+  {
+   "level": 23,
+   "is_control": false,
+   "mech1_temporal_conflict": true,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    0,
+    2,
+    5
+   ],
+   "mech2_flip_group": [
+    0
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "0": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 524.1,
+     "fog_separated": true
+    },
+    "2": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 373.5,
+     "fog_separated": true
+    },
+    "5": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 444.8,
+     "fog_separated": true
+    }
+   },
+   "ref_steps": 414,
+   "horizon": 650,
+   "default_active_budget": 439
+  },
+  {
+   "level": 24,
+   "is_control": false,
+   "mech1_temporal_conflict": true,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    3
+   ],
+   "mech2_flip_group": [
+    3
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "3": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 1040.1,
+     "fog_separated": true
+    }
+   },
+   "ref_steps": 247,
+   "horizon": 400,
+   "default_active_budget": 272
+  },
+  {
+   "level": 26,
+   "is_control": true,
+   "mech1_temporal_conflict": false,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [],
+   "mech2_flip_group": [],
+   "mech2_spatial_conflict": false,
+   "groups": {},
+   "ref_steps": 80,
+   "horizon": 300,
+   "default_active_budget": 105
+  },
+  {
+   "level": 27,
+   "is_control": false,
+   "mech1_temporal_conflict": true,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    0,
+    3,
+    4
+   ],
+   "mech2_flip_group": [
+    4
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "0": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 671.6,
+     "fog_separated": true
+    },
+    "3": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 324.0,
+     "fog_separated": true
+    },
+    "4": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "wind"
+     ],
+     "min_dist_px": 839.5,
+     "fog_separated": true
+    }
+   },
+   "ref_steps": 237,
+   "horizon": 400,
+   "default_active_budget": 262
+  },
+  {
+   "level": 28,
+   "is_control": false,
+   "mech1_temporal_conflict": false,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    0,
+    1,
+    3,
+    4
+   ],
+   "mech2_flip_group": [
+    0
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "0": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 1017.1,
+     "fog_separated": true
+    },
+    "1": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "wind"
+     ],
+     "min_dist_px": 387.0,
+     "fog_separated": true
+    },
+    "3": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 213.5,
+     "fog_separated": true
+    },
+    "4": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "wind"
+     ],
+     "min_dist_px": 865.9,
+     "fog_separated": true
+    }
+   },
+   "ref_steps": 215,
+   "horizon": 350,
+   "default_active_budget": 240
+  },
+  {
+   "level": 30,
+   "is_control": false,
+   "mech1_temporal_conflict": true,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    0,
+    1,
+    3
+   ],
+   "mech2_flip_group": [
+    3
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "0": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 572.7,
+     "fog_separated": true
+    },
+    "1": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 487.4,
+     "fog_separated": true
+    },
+    "3": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 784.0,
+     "fog_separated": true
+    }
+   },
+   "ref_steps": 207,
+   "horizon": 350,
+   "default_active_budget": 232
+  },
+  {
+   "level": 31,
+   "is_control": false,
+   "mech1_temporal_conflict": true,
+   "fog_radius_tiles": 6,
+   "fog_radius_px": 192.0,
+   "fog_separated_groups": [
+    0,
+    1,
+    3
+   ],
+   "mech2_flip_group": [
+    3
+   ],
+   "mech2_spatial_conflict": true,
+   "groups": {
+    "0": {
+     "trigger_types": [
+      "pusher"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 213.5,
+     "fog_separated": true
+    },
+    "1": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 277.7,
+     "fog_separated": true
+    },
+    "3": {
+     "trigger_types": [
+      "lever"
+     ],
+     "receiver_types": [
+      "platform"
+     ],
+     "min_dist_px": 498.3,
+     "fog_separated": true
+    }
+   },
+   "ref_steps": 250,
+   "horizon": 400,
+   "default_active_budget": 275
+  }
+ ],
+ "counts": {
+  "total": 24,
+  "controls": 4,
+  "cooperative": 20,
+  "mech1_temporal_conflict": 16,
+  "mech1_latch_only": 4,
+  "mech2_spatial_conflict": 19,
+  "mech2_no_fog_group": 1
+ },
+ "holdout_touched": []
+}

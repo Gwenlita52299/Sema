@@ -104,16 +104,26 @@ flowchart TD
 
 为彻底消除“单向锁存关背地图即可无通信通关”与“确定性起步靠盲数帧松按钮即可假同步”的科学漏洞，按四项公理——**(1) 接收者可见历史完全相同；(2) 发送者掌握不同私有状态 $\theta \in \{\theta_1, \theta_2\}$；(3) 两种状态要求接收者采取互斥/不同动作 $a^*(\theta_1) \neq a^*(\theta_2)$；(4) 空等或公共视觉反馈无法低代价同时兼顾**——在不改原版地图的前提下通过运行时钩子建立两级基准：
 
-1. **机制 I（Partner-Occluded + 私有相位延迟扰动，主攻时序同步冲突）**：
-   - 隐藏队友精灵；在含瞬时按钮、配重滑轮、双向切换机关的关卡上，开局对被遮挡方采样仅自身可见的**私有起步冻结延迟 $\tau_{\text{priv}} \in \{0, 25, 50\}$ 步**（或支线绕行变体）。
-   - **决策冲突验证**：帮手可见画面完全一致，但盲目提前松开 `HOLD` 按钮或过早拨动双向拉杆/推下配重箱会把延迟到达的队友锁死在门外；无限死等则双双超时或丢光时间分，唯有依赖 `HOLD / READY / RELEASE` 闭环同步。
-2. **机制 II（Render-Layer Fog-of-War + 迷雾内机关初始相位分支，主攻空间信息聚合冲突）**：
-   - 在 `capture3()` 渲染层遮罩距自身 $R = 6$ 格外的远端动态机关精灵；在含多组开关/双向门的关卡上，支持对发送方迷雾区内的受控门组施加初始开闭翻转 $\theta \in \{A, B\}$——接收方本地视野完全相同，面前有两个不同色触发器，**不听发送方 `NEED <color>` 就只有 50% 盲猜概率（按错轻则浪费数十步、重则触发软锁）**。
-3. **前置科学标尺：通信潜在收益 $\Delta J_{\mathrm{oracle}}$ 与归一化捕获率 $\mathrm{CCR}$**：
-   - 在训任何 VLM 之前，先在 Stage 0.5 用特权教师跑出每个关卡与机制下的**通信理论收益空间**：
+1. **机制 I（Partner-Occluded + 远端信号遮罩 + 私有相位延迟与活跃时间预算，主攻时序同步冲突）**：
+   - 隐藏队友精灵，并开启 **`mask_remote_partner_signals = True`**（保持 `phase_theta = "A"` 不反转）：在 `observeV2`（JS）与 `build_actor_obs`（Python）中逐位一致地屏蔽距自身超过雾半径 $R_{\text{fog}} = 6\text{ 格}\ (192\text{ px})$ 的**远端队友出口门状态（`obs[17..19]`）、远端动态机关状态（`obs[218..357]`）与远端 DAG 机关更新**，彻底封堵帮手“偷看队友门开度/远端机关变化”推断延迟的公理 1 全局侧信道；
+   - 在含瞬时按钮 `pusher` 或配重滑轮 `pulley` 的关卡上，开局对被遮挡方采样仅自身可见的**私有起步冻结延迟**（`MECH1_DELAY_CHOICES = (0, 40, 80)`，配对评测默认 $\tau_{\text{priv}} \in \{0, 80\}$ 步；支持可选支线绕行变体），回合硬上限维持**固定 $H_L$**（`obs[11]` 永远使用固定 $H_L$，零泄露 $\tau_{\text{priv}}$）；
+   - **活跃时间预算（Active-Time Budget）与双重透明报告**：固定 $H_L \ge T_0 + \tau_{\max}$ 下若仅以二值终局胜率评测，无通信保守混同策略“永远空等 $\tau_{\max}$ 步”必然同时在 $\tau = 0$ 与 $\tau = \tau_{\max}$ 通关（混同不可能定理）。因此事前在独立设计种子（`DESIGN_SEED0 = 3_000_000`）上由无干扰 `view` 通关步数冻结 $T_{\text{nom}}(L) = \lceil P_{90}(T_{\text{win}}) \rceil$ 与**活跃协作预算** $B_L = \min(H_L - 80,\, T_{\text{nom}}(L) + 25)$（且 $\delta = 25 < \tau_{\max}/2$，在有可靠参考通关时不超过 $T_{\text{ref}} + 25$）。评测实行**双重透明报告**：
+     - 主指标 $J_{\text{mech1}} = \mathbb{I}[\text{win} \land (T - \tau_{\text{priv}}) \le B_L]$（活跃预算内通关率）：$\tau = 0$ 时死等 80 步必超 $B_L$ 失败，$\tau = 80$ 时提前松按钮必把队友锁死，迫使双方依赖 `HOLD / READY / RELEASE` 闭环同步；
+     - 同步附报原始固定 $H_L$ 通关率、平均多余等待步数 $\mathbb{E}[(T - \tau_{\text{priv}}) - T_{\text{nom}}]$ 与连续速度分 $J_{\text{speed}}$。
+   - **纯 Sidecar 静态结构分类**（`is_mech1_temporal_conflict`，零留出关接触）：20 个协作训练关自然分为 **16 个时序冲突关**（含瞬时 `pusher` 或配重 `pulley`）与 **4 个纯锁存关**（L9, L16, L17, L28，仅含永久 `lever`，无按住等待冲突）。
+2. **机制 II（Render-Layer Fog-of-War + 单组最大雾外分离反转 $\theta \in \{A, B\}$，主攻空间信息聚合冲突）**：
+   - 在 `capture3()` 渲染层及教师观测中遮罩距自身 $R = 6$ 格（`192 px`）外的远端动态机关精灵与状态；
+   - **纯 Sidecar 单组雾外反转选择（`select_mech2_flip_group`，零按关硬编码、零留出关接触）**：避免旧版盲取 `groups[:2]` 捆绑反转引发的雾内相关泄露与耦合死锁，仅筛选满足 $\min_{u \in \text{trig}(g),\, v \in \text{recv}(g)} \|u - v\|_2 > R_{\text{fog}}\ (192\text{ px})$ 的可控机关组，按静态几何优先级 `(spawn_safe, recv_outside_spawn_fog, has_lever, multi_pusher, min_dist, -g)` 选出 **1 个**主对比组 $g^*$ 施加整局受控体极性反转 $\theta \in \{A, B\}$：
+     1. `spawn_safe`：严格排除位于出生下落井正下方的初始关闭风柱（$|x_{\text{wind}} - x_{\text{spawn}}| \le 128\text{ px}$ 且 $0 < y_{\text{wind}} - y_{\text{spawn}} \le 320\text{ px}$，防止反转后永久封死出生出口，如 L21 `g=1`）；
+     2. `recv_outside_spawn_fog`：优先选择全部受控体距双方出生点均 $> 192\text{ px}$ 的组，避免 $t=0$ 出生即暴露 $\theta$；
+     3. `has_lever`（永久拉杆优先于瞬时按钮）、`multi_pusher`（纯按钮关中双按钮对称组优先于不可逆单按钮滚球陷阱，如 L19 `g=5` 优于 `g=2`）、最大分离距离 `min_dist`（平局取小编号）。若扩展至多组反转，各雾外组 $\theta_k \in \{A, B\}$ 须独立采样而非捆绑翻转。
+   - 在 $R = 6$ 格（`192 px`）下，20 个协作训练关中 **19 关拥有干净的单组雾外反转 $g^*$**；**L5** 三个拉杆距离均为 `181–189 px`（全在雾内），如实标记为「机制 II 结构无雾外组」，仅参与机制 I 评测。
+3. **前置科学标尺：通信潜在收益 $\Delta J_{\mathrm{oracle}}$、分层透明报告与归一化捕获率 $\mathrm{CCR}$**：
+   - 在训任何 VLM 之前，先在 Stage 0.5 用严格公平对照（MLP vs MLP、GRU vs GRU，相同网络容量、相同步数预算、相同纯状态奖励、相同配对种子与选模规则）的四家族特权教师跑出每个关卡与机制下的**通信理论收益空间**：
      $$\Delta J_{\mathrm{oracle}}(L) = J_{\mathrm{oracle\ comm}}(L) - J_{\mathrm{strong\ no\ comm}}(L)$$
-     其中 $J_{\mathrm{strong\ no\ comm}}$ 是**带完整历史记忆与步数计数器的贝叶斯最优无通信分散式教师**（而非弱无通信基线！）。
-   - 明确划分关卡角色：① **高收益协作关（$\Delta J_{\mathrm{oracle}} \gg 0$）**——衡量模型捕获了多少理论通信增益 $\mathrm{CCR}(\pi) = \frac{J(\pi) - J_{\mathrm{strong\ no\ comm}}}{\Delta J_{\mathrm{oracle}}}$；② **零收益独立关（$\Delta J_{\mathrm{oracle}} \approx 0$，如 L3/L6/L12/L26）**——作为负对照，检验模型能否学会**零废话静默（0 msg/ep）**。
+     其中 $J_{\mathrm{strong\ no\ comm}}$ 是**带完整历史记忆（GRU/MLP 择优）的贝叶斯最优无通信分散式教师**（而非弱无通信基线！），同时以零投递反事实 `cut = True` 验证因果通信依赖。
+   - **分层透明报告**：同步报告「结构冲突子集均值」（机制 I 的 16 个时序冲突关；机制 II 的 19 个雾外分离关）、「非冲突结构子集」（4 个纯锁存关；L5 无雾外组）、「全部 20 个协作关总均值」与「4 个零冲突静默对照关（L3, L6, L12, L26）」，绝不隐藏不利指标。
+   - 明确划分关卡角色：① **高收益协作关（$\Delta J_{\mathrm{oracle}} \gg 0$）**——衡量模型捕获了多少理论通信增益 $\mathrm{CCR}(\pi) = \frac{J(\pi) - J_{\mathrm{strong\ no\ comm}}}{\Delta J_{\mathrm{oracle}}}$；② **零收益静默对照关（$\Delta J_{\mathrm{oracle}} \approx 0$，L3/L6/L12/L26）**——作为负对照，检验模型能否学会**零废话静默（`0.0 msgs/ep`）**。
 
 ### 4.2 同构「全局双帧 + 局部双帧」无涂改中央凹视觉
 
@@ -138,18 +148,33 @@ flowchart TD
 - **自动挖掘 + 复杂关单局补齐**：对 24 个训练关（**严禁触碰 8 个留出关 `{10,13,14,18,22,25,29,32}`**），先从现有 `results/demos/` 成功局自动提取机关状态跃迁偏序，仅对多阶段耦合复杂关（如双球/配重滑轮/往返门关）人工干净通关 1 局（合计 $\le 20$ 分钟）。
 - **只抽骨架不留键**：脚本仅从 `mechanisms` 与 `state` 序列自动导出每关的**有向依赖骨架 DAG $\mathcal{G}_L$**：包含节点序列（`trigger_group_g`、`hold_group_g [until partner crosses zone Z]`、`place_box_b -> target_x`、`ride_pulley_p`、`reach_exit`）及各阶段角色分工，**100% 丢弃人类原始按键槽**。
 
-### 5.2 第二步：信息屏蔽的原生 `CCG-10` 特权教师训练（40k steps/s 极速收敛）
+### 5.2 第二步：信息屏蔽的原生 `CCG-10` 特权教师训练（`strict-v3` 严格协议 + COMA 端到端 RL 通信）
 
-在 Stage 0 的 V8 页内无渲染批步进内核上，用 **CTDE-MAPPO** 直接在 `CCG-10`（10 离散动作 + 6 通信原语触发器）空间训练轻量特权教师（3 层 MLP，~150K 参数）：
-- **关键防混杂设计（信息屏蔽型分散式教师 Actor $\pi_{\text{teacher}}^i(s_t^i)$）**：
-  - 教师的 **中心化 Critic $V_{\text{teacher}}(s_t^{\text{full}})$** 读取完整双人 64 维物理状态与 $\mathcal{G}_L$ 进度；
-  - 但教师的 **执行 Actor $\pi_{\text{teacher}}^i(c^i, m^i \mid s_t^i)$** 输入为 **`(自身精确物理量 x,y,vx,vy,grounded,prohibitJump,runForce + Tiled 静态地图查表得到的自身周围 11×9 地形/死池网格 + 可见机关态 + TaskQueue 队列态 q_t^i + 当前 DAG 阶段路标)`** —— **严格屏蔽被遮挡队友未通过消息告知的私密坐标 $(x_{-i}, y_{-i})$**！
-  - **为什么这一屏蔽至关重要？** 因为教师 Actor 自己也看不到隐身队友，它在瞬时按钮上**必须等收到队友发来的 `RELEASE #n` 才能松脚**，在分叉口**必须收到 `NEED / HOLD` 才会转身去帮手开关**！这从源头上保证了教师产出的每一条轨迹**100% 符合部分可观测因果律，零“单人双控全知读心术”泄漏**！
-- **奖励与收敛速度**：使用第五部分修正后的联合依赖图势能 `DAG-PBRS`（含归一化 `door_prog`），简单关可叠加 2 步 `snapshot.js` 安全掩码兜底（过滤掉 2 步内必进死池的自杀动作）。在 `40,000 steps/s` 吞吐下，单关百万步仅需 ~25 秒，确保 **24 个训练关全部达到 $\ge 90\%$（核心关 $\ge 95\%$）原生 `CCG-10` 双人通关率**。
+在 Stage 0 的 V8 页内无渲染批步进内核上，用 **CTDE-MAPPO** 直接在 `CCG-10`（10 离散动作 + 6 通信原语）空间训练严格公平对照的四家族轻量特权教师——MLP 对照组 `oracle_comm` / `no_comm_mlp`（`384 → 240 → 240 → 16`）与带记忆 GRU 对照组 `oracle_comm_gru` / `no_comm_gru`（`385 → 240 → 128 → GRU(128) → 16`），先训共享底座 `skill` 与全机关可见策略 `view`（50% $\theta=A$ / 50% $\theta=B$ 均衡混合，并在 `DESIGN_SEED0` 上冻结 $B_L$），再以完全相同的步数预算、奖励函数、配对种子与选模规则分别训练四家族：
+
+- **信息屏蔽型分散式 Actor 与 `observeV2` / `build_actor_obs` 逐位一致契约**：
+  - 中心化 Critic $V_{\text{teacher}}(s_t^{\text{full}})$ 读取完整双人 64 维物理与队列状态（其中 `54..60` 维为 TaskQueue 态）；
+  - 分散式执行 Actor $\pi_{\text{teacher}}^i(c^i, m^i \mid o_t^i)$ 输入为 `(自身精确物理量 + 周围 11×9 静地形/死池网格 + 本地可见机关态 + TaskQueue 队列态 obs[358..373] + 自身 DAG 路标 obs[374..381])`——**严格屏蔽被遮挡队友坐标 $(x_{-i}, y_{-i})$，并在机制 I/II 下逐位一致地屏蔽超过 `192 px` 的远端队友出口门与动态机关**；
+  - **禁止路标劫持 + 触发器静态坐标解析**：收到 `NEED(g)` / `HOLD(g)` 时，写入接收方 TaskQueue 槽（`obs[368..369]`）的 `(tx, ty)` 由静态地图查表解析为组 $g$ 距接收方最近的**触发器（lever/pusher）坐标**（零队友坐标泄露），且**绝不覆盖**接收方自身 DAG/出口路标（`obs[374..381]`），由策略网络自主权衡先完成自身路径还是前往协助。
+- **严格 `#n` 接地协议 `strict-v3`（0% 孤儿消息保证）**：
+  - 每步按本地合法性计算 6-bit 掩码 `commMask`（`0:NONE, 1:NEED, 2:HOLD, 3:READY, 4:RELEASE, 5:ACK`），通信头仅从合法掩码分布采样（非法原语 logit 置 `-1e9`，导出精确 `commLogp`），支持零投递反事实模式 `cut = True`：
+    - `NEED`：无未结出站单、距某可控组受控体 $\le 192\text{ px}$（**无论当前 `state == 0` 还是 `1` 均合法**，完整覆盖反转门/风柱需开或需关两种分支）且 10 步冷却已过、自身未冻结时合法；
+    - `HOLD`：无未结出站单，本地靠近 `pusher` 受控体或在机制 I 下存在瞬时 `pusher`/`pulley` 组（允许自身私有冻结期间主动发出 `HOLD` 且不读取队友延迟）且冷却已过时合法；
+    - `READY #n` / `ACK #n` 严格要求存在未结入站单 `#n`，`RELEASE #n` 严格要求存在未结出站单 `#n` 并在发出后关闭该单；同帧投递顺序为 `ACK/READY` $\to$ `RELEASE` $\to$ `NEED/HOLD`，队列上限 4，从机制上保证 **孤儿消息率 $\equiv 0.0\%$**，与 `mech_validator.py` 和 Stage 1 `gen_teacher_data.py` 100% 对齐。
+- **端到端 RL 通信 + COMA 反事实信用分配 + Eccles 正向信号预热（废除手工 `tr["say"]` 监督锁死）**：
+  - 动作头与通信头联合 PPO 更新，彻底移除手工 `tr["say"]` 监督约束；
+  - **COMA 零额外采样反事实消息优势**：对每条发出的非 `NONE` 消息，将下一时刻 64 维中心化 Critic 状态中的 TaskQueue 维度（`54:61`）回退为发消息前的 `s_t[54:61]`，单次向量化前向即可算出即时价值增量：
+    $$\Delta V_{\text{comm}}(t) = V_\phi(s_{t+1}^{\text{full}}, q_{t+1}^{\text{sent}}) - V_\phi(s_{t+1}^{\text{full}}, q_{t+1}^{\text{drop}}) - c_{\text{msg}}(t)$$
+    与团队 GAE 优势合成通信头低方差优势；稀疏发言代价 $c_{\text{msg}}$ 仅在通信优势中扣除一次（保证四家族移动动作奖励与 Critic 目标 100% 相同），前 30% 步预热为 `0`、在 `[30%, 65%]` 线性爬坡至 `0.015`（末段 35% 全额生效，使静默对照关自然收敛至 `0.00 msgs/ep`）；
+  - **冷启动破冰正则（前 45% 退火至 0）**：联合加入受 KL 截断的接收方监听敏感度辅助损失 `alpha_listen`（`0.02 -> 0`）、早期通信熵衰减 `ent_comm = 0.04 * (1 - 0.85 * frac)` 以及 **Eccles et al. (NeurIPS 2019) 配对正向信号损失 $L_{\text{sig}}$**（`alpha_sig: 0.15 -> 0`，仅在配对 `(A, B)` / `(0, 80)` 发送方本地观测不含队列出现差异的步鼓励通信分布分化，静默对照关与观测前恒为 `0.0`）。
+- **利他兼容 $\theta = B$ 纯状态势能、自举回放与因果蒸馏**：
+  - 修复 `Shaping.trace()` 在 $\theta = B$ 下的旧缺陷：取消对 $\theta = A$ 参考 `todo` 的冻结与 `stray` 偏离惩罚，改用实时图最短路 `to_door(role, pos, on)` + 门/里程碑 `DAG-PBRS`，并加入**利他兼容纯状态势能**（当反转组导致队友出口受阻或主动风柱封路而自身畅通时，帮手势能目标切换为前往该阻挡组触发器 `trig_d + D_HELP_OFFSET`，解锁后总势能骤降且闭环势能和恒为 `0`，纯函数依赖 `(pos, on, flipped)`，四家族完全一致）；
+  - 维护自举 $\theta = B$ 回放池（禁止将 $\theta = B$ 反转施加到 $\theta = A$ 中途快照上防止夹死）；
+  - **配对因果蒸馏（`causal_distill_weights`）**：从 `view` 蒸馏初始化 MLP 与 GRU 时，利用配对 `(A, B)` 自动屏蔽 `view` 在发送方看到 $\theta$ 之前就已分叉的全知步骤（含第 0 轮全知轨迹尾部掩码），杜绝模式坍塌；选模采用对双侧完全对称的**无干扰下限词典序规则**（在独立选模种子 `EVAL_SEED0 = 1_000_000` 上优先 `win["none"] >= 0.90`）。
 
 ### 5.3 第三步：开启双尺度渲染，批产 20–30 万步多样化主轨迹 + 5,000–10,000 组反事实双胞胎
 
-冻结达标后的原生 `CCG-10` 特权教师，开启 `Global + 1:1 Ego` 渲染（每步仅渲染第 12 帧，16 并发浏览器约 5–8 分钟即可采完）：
+冻结达标后的原生 `CCG-10` 特权教师（严格采用 `strict-v3` 零孤儿协议权重），开启 `Global + 1:1 Ego` 渲染（每步仅渲染第 12 帧，16 并发浏览器约 5–8 分钟即可采完）：
 0. **每关用哪个教师**：Stage 0.5 的 `oracle_comm`（MLP）和 `oracle_comm_gru`（带记忆），按各关模型选择时的胜率取较好的一个，平手取 MLP；无通信教师不可用。GRU 的隐藏状态按局、按角色维护，与快照一起保存和恢复；DAgger 中 VLM 走的每一步教师都旁观，接管时的隐藏状态就等于从本局开头看到现在。
 1. **20–30 万步宽管道多样化主轨迹**：
    - 通过 `snapshot.js` 对开局站位施加轻微水平扰动（`±16 px`）、采样不同私有起步延迟 $\tau_{\text{priv}}$，并在教师满足安全优势阈值 $\{c : A_{\text{teacher}}(s_t, c) \ge -\delta_{\text{safe}}\}$ 的安全动作子集内施加温和采样温度 $T \in [0.4, 0.7]$ 拓宽状态访问管道；
@@ -213,7 +238,7 @@ $$\widehat{\mathrm{VoI}}_H(m_t^i) = \frac{1}{K} \sum_{k=1}^{K} \left( G_{\tau_k,
 | 阶段 | 核心交付物 | 硬性量化验收标准（不达标绝不放行下一阶段） |
 |---|---|---|
 | **Stage 0：物理与快照底座** | [fixed_clock.js](file:///Users/gwenlita/Documents/ai_product/Sema/tools/recorder/fixed_clock.js) 真解冻对齐、终局动画即刻截断、门 `door_prog` 归一化、`snapshot.js`、V8 页内无渲染批步进、`CCG-10` 跳步解码、`mech_validator.py` | ① 200 组「确定性前缀回放 vs 快照恢复」轨迹全帧误差 **$= 0.000\text{ px}$**，事件/结局 **100% 一致**；② 无渲染批吞吐 **$\ge 30,000\text{ steps/s}$**；③ 连续池连跳 **`0` 次 `prohibitJump` 锁死**，胜局 **`0` 步僵尸过场推理** |
-| **Stage 0.5：骨架 DAG、特权教师与 $\Delta J_{\mathrm{oracle}}$** | 24 训练关无按键骨架 DAG $\mathcal{G}_L$；信息屏蔽型原生 `CCG-10` 特权教师；机制 I / II 冲突场景与 $\Delta J_{\mathrm{oracle}}$ 基准表 | ① 原生 `CCG-10` 教师在 24 训练关通关率 **$\ge 90\%$**（L1–L8 **$8/8$**）；② 明确产出每类协作机制的 $\Delta J_{\mathrm{oracle}} = J_{\mathrm{oracle\ comm}} - J_{\mathrm{strong\ no\ comm}}$，确认冲突场景下 $\Delta J_{\mathrm{oracle}} \ge +25\%$ |
+| **Stage 0.5：骨架 DAG、特权教师与 $\Delta J_{\mathrm{oracle}}$** | 24 训练关无按键骨架 DAG $\mathcal{G}_L$；四家族信息屏蔽原生 `CCG-10` 特权教师（`strict-v3` + COMA）；机制 I（远端遮罩 + 活跃预算 $B_L$）/ II（单组雾外 $g^*$）冲突基准与 `stage05_audit.py` Box2D 可解性审计 | ① 原生 `CCG-10` 教师在 24 训练关无干扰通关率逐关 **$\ge 90\%$**（L1–L8 **$8/8$**）；② 机制 I 活跃预算主指标在 16 个结构时序冲突关上 **$\Delta J_{\mathrm{oracle}} \ge +25\%$**（同步透明报告全部 20 协作关、原始 $H_L$ 胜率、多余等待与 $J_{\text{speed}}$）；③ 机制 II 单组雾外反转在 19 个雾外分离关上 **$\Delta J_{\mathrm{oracle}} \ge +25\%$**（同步报告全部 20 协作关，L5 如实标为 $R=6$ 无雾外组）；④ 4 个静默对照关（3, 6, 12, 26）$\Delta J \approx 0$ 且发信 **$\le 0.5\text{ msgs/ep}$**（目标 `0.0`）；⑤ `strict-v3` 孤儿消息率 **$== 0.0\%$**、四家族预算/种子严格公平、Box2D 独立强回放 SHA-256 可解性见证留档且 **0 接触 8 个留出关** |
 | **Stage 1：大规模渲染产数** | 开启同构 `[Global_t, Ego_t]` 双帧双尺度渲染，批产 **20–30 万步**多样化主轨迹 + **5,000–10,000 组**同快照反事实双胞胎分支 + 反幻觉静默负例 | ① CoT `aim` 与 `CCG-10` 标签一致性 **$= 100\%$**，空中 `go:?` **$= 0\%$**；② 反事实双胞胎分支通过 `mech_validator.py` 100% 物理真值校验；③ 全程 **0 接触 8 个留出关** |
 | **Stage 2 & 2.5：打包 SFT + 快照回退 DAgger + 离线 VoI 校准** | 轨迹打包初版 SFT + **2 轮 `snapshot.js` 回退 10–15 步教师接管闭环 DAgger（3–5 万步）**；离线对比 $H \in \{8,32,64,\tau_{\text{event}}\}$ 校准增广 Critic $V_\phi(\tilde{s}_t)$ | ① 单人关通关 **$\ge 85\%$**，24 训练关通关 **$\ge 60\%$**，同快照反事实响应 **$\Delta P \ge +50\%$**；② 离线 $\widehat{\mathrm{VoI}}_{H^*}$ 预测真实机关完成与通关收益的符号准确率 **$\ge 85\%$**、秩相关 **$\rho \ge 0.75$** |
 | **Stage 3 & 4：`CTDE-CCG` MARL 与顶会全矩阵** | 在线单侧 CRN `drop` 短分叉 $\widehat{\mathrm{VoI}}_{H^*}$ + 三桶自适应 KL + `Other-Play`；跑满 **8 组对照**（含 `Equal-Compute No-Comm`、`Sham-Comm`、`Frozen-Comm Rule RL`、`Prompt-Evolved`）× **双机制** × **3 种子** × **8 零接触留出关** + $\lambda_{\text{tok}}$ 率失真曲线 | ① 在训练关与 **8 个留出关**上统计显著击败 `Equal-Compute No-Comm` 与固定规则协议，捕获高比例 $\mathrm{CCR}$；② $3\times 3$ 跨种子零样本配对不退化；③ `mech_validator` 核验假 `DONE/RELEASE` **$< 5\%$**，独立关接近零废话静默 |

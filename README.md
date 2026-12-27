@@ -4,7 +4,7 @@ End-to-end emergent and structured multi-agent communication for visual-keyboard
 
 ## Architecture & Design
 
-- [`docs/ARCHITECTURE_V3.md`](docs/ARCHITECTURE_V3.md): SEMA v3.1 master technical specification (`CCG-10` minimal GameScaling action grammar, Stage 0 deterministic Box2D snapshot kernel, uniform dual-frame dual-scale foveated vision, information-shielded privileged `CCG-10` teacher + snapshot-rewind DAgger, $\Delta J_{\mathrm{oracle}}$ conflict benchmark, and multi-step CRN $\widehat{\mathrm{VoI}}_H$ CTDE MARL).
+- [`docs/ARCHITECTURE_V3.md`](docs/ARCHITECTURE_V3.md): SEMA v3.1 master technical specification (`CCG-10` minimal GameScaling action grammar, Stage 0 deterministic Box2D snapshot kernel, uniform dual-frame dual-scale foveated vision, information-shielded privileged `CCG-10` teacher with `strict-v3` grounded `#n` protocol & COMA RL communication + snapshot-rewind DAgger, $\Delta J_{\mathrm{oracle}}$ Mech I/II conflict benchmark, and multi-step CRN $\widehat{\mathrm{VoI}}_H$ CTDE MARL).
 - [`docs/REPO_MIGRATION_MANIFEST.md`](docs/REPO_MIGRATION_MANIFEST.md): Reusable foundation inventory migrated from `Sema-archive`.
 - [`docs/LITERATURE_SURVEY.md`](docs/LITERATURE_SURVEY.md): Multi-agent communication literature survey (learned vs rule-coded protocols).
 
@@ -18,7 +18,7 @@ End-to-end emergent and structured multi-agent communication for visual-keyboard
 | `tools/recorder/` | Page-injected deterministic simulation clock, mechanism reflector, seeded PRNG, and OffscreenCanvas triple-frame occlusion capture. |
 | `tools/` | Core protocol format, `ActionGrammar`, `StaticCache` CUDA graph decoder, route/terrain geometry engine, evaluation harness, SFT trainer, and GRPO/CTDE MARL modules. |
 | `scripts/` | `setup_workspace.sh` standalone environment installer and GameWorld baseline utilities. |
-| `experiments/` | Statistical summaries of prior zero-shot and role-relative `wasdmask` ($p = 0.008$) baselines, and the Stage 2 smoke run. |
+| `experiments/` | Stage 0.5 redesign reports, Box2D solvability audit, and `strict-v3` pilot results (`experiments/stage05/`); Stage 0 acceptance, Stage 2/3 smoke runs, train-prep reports, and prior zero-shot / `wasdmask` ($p = 0.008$) baselines. |
 | `tests/` | Standalone unit test suite (`python -m unittest discover -s tests -v`). |
 
 ## Standalone Setup
@@ -33,8 +33,9 @@ bash scripts/setup_workspace.sh
 Stage 1 and Stage 2 use. Training levels only.
 
 ```bash
-# Stage 1: teacher trajectories and message twins. Started again with the same settings, it continues where it stopped.
-python tools/gen_teacher_data.py --teacher-ckpt <oracle_comm checkpoint> --pages 16 --out results/sft/v3_stage1
+# Stage 1: teacher trajectories and message twins (requires Stage 0.5 strict-v3 0%-orphan oracle checkpoints).
+# Started again with the same settings, it continues where it stopped.
+python tools/gen_teacher_data.py --teacher-ckpt <strict-v3 oracle_comm checkpoint or dir> --pages 16 --out results/sft/v3_stage1
 
 # The same pipeline without a teacher, on the Stage 0 reference episodes. A test, not training data.
 python tools/gen_teacher_data.py --smoke-ref --levels 6 12 --pages 2 --target-steps 200 --target-twins 0 --out results/sft/smoke

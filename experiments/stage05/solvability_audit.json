@@ -1,0 +1,296 @@
+{
+  "description": "Phase 2 Definitive Box2D Solvability Audit of the 8 theta=B 0-win levels (old groups[:2] vs new single fog-separated g*). Zero holdout levels touched.",
+  "holdout_touched": false,
+  "levels_audited": [
+    2,
+    5,
+    8,
+    15,
+    16,
+    19,
+    21,
+    23
+  ],
+  "results": {
+    "2": {
+      "old_flip": {
+        "flip_groups": [
+          0,
+          2
+        ],
+        "status": "witnessed",
+        "source": "backup_witness_reverified",
+        "steps": 165,
+        "states_sha256": "1ccd27e9419ea5bd309fb57d5007383278db5a7332e9ea4354b52cfac099a706",
+        "seed": 4000003,
+        "jitter": [
+          -2,
+          -10
+        ],
+        "forced_replay_verified": true
+      },
+      "new_g_star": {
+        "flip_groups": [
+          0
+        ],
+        "status": "witnessed",
+        "source": "skill:T=1.0:clear",
+        "steps": 180,
+        "states_sha256": "145f06036f14a886303bef74a3273a9c9aad667f22c2e2b74dd09e659971df98",
+        "seed": 5000004,
+        "jitter": [
+          4,
+          -11
+        ],
+        "forced_replay_verified": true
+      }
+    },
+    "5": {
+      "old_flip": {
+        "flip_groups": [
+          0,
+          2
+        ],
+        "status": "physical_deadlock",
+        "proof": "g=2 moves platform@672,624 to FB side (x=544), leaving WG a 6-tile (192px) vertical gap to lever g=2 (816,514) vs ~3.5-tile max jump; g=0 moves platform@576,433 to WG side (x=704), leaving FB a 6-tile (192px) gap to lever g=0 (424,320). Neither isolated chimney can reach Row 3 or levers g=0/g=2 (252k PPO steps confirmed seen_on={[0,2],[0,2,3]}, max door 0.00)."
+      },
+      "new_g_star": {
+        "flip_groups": [],
+        "status": "excluded_no_fog_group_at_R6",
+        "note": "All 3 levers have min_dist 181-189px <= 192px at R=6; Mech I only."
+      },
+      "diagnostic_single_0": {
+        "flip_groups": [
+          0
+        ],
+        "status": "witnessed",
+        "source": "no_comm_mlp:T=0.5:clear",
+        "steps": 241,
+        "states_sha256": "31c11a276283b4c4dba8de60146c115254f54032da97a87e12ef19f2c0928355",
+        "seed": 5000002,
+        "jitter": [
+          5,
+          2
+        ],
+        "forced_replay_verified": true
+      }
+    },
+    "8": {
+      "old_flip": {
+        "flip_groups": [
+          0,
+          1
+        ],
+        "status": "unsolved_within_budget",
+        "note": "g=0 is an irreversible ball-latch pusher (pushing Ball 2 closes already-open g=0). Non-deadlocked reachability observed in Box2D (seen_on reached [0,1,2], wg_door=0.996, fb_min_euc=0.069) but unsolved within 184k PPO + guided trials."
+      },
+      "new_g_star": {
+        "flip_groups": [
+          2
+        ],
+        "status": "witnessed",
+        "source": "view:T=1.0:clear",
+        "steps": 429,
+        "states_sha256": "44142c1604e966543ff2abc435ea09ee31d88ad5fd9b454212c137ab5de232d2",
+        "seed": 5000015,
+        "jitter": [
+          -14,
+          -4
+        ],
+        "forced_replay_verified": true
+      },
+      "alt_single_1": {
+        "flip_groups": [
+          1
+        ],
+        "status": "witnessed",
+        "source": "stageB_ppo_iter5_steps4868",
+        "steps": 424,
+        "states_sha256": "bead2c93751a88757660821d9a1a4d2629ff6b5f175000f9a553cc9bafd1e4eb",
+        "seed": 8345866,
+        "jitter": [
+          0,
+          0
+        ],
+        "forced_replay_verified": true
+      }
+    },
+    "15": {
+      "old_flip": {
+        "flip_groups": [
+          0,
+          1
+        ],
+        "status": "unsolved_within_budget",
+        "note": "Simultaneous flip of lever g=0 + momentary pusher g=1 (controlling two vertical-shaft gates at 144,528 and 544,400); 588k PPO + new_0 prefix replay reached fb=(327,315), wg=(48,477) without win."
+      },
+      "new_g_star": {
+        "flip_groups": [
+          2
+        ],
+        "status": "witnessed",
+        "source": "view:T=0.0:clear",
+        "steps": 452,
+        "states_sha256": "d5f8106bb9e09d0346ce1d11842df1ac552b8777bdd3cdbd677c34f75a0b8f39",
+        "seed": 8000,
+        "jitter": [
+          0,
+          0
+        ],
+        "forced_replay_verified": true
+      },
+      "alt_single_0": {
+        "flip_groups": [
+          0
+        ],
+        "status": "witnessed",
+        "source": "view:T=0.0:clear",
+        "steps": 479,
+        "states_sha256": "f54ae260dcb462d1ddc78144f7eb9e5817dd688e9c6ec3e594a361dc2311644f",
+        "seed": 5000000,
+        "jitter": [
+          1,
+          12
+        ],
+        "forced_replay_verified": true
+      }
+    },
+    "16": {
+      "old_flip": {
+        "flip_groups": [
+          3,
+          4
+        ],
+        "status": "witnessed",
+        "source": "backup_witness_reverified",
+        "steps": 415,
+        "states_sha256": "68829d42477a393d9de4ca6836fcab484431d7c980d8d6d601c334c475f6ab64",
+        "seed": 4000003,
+        "jitter": [
+          16,
+          -2
+        ],
+        "forced_replay_verified": true
+      },
+      "new_g_star": {
+        "flip_groups": [
+          3
+        ],
+        "status": "witnessed",
+        "source": "skill:T=0.0:clear",
+        "steps": 274,
+        "states_sha256": "388ce9d65302289405f8876014585c0e5d1fd73296dec513bb8bedd4f65d1025",
+        "seed": 5000000,
+        "jitter": [
+          -9,
+          3
+        ],
+        "forced_replay_verified": true
+      }
+    },
+    "19": {
+      "old_flip": {
+        "flip_groups": [
+          1,
+          2
+        ],
+        "status": "physical_deadlock",
+        "proof": "Inherits g=2 Catch-22 deadlock (below) plus platform g=1 at (160,784) sealing cols 4..5 row 24 shaft."
+      },
+      "new_g_star": {
+        "flip_groups": [
+          5
+        ],
+        "status": "non_deadlocked_unsolved_within_500k",
+        "note": "Selected by multi_pusher pure-sidecar tie-breaker (f2d4c98): symmetric 2-pusher lifts [1168,336/464]->[1168,208/336] avoid the g=2 ball-pit Catch-22 deadlock; 500k view run reached open_A=1.00, open_B=0.00 (needs targeted pusher-timing exploration)."
+      },
+      "pre_fix_g_2": {
+        "flip_groups": [
+          2
+        ],
+        "status": "physical_deadlock",
+        "proof": "Catch-22 deadlock in Box2D: flipping g=2 raises platform@528,848 (dy=+3) to (528,752) (col 16.5, rows 22..24), sealing the ONLY entrance (col 16, rows 22..23) into the row 23 tunnel (cols 17..23) to cols 22..23 row 24 -> bottom-right pusher g=5 (1152,896) needed to release FB from top-right (max_fb_door=0.00 across >800k PPO steps incl. merged fixed theta=B view). Conversely, pushing the ball into sealed 2-tile pit pusher g=2 (64,896) (solid wall col 3 rows 18..28) is irreversible and permanently lowers platform g=2 to (528,848), sealing both exits forever."
+      }
+    },
+    "21": {
+      "old_flip": {
+        "flip_groups": [
+          1,
+          3
+        ],
+        "status": "physical_deadlock",
+        "proof": "Inherits g=1 spawn-wind mutual deadlock (below)."
+      },
+      "pre_fix_g_1": {
+        "flip_groups": [
+          1
+        ],
+        "status": "physical_deadlock",
+        "proof": "wind g=4 (1168,592, len=12) starts ON trapping FB (max_fb_y=360.1, min_fb_x=1007.5 across 100 Box2D trials; cannot reach lever g=1 at 960,896). Flipping g=1 turns wind g=1 (208,496, len=12) ON sealing WG only downward exit (cols 5..7, rows 11..14; max_wg_y(x<450)=358.9 across 200 Box2D trials). Riding wind g=1 UP drops WG to bottom floor (y=861), where solid wall col 15 seals lever g=4 (352,672) and max Box2D jump from row 26 step (min_y=790.0, feet 825.5) is 89.5px short of row 23 ledge (y=736)."
+      },
+      "new_g_star": {
+        "flip_groups": [
+          3
+        ],
+        "status": "witnessed",
+        "source": "skill:T=1.0:clear",
+        "steps": 140,
+        "states_sha256": "4bc88f089b8d0d4d8f7a6ce3fdcc4cf28bf81765997fd36391ea130138311dc6",
+        "seed": 211,
+        "jitter": [
+          0,
+          0
+        ],
+        "forced_replay_verified": true
+      },
+      "alt_single_4": {
+        "flip_groups": [
+          4
+        ],
+        "status": "witnessed",
+        "source": "skill:T=1.0:clear",
+        "steps": 262,
+        "states_sha256": "7b1414848deb26edbfcd4aebb147fedf269b5388d30565d0ae28e1a2ad64821c",
+        "seed": 200,
+        "jitter": [
+          0,
+          0
+        ],
+        "forced_replay_verified": true
+      }
+    },
+    "23": {
+      "old_flip": {
+        "flip_groups": [
+          0,
+          2
+        ],
+        "status": "witnessed",
+        "source": "backup_witness_reverified",
+        "steps": 572,
+        "states_sha256": "017aeae3a2cca14a8d98f58875b7e765849137fb460b800c88400dd8f1541364",
+        "seed": 4000000,
+        "jitter": [
+          -2,
+          -2
+        ],
+        "forced_replay_verified": true
+      },
+      "new_g_star": {
+        "flip_groups": [
+          0
+        ],
+        "status": "witnessed",
+        "source": "view:T=0.0:fog",
+        "steps": 519,
+        "states_sha256": "dfffeb1ca10ea556e1e7656bd8fddd8fed13c25303b1fa06c9ca16a9bf081c47",
+        "seed": 5000000,
+        "jitter": [
+          11,
+          16
+        ],
+        "forced_replay_verified": true
+      }
+    }
+  }
+}
