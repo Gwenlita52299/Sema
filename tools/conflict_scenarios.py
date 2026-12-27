@@ -159,6 +159,27 @@ def fog_separated_groups(
     return out
 
 
+def _has_spawn_shaft_wind(sidecar: dict[str, Any], recvs: Sequence[dict[str, Any]]) -> bool:
+    """Pure sidecar geometry: True iff an initially-OFF wind receiver sits directly below a spawn drop shaft."""
+    spawn = sidecar.get("spawn") or {}
+    spawn_pts = [
+        (float(pt[0]), float(pt[1]))
+        for pt in spawn.values()
+        if isinstance(pt, (list, tuple)) and len(pt) >= 2
+    ]
+    for r in recvs:
+        if str(r.get("type") or "") != "wind":
+            continue
+        props = r.get("props") or {}
+        if int(props.get("initialState") or 0) != 0:
+            continue
+        rx, ry = float(r["x"]), float(r["y"])
+        for sx, sy in spawn_pts:
+            if abs(rx - sx) <= 128.0 and 0.0 < (ry - sy) <= 320.0:
+                return True
+    return False
+
+
 def select_mech2_flip_group(
     level: int,
     fog_radius_tiles: int = MECH2_FOG_RADIUS_TILES,
@@ -169,9 +190,11 @@ def select_mech2_flip_group(
 
     Filters controllable groups to strictly `min_dist(trig, recv) > fog_radius_px` (`192 px` at `R=6`),
     prioritizing:
-      1. `lever` trigger over `pusher` trigger (avoids momentary / ball-pressed traps),
-      2. `wind` receiver over `platform`/other receivers,
-      3. largest `min_dist(trig, recv)` (deterministic tie-break: smaller group ID).
+      1. spawn-safe groups strictly above groups with an initially-OFF wind receiver directly below a
+         spawn drop shaft (`|wind_x - spawn_x| <= 128px` and `0 < wind_y - spawn_y <= 320px`),
+      2. `lever` trigger over `pusher` trigger (avoids momentary / ball-pressed traps),
+      3. `wind` receiver over `platform`/other receivers,
+      4. largest `min_dist(trig, recv)` (deterministic tie-break: smaller group ID).
     """
     assert_not_holdout(level, allow_holdout=allow_holdout)
     candidates = fog_separated_groups(level, fog_radius_tiles=fog_radius_tiles, allow_holdout=allow_holdout)
@@ -182,14 +205,15 @@ def select_mech2_flip_group(
     by_id = {d["id"]: d for d in (sidecar.get("devices") or ()) if "id" in d}
     groups = sidecar.get("groups") or {}
 
-    def _rank(g: int) -> tuple[int, int, float, int]:
+    def _rank(g: int) -> tuple[int, int, int, float, int]:
         info = groups.get(str(g)) or {}
         trigs = [by_id[i] for i in (info.get("triggers") or ()) if i in by_id]
         recvs = [by_id[i] for i in (info.get("receivers") or ()) if i in by_id]
+        spawn_safe = 0 if _has_spawn_shaft_wind(sidecar, recvs) else 1
         has_lever = 1 if any(str(t.get("type") or "") == "lever" for t in trigs) else 0
         has_wind = 1 if any(str(r.get("type") or "") == "wind" for r in recvs) else 0
         dist = group_min_separation_px(sidecar, g) or 0.0
-        return (has_lever, has_wind, dist, -g)
+        return (spawn_safe, has_lever, has_wind, dist, -g)
 
     best = max(candidates, key=_rank)
     return (int(best),)
