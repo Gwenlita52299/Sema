@@ -100,24 +100,46 @@ def audit_episode_list(episodes: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _load_frozen_budget(level: int, teachers: Path, design_dir: Path | None = None) -> tuple[int, float]:
-    """Load frozen `(active_budget, t_nom)` from design JSON or checkpoint metadata (fallback: ref + 25)."""
+    """Load frozen `(active_budget, t_nom_view)` from design JSON or checkpoint metadata (fallback: ref + 25).
+
+    Reads family `.pt` checkpoint metadata BEFORE `.json` sidecars so calibrated `t_nom_view + 25` values
+    from trained checkpoints are never shadowed by stale uncalibrated `.json` files, and asserts that all
+    present families share the identical frozen `active_budget`.
+    """
     if design_dir is not None:
         dp_file = design_dir / f"level_{level:02d}.json"
         if dp_file.exists():
             d = json.loads(dp_file.read_text())
             if "active_budget" in d:
-                return int(d["active_budget"]), float(d.get("t_nom", s5.default_active_budget(level)[1]))
-    for fam in (s5.VIEW, *s5.FAMILIES):
+                return int(d["active_budget"]), float(d.get("t_nom_view", d.get("t_nom", s5.default_active_budget(level)[1])))
+
+    # 1. Prefer calibrated `.pt` checkpoint metadata across the 4 families (verifying consistency) and `view`.
+    fam_budgets: dict[str, tuple[int, float]] = {}
+    for fam in (*s5.FAMILIES, s5.VIEW):
+        pt = teachers / fam / f"level_{level:02d}.pt"
+        if not pt.exists():
+            continue
+        pol = tt.TeacherPolicy.from_checkpoint(pt, device="cpu")
+        if "active_budget" in pol.metadata:
+            b = int(pol.metadata["active_budget"])
+            tn = float(pol.metadata.get("t_nom_view", pol.metadata.get("t_nom", s5.default_active_budget(level)[1])))
+            fam_budgets[fam] = (b, tn)
+    four = {f: fam_budgets[f] for f in s5.FAMILIES if f in fam_budgets}
+    if four:
+        vals = {b for b, _ in four.values()}
+        if len(vals) > 1:
+            raise ValueError(f"Level {level}: inconsistent active_budget across family checkpoints: {four}")
+        return next(iter(four.values()))
+    if s5.VIEW in fam_budgets:
+        return fam_budgets[s5.VIEW]
+
+    # 2. Fallback to `.json` metadata if no `.pt` carried `active_budget`.
+    for fam in (*s5.FAMILIES, s5.VIEW):
         jp = teachers / fam / f"level_{level:02d}.json"
         if jp.exists():
             d = json.loads(jp.read_text())
             if "active_budget" in d:
-                return int(d["active_budget"]), float(d.get("t_nom", s5.default_active_budget(level)[1]))
-        pt = teachers / fam / f"level_{level:02d}.pt"
-        if pt.exists():
-            pol = tt.TeacherPolicy.from_checkpoint(pt, device="cpu")
-            if "active_budget" in pol.metadata:
-                return int(pol.metadata["active_budget"]), float(pol.metadata.get("t_nom", s5.default_active_budget(level)[1]))
+                return int(d["active_budget"]), float(d.get("t_nom_view", d.get("t_nom", s5.default_active_budget(level)[1])))
     return s5.default_active_budget(level)
 
 
@@ -172,6 +194,7 @@ async def run_level(
                 "seed": int(sel.get("seed", pol.metadata.get("seed", 0))),
                 "protocol": pol.metadata.get("protocol", s5.PROTOCOL_STRICT if comm else None),
                 "active_budget": int(pol.metadata.get("active_budget", active_budget)),
+                "t_nom_view": float(pol.metadata.get("t_nom_view", pol.metadata.get("t_nom", t_nom))),
                 "temperature": temp,
                 "orphans": orphan_by_mech,
                 "episodes": eps,
@@ -282,6 +305,9 @@ def verify_family_fairness(levels: list[dict[str, Any]]) -> dict[str, Any]:
         act_b = {f: fams[f].get("active_budget") for f in fams if fams[f].get("active_budget")}
         if len(set(act_b.values())) > 1:
             issues.append(f"L{lv}: unequal active_budget {act_b}")
+        tn_v = {f: fams[f].get("t_nom_view") for f in fams if fams[f].get("t_nom_view") is not None}
+        if len(set(tn_v.values())) > 1:
+            issues.append(f"L{lv}: unequal t_nom_view {tn_v}")
         for cf in s5.COMM:
             proto = fams[cf].get("protocol")
             if proto is not None and proto != s5.PROTOCOL_STRICT:
