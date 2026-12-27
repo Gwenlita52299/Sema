@@ -239,6 +239,38 @@ class TestMech1BudgetAndCausalDistill(unittest.TestCase):
         self.assertTrue(torch.allclose(wa[6:, 0], torch.ones(6)))
         self.assertTrue(torch.allclose(wa[6:, 1], torch.zeros(6)))
 
+    def test_causal_distill_weights_omniscient_round0_masks_tail(self):
+        # Round i == 0: omniscient view diverges at t_div = 3 BEFORE role 0 sees theta.
+        # Because view moved differently at t = 3, ego kinematics obs[4:, 0, 0:4] differ at t >= 4!
+        # With from_omniscient=True, the ENTIRE non-causal tail t >= 3 must be masked to 0.0.
+        T = 10
+        obs_a = np.zeros((T, 2, to.OBS_DIM_V2), dtype=np.float32)
+        obs_b = np.zeros((T, 2, to.OBS_DIM_V2), dtype=np.float32)
+        obs_b[4:, 0, 0] = 0.05  # ego x shifted at t=4 due to omniscient action at t=3!
+        obs_b[5:, 1, 221] = 1.0  # role 1 genuinely observes exogenous diff at t=5 BEFORE diverging
+
+        y_a = torch.zeros((T, 2, to.N_ACTIONS), dtype=torch.float32)
+        y_b = torch.zeros((T, 2, to.N_ACTIONS), dtype=torch.float32)
+        y_a[:3, 0, 2] = 1.0
+        y_b[:3, 0, 2] = 1.0
+        y_a[3:, 0, 1] = 1.0  # omniscient divergence at t=3 (while obs_a[3,0] == obs_b[3,0]!)
+        y_b[3:, 0, 2] = 1.0
+
+        y_a[:5, 1, 2] = 1.0  # role 1 agrees until exogenous t_obs=5, then diverges causally
+        y_b[:5, 1, 2] = 1.0
+        y_a[5:, 1, 1] = 1.0
+        y_b[5:, 1, 2] = 1.0
+
+        live = torch.ones((T, 2), dtype=torch.float32)
+        wa, wb = s5.causal_distill_weights(obs_a, obs_b, y_a, y_b, live, live, tv_thresh=0.25, from_omniscient=True)
+        # Role 0: steps 0..2 valid (1.0), ENTIRE tail 3..9 masked to 0.0 despite ego kinematics changing at t=4!
+        self.assertTrue(torch.allclose(wa[:3, 0], torch.ones(3)))
+        self.assertTrue(torch.allclose(wa[3:, 0], torch.zeros(7)))
+        self.assertTrue(torch.allclose(wb[3:, 0], torch.zeros(7)))
+        # Role 1: causal observation preceded divergence -> keeps full weight 1.0 everywhere!
+        self.assertTrue(torch.allclose(wa[:, 1], torch.ones(T)))
+        self.assertTrue(torch.allclose(wb[:, 1], torch.ones(T)))
+
 
 class TestShapingThetaBAndMech1Budget(unittest.TestCase):
     def _make_shaping(self, level: int = 11):
@@ -303,13 +335,45 @@ class TestShapingThetaBAndMech1Budget(unittest.TestCase):
         self.assertGreater(float(tr_move["r"].sum()), float(tr_idle["r"].sum()) + 0.5)
         self.assertGreater(tr_move["theta_b_progress"], 5.0)
 
-        # Sparse message cost subtracts exact msg_cost per emitted message
+        # Sparse message cost subtracts exact msg_cost per emitted message when explicitly requested
         com = np.zeros((T, 2), dtype=np.uint8)
         com[0, 0] = 1
         com[3, 1] = 5
         ep_msg = dict(ep_idle, commActions=com)
         tr_msg = sh.trace(ep_msg, None, cc_b, msg_cost=0.015)
         self.assertAlmostEqual(float(tr_msg["r"].sum()), float(tr_idle["r"].sum()) - 2 * 0.015, places=5)
+        # Default msg_cost=0.0 in trace() keeps movement rewards identical between comm and no-comm (no double-counting)
+        tr_default = sh.trace(ep_msg, None, cc_b)
+        self.assertAlmostEqual(float(tr_default["r"].sum()), float(tr_idle["r"].sum()), places=6)
+
+    def test_shaping_theta_b_airborne_dev_changed_no_spurious_spike(self):
+        sh, sc = self._make_shaping(11)
+        flip = s5.select_mech2_flip_group(11)
+        cc_b = cs.build_conflict_scenario(11, "mech2", theta="B", flip_groups=flip, seed=0)
+        T = 6
+        dev0 = [1 if (d["g"] in flip and not d["trig"]) else 0 for d in sh.devices]
+        sp_fb, sp_wg = sc["spawn"]["fb"], sc["spawn"]["wg"]
+        states = np.tile(np.array([sp_fb[0], sp_fb[1], 0, 0, sp_wg[0], sp_wg[1], 0, 0, 0, 0], np.float32), (T, 1))
+        # At step k=3 (states[2]), fb is airborne at an off-graph coordinate (y=10) when an unrelated device toggles!
+        states[2, 1] = 10.0
+        obs = np.zeros((T, 2, to.OBS_DIM_V2), dtype=np.float32)
+        obs[:, :, 4] = 1.0
+        obs[2, 0, 4] = 0.0  # airborne at step 2
+        unrelated_idx = next((i for i, d in enumerate(sh.devices) if d["g"] not in flip), 0)
+        ep = {
+            "steps": T,
+            "dev0": dev0,
+            "events": [(2, 0, unrelated_idx, 1)],  # dev_changed while fb is airborne off-graph!
+            "states": states,
+            "obs": obs,
+            "travel": np.zeros((T, len(sh.devices)), dtype=np.float32),
+            "outcome": "timeout",
+            "t0": 0,
+        }
+        tr = sh.trace(ep, None, cc_b)
+        # Step reward at k=3 (r[2]) must NOT suffer a spurious ~ -3.25 jump to D_BLOCKED!
+        self.assertGreater(float(tr["r"][2].sum()), -0.5)
+        self.assertLess(float(np.abs(tr["r"]).max()), 1.0)
 
     def test_shaping_mech1_active_budget_bonus_and_zero_late_bonus(self):
         sh, sc = self._make_shaping(1)
@@ -504,8 +568,31 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         ax = s5a.audit_four_axioms_all(bench_report=bench_rep)
         self.assertEqual(ax["holdout_touched"], [])
         self.assertEqual(ax["summary"]["mech1_structural_count"], 16)
-        self.assertEqual(ax["summary"]["mech1_axioms_123_pass"], 16)
-        self.assertEqual(ax["summary"]["mech1_all_4_pass"], 16)
+        if hasattr(cs.ConflictConfig, "masks_remote_signals"):
+            # Post-merge with kernel remote masking enabled: all 16 Mech I structural levels pass Axiom 1-4!
+            self.assertEqual(ax["summary"]["mech1_axioms_123_pass"], 16)
+            self.assertEqual(ax["summary"]["mech1_all_4_pass"], 16)
+            # Turning remote masking OFF on L1 must fail offline Mech I Axiom 1 (proving perturbation tests masking!)
+            c_a, c_b = cs.paired_conflict_configs(1, "mech1", delays=(0, 80), seed=0)
+            c_a_open = s5.lift(c_a)
+            c_b_open = s5.lift(c_b)
+            recv = "wg" if c_a.delayed_role == "fb" else "fb"
+            self.assertFalse(s5a._check_axiom1_receiver_obs_offline(1, c_a_open, c_b_open, recv))
+        else:
+            # Pre-merge (without kernel remote masking): offline Mech I Axiom 1 genuinely catches the remote leak!
+            c_a, c_b = cs.paired_conflict_configs(1, "mech1", delays=(0, 80), seed=0)
+            recv = "wg" if c_a.delayed_role == "fb" else "fb"
+            self.assertFalse(s5a._check_axiom1_receiver_obs_offline(1, c_a, c_b, recv))
+            # Enabling fog on both branches (same masking radius as kernel Mech I) restores Axiom 1 pass!
+            import dataclasses
+            self.assertTrue(
+                s5a._check_axiom1_receiver_obs_offline(
+                    1,
+                    dataclasses.replace(c_a, fog_enabled=True),
+                    dataclasses.replace(c_b, fog_enabled=True),
+                    recv,
+                )
+            )
         self.assertEqual(ax["summary"]["mech2_structural_count"], 19)
         # All 19 Mech II levels pass local trigger Axiom 1 (min_dist > 192px); 18/19 also hide receiver at t=0 spawn (L24 g=3 spawns within 152px of both)
         self.assertEqual(ax["summary"]["mech2_trigger_ax1_pass"], 19)

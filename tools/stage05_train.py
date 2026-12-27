@@ -302,14 +302,21 @@ def causal_distill_weights(
     *,
     tv_thresh: float = 0.25,
     obs_tol: float = 1e-5,
+    from_omniscient: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Causal distillation step weights for a matched pair `(A, B)`.
 
-    For each role `r in {0, 1}`, finds the first step `t_obs[r]` where `obs_a[t, r]` and `obs_b[t, r]`
-    differ by more than `obs_tol`. For all pre-observation steps `t < t_obs[r]`, computes total variation
-    `tv = 0.5 * |y_a - y_b|_1` between `view`'s target action distributions and downweights/masks divergent
-    steps (`w = live * max(0, 1 - tv / tv_thresh)`), preventing omniscient mode-averaging collapse.
-    Steps `t >= t_obs[r]` (after local observation or message arrival) retain full `live` weight.
+    For each role `r in {0, 1}`:
+      - Finds the first step `t_obs[r]` where `obs_a[t, r]` and `obs_b[t, r]` differ by more than `obs_tol`.
+      - For pre-observation steps `t < t_obs[r]`, computes total variation `tv = 0.5 * |y_a - y_b|_1`
+        between `view`'s target action distributions and downweights/masks divergent steps
+        (`w = live * max(0, 1 - tv / tv_thresh)`), preventing omniscient mode-averaging collapse.
+      - When `from_omniscient=True` (DAgger round 0, where omniscient `view` rolls out `(A, B)`):
+        if `view` diverges (`tv >= tv_thresh`) at any step `t_div < t_obs[r]` BEFORE role `r` has observed
+        any difference between branches, then subsequent kinematic differences at `t > t_div` are non-causal
+        consequences of `view`'s omniscient action — so the ENTIRE post-divergence tail `t >= t_div` is masked
+        to `0.0`!
+      - Otherwise (no pre-observation divergence), steps `t >= t_obs[r]` retain full `live` weight.
     """
     oa = torch.as_tensor(obs_a, dtype=torch.float32)
     ob = torch.as_tensor(obs_b, dtype=torch.float32)
@@ -326,6 +333,17 @@ def causal_distill_weights(
         t_obs = int(nz[0].item()) if nz.numel() > 0 else common
         if t_obs > 0:
             tv = 0.5 * (y_a[:t_obs, r] - y_b[:t_obs, r]).abs().sum(dim=-1)
+            if from_omniscient:
+                div_nz = torch.nonzero(tv >= thresh, as_tuple=False)
+                if div_nz.numel() > 0:
+                    t_div = int(div_nz[0].item())
+                    if t_div > 0:
+                        agree_w = (1.0 - tv[:t_div] / thresh).clamp(0.0, 1.0)
+                        wa[:t_div, r] *= agree_w
+                        wb[:t_div, r] *= agree_w
+                    wa[t_div:, r] = 0.0
+                    wb[t_div:, r] = 0.0
+                    continue
             agree_w = (1.0 - tv / thresh).clamp(0.0, 1.0)
             wa[:t_obs, r] *= agree_w
             wb[:t_obs, r] *= agree_w
@@ -526,7 +544,7 @@ class Shaping:
                     dev_changed = bool(k and by_step.get(k - 1))
                     if ground[k, c] or not k or dev_changed:
                         on_g, d_val = self._to_door_status(role, r[4 * c], r[4 * c + 1], on)
-                        if on_g or not k or dev_changed:
+                        if on_g or not k:
                             door[c] = d_val
                     # Unconstrained route index purely for diagnostics (no todo stop, no stray penalty)
                     if at and k:
@@ -668,7 +686,7 @@ DEVICES_JS = """() => { const g = window.__fbwg_game || Phaser.GAMES[0], s = g.s
 SAVE_JS = """([acts, H, key]) => { const n = window.__semaBatchRollout(null, {episodes: [{seed: 0, actions: acts}], maxSteps: H,
   obsVersion: 2, comm: false, keepEnd: true}).steps; window.__semaSnapshot.save(key); return n; }"""
 SAVE_CONFLICT_JS = """([epCfg, H, key]) => { window.__semaSnapshot.load('level_start');
-  const n = window.__semaBatchRollout(null, {episodes: [epCfg], maxSteps: H, obsVersion: 2, comm: false, keepEnd: true}).steps;
+  const n = window.__semaBatchRollout(null, {episodes: [epCfg], maxSteps: H, obsVersion: 2, comm: false, keepEnd: true}).episodes[0].steps;
   window.__semaSnapshot.save(key); window.__semaSnapshot.load('level_start'); return n; }"""
 
 
@@ -1309,7 +1327,10 @@ async def distill(
                 items.append((mine["obs"][:n_steps], x_scaled, y, live))
 
             if len(items) == 2:
-                w0, w1 = causal_distill_weights(items[0][0], items[1][0], items[0][2], items[1][2], items[0][3], items[1][3])
+                w0, w1 = causal_distill_weights(
+                    items[0][0], items[1][0], items[0][2], items[1][2], items[0][3], items[1][3],
+                    from_omniscient=(i == 0),
+                )
                 data.append((items[0][1], items[0][2], w0))
                 data.append((items[1][1], items[1][2], w1))
             else:
@@ -1502,7 +1523,9 @@ async def train(
                     st_dict,
                     cc,
                     active_budget=active_budget if family in FAMILIES else None,
-                    msg_cost=msg_cost if learner.comm else 0.0,
+                    # Keep movement reward & critic targets 100% identical across all 4 families;
+                    # msg_cost is applied once inside compute_coma_comm_advantage() for the comm head.
+                    msg_cost=0.0,
                 )
                 live = np.ones((T, 2), np.float32)
                 if st_dict is None and cc is not None:

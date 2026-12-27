@@ -284,30 +284,64 @@ def _check_axiom1_receiver_obs_offline(
     *,
     ego_override_xy: tuple[float, float] | None = None,
 ) -> bool:
-    """Verify receiver's `build_actor_obs` is bit-identical across `(cfg_a, cfg_b)` AND partner perturbations."""
+    """Verify receiver's `build_actor_obs` is bit-identical across `(cfg_a, cfg_b)` under partner & remote perturbations.
+
+    Perturbs partner coordinates `(x, y)` in `mech_b` for all mechanisms; for Mech I (`mechanism in ("mech1", "both")`),
+    also perturbs the remote partner exit door (`> fog_radius_px`) and remote dynamic devices (`> fog_radius_px`) in
+    `mech_b` so Axiom 1 genuinely tests Mech I remote-signal masking (fails if remote masking is disabled).
+    """
     mech_a = _synthetic_initial_mech(level, cfg_a)
     mech_b = _synthetic_initial_mech(level, cfg_b)
     if ego_override_xy is not None:
         for m in (mech_a, mech_b):
             m["chars"][receiver_role]["x"] = float(ego_override_xy[0])
             m["chars"][receiver_role]["y"] = float(ego_override_xy[1])
-    # Perturb partner coordinates in branch B to verify strict partner coordinate shielding as well
+    ego_x = float(mech_b["chars"][receiver_role]["x"])
+    ego_y = float(mech_b["chars"][receiver_role]["y"])
+    fog_px = float(cfg_b.fog_radius_px)
+
+    # Perturb partner coordinates in branch B to verify strict partner coordinate shielding
     partner = "wg" if receiver_role == "fb" else "fb"
     mech_b["chars"][partner]["x"] += 137.0
     mech_b["chars"][partner]["y"] -= 83.0
+
+    # For Mech I, perturb remote partner door and remote dynamic devices (> fog_radius_px) to verify remote masking!
+    if cfg_b.mechanism in ("mech1", "both"):
+        other_door_key = "door2" if receiver_role == "fb" else "door1"
+        od = mech_b["doors"][other_door_key]
+        if math.hypot(float(od["x"]) - ego_x, float(od["y"]) - ego_y) > fog_px:
+            od["open"] = True
+            od["up"] = True
+            od["prog"] = 0.8
+        fog_types = set(cfg_b.fog_dynamic_types)
+        for dev in mech_b["devices"]:
+            if str(dev.get("type", "")) in fog_types and math.hypot(float(dev["x"]) - ego_x, float(dev["y"]) - ego_y) > fog_px:
+                dev["state"] = 1 - int(dev.get("state", 0))
+                if dev.get("g") is not None and not dev.get("trig"):
+                    mech_b["groups"][str(dev["g"])] = dev["state"]
+
     try:
         obs_a = to.build_actor_obs(level, receiver_role, mech_a, step=0, max_steps=s5.horizon(level), conflict_cfg=cfg_a, comm_enabled=False)
         obs_b = to.build_actor_obs(level, receiver_role, mech_b, step=0, max_steps=s5.horizon(level), conflict_cfg=cfg_b, comm_enabled=False)
         return bool(np.array_equal(obs_a, obs_b))
     except FileNotFoundError:
-        # Fallback when third_party Tiled maps are not checked out: compare visible devices & ego physics directly.
+        # Fallback when third_party Tiled maps are not checked out: compare visible devices, doors & ego physics directly.
         own_a = mech_a["chars"][receiver_role]
         own_b = mech_b["chars"][receiver_role]
         if (own_a["x"], own_a["y"]) != (own_b["x"], own_b["y"]):
             return False
         pos = (float(own_a["x"]), float(own_a["y"]))
-        vis_a = [(d["type"], d["x"], d["y"], d["state"]) for d in mech_a["devices"] if cfg_a.is_device_visible(pos, (d["x"], d["y"]))]
-        vis_b = [(d["type"], d["x"], d["y"], d["state"]) for d in mech_b["devices"] if cfg_b.is_device_visible(pos, (d["x"], d["y"]))]
+        masks_a = bool(getattr(cfg_a, "masks_remote_signals", cfg_a.fog_enabled))
+        masks_b = bool(getattr(cfg_b, "masks_remote_signals", cfg_b.fog_enabled))
+        vis_fn = lambda cfg, masks, xy: (not masks) or (math.hypot(pos[0] - xy[0], pos[1] - xy[1]) <= cfg.fog_radius_px)  # noqa: E731
+        other_door_key = "door2" if receiver_role == "fb" else "door1"
+        od_a, od_b = mech_a["doors"][other_door_key], mech_b["doors"][other_door_key]
+        od_vis_a = (od_a["open"], od_a["up"], od_a["prog"]) if vis_fn(cfg_a, masks_a, (od_a["x"], od_a["y"])) else (False, False, 0.0)
+        od_vis_b = (od_b["open"], od_b["up"], od_b["prog"]) if vis_fn(cfg_b, masks_b, (od_b["x"], od_b["y"])) else (False, False, 0.0)
+        if od_vis_a != od_vis_b:
+            return False
+        vis_a = [(d["type"], d["x"], d["y"], d["state"]) for d in mech_a["devices"] if vis_fn(cfg_a, masks_a, (d["x"], d["y"]))]
+        vis_b = [(d["type"], d["x"], d["y"], d["state"]) for d in mech_b["devices"] if vis_fn(cfg_b, masks_b, (d["x"], d["y"]))]
         return vis_a == vis_b
 
 
