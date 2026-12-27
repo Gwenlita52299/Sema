@@ -589,11 +589,15 @@ def audit_messages_orphan_rate(messages: Sequence[Sequence[int]]) -> dict[str, A
     orphans = 0
     total = len(messages)
     for idx, msg in enumerate(messages):
-        if len(msg) < 5:
+        if len(msg) < 5 or msg[4] is None:
             orphans += 1
             errors.append(f"msg[{idx}] missing taskId: {msg}")
             continue
-        step, sender, cid, group, tid = int(msg[0]), int(msg[1]), int(msg[2]), int(msg[3]), int(msg[4])
+        step = int(msg[0])
+        sender = int(msg[1])
+        cid = int(msg[2])
+        group = -1 if msg[3] is None else int(msg[3])
+        tid = int(msg[4])
         if tid < 1:
             orphans += 1
             errors.append(f"msg[{idx}] invalid taskId {tid}")

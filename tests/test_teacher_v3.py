@@ -400,11 +400,11 @@ class TestTeacherObs(unittest.TestCase):
         self.assertEqual(float(masked_lg[4]), 0.0)
         self.assertLess(float(masked_lg[5]), -1e8)
 
-        # Orphan auditor: clean lifecycle = 0% orphan; broken logs caught
+        # Orphan auditor: clean lifecycle = 0% orphan; broken logs (including None taskId) caught safely
         clean = [[2, 0, 2, 5, 1], [3, 1, 5, 5, 1], [5, 1, 3, 5, 1], [8, 0, 4, 5, 1]]
         self.assertEqual(to.audit_messages_orphan_rate(clean)["orphan_rate"], 0.0)
-        bad = [[2, 1, 5, 5, 1], [3, 0, 4, 5, 1]]
-        self.assertEqual(to.audit_messages_orphan_rate(bad)["orphans"], 2)
+        bad = [[2, 1, 5, 5, 1], [3, 0, 4, 5, 1], [5, 1, 5, -1, None]]
+        self.assertEqual(to.audit_messages_orphan_rate(bad)["orphans"], 3)
 
     def test_task_queue_lifecycle_and_sema_msg_compat(self):
         tq = to.TeacherTaskQueue()
