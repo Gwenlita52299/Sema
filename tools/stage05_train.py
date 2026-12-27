@@ -436,7 +436,8 @@ class Shaping:
     BETA, OWN, W_DOOR, R_WIN, C_DEATH, C_STEP = 0.05, 0.7, 1.0, 10.0, 2.0, 0.01
     W_GATE, W_STRAY = 1.0, 0.5
     REACH_PX, AHEAD, LEAD, BRUSH = 48, 20, 12, 10
-    D_BLOCKED = 80.0
+    D_BLOCKED = 280.0
+    D_HELP_OFFSET = 80.0
     LATE_WIN_SCALE = 0.0
     direct = True
     strict = 0
@@ -523,6 +524,51 @@ class Shaping:
                 self.cache[key] = (True, rp._dijkstra(self.level, role, on, (e,))[0].get(n))
         return self.cache[key]
 
+    def _trigger_nodes(self, role: str, on: frozenset, target_groups: frozenset[int]) -> tuple:
+        """Cached standing tile-graph nodes directly at triggers of `target_groups`."""
+        key = ("trig_nodes", role, on, target_groups)
+        if key not in self.cache:
+            G, adj, *_ = rp.graph(self.level, role, on)
+            nodes: list = []
+            for d in self.devices:
+                if not d["trig"] or d["g"] not in target_groups:
+                    continue
+                tc, tr = int(d["x"] // rp.TILE), int(d["y"] // rp.TILE)
+                near = sorted(
+                    (abs(c - tc) + abs(r - tr), (c, r))
+                    for (c, r) in adj
+                    if abs(c - tc) <= 2 and abs(r - tr) <= 2
+                )
+                if near:
+                    nodes.append(near[0][1])
+                else:
+                    nd = G.node_of(d["x"], d["y"])
+                    if nd is not None:
+                        nodes.append(nd)
+            self.cache[key] = tuple(dict.fromkeys(nodes))
+        return self.cache[key]
+
+    def to_triggers(self, role: str, x: float, y: float, on: frozenset, target_groups: frozenset[int]) -> float | None:
+        """Shortest tile-graph distance from `(x, y)` to the nearest reachable trigger of `target_groups`."""
+        return self._to_triggers_status(role, x, y, on, target_groups)[1]
+
+    def _to_triggers_status(
+        self, role: str, x: float, y: float, on: frozenset, target_groups: frozenset[int],
+    ) -> tuple[bool, float | None]:
+        key = ("trig_st", role, int(x // rp.TILE), int(y // rp.TILE), on, target_groups)
+        if key not in self.cache:
+            G = rp.graph(self.level, role, on)[0]
+            n = G.node_of(x, y)
+            if n is None:
+                self.cache[key] = (False, None)
+            else:
+                targets = self._trigger_nodes(role, on, target_groups)
+                if not targets:
+                    self.cache[key] = (True, None)
+                else:
+                    self.cache[key] = (True, rp._dijkstra(self.level, role, on, targets)[0].get(n))
+        return self.cache[key]
+
     def _dist(self, role: str, x: float, y: float, cleared: frozenset, on: frozenset) -> tuple[str, float | None]:
         key = (role, int(x // QUANT), int(y // QUANT), cleared, on)
         d = self.cache.get(key)
@@ -563,12 +609,18 @@ class Shaping:
         dist = np.zeros((T + 1, 2), np.float32)
         groups = np.zeros((T + 1, 8), np.float32)
         ground = np.vstack([ep["obs"][:, :, 4], np.zeros((1, 2), np.float32)]) > 0
-        flipped = set(conflict.flip_groups) if conflict and conflict.phase_theta == "B" else set()
+        flipped = frozenset(conflict.flip_groups) if conflict and conflict.phase_theta == "B" else frozenset()
         held = [0.0, 0.0]
         at = [(start or {}).get("t0", 0)] * 2 if self.route is not None else None
         base0 = self.BETA * sum(at) if (at and not flipped) else 0.0
         stray = np.zeros((T + 1, 2), np.float32)
         door: list[float | None] = [None, None]
+        trig_d: list[float | None] = [None, None]
+        wind_flipped = frozenset(
+            g for g in flipped
+            if any(d["g"] == g and d["type"] == "wind" for d in self.devices)
+            and (self.gates is None or g not in self.gates[-1])
+        )
         prev_d_eff: list[float] | None = None
         d_eff_init: list[float] | None = None
         d_eff_last: list[float] | None = None
@@ -613,6 +665,9 @@ class Shaping:
                         on_g, d_val = self._to_door_status(role, r[4 * c], r[4 * c + 1], on)
                         if on_g or not k:
                             door[c] = d_val
+                        on_tg, td_val = self._to_triggers_status(role, r[4 * c], r[4 * c + 1], on, flipped)
+                        if on_tg or not k:
+                            trig_d[c] = td_val
                     # Unconstrained route index purely for diagnostics (no todo stop, no stray penalty)
                     if at and k:
                         lo, hi = at[c] + 1, min(at[c] + self.AHEAD, len(self.route) - 1) + 1
@@ -644,11 +699,40 @@ class Shaping:
                         stray[k, c] = self.W_STRAY * min(1.0, math.hypot(q[0] - r[4 * c], q[1] - r[4 * c + 1]) / 128)
 
             if flipped:
-                # True graph-distance potential progress to each character's exit door on theta=B.
+                # Altruism-compatible pure state potential Phi(s) on theta=B (100% identical across all 4 families!):
+                # When one partner is blocked (door[1-c] is None or a flipped blocking wind is ON), the helper's
+                # target switches to the flipped group's trigger (`trig_d[h] + D_HELP_OFFSET`) so walking back to
+                # pull the lever earns strictly POSITIVE reward and unblocking sharply lowers `sum(d_eff)` with zero farming.
                 d_eff = [
-                    float(door[c]) if door[c] is not None else (self.D_BLOCKED + min(40.0, float(held[c])))
+                    float(door[c]) if door[c] is not None else (self.D_BLOCKED + min(80.0, float(held[c])))
                     for c in (0, 1)
                 ]
+                blocking_winds = wind_flipped & on
+                if door[0] is not None and door[1] is None:
+                    if trig_d[0] is not None:
+                        d_eff[0] = float(trig_d[0]) + self.D_HELP_OFFSET
+                elif door[1] is not None and door[0] is None:
+                    if trig_d[1] is not None:
+                        d_eff[1] = float(trig_d[1]) + self.D_HELP_OFFSET
+                elif blocking_winds:
+                    # Wind receiver is active (blocks partner even though route_plan doesn't wall off wind columns):
+                    # route whichever character can reach the wind's trigger (closer one if both) toward the trigger.
+                    if blocking_winds == flipped:
+                        w_td = list(trig_d)
+                    else:
+                        w_td = [
+                            self.to_triggers(("fb", "wg")[c], r[4 * c], r[4 * c + 1], on, blocking_winds)
+                            if (ground[k, c] or not k) else trig_d[c]
+                            for c in (0, 1)
+                        ]
+                    cands = [(float(w_td[c]), c) for c in (0, 1) if w_td[c] is not None]
+                    if cands:
+                        dt_h, h = min(cands)
+                        b = 1 - h
+                        d_eff[h] = dt_h + self.D_HELP_OFFSET
+                        d_eff[b] = self.D_BLOCKED + (
+                            0.5 * float(door[b]) if door[b] is not None else min(80.0, float(held[b]))
+                        )
                 if prev_d_eff is not None:
                     for c in (0, 1):
                         delta_d = prev_d_eff[c] - d_eff[c]
@@ -656,7 +740,7 @@ class Shaping:
                         gained[k, 1 - c] += (1 - self.OWN) * self.BETA * delta_d
                 else:
                     d_eff_init = list(d_eff)
-                    base0 = self.BETA * (2.0 * (self.D_BLOCKED + 40.0) - sum(d_eff))
+                    base0 = self.BETA * (2.0 * (self.D_BLOCKED + 80.0) - sum(d_eff))
                 prev_d_eff = d_eff
                 d_eff_last = d_eff
 
@@ -1351,6 +1435,16 @@ async def calibrate_active_budget(
     }
 
 
+def family_selection_score(w_eval: dict[str, float], *, nominal_floor: float = 0.90) -> float:
+    """Lexicographic nominal-floor selection score applied identically to all 4 families (`oracle` & `no_comm`).
+
+    Any candidate meeting `win["none"] >= nominal_floor` scores in `[1.0, 2.0]` (`1.0 + mean(none, mech1, mech2)`),
+    strictly outranking candidates below `nominal_floor` (`mean` in `[0.0, 1.0)`).
+    """
+    mean_v = float(np.mean([w_eval["none"], w_eval["mech1"], w_eval["mech2"]]))
+    return (1.0 + mean_v) if float(w_eval["none"]) >= float(nominal_floor) else mean_v
+
+
 async def evaluate(
     env: LevelEnv,
     actor: nn.Module,
@@ -1608,6 +1702,7 @@ async def train(
         starts = env.starts if backplay else []
         pace = np.zeros(len(starts))
         first, mean_len, steps, it, best, streak, hist = 0.5 if tune and init else 0.0, 150.0, 0, 0, -1.0, 0, []
+        best_win: dict[str, float] = {}
         b_win_ema = 0.0
 
         if family in FAMILIES and init:
@@ -1808,7 +1903,7 @@ async def train(
                         if w_eval["none"] < 0.9:
                             sc -= 0.2 * (0.9 - w_eval["none"])
                     elif tune:
-                        sc = float(np.mean([w_eval["none"], w_eval["mech1"], w_eval["mech2"]]))
+                        sc = family_selection_score(w_eval)
                     else:
                         sc = w_eval["none"] + 0.1 * w_eval["fog"]
                     if sc > score:
@@ -1836,10 +1931,12 @@ async def train(
                 torch.save(learner.state(), path.with_suffix(".last.pt"))
                 if score >= best:
                     best = score
+                    best_win = dict(win)
                     meta_save = {
                         "level": level,
                         "family": family,
                         "win": win,
+                        "selection_win": win,
                         "temperature": temp,
                         "steps": steps,
                         "max_steps": int(max_steps),
@@ -1865,6 +1962,7 @@ async def train(
                 streak = streak + 1 if min(win[k] for k in check_keys) >= target else 0
                 path.with_suffix(".json").write_text(json.dumps({
                     "best": best,
+                    "selection_win": best_win,
                     "max_steps": int(max_steps),
                     "seed": int(seed),
                     "active_budget": int(active_budget),
