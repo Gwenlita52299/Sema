@@ -194,7 +194,9 @@ def select_mech2_flip_group(
          spawn drop shaft (`|wind_x - spawn_x| <= 128px` and `0 < wind_y - spawn_y <= 320px`),
       2. `lever` trigger over `pusher` trigger (avoids momentary / ball-pressed traps),
       3. `wind` receiver over `platform`/other receivers,
-      4. largest `min_dist(trig, recv)` (deterministic tie-break: smaller group ID).
+      4. among `pusher`-only groups, multi-trigger symmetric hold groups (`len(trigs) >= 2`) over
+         single-trigger pushers (avoids irreversible single-pusher ball-pit traps such as L19 `g=2`),
+      5. largest `min_dist(trig, recv)` (deterministic tie-break: smaller group ID).
     """
     assert_not_holdout(level, allow_holdout=allow_holdout)
     candidates = fog_separated_groups(level, fog_radius_tiles=fog_radius_tiles, allow_holdout=allow_holdout)
@@ -205,15 +207,16 @@ def select_mech2_flip_group(
     by_id = {d["id"]: d for d in (sidecar.get("devices") or ()) if "id" in d}
     groups = sidecar.get("groups") or {}
 
-    def _rank(g: int) -> tuple[int, int, int, float, int]:
+    def _rank(g: int) -> tuple[int, int, int, int, float, int]:
         info = groups.get(str(g)) or {}
         trigs = [by_id[i] for i in (info.get("triggers") or ()) if i in by_id]
         recvs = [by_id[i] for i in (info.get("receivers") or ()) if i in by_id]
         spawn_safe = 0 if _has_spawn_shaft_wind(sidecar, recvs) else 1
         has_lever = 1 if any(str(t.get("type") or "") == "lever" for t in trigs) else 0
         has_wind = 1 if any(str(r.get("type") or "") == "wind" for r in recvs) else 0
+        multi_pusher = 1 if (not has_lever and len(trigs) >= 2) else 0
         dist = group_min_separation_px(sidecar, g) or 0.0
-        return (spawn_safe, has_lever, has_wind, dist, -g)
+        return (spawn_safe, has_lever, has_wind, multi_pusher, dist, -g)
 
     best = max(candidates, key=_rank)
     return (int(best),)
