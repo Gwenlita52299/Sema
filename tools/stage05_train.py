@@ -1062,7 +1062,8 @@ class Learner:
                 ent_c_val, kl_c_val, listen_val = 0.0, 0.0, 0.0
                 if self.comm:
                     dc, legal = masked_comm_distribution(lc, comm_mask[idx])
-                    has_choice = (legal.sum(dim=-1) > 1) & (w > 0.5)
+                    # Do NOT mask by `live`: strict-v3 intentionally permits frozen Mech I agents to send proactive HOLD!
+                    has_choice = legal.sum(dim=-1) > 1
                     if has_choice.any():
                         lpc = dc.log_prob(com[idx])
                         log_diff_c = (lpc - old_lpc[idx]).clamp(-20.0, 20.0)

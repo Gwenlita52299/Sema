@@ -154,6 +154,40 @@ class TestMaskedCommAndCOMA(unittest.TestCase):
             self.assertIn("listen_kl", stats)
             self.assertTrue(np.isfinite(stats["vloss"]))
 
+    def test_frozen_mech1_agent_receives_proactive_hold_comm_gradient(self):
+        learner = s5.Learner("oracle_comm", seed=11, lr=1e-2)
+        T = 6
+        rng = np.random.default_rng(11)
+        obs = rng.normal(0, 0.1, (T, 2, to.OBS_DIM_V2)).astype(np.float32)
+        obs[:, 0, 383] = 1.0  # fb is privately frozen in Mech I
+        live = np.zeros((T, 2), dtype=np.float32)  # both frozen -> action PPO masked to 0
+        mask = np.full((T, 2), 0b000101, dtype=np.uint8)  # NONE (0) + HOLD (2) legal while frozen
+        com = np.zeros((T, 2), dtype=np.int64)
+        com[1, 0] = 2  # fb emits proactive HOLD while frozen
+        s = np.zeros((T, to.CRITIC_STATE_DIM), dtype=np.float32)
+        s[2, 55] = 1.0  # TaskQueue records fb_hold at t+1
+        ep = {
+            "obs": obs,
+            "act": np.zeros((T, 2), dtype=np.int64),
+            "lpa": np.full((T, 2), -2.3, dtype=np.float32),
+            "live": live,
+            "r": np.full((T, 2), 0.5, dtype=np.float32),
+            "s": s,
+            "cut": False,
+            "comm_mask": mask,
+            "com": com,
+            "comm_logp": np.full((T, 2), -0.693, dtype=np.float32),
+        }
+        before_act_b = learner.actor.fc3.bias[: to.N_ACTIONS].detach().clone()
+        before_comm_b = learner.actor.fc3.bias[to.N_ACTIONS :].detach().clone()
+        learner.update([ep], gamma=0.99, epochs=1, minibatch=16, ent=0.0, ent_comm=0.01)
+        after_act_b = learner.actor.fc3.bias[: to.N_ACTIONS].detach()
+        after_comm_b = learner.actor.fc3.bias[to.N_ACTIONS :].detach()
+        # Movement action biases must NOT move when live == 0
+        self.assertTrue(torch.allclose(before_act_b, after_act_b, atol=1e-7))
+        # Comm biases MUST update for proactive HOLD even while frozen!
+        self.assertGreater(float((after_comm_b - before_comm_b).abs().max()), 1e-4)
+
 
 class TestMech1BudgetAndCausalDistill(unittest.TestCase):
     def test_active_budget_metric_and_speed_score(self):
