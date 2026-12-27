@@ -189,6 +189,7 @@ async def run_level(
             orphan_by_mech = {m: audit_episode_list(eps[m]) for m in counts}
             out["families"][fam] = {
                 "selection": float(sel.get("best", 0.0)),
+                "selection_win": sel.get("selection_win", pol.metadata.get("selection_win", pol.metadata.get("win"))),
                 "steps": steps_trained,
                 "max_steps": int(sel.get("max_steps", pol.metadata.get("max_steps", 0))),
                 "seed": int(sel.get("seed", pol.metadata.get("seed", 0))),
@@ -269,10 +270,22 @@ def mean_excess_wait(level: dict[str, Any], family: str, mech: str) -> float | N
     return float(np.mean(vals)) if vals else None
 
 
-def better(level: dict[str, Any], of: tuple[str, ...]) -> str:
-    """Choose the stronger family on each side strictly from model selection (disjoint seeds)."""
+def selection_key(fam_rec: dict[str, Any], nominal_floor: float = 0.90) -> tuple[int, float]:
+    """Lexicographic nominal-floor selection key applied identically to both `oracle` and `no_comm` sides."""
+    sel_win = fam_rec.get("selection_win")
+    if isinstance(sel_win, dict) and "none" in sel_win:
+        nom_ok = int(float(sel_win["none"]) >= float(nominal_floor))
+        vals = [float(sel_win[k]) for k in ("none", "mech1", "mech2") if k in sel_win]
+        mean_v = float(np.mean(vals)) if vals else float(fam_rec.get("selection", 0.0))
+        return (nom_ok, mean_v)
+    sc = float(fam_rec.get("selection", 0.0))
+    return (1, sc - 1.0) if sc >= 1.0 else (0, sc)
+
+
+def better(level: dict[str, Any], of: tuple[str, ...], nominal_floor: float = 0.90) -> str:
+    """Choose the stronger family on each side strictly from disjoint selection seeds with nominal floor >= 0.90."""
     present = [f for f in of if f in level["families"]]
-    return max(present, key=lambda f: level["families"][f]["selection"])
+    return max(present, key=lambda f: selection_key(level["families"][f], nominal_floor=nominal_floor))
 
 
 def bootstrap(diffs: list[np.ndarray], n: int = 4000, seed: int = 0) -> tuple[float, float]:

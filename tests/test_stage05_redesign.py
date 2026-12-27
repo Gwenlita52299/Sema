@@ -455,12 +455,15 @@ class TestShapingThetaBAndMech1Budget(unittest.TestCase):
         dev0 = [1 if (d["g"] in flip and not d["trig"]) else 0 for d in sh.devices]
         sp_fb, sp_wg = sc["spawn"]["fb"], sc["spawn"]["wg"]
         states = np.tile(np.array([sp_fb[0], sp_fb[1], 0, 0, sp_wg[0], sp_wg[1], 0, 0, 0, 0], np.float32), (T, 1))
-        # At step k=3 (states[2]), fb is airborne at an off-graph coordinate (y=10) when an unrelated device toggles!
-        states[2, 1] = 10.0
+        # At k=3 (rows[3] = states[2]), fb is airborne at a truly off-graph coordinate (node_of == None)
+        states[2, 0] = -100.0
+        states[2, 1] = -100.0
+        self.assertFalse(sh._to_door_status("fb", -100.0, -100.0, frozenset(flip))[0])
         obs = np.zeros((T, 2, to.OBS_DIM_V2), dtype=np.float32)
         obs[:, :, 4] = 1.0
-        obs[2, 0, 4] = 0.0  # airborne at step 2
-        unrelated_idx = next((i for i, d in enumerate(sh.devices) if d["g"] not in flip), 0)
+        obs[3, 0, 4] = 0.0  # ground[3, 0] == False (airborne at k=3!)
+        # Toggle a trigger device at step 2 -> dev_changed=True at k=3 while fb is airborne off-graph!
+        unrelated_idx = next((i for i, d in enumerate(sh.devices) if d["trig"]), 0)
         ep = {
             "steps": T,
             "dev0": dev0,
@@ -472,9 +475,89 @@ class TestShapingThetaBAndMech1Budget(unittest.TestCase):
             "t0": 0,
         }
         tr = sh.trace(ep, None, cc_b)
-        # Step reward at k=3 (r[2]) must NOT suffer a spurious ~ -3.25 jump to D_BLOCKED!
+        # Step reward at k=3 (r[2]) must NOT suffer any spurious airborne jump to D_BLOCKED!
         self.assertGreater(float(tr["r"][2].sum()), -0.5)
-        self.assertLess(float(np.abs(tr["r"]).max()), 1.0)
+        self.assertLess(float(np.abs(tr["r"]).max()), 0.5)
+
+    def test_altruism_compatible_theta_b_pbrs_l9_and_l28_zero_farming(self):
+        # --- L9 under theta=B (wind g=4 blocking WG): FB walking to lever@208,608 MUST get positive reward!
+        sh9, sc9 = self._make_shaping(9)
+        cc9 = cs.build_conflict_scenario(9, "mech2", theta="B", flip_groups=(4,), seed=0)
+        wind_idx = next(i for i, d in enumerate(sh9.devices) if d["g"] == 4 and not d["trig"])
+        dev0 = [0] * len(sh9.devices)
+        dev0[wind_idx] = 1  # wind g=4 currently ON (blocking WG)
+        sp_wg = sc9["spawn"]["wg"]
+        # Floor ledge of lever@208,608 is row 18 (y=592): start FB at (400, 592) and walk left to (208, 592)
+        T_walk = 6
+        start_row = np.array([400.0, 592.0, 0, 0, sp_wg[0], sp_wg[1], 0, 0, 0, 0], np.float32)
+        walk_states = np.tile(start_row, (T_walk, 1))
+        for t in range(T_walk):
+            walk_states[t, 0] = 400.0 - (t + 1) * (400.0 - 208.0) / T_walk
+        obs_w = np.zeros((T_walk, 2, to.OBS_DIM_V2), dtype=np.float32)
+        obs_w[:, :, 4] = 1.0
+        ep_walk = {
+            "steps": T_walk, "dev0": dev0, "events": [], "states": walk_states,
+            "obs": obs_w, "travel": np.zeros((T_walk, len(sh9.devices)), dtype=np.float32),
+            "outcome": "timeout", "t0": 0,
+        }
+        tr_walk = sh9.trace(ep_walk, {"row": start_row, "t0": 0, "cleared": frozenset()}, cc9)
+        # Walking toward lever@208,608 MUST yield strictly positive net shaping reward (excluding tiny step cost)!
+        self.assertGreater(float(tr_walk["r"].sum()) + T_walk * sh9.C_STEP, 0.2)
+
+        # Flipping g=4 OFF at the lever yields a large net positive unblocking gain
+        flip_states = np.vstack([walk_states, walk_states[-1:]])
+        obs_f = np.zeros((T_walk + 1, 2, to.OBS_DIM_V2), dtype=np.float32)
+        obs_f[:, :, 4] = 1.0
+        ep_flip = {
+            "steps": T_walk + 1, "dev0": dev0, "events": [(T_walk, 0, wind_idx, 0)],
+            "states": flip_states, "obs": obs_f,
+            "travel": np.zeros((T_walk + 1, len(sh9.devices)), dtype=np.float32),
+            "outcome": "timeout", "t0": 0,
+        }
+        tr_flip = sh9.trace(ep_flip, {"row": start_row, "t0": 0, "cleared": frozenset()}, cc9)
+        flip_step_reward = float(tr_flip["r"][-1].sum()) + sh9.C_STEP
+        self.assertGreater(flip_step_reward, 2.0)
+
+        # Closed cycle (walk to lever, flip OFF, flip back ON, walk back to start) -> ZERO cycle-farming!
+        cycle_states = np.vstack([walk_states, walk_states[-1:], walk_states[-1:], walk_states[::-1][1:], start_row[None]])
+        T_cyc = len(cycle_states)
+        obs_c = np.zeros((T_cyc, 2, to.OBS_DIM_V2), dtype=np.float32)
+        obs_c[:, :, 4] = 1.0
+        ep_cyc = {
+            "steps": T_cyc, "dev0": dev0,
+            "events": [(T_walk, 0, wind_idx, 0), (T_walk + 1, 0, wind_idx, 1)],
+            "states": cycle_states, "obs": obs_c,
+            "travel": np.zeros((T_cyc, len(sh9.devices)), dtype=np.float32),
+            "outcome": "timeout", "t0": 0,
+        }
+        tr_cyc = sh9.trace(ep_cyc, {"row": start_row, "t0": 0, "cleared": frozenset()}, cc9)
+        self.assertAlmostEqual(float(tr_cyc["r"].sum()), -T_cyc * sh9.C_STEP, places=4)
+
+        # --- L28 under theta=B (g=0 platform closed -> FB door=None, WG door finite): WG walking to lever@112,512 gets positive reward!
+        sh28, sc28 = self._make_shaping(28)
+        cc28 = cs.build_conflict_scenario(28, "mech2", theta="B", flip_groups=(0,), seed=0)
+        g0_idx = next(i for i, d in enumerate(sh28.devices) if d["g"] == 0 and not d["trig"])
+        # All other groups open except g=0 closed (so g=0 is the active door blocker for FB!)
+        dev0_28 = [1 if (d["g"] is not None and not d["trig"] and d["g"] != 0) else 0 for d in sh28.devices]
+        sp_fb28 = sc28["spawn"]["fb"]
+        # Floor ledge of lever@112,512 is row 15 (y=496): walk WG from (240, 496) -> (112, 496), then open g=0
+        st28_0 = np.array([sp_fb28[0], sp_fb28[1], 0, 0, 240.0, 496.0, 0, 0, 0, 0], np.float32)
+        w28 = np.tile(st28_0, (5, 1))
+        for t in range(4):
+            w28[t, 4] = 240.0 - (t + 1) * (240.0 - 112.0) / 4.0
+        w28[4, 4] = 112.0
+        obs28 = np.zeros((5, 2, to.OBS_DIM_V2), dtype=np.float32)
+        obs28[:, :, 4] = 1.0
+        ep28 = {
+            "steps": 5, "dev0": dev0_28, "events": [(4, 0, g0_idx, 1)],
+            "states": w28, "obs": obs28, "travel": np.zeros((5, len(sh28.devices)), dtype=np.float32),
+            "outcome": "timeout", "t0": 0,
+        }
+        tr28 = sh28.trace(ep28, {"row": st28_0, "t0": 0, "cleared": frozenset()}, cc28)
+        # Walking toward lever@112,512 (steps 0..3) gives strictly positive shaping reward!
+        self.assertGreater(float(tr28["r"][:4].sum()) + 4 * sh28.C_STEP, 0.1)
+        # Opening g=0 at step 4 (unblocking FB's door) gives a large net positive gain!
+        self.assertGreater(float(tr28["r"][4].sum()) + sh28.C_STEP, 1.5)
 
     def test_shaping_mech1_active_budget_bonus_and_zero_late_bonus(self):
         sh, sc = self._make_shaping(1)
@@ -639,6 +722,38 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         rep_orphan = s5b.summarise(orphan_levels, paired=True)
         self.assertGreater(rep_orphan["orphan_audit"]["orphan_msgs"], 0)
         self.assertFalse(rep_orphan["gates"]["Zero orphan messages (strict-v3 orphan_rate == 0.0)"])
+
+    def test_nominal_floor_selection_parity_both_sides(self):
+        # family_selection_score enforces lexicographic nominal floor >= 0.90 identically for any family
+        s_pass = s5.family_selection_score({"none": 0.94, "mech1": 0.50, "mech2": 0.50})
+        s_fail = s5.family_selection_score({"none": 0.38, "mech1": 0.95, "mech2": 0.95})
+        self.assertGreater(s_pass, s_fail)
+        self.assertGreaterEqual(s_pass, 1.0)
+        self.assertLess(s_fail, 1.0)
+
+        # better() in stage05_bench.py prefers none >= 0.90 identically on BOTH oracle and no-comm sides
+        lvl = {
+            "families": {
+                "oracle_comm": {"selection": s_pass, "selection_win": {"none": 0.94, "mech1": 0.60, "mech2": 0.70}},
+                "oracle_comm_gru": {"selection": s_fail, "selection_win": {"none": 0.38, "mech1": 0.95, "mech2": 0.95}},
+                "no_comm_mlp": {"selection": s_fail, "selection_win": {"none": 0.75, "mech1": 0.95, "mech2": 0.95}},
+                "no_comm_gru": {"selection": s_pass, "selection_win": {"none": 0.94, "mech1": 0.55, "mech2": 0.60}},
+            }
+        }
+        self.assertEqual(s5b.better(lvl, s5.COMM), "oracle_comm")
+        self.assertEqual(s5b.better(lvl, s5b.NO_COMM), "no_comm_gru")
+
+        # When both candidates pass >= 0.90, higher mean wins on both sides
+        lvl_both = {
+            "families": {
+                "oracle_comm": {"selection": 1.75, "selection_win": {"none": 0.94, "mech1": 0.60, "mech2": 0.70}},
+                "oracle_comm_gru": {"selection": 1.88, "selection_win": {"none": 0.91, "mech1": 0.85, "mech2": 0.88}},
+                "no_comm_mlp": {"selection": 1.80, "selection_win": {"none": 0.97, "mech1": 0.70, "mech2": 0.73}},
+                "no_comm_gru": {"selection": 1.70, "selection_win": {"none": 0.94, "mech1": 0.58, "mech2": 0.58}},
+            }
+        }
+        self.assertEqual(s5b.better(lvl_both, s5.COMM), "oracle_comm_gru")
+        self.assertEqual(s5b.better(lvl_both, s5b.NO_COMM), "no_comm_mlp")
 
     def test_stage05_audit_structure_axioms_and_holdout_guard(self):
         # Holdout levels must be strictly refused
