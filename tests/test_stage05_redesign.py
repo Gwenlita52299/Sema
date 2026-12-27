@@ -1,0 +1,498 @@
+"""Pure-Python unit tests for the SEMA v3.1 Stage 0.5 redesign:
+  - Masked `strict-v3` comm PPO & zero probability on illegal primitives (no `tr["say"]` supervised clamping)
+  - Vectorized COMA counterfactual critic advantage (`Delta V_comm` reverting TaskQueue dims 54:61)
+  - Annealed listener-sensitivity auxiliary loss
+  - Mech I active-time budget metric (`win & (T - tau) <= B_L`) & fixed-horizon shaping
+  - Causal matched-pair distillation weighting (`causal_distill_weights`)
+  - `Shaping.trace()` on `theta = B` (no `theta = A` `todo` freeze, no `stray` penalty, non-farmable)
+  - `stage05_bench` paired summarization, tiered subsets, dual Mech I metrics, fairness & orphan audit
+  - `stage05_audit` 24-level sidecar structure, 4-Axiom verification, SHA-256 & strict zero-holdout guard
+"""
+from __future__ import annotations
+
+import inspect
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn as nn
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+
+import conflict_scenarios as cs  # noqa: E402
+import dag_pbrs as dp  # noqa: E402
+import route_plan as rp  # noqa: E402
+import sidecar_events as se  # noqa: E402
+import skill_metrics as sm  # noqa: E402
+import stage05_audit as s5a  # noqa: E402
+import stage05_bench as s5b  # noqa: E402
+import stage05_train as s5  # noqa: E402
+import teacher_obs as to  # noqa: E402
+
+if not sm.GAME.exists():
+    # In a git worktree where gitignored `third_party/` lives only in the main repo checkout, locate it in-memory.
+    try:
+        common_git = Path(subprocess.check_output(["git", "rev-parse", "--git-common-dir"], cwd=ROOT, text=True).strip())
+        main_root = common_git.resolve().parent
+        cand_game = main_root / "third_party/GameScaling/evaluation/bench_eval/gameworld/games/gameworld-games/benchmark/12_fireboy-and-watergirl"
+        if cand_game.exists():
+            sm.GAME = cand_game
+            rp.GAME = cand_game
+    except Exception:
+        pass
+
+
+class TestMaskedCommAndCOMA(unittest.TestCase):
+    def test_no_supervised_say_clamping_in_stage05_train(self):
+        src = inspect.getsource(s5)
+        self.assertNotIn('tr["say"]', src)
+        self.assertNotIn("tr['say']", src)
+        self.assertNotIn("0.5 * dc.log_prob", src)
+
+    def test_masked_comm_distribution_zero_prob_on_illegal_primitives(self):
+        logits = torch.tensor([[1.0, 5.0, 4.0, 3.0, 2.0, 6.0], [0.5, 2.0, -1.0, 3.0, 4.0, 1.0]])
+        # Row 0: only NONE (bit 0) and NEED (bit 1) legal -> bitmask 0b000011 = 3
+        # Row 1: bitmask 0 -> bit 0 (NONE) forced legal automatically
+        mask_bits = torch.tensor([0b000011, 0b000000], dtype=torch.uint8)
+        dist, legal = s5.masked_comm_distribution(logits, mask_bits)
+        probs = dist.probs
+        self.assertTrue(bool(legal[0, 0]) and bool(legal[0, 1]))
+        self.assertFalse(bool(legal[0, 2:].any()))
+        self.assertTrue(bool(legal[1, 0]) and not bool(legal[1, 1:].any()))
+        # Illegal primitives must have exact 0.0 probability
+        self.assertEqual(float(probs[0, 2:].max()), 0.0)
+        self.assertEqual(float(probs[1, 1:].max()), 0.0)
+        self.assertAlmostEqual(float(probs[1, 0]), 1.0, places=6)
+        # Legal primitives match exact 2-way softmax
+        expected_01 = torch.softmax(logits[0, :2], dim=-1)
+        np.testing.assert_allclose(probs[0, :2].numpy(), expected_01.numpy(), atol=1e-6)
+
+    def test_coma_counterfactual_advantage_exact_math_and_boundaries(self):
+        # Construct deterministic linear critic whose team value V_team(s) = 3.0 * s[54] + 2.0 * s[57] + 10.0 * s[0]
+        critic = nn.Linear(to.CRITIC_STATE_DIM, 2, bias=False)
+        with torch.no_grad():
+            critic.weight.zero_()
+            critic.weight[0, 54] = 3.0  # TaskQueue open_count dim
+            critic.weight[1, 57] = 2.0  # TaskQueue wg_acked dim
+            critic.weight[0, 0] = 10.0  # Non-TaskQueue ego physics dim (must NOT be reverted!)
+
+        # Two episodes: lengths 4 and 3 (total N = 7)
+        s = torch.zeros((7, to.CRITIC_STATE_DIM), dtype=torch.float32)
+        s[:, 0] = torch.arange(7, dtype=torch.float32)  # changes every step; cancels between s_next and s_drop
+        # Episode 1 (0..3):
+        #   t=0 -> t=1: fb sends NEED, so s[1, 54] jumps 0 -> 0.5 (Delta V_team = +1.5)
+        #   t=3 (terminal): wg sends ACK (no t+1 inside episode 1 -> must NOT peek into ep 2 s[4]!)
+        s[1, 54] = 0.5
+        s[2, 54] = 0.5
+        s[3, 54] = 0.5
+        # Episode 2 (4..6):
+        #   t=4 -> t=5: wg sends ACK, s[5, 57] jumps 0 -> 1.0 (Delta V_team = +2.0); s[4, 54] = 0.99 (boundary trap!)
+        s[4, 54] = 0.99
+        s[5, 54] = 0.99
+        s[5, 57] = 1.0
+
+        com = torch.zeros((7, 2), dtype=torch.long)
+        com[0, 0] = 1  # ep1 t=0 fb sends NEED
+        com[1, 1] = 5  # ep1 t=1 wg sends ACK with NO TaskQueue change (s[2, 54:61] == s[1, 54:61]) -> 0 - msg_cost
+        com[3, 1] = 5  # ep1 t=3 terminal step -> must be 0.0 (not leaked across ep boundary)
+        com[4, 1] = 5  # ep2 t=0 wg sends ACK -> +2.0 - msg_cost
+
+        msg_cost = 0.015
+        dv = s5.compute_coma_comm_advantage(critic, s, com, [4, 3], val_std=1.0, msg_cost=msg_cost)
+        self.assertEqual(tuple(dv.shape), (7, 2))
+        self.assertAlmostEqual(float(dv[0, 0]), 1.5 - msg_cost, places=5)
+        self.assertEqual(float(dv[0, 1]), 0.0)           # wg did not send at t=0
+        self.assertAlmostEqual(float(dv[1, 1]), -msg_cost, places=5)  # zero-value msg penalized by -msg_cost
+        self.assertEqual(float(dv[3, 1]), 0.0)           # terminal step never crosses episode boundary
+        self.assertAlmostEqual(float(dv[4, 1]), 2.0 - msg_cost, places=5)
+        self.assertEqual(float(dv[4, 0]), 0.0)
+
+    def test_annealed_listener_sensitivity_and_cap(self):
+        self.assertAlmostEqual(s5.annealed_listen_alpha(0.0, alpha0=0.02, cutoff=0.25), 0.02, places=6)
+        self.assertAlmostEqual(s5.annealed_listen_alpha(0.125, alpha0=0.02, cutoff=0.25), 0.01, places=6)
+        self.assertEqual(s5.annealed_listen_alpha(0.25, alpha0=0.02, cutoff=0.25), 0.0)
+        self.assertEqual(s5.annealed_listen_alpha(0.9, alpha0=0.02, cutoff=0.25), 0.0)
+
+        la = torch.tensor([[[10.0] + [-10.0] * 9, [0.0] * 10]], requires_grad=True)
+        la_nc = torch.tensor([[[-10.0] * 9 + [10.0], [0.0] * 10]])
+        has_inc = torch.tensor([[1.0, 0.0]])
+        live = torch.tensor([[1.0, 1.0]])
+        val = s5.listener_sensitivity_loss(la, la_nc, has_inc, live, kl_cap=0.5)
+        self.assertAlmostEqual(float(val.item()), 0.5, places=5)  # strictly capped at kl_cap
+        # Zero when no incoming message
+        val_empty = s5.listener_sensitivity_loss(la, la_nc, torch.zeros_like(has_inc), live, kl_cap=0.5)
+        self.assertEqual(float(val_empty.item()), 0.0)
+
+    def test_learner_update_rl_comm_mlp_and_gru(self):
+        for fam in ("oracle_comm", "oracle_comm_gru", "no_comm_mlp", "no_comm_gru"):
+            learner = s5.Learner(fam, seed=7, lr=3e-4)
+            rng = np.random.default_rng(7)
+            eps = []
+            for _ in range(2):
+                T = 10
+                obs = rng.normal(0, 0.1, (T, 2, to.OBS_DIM_V2)).astype(np.float32)
+                obs[:, :, 365] = (rng.random((T, 2)) < 0.4).astype(np.float32)
+                act = rng.integers(0, to.N_ACTIONS, (T, 2)).astype(np.int64)
+                lpa = np.full((T, 2), -2.3, dtype=np.float32)
+                live = np.ones((T, 2), dtype=np.float32)
+                r = rng.normal(0, 0.1, (T, 2)).astype(np.float32)
+                s = rng.normal(0, 0.1, (T, to.CRITIC_STATE_DIM)).astype(np.float32)
+                ep = {"obs": obs, "act": act, "lpa": lpa, "live": live, "r": r, "s": s, "cut": False}
+                if learner.comm:
+                    mask = np.full((T, 2), 0b000011, dtype=np.uint8)  # NONE + NEED legal
+                    com = rng.integers(0, 2, (T, 2)).astype(np.int64)
+                    ep["comm_mask"] = mask
+                    ep["com"] = com
+                    ep["comm_logp"] = np.full((T, 2), -0.693, dtype=np.float32)
+                eps.append(ep)
+            stats = learner.update(eps, gamma=0.99, epochs=2, minibatch=16, alpha_listen=0.02 if learner.comm else 0.0)
+            self.assertIn("coma_dv", stats)
+            self.assertIn("listen_kl", stats)
+            self.assertTrue(np.isfinite(stats["vloss"]))
+
+
+class TestMech1BudgetAndCausalDistill(unittest.TestCase):
+    def test_active_budget_metric_and_speed_score(self):
+        # tau=80 finishing at T=210 -> active=130 <= 140 -> PASS
+        self.assertTrue(s5.active_budget_win("success", steps=210, tau=80, budget=140))
+        # tau=0 blindly waiting 80 steps and finishing at T=210 -> active=210 > 140 -> FAIL!
+        self.assertFalse(s5.active_budget_win("success", steps=210, tau=0, budget=140))
+        # Failure always False
+        self.assertFalse(s5.active_budget_win("timeout", steps=100, tau=0, budget=140))
+        self.assertFalse(s5.active_budget_win("death", steps=50, tau=0, budget=140))
+
+        self.assertEqual(s5.forest_temple_speed_score("timeout", 100, 0, 120.0, 300), 0.0)
+        self.assertAlmostEqual(s5.forest_temple_speed_score("success", 120, 0, 120.0, 300), 1.0, places=6)
+        self.assertAlmostEqual(s5.forest_temple_speed_score("success", 200, 80, 120.0, 300), 1.0, places=6)
+        mid = s5.forest_temple_speed_score("success", 210, 0, 120.0, 300)
+        self.assertAlmostEqual(mid, 0.5, places=5)
+
+    def test_causal_distill_weights_masks_pre_observation_divergence(self):
+        T = 12
+        obs_a = np.zeros((T, 2, to.OBS_DIM_V2), dtype=np.float32)
+        obs_b = np.zeros((T, 2, to.OBS_DIM_V2), dtype=np.float32)
+        # Role 0 observes branch difference starting at t = 6; role 1 never sees a difference
+        obs_b[6:, 0, 221] = 1.0
+
+        y_a = torch.zeros((T, 2, to.N_ACTIONS), dtype=torch.float32)
+        y_b = torch.zeros((T, 2, to.N_ACTIONS), dtype=torch.float32)
+        # Steps 0..2: view agrees on action 2
+        y_a[:3, :, 2] = 1.0
+        y_b[:3, :, 2] = 1.0
+        # Steps 3..5: view ALREADY diverges (omniscient!) BEFORE t_obs=6
+        y_a[3:6, :, 1] = 1.0
+        y_b[3:6, :, 2] = 1.0
+        # Steps 6..11: view diverges AFTER role 0 has observed branch difference (still before for role 1)
+        y_a[6:, :, 1] = 1.0
+        y_b[6:, :, 2] = 1.0
+
+        live = torch.ones((T, 2), dtype=torch.float32)
+        live[0, 1] = 0.0  # frozen at t=0
+
+        wa, wb = s5.causal_distill_weights(obs_a, obs_b, y_a, y_b, live, live, tv_thresh=0.25)
+        # Agreement pre-obs keeps weight 1.0 (except frozen step 0 for role 1)
+        self.assertTrue(torch.allclose(wa[:3, 0], torch.ones(3)))
+        self.assertEqual(float(wa[0, 1]), 0.0)
+        self.assertTrue(torch.allclose(wa[1:3, 1], torch.ones(2)))
+        # Omniscient pre-observation divergence (t=3..5) MUST be masked to 0.0 for both roles!
+        self.assertTrue(torch.allclose(wa[3:6, :], torch.zeros(3, 2)))
+        self.assertTrue(torch.allclose(wb[3:6, :], torch.zeros(3, 2)))
+        # Post-observation (t >= 6): role 0 restores full weight 1.0, while blind role 1 stays masked at 0.0!
+        self.assertTrue(torch.allclose(wa[6:, 0], torch.ones(6)))
+        self.assertTrue(torch.allclose(wa[6:, 1], torch.zeros(6)))
+
+
+class TestShapingThetaBAndMech1Budget(unittest.TestCase):
+    def _make_shaping(self, level: int = 11):
+        sc = se.load_sidecar(level)
+        devices = [
+            {
+                "type": d["type"],
+                "g": d.get("group"),
+                "trig": d["type"] in ("lever", "pusher", "button"),
+                "x": float(d["x"]),
+                "y": float(d["y"]),
+            }
+            for d in sc["devices"]
+        ]
+        sh = s5.Shaping(level, devices, gamma=0.9995)
+        sh.travel0 = np.zeros(len(devices), dtype=np.float32)
+        sp_fb, sp_wg = sc["spawn"]["fb"], sc["spawn"]["wg"]
+        # Synthetic theta=A route that stays at spawn and expects a sync event at step 2
+        sh.route = np.tile(np.array([sp_fb[0], sp_fb[1], sp_wg[0], sp_wg[1]], np.float32), (30, 1))
+        sh.gates = [frozenset() for _ in range(30)]
+        sh.sync = [(2, 2, None, True, 0)]  # theta=A sync event that will NEVER be cleared in this synthetic ep
+        sh.holds = [(2, 25, 2)]
+        sh.stay = [[10, 10]]
+        return sh, sc
+
+    def test_shaping_theta_b_no_todo_freeze_and_no_stray_penalty(self):
+        sh, sc = self._make_shaping(11)
+        flip = s5.select_mech2_flip_group(11)
+        self.assertTrue(len(flip) == 1)
+        cc_b = cs.build_conflict_scenario(11, "mech2", theta="B", flip_groups=flip, seed=0)
+
+        # Verify standing still on theta=B earns zero potential gain (only -T * C_STEP)
+        T = 10
+        dev0 = [1 if (d["g"] in flip and not d["trig"]) else 0 for d in sh.devices]
+        sp_fb, sp_wg = sc["spawn"]["fb"], sc["spawn"]["wg"]
+        idle_states = np.tile(np.array([sp_fb[0], sp_fb[1], 0, 0, sp_wg[0], sp_wg[1], 0, 0, 0, 0], np.float32), (T, 1))
+        obs = np.zeros((T, 2, to.OBS_DIM_V2), dtype=np.float32)
+        obs[:, :, 4] = 1.0  # grounded
+        ep_idle = {
+            "steps": T,
+            "dev0": dev0,
+            "events": [],
+            "states": idle_states,
+            "obs": obs,
+            "travel": np.zeros((T, len(sh.devices)), dtype=np.float32),
+            "outcome": "timeout",
+            "t0": 0,
+        }
+        tr_idle = sh.trace(ep_idle, None, cc_b)
+        self.assertAlmostEqual(float(tr_idle["r"].sum()), -T * sh.C_STEP, places=4)
+
+        # Now move Fireboy toward its exit door (far away from theta=A's route at spawn, without triggering theta=A's sync)
+        ex_fb = sc["exits"]["fb"]
+        move_states = idle_states.copy()
+        for t in range(T):
+            alpha = (t + 1) / T
+            move_states[t, 0] = sp_fb[0] + alpha * (ex_fb[0] - sp_fb[0])
+            move_states[t, 1] = sp_fb[1] + alpha * (ex_fb[1] - sp_fb[1])
+        ep_move = dict(ep_idle, states=move_states)
+        tr_move = sh.trace(ep_move, None, cc_b)
+        # Moving toward exit on theta=B MUST score strictly higher than idling (no todo freeze, no stray penalty!)
+        self.assertGreater(float(tr_move["r"].sum()), float(tr_idle["r"].sum()) + 0.5)
+        self.assertGreater(tr_move["theta_b_progress"], 5.0)
+
+        # Sparse message cost subtracts exact msg_cost per emitted message
+        com = np.zeros((T, 2), dtype=np.uint8)
+        com[0, 0] = 1
+        com[3, 1] = 5
+        ep_msg = dict(ep_idle, commActions=com)
+        tr_msg = sh.trace(ep_msg, None, cc_b, msg_cost=0.015)
+        self.assertAlmostEqual(float(tr_msg["r"].sum()), float(tr_idle["r"].sum()) - 2 * 0.015, places=5)
+
+    def test_shaping_mech1_active_budget_bonus_and_zero_late_bonus(self):
+        sh, sc = self._make_shaping(1)
+        cc_fast = cs.build_conflict_scenario(1, "mech1", tau_priv=0, delayed_role="fb", seed=0)
+        cc_late = cs.build_conflict_scenario(1, "mech1", tau_priv=80, delayed_role="fb", seed=0)
+        T = 120
+        sp_fb, sp_wg = sc["spawn"]["fb"], sc["spawn"]["wg"]
+        states = np.tile(np.array([sp_fb[0], sp_fb[1], 0, 0, sp_wg[0], sp_wg[1], 0, 0, 1.0, 1.0], np.float32), (T, 1))
+        obs = np.zeros((T, 2, to.OBS_DIM_V2), dtype=np.float32)
+        obs[:, :, 4] = 1.0
+        ep = {
+            "steps": T,
+            "dev0": [0] * len(sh.devices),
+            "events": [],
+            "states": states,
+            "obs": obs,
+            "travel": np.zeros((T, len(sh.devices)), dtype=np.float32),
+            "outcome": "success",
+            "t0": 0,
+        }
+        # With budget B_L = 100:
+        #   tau=80 -> active = 120 - 80 = 40 <= 100 -> gets full R_WIN (+10.0)
+        #   tau=0  -> active = 120 - 0 = 120 > 100  -> gets 0.0 win bonus!
+        r_within = float(sh.trace(ep, None, cc_late, active_budget=100)["r"].sum())
+        r_exceed = float(sh.trace(ep, None, cc_fast, active_budget=100)["r"].sum())
+        self.assertAlmostEqual(r_within - r_exceed, sh.R_WIN, places=4)
+
+
+class TestStage05BenchAndAudit(unittest.TestCase):
+    def test_orphan_message_audit(self):
+        valid = [
+            [10, 0, 1, 2, 1],   # fb opens NEED #1
+            [12, 1, 5, 2, 1],   # wg ACKs #1
+            [15, 1, 3, 2, 1],   # wg READY #1
+            [20, 0, 4, 2, 1],   # fb RELEASEs #1
+        ]
+        res_ok = s5b.audit_messages(valid)
+        self.assertEqual(res_ok["total_msgs"], 4)
+        self.assertEqual(res_ok["orphan_msgs"], 0)
+        self.assertEqual(res_ok["orphan_rate"], 0.0)
+
+        bad = [
+            [5, 1, 5, -1, None],  # orphan ACK (no taskId)
+            [10, 0, 1, 2, 1],     # valid NEED #1
+            [11, 0, 5, 2, 1],     # self-ACK -> orphan!
+            [12, 1, 4, 2, 1],     # wrong-sender RELEASE -> orphan!
+            [13, 0, 4, 2, 1],     # valid RELEASE #1
+            [14, 0, 4, 2, 1],     # double RELEASE -> orphan!
+        ]
+        res_bad = s5b.audit_messages(bad)
+        self.assertEqual(res_bad["total_msgs"], 6)
+        self.assertEqual(res_bad["orphan_msgs"], 4)
+        self.assertAlmostEqual(res_bad["orphan_rate"], 4 / 6, places=6)
+
+    def _make_bench_level(self, lv: int, *, fair: bool = True, inject_orphan: bool = False) -> dict:
+        ctrl = cs.is_independent_control(lv)
+        m1_s = s5.is_mech1_temporal_conflict(lv)
+        m2_s = s5.is_mech2_spatial_conflict(lv)
+        budget, t_nom = 150, 125.0
+        fams = {}
+        for fam in s5.FAMILIES:
+            is_comm = fam in s5.COMM
+            eps = {}
+            for mech, n in (("none", 8), ("mech1", 8), ("mech2", 8)):
+                lst = []
+                for k in range(n):
+                    tau = 80 if (mech == "mech1" and k % 2 == 1) else 0
+                    theta = "B" if (mech == "mech2" and k % 2 == 1) else "A"
+                    if mech == "none" or ctrl:
+                        win, steps = True, 125 + tau
+                    elif mech == "mech1":
+                        if is_comm or not m1_s:
+                            win, steps = True, 130 + tau  # active = 130 <= 150
+                        else:
+                            # No-comm pools by waiting 80 steps: wins raw H_L, fails active budget on tau=0!
+                            win, steps = True, (210 if tau == 0 else 210)
+                    else:  # mech2
+                        if is_comm or not m2_s:
+                            win, steps = True, 130
+                        else:
+                            win, steps = (theta == "A"), 130
+                    msgs = []
+                    if is_comm and not ctrl and mech != "none":
+                        msgs = [[10, 0, 1, 1, 1], [15, 1, 5, 1, 1], [25, 0, 4, 1, 1]]
+                        if inject_orphan and k == 0:
+                            msgs.append([30, 1, 3, -1, 99])
+                    lst.append({
+                        "seed": 2_000_000 + k // 2,
+                        "win": win,
+                        "active_win": s5.active_budget_win("success" if win else "timeout", steps, tau, budget) if mech == "mech1" else win,
+                        "outcome": "success" if win else "timeout",
+                        "steps": steps,
+                        "tau": tau,
+                        "tau_fb": tau,
+                        "tau_wg": 0,
+                        "theta": theta,
+                        "msgs": len(msgs),
+                        "messages": msgs,
+                        "active_budget": budget,
+                    })
+                eps[mech] = lst
+            fams[fam] = {
+                "selection": 0.95 if fam in ("oracle_comm", "no_comm_gru") else 0.85,
+                "steps": 1_200_000,
+                "max_steps": 1_200_000 if (fair or fam != "oracle_comm") else 2_400_000,
+                "seed": 0,
+                "protocol": s5.PROTOCOL_STRICT if is_comm else None,
+                "active_budget": budget,
+                "temperature": 0.0,
+                "episodes": eps,
+            }
+            if is_comm:
+                cut_eps = {m: [dict(e, win=(m == "none" or ctrl), active_win=(m == "none" or ctrl), msgs=0, messages=[]) for e in eps[m]] for m in eps}
+                fams[fam + " cut"] = {"episodes": cut_eps}
+        return {
+            "level": lv,
+            "horizon": 300,
+            "active_budget": budget,
+            "t_nom": t_nom,
+            "mech1_structural": m1_s,
+            "mech2_structural": m2_s,
+            "families": fams,
+        }
+
+    def test_bench_summarise_tiered_dual_fairness_and_orphan_gates(self):
+        levels = [self._make_bench_level(lv) for lv in dp.TRAIN_LEVELS]
+        rep = s5b.summarise(levels, paired=True)
+        # Verify exact tiered subset counts across all 24 train levels
+        self.assertEqual(rep["summary"]["mech1 | structural_conflict"]["levels"], 16)
+        self.assertEqual(rep["summary"]["mech1 | latch_only"]["levels"], 4)
+        self.assertEqual(rep["summary"]["mech1 | cooperative"]["levels"], 20)
+        self.assertEqual(rep["summary"]["mech1 | controls"]["levels"], 4)
+        self.assertEqual(rep["summary"]["mech2 | structural_conflict"]["levels"], 19)
+        self.assertEqual(rep["summary"]["mech2 | no_fog_group"]["levels"], 1)  # L5
+        self.assertEqual(rep["summary"]["mech2 | cooperative"]["levels"], 20)
+        self.assertEqual(rep["summary"]["mech2 | controls"]["levels"], 4)
+
+        # Dual Mech I reporting: raw H_L win rate is 1.0 for both, but active-budget ΔJ = +0.50 on structural levels!
+        m1s = rep["summary"]["mech1 | structural_conflict"]
+        self.assertAlmostEqual(m1s["oracle"], 1.0, places=5)
+        self.assertAlmostEqual(m1s["strong_no_comm"], 0.5, places=5)
+        self.assertAlmostEqual(m1s["delta"], 0.5, places=5)
+        self.assertAlmostEqual(m1s["raw_strong_no_comm"], 1.0, places=5)
+        self.assertGreater(m1s["speed_oracle"], m1s["speed_strong_no_comm"])
+        self.assertGreater(m1s["excess_wait_strong"], m1s["excess_wait_oracle"])
+
+        # All gates pass cleanly on clean fair zero-orphan data
+        self.assertTrue(all(rep["gates"].values()), f"Expected all gates PASS, got {rep['gates']}")
+        md = s5b.markdown(rep)
+        self.assertIn("Mech I Dual Reporting", md)
+        self.assertIn("mech1 · structural_conflict", md)
+        self.assertIn("mech2 · no_fog_group", md)
+
+        # Unfair budgets fail the fairness gate
+        unfair_levels = [self._make_bench_level(lv, fair=(lv != 1)) for lv in dp.TRAIN_LEVELS]
+        rep_unfair = s5b.summarise(unfair_levels, paired=True)
+        self.assertFalse(rep_unfair["fairness"]["fair"])
+        self.assertFalse(rep_unfair["gates"]["Equal family training budgets & seeds"])
+
+        # Orphan messages fail the orphan gate
+        orphan_levels = [self._make_bench_level(lv, inject_orphan=(lv == 1)) for lv in dp.TRAIN_LEVELS]
+        rep_orphan = s5b.summarise(orphan_levels, paired=True)
+        self.assertGreater(rep_orphan["orphan_audit"]["orphan_msgs"], 0)
+        self.assertFalse(rep_orphan["gates"]["Zero orphan messages (strict-v3 orphan_rate == 0.0)"])
+
+    def test_stage05_audit_structure_axioms_and_holdout_guard(self):
+        # Holdout levels must be strictly refused
+        for h_lv in cs.HOLDOUT_LEVELS:
+            with self.assertRaises(ValueError):
+                s5a.audit_level_structure(h_lv)
+            with self.assertRaises(ValueError):
+                s5a.audit_four_axioms_level(h_lv)
+
+        struct = s5a.audit_all_structure()
+        self.assertEqual(struct["counts"]["total"], 24)
+        self.assertEqual(struct["counts"]["controls"], 4)
+        self.assertEqual(struct["counts"]["cooperative"], 20)
+        self.assertEqual(struct["counts"]["mech1_temporal_conflict"], 16)
+        self.assertEqual(struct["counts"]["mech1_latch_only"], 4)
+        self.assertEqual(struct["counts"]["mech2_spatial_conflict"], 19)
+        self.assertEqual(struct["counts"]["mech2_no_fog_group"], 1)
+        self.assertEqual(struct["holdout_touched"], [])
+
+        # Confirm L5 is the single cooperative level with 0 fog-separated groups at R=6
+        l5 = next(r for r in struct["levels"] if r["level"] == 5)
+        self.assertEqual(l5["fog_separated_groups"], [])
+        self.assertEqual(l5["mech2_flip_group"], [])
+        self.assertFalse(l5["mech2_spatial_conflict"])
+
+        # 4-Axiom check integrated with synthetic bench report
+        bench_rep = s5b.summarise([self._make_bench_level(lv) for lv in dp.TRAIN_LEVELS], paired=True)
+        ax = s5a.audit_four_axioms_all(bench_report=bench_rep)
+        self.assertEqual(ax["holdout_touched"], [])
+        self.assertEqual(ax["summary"]["mech1_structural_count"], 16)
+        self.assertEqual(ax["summary"]["mech1_axioms_123_pass"], 16)
+        self.assertEqual(ax["summary"]["mech1_all_4_pass"], 16)
+        self.assertEqual(ax["summary"]["mech2_structural_count"], 19)
+        # All 19 Mech II levels pass local trigger Axiom 1 (min_dist > 192px); 18/19 also hide receiver at t=0 spawn (L24 g=3 spawns within 152px of both)
+        self.assertEqual(ax["summary"]["mech2_trigger_ax1_pass"], 19)
+        self.assertEqual(ax["summary"]["mech2_axioms_123_pass"], 18)
+        self.assertEqual(ax["summary"]["mech2_all_4_pass"], 18)
+        l24_ax = next(x for x in ax["levels"] if x["level"] == 24)
+        self.assertTrue(l24_ax["mech2"]["trigger_obs_identical"])
+        self.assertFalse(l24_ax["mech2"]["spawn_obs_identical"])
+        md = s5a.format_audit_markdown(ax)
+        self.assertIn("4-Axiom Audit", md)
+
+        # Deterministic SHA-256 helper
+        arr = np.arange(20, dtype=np.float32).reshape(2, 10)
+        h1 = s5a.compute_states_sha256(arr)
+        h2 = s5a.compute_states_sha256(arr.copy())
+        arr2 = arr.copy()
+        arr2[0, 0] += 1e-4
+        h3 = s5a.compute_states_sha256(arr2)
+        self.assertEqual(h1, h2)
+        self.assertNotEqual(h1, h3)
+
+
+if __name__ == "__main__":
+    unittest.main()
