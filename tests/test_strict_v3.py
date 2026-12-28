@@ -1,5 +1,6 @@
 """The strict-v3 message rules have one implementation outside the training kernel (tools/strict_v3.py). Here it is held against
 the kernel: the same episodes as kernel messages and as text, on every training level, and what student and teacher see."""
+import copy
 import sys
 from pathlib import Path
 
@@ -78,7 +79,7 @@ def test_a_student_sees_no_device_that_the_teacher_is_not_told_about():
 
 @game
 def test_the_python_observation_has_the_signs_and_places_of_the_kernel():
-    """Everything up to the queue. By design differ: the waypoint (374..381), the angle of a roman, a ball's full turns, and
+    """Everything up to the queue; the waypoint has a test of its own. By design differ: the angle of a roman, a ball's full turns, and
     0.1 px of rounding, which can decide whether something at the edge of the view is seen."""
     with le.LivePool(1) as pool:
         for level in (1, 5):
@@ -94,6 +95,37 @@ def test_the_python_observation_has_the_signs_and_places_of_the_kernel():
                     moved += abs(js[2]) > 0.05 or abs(js[3]) > 0.05
                 env.step(*a)
             assert moved > 10
+
+
+@game
+def test_the_waypoint_is_the_same_in_python_and_in_the_kernel_on_every_training_level():
+    """Dimensions 374..382 at every step of the reference, as it is and under both masks. Python gets the places the kernel sees: the
+    recorder rounds to 0.1 px, which can decide whether a device at the edge of the view is seen."""
+    def check(pool, page, level):
+        nodes, seen = ck.br.serialize_dag_nodes(level), set()
+        for conf in (cs.build_conflict_scenario(level, "none", seed=1), cs.build_conflict_scenario(level, "mech1", tau_priv=80, seed=1),
+                     cs.build_conflict_scenario(level, "mech2", theta="B", seed=1)):
+            env, memory = pool.open(page, level, ck.br.level_seed(level), conflict=conf, jitter_px=(0, 0)), {"fb": {}, "wg": {}}
+            for t, a in enumerate(ck.REFS[str(level)]["actions"]):
+                mech, places = copy.deepcopy(env.get_step_record()["mechanisms"]), env.device_places()
+                if mech["terminal"]:
+                    break
+                for d in mech["devices"]:
+                    if places[d["i"]] is not None:
+                        d["x"], d["y"] = places[d["i"]]
+                for role in le.ROLES:
+                    mech["chars"][role]["x"], mech["chars"][role]["y"] = env.bodies()["chars"][role]
+                    js = np.array(env.teacher_obs(role, t, None, nodes, 300))
+                    py = to.build_actor_obs(level, role, mech, step=t, max_steps=300, conflict_cfg=conf, group_memory=memory[role])
+                    np.testing.assert_allclose(py[374:383], js[374:383], atol=1e-4, err_msg=f"level {level}, {conf.mechanism}, step {t}, {role}")
+                    seen.add((role, *np.round(js[377:382], 3)))
+                env.step(*a)
+        return level, len(seen)
+
+    rows = []
+    with le.LivePool(2) as pool:
+        assert not pool.run(list(dp.TRAIN_LEVELS), lambda page, lv: check(pool, page, lv), lambda _j, r: rows.append(r) and False)
+    assert sorted(lv for lv, _ in rows) == list(dp.TRAIN_LEVELS) and all(n > 1 for _, n in rows)
 
 
 # ---------------------------------------------------------------- without the game

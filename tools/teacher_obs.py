@@ -26,7 +26,7 @@ import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Any, Sequence
+from typing import Any, Iterable, Sequence
 
 import numpy as np
 
@@ -493,6 +493,30 @@ def trigger_starts(level: int) -> dict[int, bool]:
     return out
 
 
+@lru_cache(maxsize=None)
+def dag_nodes(level: int) -> tuple[dict, ...]:
+    """The nodes that the kernel is given as `cfg.dagNodes`: one table for both."""
+    import batch_rollout as br
+
+    return tuple(br.serialize_dag_nodes(level))
+
+
+def waypoint(role: str, nodes: Iterable[dict], cleared: frozenset[str], exit_xy: tuple[float, float]) -> tuple[tuple[float, float], str]:
+    """Where `role` is sent and why ("exit", "trigger", "hold" or "pulley"), by the rule of `observeV2` in batch_rollout.js.
+
+    The first node in the order of the table that is not cleared, whose predecessors all are and that is not the partner's. A group with
+    several triggers always means the first one listed. `DAGPBRS.role_subgoal` (rewards, critics) chooses otherwise.
+    """
+    for n in nodes:
+        if n["id"] in cleared or n["kind"] == "exit" or not all(p in cleared for p in n["preds"]):
+            continue
+        if n["op"] is None or n["op"] == ("fb", "wg").index(role):
+            target = n["trig_xy"] or n[f"{role}_xy"]
+            if target:
+                return (target[0], target[1]), "hold" if n["is_hold"] else "pulley" if n["kind"] == "pulley_used" else "trigger"
+    return exit_xy, "exit"
+
+
 def _saw_triggers(memory: dict[str, dict], now: dict[int, bool], doors: dict[int, bool], initial: dict[int, bool],
                   start: bool = False) -> None:
     """What a character learns about a door out of its sight from the triggers it does see: `sawTriggers` in batch_rollout.js.
@@ -535,8 +559,9 @@ def _visible_groups_from_mech(
     Without `level` (made-up devices in tests) no trigger is pressed at the start.
     """
     if conflict_cfg is None or not conflict_cfg.masks_remote_signals:
-        raw_g = mech.get("groups") or {}
-        return frozenset(int(g) for g, v in raw_g.items() if int(v) != 0)
+        on = {int(g): int(v) != 0 for g, v in (mech.get("groups") or {}).items()}    # whether a trigger is pressed
+        on.update({int(d["g"]): int(d["state"]) != 0 for d in mech.get("devices") or () if d.get("g") is not None and not d.get("trig") and "state" in d})
+        return frozenset(g for g, v in on.items() if v)    # what is open counts, not the position of its lever (theta = B)
     memory = {} if memory is None else memory
     trig, last_trig = {}, memory.setdefault("on", {})
     doors: dict[int, bool] = {}
@@ -590,7 +615,7 @@ def build_actor_obs(
         task_queue: `TeacherTaskQueue` instance or precomputed `summary_for(role, step)` dict.
         conflict_cfg: Optional `ConflictConfig` for Mech I freeze indicator & Mech II fog radius masking.
         comm_enabled: If False (`strong_no_comm`), TaskQueue features are strictly zeroed.
-        dag_pbrs_obj: Optional `DAGPBRS` instance (loaded automatically on train levels if omitted).
+        dag_pbrs_obj: Not used any more: the waypoint comes from the kernel's own table (`waypoint`).
         visible_cleared: Optional set of cleared DAG nodes observable by `role` (partner-pos-free).
         version: `1` for Stage 0 358-dim layout, `2` (default) for full 384-dim layout.
         group_memory: Pass the same dict (first `{}`) at every step of an episode for this role: what it last saw of each
@@ -724,43 +749,14 @@ def build_actor_obs(
 
     # 374..383: Current DAG stage waypoint & ego context (strictly partner-pos-free; NEVER overwritten by incoming task!)
     vis_groups = _visible_groups_from_mech(mech, (px, py), conflict_cfg, group_memory, level, start=step == 0)
-    pbrs = dag_pbrs_obj
-    if pbrs is None and level in dp.TRAIN_LEVELS:
-        pbrs = dp.get_dag_pbrs(level)
-
-    if pbrs is not None:
-        if visible_cleared is not None:
-            vis_clr = visible_cleared
-        else:
-            vis_clr = frozenset(
-                n.id
-                for n in pbrs.skeleton.nodes
-                if (n.kind in ("group_on", "group_open") and n.group in vis_groups)
-            )
-        # Construct an ego-only DAGState: partner pos is dummy (0, 0), and active_requests=() so incoming
-        # messages NEVER hijack the agent's own DAG navigation waypoint obs[374..381].
-        ego_state = dp.DAGState(
-            fb_pos=(px, py) if role == "fb" else (0.0, 0.0),
-            wg_pos=(px, py) if role == "wg" else (0.0, 0.0),
-            door1_prog=float(x[16]) if role == "fb" else 0.0,
-            door2_prog=float(x[16]) if role == "wg" else 0.0,
-            groups_on=vis_groups,
-            groups_open=vis_groups,
-            cleared_nodes=vis_clr,
-            active_requests=(),
-        )
-        subgoal = pbrs.role_subgoal(role, ego_state, visible_cleared=vis_clr)
-        wp_x, wp_y = subgoal.target_xy
-        wp_dist = pbrs.d_dag(role, (px, py), (wp_x, wp_y), vis_groups)
-        n_milestones = max(1, len(pbrs.skeleton.milestone_node_ids))
-        stage_frac = min(1.0, sum(1 for nid in vis_clr if nid in pbrs.skeleton.milestone_node_ids) / float(n_milestones))
-        wp_kind = subgoal.kind
-    else:
-        # Holdout-safe fallback (zero skeleton touch on holdout levels; never hijacked by incoming task!)
-        wp_x, wp_y = float(own_ex[0]), float(own_ex[1])
-        wp_kind = "exit"
-        wp_dist = math.hypot(wp_x - px, wp_y - py) / TILE_PX
-        stage_frac = 0.0
+    # Held-out levels have no nodes here: the way point is then the own exit.
+    nodes = dag_nodes(level) if level in dp.TRAIN_LEVELS else ()
+    if visible_cleared is None:
+        visible_cleared = frozenset(n["id"] for n in nodes if n["kind"] in ("group_on", "group_open") and n["group"] in vis_groups)
+    (wp_x, wp_y), wp_kind = waypoint(role, nodes, visible_cleared, (own_dx, own_dy))
+    wp_dist = math.hypot(wp_x - px, wp_y - py) / TILE_PX
+    milestones = [n["id"] for n in nodes if n["milestone"]]
+    stage_frac = sum(1 for nid in milestones if nid in visible_cleared) / len(milestones) if milestones else 0.0
 
     x[374] = (wp_x - px) / MAP_PX_W
     x[375] = (wp_y - py) / MAP_PX_H
@@ -769,7 +765,7 @@ def build_actor_obs(
     x[378] = 1.0 if wp_kind == "exit" else 0.0
     x[379] = 1.0 if wp_kind == "trigger" else 0.0
     x[380] = 1.0 if wp_kind == "hold" else 0.0
-    x[381] = 1.0 if wp_kind in ("wait", "pulley") else 0.0
+    x[381] = 1.0 if wp_kind == "pulley" else 0.0
     x[382] = 1.0 if fog_on else 0.0
     x[383] = 1.0 if (conflict_cfg is not None and conflict_cfg.is_role_frozen(role, step)) else 0.0
     return x
