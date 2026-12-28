@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import subprocess
@@ -576,6 +577,32 @@ class TestShapingThetaBAndMech1Budget(unittest.TestCase):
         self.assertGreater(float(tr28["r"][:4].sum()) + 4 * sh28.C_STEP, 0.1)
         # Opening g=0 at step 4 (unblocking FB's door) gives a large net positive gain!
         self.assertGreater(float(tr28["r"][4].sum()) + sh28.C_STEP, 1.5)
+
+    def test_remote_masking_hides_every_device_type(self):
+        """After masking no device beyond the radius is left in an actor's observation, on any training level that has one."""
+        missing = {d["type"] for lv in dp.TRAIN_LEVELS for d in se.load_sidecar(lv)["devices"]} - set(cs.DEFAULT_FOG_DYNAMIC_TYPES)
+        self.assertEqual(missing, set())
+        js = (s5.ROOT / "tools" / "recorder" / "page_recorder.js").read_text()
+        listed = js.split("DEFAULT_FOG_TYPES = new Set([")[1].split("])")[0]
+        self.assertEqual({w.strip(' \n"') for w in listed.split(",")}, set(cs.DEFAULT_FOG_DYNAMIC_TYPES))
+
+        async def farthest(lv, mech):
+            async with s5.LevelEnv(lv, points=1) as env:
+                acts = env.ref["actions"][:150]
+                cfgs = [{"seed": 3, "actions": acts, "conflict": c.to_js_config()} for _, c in s5.paired_scenario(lv, mech, 990_100)]
+                eps = await env.play(None, cfgs, comm=False, protocol=None)
+            seen = np.concatenate([e["obs"][:, :, 218:358].reshape(-1, 7) for e in eps])
+            seen = seen[np.abs(seen).max(-1) > 0]
+            return float(np.hypot(seen[:, 1] * to.MAP_PX_W, seen[:, 2] * to.MAP_PX_H).max(initial=0.0))
+
+        for lv, mech in ((2, "mech1"), (12, "mech1"), (19, "mech1"), (19, "mech2"), (24, "mech1")):
+            far = asyncio.run(farthest(lv, mech))
+            self.assertLessEqual(far, 192.01, (lv, mech))
+            self.assertTrue(far > 0 or lv == 12, (lv, mech))        # nothing comes near anybody in these steps of L12
+
+    def test_message_stats_count_what_was_already_said(self):
+        rows = [{"messages": [[1, 0, 1, 2, 1], [5, 0, 1, 2, 2], [6, 1, 5, 2, 2]]}, {"messages": [[1, 0, 1, 2, 1]]}]
+        self.assertEqual(s5.message_stats(rows), {"msgs_per_ep": 2.0, "repeat_rate": 0.25})
 
     def test_theta_b_errands_lead_to_the_other_gates_in_order(self):
         """L28, theta=B (g0 starts open): the way is closed by g3 and g4, so nobody may be sent to the lever of g0."""

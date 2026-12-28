@@ -378,6 +378,9 @@ def summarise(levels: list[dict[str, Any]], solved_at: float = 0.9, *, paired: b
                 "cut": cut_j,
                 "strong": j[nc],
                 "delta": j[orc] - j[nc],
+                # Sensitivity only: against the no-comm family that is better on this very scenario, whatever was selected
+                "delta_vs_best_no_comm": j[orc] - max(j[f] for f in NO_COMM if f in j),
+                "repeat_rate": s5.message_stats(orc_eps)["repeat_rate"],
                 "msgs": float(np.mean([e.get("msgs", len(e.get("messages") or [])) for e in orc_eps])),
                 "orphan_msgs": audit["orphan_msgs"],
                 "orphan_rate": audit["orphan_rate"],
@@ -415,7 +418,9 @@ def summarise(levels: list[dict[str, Any]], solved_at: float = 0.9, *, paired: b
             "delta": float(np.mean([x.mean() for x in d])),
             "ci95": bootstrap(d),
             "cut": float(np.mean([r[m]["cut"] for r, _ in sel])),
+            "delta_vs_best_no_comm": float(np.mean([r[m]["delta_vs_best_no_comm"] for r, _ in sel])),
             "msgs": float(np.mean([r[m]["msgs"] for r, _ in sel])),
+            "repeat_rate": float(np.mean([r[m]["repeat_rate"] for r, _ in sel])),
             "orphan_msgs": int(o_msgs),
             "orphan_rate": float(o_msgs / t_msgs) if t_msgs else 0.0,
         }

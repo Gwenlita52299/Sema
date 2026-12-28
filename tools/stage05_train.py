@@ -33,6 +33,7 @@ import argparse
 import asyncio
 import copy
 import dataclasses
+import gzip
 import json
 import math
 import shutil
@@ -93,6 +94,7 @@ LISTEN_ANNEAL_FRAC = 0.45
 LISTEN_KL_CAP = 0.5
 DEFAULT_ALPHA_SIG = 0.15
 SIG_ANNEAL_FRAC = 0.45
+CALIBRATION_N = 64                     # design-seed games behind the P90 of the nominal win time
 SIG_WINDOW = 24                        # steps after the sender first sees a difference in which L_sig acts (> 2 comm cooldowns)
 CRITIC_TQ_SLICE = slice(54, 61)                            # 7 TaskQueue dims (54..60 inclusive) in 64-dim critic state
 
@@ -1500,7 +1502,7 @@ async def calibrate_active_budget(
     actor: nn.Module,
     *,
     temperature: float = 0.0,
-    n: int = 16,
+    n: int = CALIBRATION_N,
     seed0: int = DESIGN_SEED0,
     delta: int = BUDGET_DELTA,
 ) -> dict[str, Any]:
@@ -1512,6 +1514,7 @@ async def calibrate_active_budget(
     budget, t_nom_view, source = compute_calibrated_budget(
         win_steps, int(env.ref["steps"]), int(env.H), n_trials=len(eps), delta=delta,
     )
+    uncapped = min(max(int(t_nom_view) + 10, int(env.H) - MECH1_PAIR_DELAYS[1]), int(math.ceil(t_nom_view + delta)))
     return {
         "level": env.level,
         "t_nom": round(t_nom_view, 2),
@@ -1519,6 +1522,8 @@ async def calibrate_active_budget(
         "budget_delta": int(delta),
         "active_budget": int(budget),
         "horizon": int(env.H),
+        "ref_steps": int(env.ref["steps"]),
+        "active_budget_uncapped": uncapped,            # without "never above ref_steps + delta"
         "win_rate_design": round(len(win_steps) / max(1, len(eps)), 3),
         "source": source,
         "seed0": int(seed0),
@@ -1572,6 +1577,16 @@ def pick_finalists(cands: list[dict[str, Any]], level: int, k: int = N_FINALISTS
 def pick_winner(finalists: list[dict[str, Any]], level: int) -> dict[str, Any]:
     """The finalist with the best score on the confirmation sample (`confirm`); same tie-breaks as the screening."""
     return max(finalists, key=lambda c: (family_selection_score(c["confirm"], level), c["steps"], -c["temp"]))
+
+
+def message_stats(rows: list[dict[str, Any]]) -> dict[str, float]:
+    """Messages per episode and the share whose (sender, primitive, group) was already said in the same episode."""
+    total = repeated = 0
+    for r in rows:
+        said = {tuple(int(v) for v in m[1:4]) for m in r["messages"]}
+        total += len(r["messages"])
+        repeated += len(r["messages"]) - len(said)
+    return {"msgs_per_ep": round(total / max(1, len(rows)), 2), "repeat_rate": round(repeated / max(1, total), 3)}
 
 
 async def evaluate(
@@ -2136,17 +2151,22 @@ async def train(
                     break
 
         if family in FAMILIES:
-            finalists = pick_finalists(cands, level)
+            finalists, games = pick_finalists(cands, level), []
             for c in finalists:
                 res = await evaluate(env, kept[c["steps"]][0].actor, learner.comm, {m: CONFIRM_N[m] for m in selection_scenarios(level)},
                                      CONFIRM_SEED0, c["temp"], protocol=protocol, active_budget=active_budget, t_nom=t_nom)
                 c["confirm"] = {m: float(np.mean([e["active_win" if m == "mech1" else "win"] for e in r])) for m, r in res.items()}
+                if learner.comm:
+                    c["messages"] = {m: message_stats(r) for m, r in res.items()}
+                games.append({"steps": c["steps"], "temp": c["temp"], "episodes": res})
             won_by = pick_winner(finalists, level)
             best, best_win = family_selection_score(won_by["confirm"], level), won_by["confirm"]
             pol, st_best = kept[won_by["steps"]]
             pol.metadata.update(run_meta(best_win, won_by["temp"], won_by["steps"]), selection_rule=SELECTION_RULE, trained_steps=steps)
             pol.save_checkpoint(path, export_blob=False)
             torch.save(raw_state(st_best), path.with_suffix(".raw.pt"))
+            # Every game of the confirmation stage, so that the choice can be checked without the weights
+            path.with_suffix(".episodes.json.gz").write_bytes(gzip.compress(json.dumps(games, separators=(",", ":")).encode(), mtime=0))
             js = json.loads(path.with_suffix(".json").read_text())
             js.update(best=best, selection_win=best_win, selection={
                 "rule": SELECTION_RULE, "scenarios": list(selection_scenarios(level)), "screen_seed0": EVAL_SEED0, "screen_n": SCREEN_N,
@@ -2280,7 +2300,7 @@ def main() -> int:
         # Level by level, so that a finished level can be packed and pushed; FIRST_LEVEL's skill is what the other skills start from.
         order = sorted(a.levels, key=lambda lv: lv != FIRST_LEVEL)
         return queue(
-            [(lv, f) for lv in order for f in (SKILL, *((VIEW,) if a.families else ()), *a.families)],
+            [(lv, f) for lv in order for f in (SKILL, VIEW, *a.families)],
             a.jobs,
             a,
         )

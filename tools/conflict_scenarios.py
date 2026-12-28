@@ -54,6 +54,8 @@ DEFAULT_FOG_DYNAMIC_TYPES: tuple[str, ...] = (
     "ball",
     "pulley",
     "wind",
+    "hanging",
+    "roman",
 )
 
 

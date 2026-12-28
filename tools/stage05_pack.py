@@ -4,11 +4,13 @@
   .venv/bin/python tools/stage05_pack.py --restore       # the other way; tools/stage05_train.py --all then goes on from there
 
 The files keep their format: TeacherPolicy.from_checkpoint reads them as they are. Of the skills and the policies that see all
-gates only the .raw.pt is kept, which is what others start from.
+gates only the .raw.pt is kept, which is what others start from. The families keep the selected and the final weights and every game
+of the confirmation stage. SHA256SUMS lists all packed files (check with sha256sum -c).
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import shutil
 from pathlib import Path
 
@@ -41,9 +43,16 @@ def main() -> int:
             continue
         out.mkdir(parents=True, exist_ok=True)
         torch.save(cast(torch.load(weights, map_location="cpu", weights_only=False), dtype), target)
-        for extra in (done, done.with_suffix(".json")):
-            shutil.copy(extra, out / extra.name)
+        last = done.with_suffix(".last.pt")
+        if fam not in ("skill", "view") and last.exists():      # the final weights, whatever was selected
+            torch.save(cast(torch.load(last, map_location="cpu", weights_only=False), dtype), out / last.name)
+        for extra in (done, done.with_suffix(".json"), done.with_suffix(".episodes.json.gz")):
+            if extra.exists():
+                shutil.copy(extra, out / extra.name)
         n += 1
+    if not a.restore:
+        files = sorted(p for p in dst.glob("*/level_*") if p.is_file())
+        (dst / "SHA256SUMS").write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(dst)}\n" for p in files))
     print(f"{n} runs copied to {dst}")
     return 0
 
