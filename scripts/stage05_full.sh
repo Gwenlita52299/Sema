@@ -2,12 +2,15 @@
 # Stage 0.5 phase 4: train the 24 levels, packing and pushing every finished run so that a lost container costs at most the runs
 # in progress. Run it again after an interruption: it restores what was pushed and goes on with the missing runs.
 #
-#   SEMA_CHROMIUM=/opt/pw-browsers/chromium nohup scripts/stage05_full.sh > checkpoints/stage05_full.log 2>&1 &
+#   SEMA_CHROMIUM=/opt/pw-browsers/chromium nohup scripts/stage05_full.sh view > checkpoints/stage05_full.log 2>&1 &
+#
+# `view` trains step 1 and stops. `families` trains step 2, only when it has been cleared: the rules of the messages may still change.
 #
 # 1. `view` on all levels, each with its budget B_L calibrated on 64 design-seed games.
 # 2. The four families on all 24 levels. B_L = min(H - 80, P90 + 25), the same formula everywhere. The former cap "reference + 25"
 #    was dropped on 2026-12-28 with the user's approval, after the pilots had been seen and before the test seeds were opened.
 set -uo pipefail
+PART=${1:-}; case "$PART" in view|families) ;; *) echo "usage: $0 view|families"; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 export OMP_NUM_THREADS=1
 PY=.venv/bin/python RUNS=checkpoints/stage05_v31 PACKED=experiments/stage05/teachers_v31 SKILLS=checkpoints/stage05_r2
@@ -42,8 +45,13 @@ run() {                                                                         
   return $rc
 }
 
-run --families || { echo "view training failed"; exit 1; }
-$PY tools/stage05_budgets.py --runs $PACKED
+if [ "$PART" = view ]; then
+  run --families; RC=$?
+  $PY tools/stage05_budgets.py --runs $PACKED
+  echo "view finished with status $RC; the families are not started"
+  exit $RC
+fi
+[ "$(ls $RUNS/view/*.done | wc -l)" = 24 ] || { echo "view is not complete"; exit 1; }
 run --families oracle_comm no_comm_gru oracle_comm_gru no_comm_mlp; RC=$?
 echo "training finished with status $RC"
 exit $RC
