@@ -78,9 +78,9 @@
  },
  {
   "level": 8,
-  "p90": 377.0,
+  "p90": 373.0,
   "source": "nominal_policy",
-  "win_rate_design": 0.688,
+  "win_rate_design": 0.797,
   "n": 64,
   "ref_steps": 292,
   "horizon": 450,

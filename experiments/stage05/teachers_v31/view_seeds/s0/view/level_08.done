@@ -1,1 +1,1 @@
-{"level": 8, "family": "view", "best": 0.03125, "steps": 503064, "win": {"none": 1.0, "mech1": 0.94, "open": 0.5, "open_A": 1.0, "open_B": 0.0}, "direct": true, "active_budget": 289, "t_nom": 264.0, "t_nom_view": 264.0}
+{"level": 8, "family": "view", "best": 0.8046875, "steps": 502587, "win": {"none": 0.88, "mech1": 0.94, "open": 0.83, "open_A": 0.92, "open_B": 0.75}, "direct": true, "active_budget": 370, "t_nom": 373.0, "t_nom_view": 373.0}
