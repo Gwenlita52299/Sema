@@ -604,8 +604,7 @@ def run_teacher_takeover(
             act_pair[role] = c_star
 
             pos = mv._char_pos(rec, role) or (0.0, 0.0)
-            wp, _ = gtd.resolve_dag_waypoint(env.level, role, rec)
-            cot = gtd.build_aligned_cot(env.level, role, pos, c_star, target_pos=wp)
+            cot = gtd.build_aligned_cot(env.level, role, pos, c_star, target_pos=out["waypoint"])
 
             comm_id = gtd.draw_message(out, message_seed, t_cur, role)
             comm_prim = gtd.COMM_PRIMITIVES[comm_id]

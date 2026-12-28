@@ -263,7 +263,7 @@ class Episode:
         voi.reset_episode()
         voi.record_main_steps(len(rewards))
         values = self._values(critic, states, encoder_device)
-        meta = [{"done": ended is not None and i == len(recs) - 1, "mechanisms": {"groups": r["mechanisms"].get("groups") or {}}}
+        meta = [{"done": ended is not None and i == len(recs) - 1, "mechanisms": mv.group_record(r)}
                 for i, r in enumerate(recs)]
         messages = [self._value(s, start, recs, states, rewards, values, meta, ended, end, sidecar, critic, voi, log, encoder_device)
                     for s in sent]
@@ -327,7 +327,7 @@ class Episode:
             ahead = copy.deepcopy(play.queue)
             ahead.deliver(t + 1)
             states.append(play.track.encode(rec, ahead, t + 1))
-            meta.append({"done": dones[-1], "mechanisms": {"groups": rec["mechanisms"].get("groups") or {}}})
+            meta.append({"done": dones[-1], "mechanisms": mv.group_record(rec)})
             log.append({r: turns[r].log["token_ids"] for r in ROLES})
             if dones[-1]:
                 break

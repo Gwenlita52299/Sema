@@ -59,8 +59,7 @@ def teacher_decider(env: Any, teacher_fn: Callable[..., Any], header_fn: Callabl
         a = max(range(10), key=lambda i: out["action_probs"][i])
         if rng.random() < noise:
             a = rng.randrange(10)
-        wp, _ = gtd.resolve_dag_waypoint(env.level, role, rec)
-        cot = gtd.build_aligned_cot(env.level, role, mv._char_pos(rec, role) or (0.0, 0.0), a, target_pos=wp)
+        cot = gtd.build_aligned_cot(env.level, role, mv._char_pos(rec, role) or (0.0, 0.0), a, target_pos=out["waypoint"])
         said = gtd.draw_message(out, xi, t, role) if draw else out["comm_id"]
         header, info = header_fn(role, said, rec, q, sidecar) if header_fn and said else (None, None)
         if not header:
@@ -151,7 +150,7 @@ def play_branch(env: Any, decide: Decide, track: Track, q: sf.TaskQueue, t0: int
         dones.append(term in ("success", "death"))
         q.deliver(t + 1)
         states.append(track.encode(rec, q, t + 1))
-        meta.append({"done": dones[-1], "mechanisms": {"groups": rec["mechanisms"].get("groups") or {}}})
+        meta.append({"done": dones[-1], "mechanisms": mv.group_record(rec)})
         if dones[-1]:
             break
     ret = 0.0

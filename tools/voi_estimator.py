@@ -283,8 +283,7 @@ def find_event_truncation_step(
         # 1. Linked mechanism transition
         if linked_group is not None:
             mech = st.get("mechanisms") or st.get("mech") or {}
-            groups = mech.get("groups") or {}
-            gt = int(groups.get(str(linked_group), groups.get(linked_group, 0)))
+            gt = mv._group_state({"mechanisms": mech}, linked_group)
             if g0 is None:
                 g0 = gt
             elif gt != g0:

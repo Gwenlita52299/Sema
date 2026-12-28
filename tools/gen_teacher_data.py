@@ -178,22 +178,25 @@ class TeacherStepOutput(Protocol):
 
 
 def normalize_teacher_output(out: Any) -> dict[str, Any]:
-    """Normalize teacher policy output into `{action_probs, advantages, comm_id, comm_probs, message_probs, message_temperature}`.
+    """Normalize teacher policy output into `{action_probs, advantages, comm_id, comm_probs, message_probs, message_temperature, waypoint}`.
 
     `comm_id` is the teacher's first choice among the legal messages. What it says is drawn from `message_probs` (`draw_message`);
-    None: it always says its first choice."""
+    None: it always says its first choice. `waypoint` (`waypoint_seen`) is None for a stand-in that plays without looking: its CoT then
+    aims where its action goes."""
     if isinstance(out, dict):
         probs = list(out.get("action_probs") or out.get("probs") or [])
         advs = out.get("advantages")
         comm_id = int(out.get("comm_id", 0))
         comm_probs = out.get("comm_probs")
         message_probs, message_temperature = out.get("message_probs"), out.get("message_temperature")
+        waypoint = out.get("waypoint")
     else:
         probs = list(getattr(out, "action_probs", getattr(out, "probs", ())))
         advs = getattr(out, "advantages", None)
         comm_id = int(getattr(out, "comm_id", 0))
         comm_probs = getattr(out, "comm_probs", None)
         message_probs, message_temperature = getattr(out, "message_probs", None), getattr(out, "message_temperature", None)
+        waypoint = getattr(out, "waypoint", None)
     if len(probs) != len(ccg10.CCG10_NAMES):
         raise ValueError(f"teacher must output 10 CCG-10 action probs, got {len(probs)}")
     total = sum(max(0.0, float(p)) for p in probs)
@@ -218,6 +221,7 @@ def normalize_teacher_output(out: Any) -> dict[str, Any]:
         "comm_probs": list(comm_probs) if comm_probs is not None else None,
         "message_probs": [float(p) for p in message_probs] if message_probs is not None else None,
         "message_temperature": message_temperature,
+        "waypoint": waypoint,
     }
 
 
@@ -333,7 +337,9 @@ def resolve_dag_waypoint(
     dag_pbrs_obj: dp.DAGPBRS | None = None,
     active_requests: Sequence[dp.HelpRequest] = (),
 ) -> tuple[tuple[float, float] | None, str | None]:
-    """Query `dag_pbrs.DAGPBRS.role_subgoal` for the current `(target_xy, subgoal_kind)`."""
+    """Query `dag_pbrs.DAGPBRS.role_subgoal` for the current `(target_xy, subgoal_kind)`.
+
+    From the true state of all mechanisms, hidden ones too: never for a text a student learns (that is `waypoint_seen`)."""
     lv = assert_train_level(level)
     mech = step_rec.get("mechanisms") or {}
     if not mech:
@@ -342,6 +348,14 @@ def resolve_dag_waypoint(
     dstate = dp.DAGState.from_mechanisms(lv, mech, active_requests=active_requests, allow_holdout=False)
     sg = dag.role_subgoal(role, dstate)
     return sg.target_xy, sg.kind
+
+
+def waypoint_seen(obs: Sequence[float]) -> tuple[float, float]:
+    """Where a teacher's observation says that its character goes next: the aim of the CoT.
+
+    observeV2 works it out from the map, the character's own place and the mechanisms as it sees them, or saw them last (never
+    seen: as on the map). So equal observations give equal texts, and neither a hidden device nor theta gets into one."""
+    return round((obs[0] + obs[374]) * tobs.MAP_PX_W, 1), round((obs[1] + obs[375]) * tobs.MAP_PX_H, 1)
 
 
 def build_teacher_actor_obs(
@@ -579,7 +593,8 @@ def make_teacher_policy_fn(
     recurrent = getattr(teacher_policy, "recurrent", False)
     temperature = (getattr(teacher_policy, "metadata", None) or {}).get("temperature")
 
-    def spoken(out: Any) -> Any:                           # the action stays the teacher's best one; only messages are drawn
+    def spoken(out: Any, obs: Any) -> Any:                 # the action stays the teacher's best one; only messages are drawn
+        out.waypoint = waypoint_seen(obs)
         out.message_probs = message_probs(out.comm_logits, temperature) if comm_enabled else None
         out.message_temperature = temperature
         return out
@@ -604,7 +619,7 @@ def make_teacher_policy_fn(
         def _live_fn(role: str, step_rec: dict[str, Any], q: sf.TaskQueue, t: int) -> Any:
             obs, before = _look(role, step_rec, q, t)
             out = spoken(teacher_policy.act(obs, greedy=True, safety_mask=env.safety_mask(role) if use_safety_mask else None,
-                                            hidden=before, comm_mask=comm.legal(role, step_rec, q).mask if comm_enabled else None))
+                                            hidden=before, comm_mask=comm.legal(role, step_rec, q).mask if comm_enabled else None), obs)
             if memory:
                 memory.store(role, t, before, out.hidden)
             return out
@@ -632,7 +647,7 @@ def make_teacher_policy_fn(
         )
         smask = compute_teacher_safety_mask(lv, role, step_rec) if use_safety_mask else None
         return spoken(teacher_policy.act(obs_i, greedy=True, safety_mask=smask,
-                                         comm_mask=comm.legal(role, step_rec, q).mask if comm_enabled else None))
+                                         comm_mask=comm.legal(role, step_rec, q).mask if comm_enabled else None), obs_i)
 
     return _fn
 
@@ -1113,14 +1128,13 @@ def should_suppress_message(
             if not near:
                 return True, "unblocked"
             # If the linked group is already active, sender is not blocked by it.
-            groups = (step_rec.get("mechanisms") or {}).get("groups") or {}
-            if all(d.get("group") is not None and int(groups.get(str(d["group"]), groups.get(d["group"], 0))) == 1 for d in near):
+            if all(d.get("group") is not None and mv._group_state(step_rec, d["group"], conflict) == 1 for d in near):
                 return True, "unblocked"
 
     if mtype in ("DONE", "READY"):
         steps = steps_so_far if steps_so_far is not None else [step_rec]
         idx = min(emit_step, len(steps) - 1)
-        res = mv.validate_message(msg_text, sender, idx, steps, sidecar or {}, task_info=task_info)
+        res = mv.validate_message(msg_text, sender, idx, steps, sidecar or {}, task_info=task_info, conflict=conflict)
         if not res.valid:
             return True, "false_done_suppressed"
 
@@ -1451,8 +1465,7 @@ def generate_counterfactual_twin(
             out_r = out_fb if receiver == "fb" else out_wg
             c_r = c_fb if receiver == "fb" else c_wg
             pos_r = mv._char_pos(rec, receiver) or (0.0, 0.0)
-            wp_r, _ = resolve_dag_waypoint(env.level, receiver, rec)
-            cot_r = build_aligned_cot(env.level, receiver, pos_r, c_r, target_pos=wp_r)
+            cot_r = build_aligned_cot(env.level, receiver, pos_r, c_r, target_pos=out_r["waypoint"])
 
             said = draw_message(out_r, message_seed, t_cur, receiver)
             comm_r = COMM_PRIMITIVES[said]
@@ -1628,8 +1641,7 @@ def collect_episode_from_env(
             exec_actions[role] = c_exec
 
             pos = mv._char_pos(rec, role) or (0.0, 0.0)
-            wp, _ = resolve_dag_waypoint(env.level, role, rec)
-            cot = build_aligned_cot(env.level, role, pos, c_star, target_pos=wp)
+            cot = build_aligned_cot(env.level, role, pos, c_star, target_pos=out["waypoint"])
 
             # Resolve proposed message from teacher's comm primitive
             comm_id = draw_message(out, seed, t, role)

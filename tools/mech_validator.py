@@ -144,14 +144,41 @@ def request_sites(mtype: str, hits: list[dict[str, Any]], sender_p: tuple[float,
     if near or mtype != "HOLD" or not asks_ahead(conflict):
         return near
     held = {d.get("group") for d in sidecar.get("devices", ()) if d.get("type") == "pusher" and d.get("group") is not None}
-    return [d for d in hits if (d.get("group") in held and _group_state(step_rec, d["group"]) == 0)
+    return [d for d in hits if (d.get("group") in held and _group_state(step_rec, d["group"], conflict) == 0)
             or (d.get("group") is None and d.get("type") == "pulley" and not pulley_moved(step_rec, d))]
 
 
-def _group_state(step_rec: dict[str, Any], group: Any) -> int:
-    mech = step_rec.get("mechanisms") or {}
-    groups = mech.get("groups") or {}
+def trigger_state(step_rec: dict[str, Any], group: Any) -> int:
+    """Is a lever or button of the group on? Under Mechanism II, theta = B, that is not whether its doors are open."""
+    groups = (step_rec.get("mechanisms") or {}).get("groups") or {}
     return int(groups.get(str(group), groups.get(group, 0)))
+
+
+def flipped_groups(conflict: Any) -> tuple[int, ...]:
+    """The groups whose doors, platforms and fans answer their trigger the other way round (Mechanism II, theta = B).
+    `conflict`: a `ConflictConfig`, its dict, the short form in the samples (`gen_teacher_data.conflict_meta`), or None."""
+    if conflict is None:
+        return ()
+    get = conflict.get if isinstance(conflict, dict) else lambda k: getattr(conflict, k, None)
+    return tuple(int(g) for g in get("flip_groups") or ()) if (get("phase_theta") or get("theta")) == "B" else ()
+
+
+def _group_state(step_rec: dict[str, Any], group: Any, conflict: Any = None) -> int:
+    """Does the group do now what its trigger is there for (door open, platform moved, fan on)? The one rule for the filter, the
+    validator, READY and HOLD, twins, DAgger and VoI: the state of the trigger, turned round for a flipped group.
+
+    `live_env` writes the flipped groups into every record; for records of others (the evaluation) `conflict` says which.
+    This is private to whoever can see the doors: it may decide what becomes a label, never what a text says."""
+    flipped = (step_rec.get("mechanisms") or {}).get("flipped")
+    if flipped is None:
+        flipped = flipped_groups(conflict)
+    return trigger_state(step_rec, group) ^ int(group is not None and int(group) in flipped)
+
+
+def group_record(step_rec: dict[str, Any]) -> dict[str, Any]:
+    """The part of a record that `_group_state` needs."""
+    mech = step_rec.get("mechanisms") or {}
+    return {k: mech[k] for k in ("groups", "flipped") if mech.get(k) is not None}
 
 
 @dataclass
@@ -201,7 +228,8 @@ def validate_message(
 ) -> ValidationResult:
     """Validate a single message emitted by `sender` at `emit_step` against `steps`.
 
-    `conflict`: the scenario of the episode, which decides from where a HOLD may be asked for (`request_sites`)."""
+    `conflict`: the scenario of the episode, which decides from where a HOLD may be asked for (`request_sites`) and which groups
+    are flipped (`_group_state`)."""
     parsed = parse_msg_header(msg_text)
     if parsed is None:
         return ValidationResult(False, None, "malformed_header", {})
@@ -232,7 +260,7 @@ def validate_message(
         stage2 = False
         stage3 = False
         if g_str is not None:
-            g0 = _group_state(s0, g_str)
+            g0 = _group_state(s0, g_str, conflict)
             trigs = [
                 d for d in sidecar.get("devices", ())
                 if str(d.get("group")) == g_str and d.get("role") == "trigger"
@@ -244,7 +272,7 @@ def validate_message(
                 ]
             for t in range(emit_step + 1, end_step):
                 st = steps[t]
-                gt = _group_state(st, g_str)
+                gt = _group_state(st, g_str, conflict)
                 if gt != g0 and gt == 1:
                     stage3 = True
                     rp = _char_pos(st, receiver)
@@ -287,7 +315,7 @@ def validate_message(
     if mtype in ("READY", "DONE"):
         if g_str is None:
             return ValidationResult(False, mtype, "no_group_for_done", {"mechanism_transition": False})
-        active = _group_state(s0, g_str) == 1
+        active = _group_state(s0, g_str, conflict) == 1
         return ValidationResult(
             active, mtype, "ok" if active else "false_done_group_inactive",
             {"mechanism_transition": active}, g_str,

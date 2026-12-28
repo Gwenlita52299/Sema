@@ -38,6 +38,7 @@ for _p in (str(ROOT / "tools"), str(GW)):
 
 import ccg10  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
+import mech_validator as mv  # noqa: E402
 import prompt_contract as pc  # noqa: E402
 import record_demo as rd  # noqa: E402
 import sema_format as sf  # noqa: E402
@@ -102,6 +103,7 @@ class LiveGameEnv:
         self._page = page
         self.level = int(level)
         self.conflict = conflict
+        self.flipped = mv.flipped_groups(conflict)         # for the whole episode: `open` turns these groups round
         self.steps_done = 0
         self.restores = 0                                  # bumped by every restore: what a policy remembers is then void
         self._rec: dict[str, Any] | None = None
@@ -129,16 +131,24 @@ class LiveGameEnv:
         for role, a in zip(ROLES, (action_fb, action_wg)):
             frozen = self.conflict is not None and self.conflict.is_role_frozen(role, self.steps_done)
             bits.append(list(ACTION_BITS[0 if frozen else int(a)]))
-        rec = self._call("([a, b]) => window.__semaLive.step(a, b)", bits)
+        rec = self._noted(self._call("([a, b]) => window.__semaLive.step(a, b)", bits))
         self.steps_done += 1
         self._rec, self._frames, self._bodies = rec, None, None
         return rec
 
     def get_step_record(self) -> dict[str, Any]:
-        """`{"state": gameAPI.getState(), "mechanisms": __semaMechanisms()}` of the current state. Do not modify it."""
+        """`{"state": gameAPI.getState(), "mechanisms": __semaMechanisms()}` of the current state. Do not modify it.
+
+        `mechanisms.flipped`: the groups of Mechanism II, theta = B, without which `mechanisms.groups`, the state of the levers and
+        buttons, does not say whether a door is open (`mech_validator._group_state`). Private: for checks only, never for a text."""
         if self._rec is None:
-            self._rec = self._call("() => window.__semaLive.record()")
+            self._rec = self._noted(self._call("() => window.__semaLive.record()"))
         return self._rec
+
+    def _noted(self, rec: dict[str, Any]) -> dict[str, Any]:
+        if rec.get("mechanisms"):
+            rec["mechanisms"]["flipped"] = list(self.flipped)
+        return rec
 
     def capture_dual_frames(self, role: str) -> tuple[bytes, bytes]:
         """`(Global 448x320, Ego 256x256)` JPEGs of what `role` sees now. Both roles are drawn in one call."""
@@ -447,7 +457,6 @@ def _reference_requests(env: LiveGameEnv) -> list[dict[str, Any]]:
     the episode, because the reference actions only work from the reference start anyway.
     """
     import gen_teacher_data as gtd
-    import mech_validator as mv
     import sidecar_events as se
 
     if env.level in _REQUESTS:
@@ -473,7 +482,7 @@ def _reference_requests(env: LiveGameEnv) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for group, info in (sidecar.get("groups") or {}).items():
         for t in range(1, len(recs)):
-            if not (mv._group_state(recs[t - 1], group) == 0 and mv._group_state(recs[t], group) == 1):
+            if not (mv.trigger_state(recs[t - 1], group) == 0 and mv.trigger_state(recs[t], group) == 1):
                 continue
             for i, operator in enumerate(ROLES):
                 if near(operator, t, info.get("triggers") or (), mv.TRIGGER_RADIUS_PX) is None:
