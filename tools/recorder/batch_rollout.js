@@ -735,14 +735,15 @@
   // So all sights so far are explained in both ways, w = 0 and w = 1 (turned round): memory.turns[g][w] = the fewest turns of the triggers
   // that this takes, memory.was[g][w] = whether they are pressed after the last sight. A door in view is remembered as seen. Else the way
   // with fewer turns holds and the triggers in view tell; if both take as many, the memory stays as it is.
-  // All it needs besides its sights is that no trigger is pressed when a level starts (true on every level, whatever theta).
+  // All it needs besides its sights is initial = {group: whether a trigger is pressed when the level starts}, a fact of the map (see
+  // triggerStarts()), the same in every game whatever theta.
   // now = {group: 1 any trigger in view is pressed, 0 all triggers are in view and none is}, others are left out: a second button may be
   // pressed elsewhere. doors = {group: open} in view. start: the first step of a level. `_saw_triggers` in tools/teacher_obs.py does the same.
   var IMPOSSIBLE = 1e6;
-  function sawTriggers(memory, now, doors, start) {
+  function sawTriggers(memory, now, doors, initial, start) {
     var turns = memory.turns || (memory.turns = {}), was = memory.was || (memory.was = {}), g, w, on;
     for (g in Object.assign({}, now, doors)) {
-      if (!turns[g]) { turns[g] = [0, 0]; was[g] = [0, 0]; }
+      if (!turns[g]) { turns[g] = [0, 0]; was[g] = [initial[g] ? 1 : 0, initial[g] ? 1 : 0]; }
       for (w = 0; w < 2; w++) {
         on = g in now ? now[g] : doors[g] ^ w;
         if (g in now && g in doors && (now[g] ^ w) !== doors[g]) turns[g][w] += IMPOSSIBLE;
@@ -750,6 +751,21 @@
       }
       if (!(g in doors) && g in memory.recv && turns[g][0] !== turns[g][1]) memory.recv[g] = now[g] ^ (turns[g][0] < turns[g][1] ? 0 : 1);
     }
+  }
+
+  // {group: 1 if one of its triggers is pressed when the level starts}, from configs/trigger_starts.json, never from the running game:
+  // tools/batch_rollout.py puts the rows of the level on the page when it loads it and compares them with the level as loaded.
+  function triggerStarts(lv, check) {
+    var rows = window.__semaTriggerStarts;
+    if (!rows) throw new Error("[SemaRollout] no trigger starts of this level (configs/trigger_starts.json)");
+    if (!lv.triggerStarts) {
+      lv.triggerStarts = {};
+      rows.forEach(function (r) { if (r.group !== null) lv.triggerStarts[r.group] = lv.triggerStarts[r.group] || r.on; });
+    }
+    if (check) rows.forEach(function (r) {
+      if ((+lv.devices[r.device].o.state ? 1 : 0) !== r.on) throw new Error("[SemaRollout] trigger " + r.device + " does not start as in configs/trigger_starts.json");
+    });
+    return lv.triggerStarts;
   }
 
   function observeV2(x, lv, role, step, maxSteps, q, conflict, commEnabled, dagNodes, memory) {
@@ -821,7 +837,7 @@
         }
       }
       for (var sg in trigOn) if (trigOn[sg] || nSeen[sg] === lv.groups[sg].triggers.length) trigNow[sg] = trigOn[sg];
-      if (memory && maskRemote) sawTriggers(memory, trigNow, recvNow, step === 0);
+      if (memory && maskRemote) sawTriggers(memory, trigNow, recvNow, triggerStarts(lv), step === 0);
       for (var tg in trigOn) visOn[tg] = trigOn[tg];       // one group can have several buttons
       for (var vg in visRecv) visOn[vg] = visRecv[vg];     // what is open counts, not the position of its lever
       for (var ni = 0; ni < dagNodes.length; ni++) {
@@ -1649,8 +1665,10 @@
         Object.assign(m.on, known.memory[i].on); Object.assign(m.recv, known.memory[i].recv);
         m.turns = JSON.parse(JSON.stringify(known.memory[i].turns)); m.was = JSON.parse(JSON.stringify(known.memory[i].was));
       });
-      if (t0 > 0 && obsVer === 2 && dagNodes && !known.memory && conflict && (conflict.fog_enabled || conflict.mask_remote_partner_signals))
-        throw new Error("[SemaRollout] an episode under a mask that starts on the way needs known.memory");
+      if (obsVer === 2 && dagNodes && conflict && (conflict.fog_enabled || conflict.mask_remote_partner_signals)) {
+        if (t0 > 0 && !known.memory) throw new Error("[SemaRollout] an episode under a mask that starts on the way needs known.memory");
+        if (t0 === 0) triggerStarts(lv, true);             // only compares, what the characters are told comes from the table
+      }
       if (known.heard && q && commMode) known.heard.forEach(function (h, i) {
         if (h) q.lastRecv[i] = { commId: h[0], step: t0 - h[1], group: null, tx: 0, ty: 0 };
       });

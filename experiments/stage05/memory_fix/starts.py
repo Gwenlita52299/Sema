@@ -1,4 +1,4 @@
-"""Do episodes that start on the way carry the memory, and is no trigger pressed at the start of a level? All 24 levels.
+"""Do episodes that start on the way carry the memory, and does a level start as in configs/trigger_starts.json? All 24 levels.
 
   python starts.py --out starts.json
 
@@ -27,7 +27,7 @@ async def main() -> None:
             continue
         async with s5.LevelEnv(level) as env:
             fog = s5.scenario(level, "fog", 0)[1]
-            js, acts, trig = fog.to_js_config(), env.ref["actions"], [i for i, d in enumerate(env.devices) if d["trig"]]
+            js, acts, table = fog.to_js_config(), env.ref["actions"], {r["device"]: r["on"] for r in s5.br.trigger_starts()[level]}
             whole = (await env.play(None, [{"seed": 0, "actions": acts, "conflict": js}], **KW))[0]["memory"]
             cfgs = [{"seed": 0, "from": st["key"], "t0": st["t0"], "actions": acts[st["t0"]:], "conflict": js, "known": env.known(k, fog)}
                     for k, st in enumerate(env.starts)]
@@ -36,7 +36,7 @@ async def main() -> None:
             games += [dict(e, maxLen=12) for e, _ in (s5.scenario(level, "fog", k) for k in range(4))]
             fresh = await env.play(None, [dict(g, actions=acts[:12]) for g in games], **KW)
         res[str(level)] = {"snapshots": len(ends), "carried_wrong": sum(e["memory"] != whole for e in ends), "fresh": len(fresh),
-                           "start_pressed": sum(any(e["dev0"][i] for i in trig) for e in fresh)}
+                           "start_differs": sum(any(bool(e["dev0"][i]) != bool(on) for i, on in table.items()) for e in fresh)}
         print(level, res[str(level)], flush=True)
         a.out.write_text(json.dumps(res, indent=1))
 

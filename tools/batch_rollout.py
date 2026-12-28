@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import functools
 import json
 import sys
 import time
@@ -35,6 +36,28 @@ GRU_HIDDEN = 128                                           # no-communication te
 N_WEIGHTS_GRU = ((OBS_DIM_V2 + 1) * HIDDEN + HIDDEN + HIDDEN * GRU_HIDDEN + GRU_HIDDEN
                  + 2 * (GRU_HIDDEN * 3 * GRU_HIDDEN + 3 * GRU_HIDDEN) + GRU_HIDDEN * N_ACT + N_ACT)
 STEP_FRAMES = 12
+
+
+TRIGGER_STARTS = ROOT / "configs" / "trigger_starts.json"   # made by tools/make_trigger_starts.py, training levels only
+TRIGGERS_JS = """() => { const g = window.__fbwg_game || Phaser.GAMES[0], out = [];
+  g.state.getCurrentState().objects.forEach((o, i) => { if (o.signal == null) return;
+    const p = o.options.properties || {}, k = p.group == null ? NaN : parseInt(p.group, 10);
+    out.push({device: i, type: o.options.type, group: Number.isNaN(k) ? null : k, x: o.options.x, y: o.options.y, on: +o.state ? 1 : 0}); });
+  return out; }"""
+
+
+@functools.lru_cache(maxsize=1)
+def trigger_starts() -> dict[int, list[dict]]:
+    """Level -> its triggers and whether each is pressed when the level starts: a fact of the map, the same in every game."""
+    return {int(lv): rows for lv, rows in json.loads(TRIGGER_STARTS.read_text(encoding="utf-8"))["levels"].items()}
+
+
+async def install_trigger_starts(page, level: int) -> None:
+    """Give a freshly loaded page the table of its level, for the memory of the characters; refuse a level that starts otherwise."""
+    rows = trigger_starts().get(level)
+    if rows is not None and (found := await page.evaluate(TRIGGERS_JS)) != rows:
+        raise RuntimeError(f"level {level} does not start as in {TRIGGER_STARTS.name}: {found}")
+    await page.evaluate("rows => { window.__semaTriggerStarts = rows; }", rows)
 
 
 def level_seed(level: int) -> int:
@@ -156,6 +179,7 @@ class RolloutPool:
         fix = await m.page.evaluate("() => window.__semaClock.fixAtPlayable(600)")
         if not fix.get("aligned"):
             raise RuntimeError(f"level {level}: clock not aligned: {fix}")
+        await install_trigger_starts(m.page, level)
         self.levels[i] = level
 
     async def run_page(self, i: int, weights: np.ndarray | None, cfg: dict) -> dict:

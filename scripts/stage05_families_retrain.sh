@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage 0.5 phase 4, step 2 again, after the fix of the waypoints (memory rule own-sight-v3): the four families of some levels from the start.
+# Stage 0.5 phase 4, step 2 again, after the fix of the waypoints (memory rule own-sight-v3.1): the four families of some levels from the start.
 # usage: scripts/stage05_families_retrain.sh CODE_COMMIT level [level ...]     (again after an interruption: goes on with the missing runs)
 # TUNE_STEPS and JOBS only for a trial run in a throwaway clone.
 #
@@ -17,7 +17,7 @@ case "$BRANCH" in claude/*) ;; *) echo "refusing to push to '$BRANCH'"; exit 1 ;
 LIST=$PACKED/families_of_$(basename "$BRANCH")                                       # .inputs.sha256, .outputs.sha256
 git diff --quiet "$CODE" -- tools configs || { echo "tools/ is not that of $CODE"; exit 1; }
 for f in $PACKED/*comm*/level_*.json; do
-  [ -e "$f" ] && ! grep -q '"memory_rule": "own-sight-v3"' "$f" && { echo "$f is of the old kernel: move it away first"; exit 1; }
+  [ -e "$f" ] && ! grep -q '"memory_rule": "own-sight-v3.1"' "$f" && { echo "$f is of the old kernel: move it away first"; exit 1; }
 done
 
 mkdir -p $RUNS $TMP

@@ -68,7 +68,7 @@ PROTOCOL_STRICT = sv.PROTOCOL                              # sv.OLD_PROTOCOL onl
 
 # How a character remembers doors out of its sight (`sawTriggers` in batch_rollout.js). Families trained before 2026-12-28 had waypoints that
 # pointed back to a lever just pulled and carry no such mark; they rely on them, so they are neither compared nor mixed with new ones.
-MEMORY_RULE = "own-sight-v3"
+MEMORY_RULE = "own-sight-v3.1"
 
 # Balanced scenario mixes:
 # - Families train on matched pairs of Mech I (tau=0, tau=80), matched pairs of Mech II (theta=A, theta=B), and nominal.

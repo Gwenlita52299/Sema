@@ -482,20 +482,32 @@ def _device_xy(dev: dict[str, Any], level: int | None = None) -> tuple[float, fl
 IMPOSSIBLE = 10**6
 
 
-def _saw_triggers(memory: dict[str, dict], now: dict[int, bool], doors: dict[int, bool], start: bool = False) -> None:
+def trigger_starts(level: int) -> dict[int, bool]:
+    """Group -> whether one of its triggers is pressed when the level starts (configs/trigger_starts.json, training levels only)."""
+    import batch_rollout as br
+
+    out: dict[int, bool] = {}
+    for r in br.trigger_starts()[level]:
+        if r["group"] is not None:
+            out[r["group"]] = out.get(r["group"], False) or bool(r["on"])
+    return out
+
+
+def _saw_triggers(memory: dict[str, dict], now: dict[int, bool], doors: dict[int, bool], initial: dict[int, bool],
+                  start: bool = False) -> None:
     """What a character learns about a door out of its sight from the triggers it does see: `sawTriggers` in batch_rollout.js.
 
     A door is open while any trigger of its group is pressed, or the other way round (Mech II, theta = B); that never changes during a
     game. All sights so far are explained in both ways, w = 0 and w = 1 (turned round): `memory["turns"][g][w]` = the fewest turns of the
     triggers that this takes, `memory["was"][g][w]` = whether they are pressed after the last sight. A door out of view follows the
-    triggers in view by the way with fewer turns; if both take as many, the memory stays as it is. All it needs besides the sights is that
-    no trigger is pressed when a level starts.
+    triggers in view by the way with fewer turns; if both take as many, the memory stays as it is. All it needs besides the sights is
+    `initial`: the groups with a trigger pressed when the level starts, a fact of the map (`trigger_starts`), the same whatever theta.
     `now`: True = a trigger in view is pressed, False = all triggers of the group are in view and none is; other groups are left out.
     `doors`: the doors in view (already in `memory["recv"]`). `start`: the first step of a level.
     """
     turns, was, recv = memory.setdefault("turns", {}), memory.setdefault("was", {}), memory["recv"]
     for g in {**now, **doors}:
-        n, last = turns.setdefault(g, [0, 0]), was.setdefault(g, [0, 0])
+        n, last = turns.setdefault(g, [0, 0]), was.setdefault(g, [int(initial.get(g, False))] * 2)
         for w in (0, 1):
             on = int(now[g]) if g in now else int(doors[g]) ^ w
             if g in now and g in doors and int(now[g]) ^ w != int(doors[g]):
@@ -520,6 +532,7 @@ def _visible_groups_from_mech(
     `memory` (start with `{}`; one per character and episode) keeps every group as this character last saw it. Without it a
     lever pulled a moment ago counts as not pulled as soon as the fog hides it. `observeV2` in the kernel does the same.
     What the triggers in sight tell about a door out of sight: `_saw_triggers`. `start`: the first step of the level.
+    Without `level` (made-up devices in tests) no trigger is pressed at the start.
     """
     if conflict_cfg is None or not conflict_cfg.masks_remote_signals:
         raw_g = mech.get("groups") or {}
@@ -540,7 +553,8 @@ def _visible_groups_from_mech(
             else:
                 trig[int(dev["g"])] = trig.get(int(dev["g"]), False) or on
                 in_view[int(dev["g"])] += 1
-    _saw_triggers(memory, {g: on for g, on in trig.items() if on or in_view[g] >= total[g]}, doors, start)
+    _saw_triggers(memory, {g: on for g, on in trig.items() if on or in_view[g] >= total[g]}, doors,
+                  trigger_starts(level) if level is not None else {}, start)
     last_trig.update(trig)
     return frozenset(g for g, on in {**last_trig, **recv}.items() if on)
 

@@ -9,8 +9,9 @@ round the door is (fixed for a game) and every trigger; a trigger out of view ma
   one door state left      -> the memory must equal it                                       (sure, sure_wrong)
   both left                -> the memory stays as it was (kept) or turns over on the evidence (turned; `_true` = as in the game)
 
-No trigger is pressed when a level starts; that much every character knows (start_pressed counts the exceptions).
-Standard, fixed before the seeds of the final check were opened: sure_wrong = python_differs = start_pressed = rule_broken = 0; turned but
+Every character knows which triggers are pressed when the level starts. Here that is what the kernel recorded at the start of this very
+game (dev0), not the table that the memory uses; start_differs counts the triggers for which the two differ.
+Standard, fixed before the seeds of the final check were opened: sure_wrong = python_differs = start_differs = rule_broken = 0; turned but
 not true <= 5 % over all and <= 5 % on every level with 20 or more such steps. Reported besides: the share of games in which a character
 remembers a door out of view the wrong way for 20 steps on end since its memory turned over (long_turned), or for any reason (long_any).
 Also: teacher_obs._saw_triggers(), given the sights and nothing else, must reproduce the memory (python_differs), so nothing out of
@@ -57,7 +58,7 @@ def check(env, g: dict, ep: dict, n: Counter) -> None:
                 n["rule_broken"] += any((any(dev[i] for i in tr) != (q in flips)) != bool(dev[r]) for r in rc)
         for i, v in by[t]:
             dev[i] = v
-    long = Counter()
+    long, table = Counter(), {r["device"]: r["on"] for r in s5.br.trigger_starts()[env.level]}
     for role in (0, 1):
         log = ep["memory"][role]["log"]
         assert len(log) == g["steps"], (len(log), g["steps"])
@@ -72,13 +73,13 @@ def check(env, g: dict, ep: dict, n: Counter) -> None:
             now = {q: int(any(seen.get(i) for i in tr)) for q, (tr, _) in groups.items() if any(i in seen for i in tr)
                    and (any(seen.get(i) for i in tr) or all(i in seen for i in tr))}
             py["recv"].update(doors)
-            to._saw_triggers(py, now, doors, t == 0)
+            to._saw_triggers(py, now, doors, to.trigger_starts(env.level), t == 0)
             n["python_differs"] += {q: int(v) for q, v in py["recv"].items()} != after
             for q, (tr, rc) in groups.items():
                 if q not in worlds:
                     continue
-                free = [[0] if t == 0 else [seen[i]] if i in seen else (0, 1) for i in tr]
-                n["start_pressed"] += t == 0 and any(truth[0][i] for i in tr)
+                free = [[int(bool(truth[0][i]))] if t == 0 else [seen[i]] if i in seen else (0, 1) for i in tr]
+                n["start_differs"] += t == 0 and role == 0 and sum(bool(truth[0][i]) != bool(table[i]) for i in tr)
                 ways = {w[0] for w in worlds[q]} if all(i not in seen for i in rc) else None
                 worlds[q] = {(w, *s) for w in {x[0] for x in worlds[q]} for s in itertools.product(*free)
                              if ways is not None or (int(any(s)) ^ w) == doors[q]}

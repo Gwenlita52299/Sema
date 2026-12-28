@@ -36,6 +36,7 @@ for _p in (str(ROOT / "tools"), str(GW)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import batch_rollout as br  # noqa: E402
 import ccg10  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import record_demo as rd  # noqa: E402
@@ -355,6 +356,7 @@ class LivePool:
         fix = await page.evaluate("() => window.__semaClock.fixAtPlayable(600)")
         if not fix.get("aligned"):
             raise PageError(f"level {level}: clock not aligned: {fix}")
+        await br.install_trigger_starts(page, level)
 
     def run(
         self,

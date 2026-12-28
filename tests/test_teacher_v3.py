@@ -328,6 +328,16 @@ class TestTeacherObs(unittest.TestCase):
         self.assertTrue(play(seen + [(mine, 0, 0, 1)], start=True))
         self.assertFalse(play(seen + [(mine, 0, 0, 1), (mine, 1, 0, 0)], start=True))
 
+    def test_a_lever_that_starts_on(self):
+        """Levels 9, 21 and 28: the door is open at the start because its lever is on; that tells the way round once the lever is seen."""
+        self.assertEqual({lv: sorted(g for g, on in to.trigger_starts(lv).items() if on) for lv in dp.TRAIN_LEVELS if any(to.trigger_starts(lv).values())},
+                         {9: [4], 21: [3, 4], 28: [1, 4]})
+        for theta in (False, True):
+            memory = {"on": {}, "recv": {4: not theta}}    # (now, doors, start)
+            for now, doors, start in (({}, {4: not theta}, True), ({4: True}, {}, False), ({4: False}, {}, False)):
+                to._saw_triggers(memory, now, doors, {4: True}, start)
+                self.assertEqual(memory["recv"][4], now.get(4, True) != theta)
+
     def test_memory_depends_only_on_what_was_in_view(self):
         """Two games that differ only out of view give the same memory, whatever the character saw before."""
         rng, cc = np.random.default_rng(0), cs.build_conflict_scenario(1, mechanism="mech2", fog_radius_tiles=6, theta="A", seed=0)

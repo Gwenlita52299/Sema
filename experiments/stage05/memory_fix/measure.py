@@ -24,7 +24,9 @@ ap.add_argument("--kernel", type=Path, required=True)
 ap.add_argument("--weights", type=Path)
 ap.add_argument("--levels", type=int, nargs="*")
 ap.add_argument("--out", type=Path, required=True)
-ap.add_argument("--seed0", type=int, default=SEED0, help="7_000_000: the final check of the third version")
+ap.add_argument("--seed0", type=int, default=SEED0, help="7_000_000 and 8_000_000: final checks, see README.md")
+ap.add_argument("--games", type=int, default=N_GAMES, help="of each policy per mechanism")
+ap.add_argument("--view", action="store_true", help="the clear-view policy under the mask as well")
 a = ap.parse_args()
 a.out = a.out.resolve()
 a.weights = a.weights and a.weights.resolve()
@@ -40,9 +42,10 @@ async def play(level: int) -> None:
     file, out = a.out / f"play_{level:02d}.pkl", []
     async with s5.LevelEnv(level) as env:
         who = [f for f in FAMILIES if (a.weights / f / f"level_{level:02d}.done").exists()] or ["view"]
+        who += ["view"] if a.view and "view" not in who else []
         for mech in (m for m in s5.selection_scenarios(level) if m != "none"):
             for name in ["reference", *who]:
-                sets = s5.eval_set(level, mech, N_REF if name == "reference" else N_GAMES, a.seed0)
+                sets = s5.eval_set(level, mech, N_REF if name == "reference" else a.games, a.seed0)
                 cfgs = [dict(e) for e, _ in sets]
                 if name == "reference":
                     for c in cfgs:
