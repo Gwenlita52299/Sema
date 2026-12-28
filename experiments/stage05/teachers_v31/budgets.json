@@ -33,6 +33,17 @@
   "budget_too_short": false
  },
  {
+  "level": 4,
+  "p90": 208.0,
+  "source": "nominal_policy",
+  "win_rate_design": 0.953,
+  "n": 64,
+  "ref_steps": 158,
+  "horizon": 300,
+  "b_l": 220,
+  "budget_too_short": false
+ },
+ {
   "level": 5,
   "p90": 117.0,
   "source": "nominal_policy",
