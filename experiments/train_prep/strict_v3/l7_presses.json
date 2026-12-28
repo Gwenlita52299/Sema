@@ -1,0 +1,242 @@
+[
+{
+"teacher": "mlp",
+"episode": 0,
+"step": 27,
+"group": 1,
+"button": "pusher@672,704",
+"pressed_by": [
+"ball@1088,96"
+]
+},
+{
+"teacher": "mlp",
+"episode": 0,
+"step": 132,
+"group": 2,
+"button": "pusher@352,800",
+"pressed_by": [
+"ball@320,192"
+]
+},
+{
+"teacher": "mlp",
+"episode": 1,
+"step": 27,
+"group": 1,
+"button": "pusher@672,704",
+"pressed_by": [
+"ball@1088,96"
+]
+},
+{
+"teacher": "mlp",
+"episode": 1,
+"step": 161,
+"group": 2,
+"button": "pusher@352,800",
+"pressed_by": [
+"ball@320,192"
+]
+},
+{
+"teacher": "mlp",
+"episode": 2,
+"step": 27,
+"group": 1,
+"button": "pusher@672,704",
+"pressed_by": [
+"ball@1088,96"
+]
+},
+{
+"teacher": "mlp",
+"episode": 2,
+"step": 96,
+"group": 2,
+"button": "pusher@352,800",
+"pressed_by": [
+"ball@320,192"
+]
+},
+{
+"teacher": "mlp",
+"episode": 3,
+"step": 27,
+"group": 1,
+"button": "pusher@672,704",
+"pressed_by": [
+"ball@1088,96"
+]
+},
+{
+"teacher": "mlp",
+"episode": 3,
+"step": 110,
+"group": 2,
+"button": "pusher@352,800",
+"pressed_by": [
+"ball@320,192"
+]
+},
+{
+"teacher": "mlp",
+"episode": 4,
+"step": 27,
+"group": 1,
+"button": "pusher@672,704",
+"pressed_by": [
+"ball@1088,96"
+]
+},
+{
+"teacher": "mlp",
+"episode": 4,
+"step": 111,
+"group": 2,
+"button": "pusher@352,800",
+"pressed_by": [
+"ball@320,192"
+]
+},
+{
+"teacher": "mlp",
+"episode": 5,
+"step": 27,
+"group": 1,
+"button": "pusher@672,704",
+"pressed_by": [
+"ball@1088,96"
+]
+},
+{
+"teacher": "mlp",
+"episode": 5,
+"step": 161,
+"group": 2,
+"button": "pusher@352,800",
+"pressed_by": [
+"ball@320,192"
+]
+},
+{
+"teacher": "gru",
+"episode": 0,
+"step": 27,
+"group": 1,
+"button": "pusher@672,704",
+"pressed_by": [
+"ball@1088,96"
+]
+},
+{
+"teacher": "gru",
+"episode": 0,
+"step": 53,
+"group": 2,
+"button": "pusher@352,800",
+"pressed_by": [
+"ball@320,192"
+]
+},
+{
+"teacher": "gru",
+"episode": 1,
+"step": 27,
+"group": 1,
+"button": "pusher@672,704",
+"pressed_by": [
+"ball@1088,96"
+]
+},
+{
+"teacher": "gru",
+"episode": 1,
+"step": 53,
+"group": 2,
+"button": "pusher@352,800",
+"pressed_by": [
+"ball@320,192"
+]
+},
+{
+"teacher": "gru",
+"episode": 2,
+"step": 27,
+"group": 1,
+"button": "pusher@672,704",
+"pressed_by": [
+"ball@1088,96"
+]
+},
+{
+"teacher": "gru",
+"episode": 2,
+"step": 54,
+"group": 2,
+"button": "pusher@352,800",
+"pressed_by": [
+"ball@320,192"
+]
+},
+{
+"teacher": "gru",
+"episode": 3,
+"step": 27,
+"group": 1,
+"button": "pusher@672,704",
+"pressed_by": [
+"ball@1088,96"
+]
+},
+{
+"teacher": "gru",
+"episode": 3,
+"step": 56,
+"group": 2,
+"button": "pusher@352,800",
+"pressed_by": [
+"ball@320,192"
+]
+},
+{
+"teacher": "gru",
+"episode": 4,
+"step": 27,
+"group": 1,
+"button": "pusher@672,704",
+"pressed_by": [
+"ball@1088,96"
+]
+},
+{
+"teacher": "gru",
+"episode": 4,
+"step": 53,
+"group": 2,
+"button": "pusher@352,800",
+"pressed_by": [
+"ball@320,192"
+]
+},
+{
+"teacher": "gru",
+"episode": 5,
+"step": 27,
+"group": 1,
+"button": "pusher@672,704",
+"pressed_by": [
+"ball@1088,96"
+]
+},
+{
+"teacher": "gru",
+"episode": 5,
+"step": 53,
+"group": 2,
+"button": "pusher@352,800",
+"pressed_by": [
+"ball@320,192"
+]
+}
+]
