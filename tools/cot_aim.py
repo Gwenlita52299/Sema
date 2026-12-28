@@ -10,8 +10,10 @@ that presses against something and does not move (`standing`) stays where it is,
 from __future__ import annotations
 
 import heapq
+import json
 import math
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Sequence
 
 import route_plan as rp
@@ -67,8 +69,25 @@ def end_of_way(level: int, obs: Sequence[float]) -> tuple[float, float]:
     return min(places, key=lambda p: math.dist(p, (obs[0] * MAP_W, obs[1] * MAP_H)), default=goal)
 
 
+# Where the graph has no way from the start to the exit: ways that the reference went, by level and role (tools/aim_links.py). Nothing of the
+# present episode is in them.
+LINKS_FILE = Path(__file__).resolve().parents[1] / "configs" / "aim_links.json"
+
+
+def tile(x: float, y: float) -> tuple[int, int]:
+    """The tile of a character with its middle at (x, y), as in `route_plan.Level.node_of`."""
+    return int(x // rp.TILE), int((y + rp.FEET - 1) // rp.TILE)
+
+
 @lru_cache(maxsize=None)
-def _next(level: int, role: str, goal: tuple[int, int]) -> dict[tuple[int, int], tuple[int, int]]:
+def _links(level: int, role: str) -> tuple[tuple[tuple[int, int], tuple[int, int]], ...]:
+    """The extra steps of the way, from tile to tile."""
+    links = json.loads(LINKS_FILE.read_text())["levels"].get(str(level), {}).get(role, ())
+    return tuple((tuple(a), tuple(b)) for x in links for a, b in zip(x["tiles"], x["tiles"][1:]))
+
+
+@lru_cache(maxsize=None)
+def _next(level: int, role: str, goal: tuple[int, int], linked: bool = False) -> dict[tuple[int, int], tuple[int, int]]:
     """Of every place from which there is a way to `goal`: the next place on it.
 
     route_plan has no edges for stepping off a ledge onto the platform of a pulley in its shaft (level 4 starts with that): added here."""
@@ -97,7 +116,24 @@ def _next(level: int, role: str, goal: tuple[int, int]) -> dict[tuple[int, int],
             if p not in dist and v + cost < far.get(p, math.inf):
                 far[p], more[p] = v + cost, n
                 heapq.heappush(todo, (v + cost, p))
-    return {**more, **way}
+    base = {**more, **way}
+    links = _links(level, role) if linked else ()
+    if not links:
+        return base
+    best, back, new = {**dist, **far, goal: 0.0}, {n: list(ps) for n, ps in rev.items()}, {}
+    for a, b in links:
+        back.setdefault(b, []).append((a, math.dist(a, b)))
+    todo = [(v, n) for n, v in best.items()]
+    heapq.heapify(todo)
+    while todo:
+        v, n = heapq.heappop(todo)
+        if v > best[n]:
+            continue
+        for p, cost in back.get(n, ()):
+            if p != goal and p not in base and v + cost < best.get(p, math.inf):       # a way that the graph has stays as it is
+                best[p], new[p] = v + cost, n
+                heapq.heappush(todo, (v + cost, p))
+    return {**new, **base}
 
 
 def _enters(a: tuple[float, float], b: tuple[float, float]) -> tuple[float, float] | None:
@@ -123,16 +159,16 @@ def next_place(level: int, role: str, obs: Sequence[float]) -> tuple[float, floa
     """Where the character with this observation gets into the next coarse cell on its way; its own place if the way ends before that.
 
     The observation keeps a pulley as the goal after the ride. From where there is no way back to it the way is that to the own exit.
-    None: no place on the walking graph, or no way to either."""
+    Only if the graph has no way to either, the links of the reference are used as well (`_links`). None: no way even so."""
     at = (float(obs[0]) * MAP_W, float(obs[1]) * MAP_H)
     L = rp.graph(level, role, None)[0]
-    n = L.node_of(*at)
-    if n is None:
-        return None
-    for goal in (end_of_way(level, obs), se.load_sidecar(level)["exits"][role]):
+    node, here = L.node_of(*at), tile(*at)
+    goals = (end_of_way(level, obs), se.load_sidecar(level)["exits"][role])
+    for linked, goal in [(k, goal) for k in (False, True) for goal in goals]:
+        n = here if linked and any(here in link for link in _links(level, role)) else node
         g = L.near(int(goal[0] // rp.TILE), int(goal[1] // rp.TILE), rad=3)
-        way = _next(level, role, g) if g is not None else {}
-        if g is None or (n != g and n not in way):
+        way = _next(level, role, g, linked) if g is not None else {}
+        if g is None or n is None or (n != g and n not in way):
             continue
         a, seen = at, set()
         while n not in seen:

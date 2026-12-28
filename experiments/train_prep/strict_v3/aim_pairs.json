@@ -434,38 +434,6 @@
   },
   {
    "kind": "mech1",
-   "level": 20,
-   "ego": "fb",
-   "same_observation": 24,
-   "cot_differs": 0,
-   "go_question": 0
-  },
-  {
-   "kind": "mech2",
-   "level": 20,
-   "ego": "fb",
-   "same_observation": 52,
-   "cot_differs": 0,
-   "go_question": 0
-  },
-  {
-   "kind": "mech1",
-   "level": 20,
-   "ego": "wg",
-   "same_observation": 25,
-   "cot_differs": 0,
-   "go_question": 0
-  },
-  {
-   "kind": "mech2",
-   "level": 20,
-   "ego": "wg",
-   "same_observation": 52,
-   "cot_differs": 0,
-   "go_question": 0
-  },
-  {
-   "kind": "mech1",
    "level": 21,
    "ego": "fb",
    "same_observation": 22,
@@ -493,6 +461,38 @@
    "level": 21,
    "ego": "wg",
    "same_observation": 110,
+   "cot_differs": 0,
+   "go_question": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 20,
+   "ego": "fb",
+   "same_observation": 24,
+   "cot_differs": 0,
+   "go_question": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 20,
+   "ego": "fb",
+   "same_observation": 52,
+   "cot_differs": 0,
+   "go_question": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 20,
+   "ego": "wg",
+   "same_observation": 25,
+   "cot_differs": 0,
+   "go_question": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 20,
+   "ego": "wg",
+   "same_observation": 52,
    "cot_differs": 0,
    "go_question": 0
   },

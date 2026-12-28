@@ -1,5 +1,6 @@
 """The aim of the CoT is the cell the character gets into next, and never on the other side than its action."""
 import itertools
+import json
 import sys
 from pathlib import Path
 
@@ -144,3 +145,37 @@ def test_the_table_of_balls_names_devices_of_training_levels():
         role = {d["id"]: (d["type"], d["role"]) for d in se.load_sidecar(level)["devices"]}
         for button, things in pairs.items():
             assert role[button] == ("pusher", "trigger") and things and all(role[t][0] in ("ball", "box") for t in things)
+
+
+def test_links_only_where_the_graph_has_no_way(monkeypatch):
+    """Starts that had no way to the own exit have one; every place that had a way names the same one; 18 levels have no links."""
+    table = json.loads(ca.LINKS_FILE.read_text())["levels"]
+    assert set(table) == {"16", "19", "20", "23", "24", "30"} and not set(map(int, table)) - set(cs.TRAIN_LEVELS)
+    for lv in map(int, table):
+        side = se.load_sidecar(lv)
+        for role, ex in side["exits"].items():
+            L, graph, _ = rp.graph(lv, role, None)
+            g, start = (L.near(int(x // 32), int(y // 32), rad=3) for x, y in (ex, side["spawn"][role]))
+            plain, linked = ca._next(lv, role, g), ca._next(lv, role, g, True)
+            assert start in linked and (start in plain) == (role not in table[str(lv)])
+            assert all(linked[n] == t for n, t in plain.items())
+            for n in linked:                               # and every way ends at the exit
+                for _ in range(400):
+                    if n == g:
+                        break
+                    n = linked[n]
+                assert n == g
+        for role, links in table[str(lv)].items():         # from a place of the graph to one it does not reach
+            graph = rp.graph(lv, role, None)[1]
+            assert all(tuple(x["tiles"][0]) in graph and tuple(x["tiles"][-1]) in graph for x in links)
+
+
+def test_the_way_over_a_link_depends_on_the_observation_alone():
+    side = se.load_sidecar(19)
+    obs = seen(tuple(map(float, side["spawn"]["wg"])), tuple(map(float, side["exits"]["wg"])))
+    place = ca.next_place(19, "wg", obs)
+    assert place is not None
+    for i in set(range(384)) - {0, 1, 374, 375}:           # doors, requests, the partner: no other number changes it
+        other = list(obs)
+        other[i] = 1.0
+        assert ca.next_place(19, "wg", other) == place
