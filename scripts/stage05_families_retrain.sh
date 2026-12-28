@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Stage 0.5 phase 4, step 2 again, after the fix of the waypoints (memory rule own-sight-v2): the four families of some levels from the start.
 # usage: scripts/stage05_families_retrain.sh CODE_COMMIT level [level ...]     (again after an interruption: goes on with the missing runs)
+# TUNE_STEPS and JOBS only for a trial run in a throwaway clone.
 #
 # The same on both machines. Same settings as before: 8e5 steps, one seed, start from the packed `view` weights and their B_L. The families of
 # the old kernel must have been moved to experiments/stage05/teachers_v31_old_waypoints before; the script stops if it finds one.
@@ -44,7 +45,7 @@ Claude-Session: ${SESSION_URL:?set SESSION_URL to the session that runs this}" -
 }
 : "${SESSION_URL:?set SESSION_URL to the session that runs this}"
 
-$PY tools/stage05_train.py --all --levels $LEVELS --view-steps 5e5 --tune-steps 8e5 --jobs "${JOBS:-4}" --out $RUNS --families $FAMILIES &
+$PY tools/stage05_train.py --all --levels $LEVELS --view-steps 5e5 --tune-steps "${TUNE_STEPS:-8e5}" --jobs "${JOBS:-4}" --out $RUNS --families $FAMILIES &
 pid=$!
 while kill -0 $pid 2>/dev/null; do sleep 60; save; done
 wait $pid; RC=$?
