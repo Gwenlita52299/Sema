@@ -111,3 +111,48 @@ view 去掉遮罩后，24 关的 open_A 与 none 逐位相同（每关 8 对局�
 ## open_B 失败的次数
 
 被选中的无遮罩 view 里，open_B ≤ 0.08 的有 trial2_stopped、two_s0、dly_s0、wait_s1，共 4 / 10。其中 trial2_stopped 与 two_s0 是同一段训练（同代码路径、同种子 0），只是选中的检查点不同；按独立训练计是 3 / 9。修复前是 0 / 3。
+
+## 最后一次修改（9637148）：更多等待练习，每关 3 个种子
+
+选中 L1 种子 1、L4 种子 2。规则事先定好：L4 两个角色分别延迟 80 步时都 ≥ 0.90 才算通过。**L4 未通过**（选中的种子在 Fireboy 延迟时 0.40；另两个 0.23、0.08）。按事先约定不再修改 view：这个版本进入全量，L4 机制 I 按规则处理，四家族会从这个常常抢跑的 view 蒸馏。
+
+```
+{"level": 1, "family": "view", "chosen_seed": 1, "confirm": {"0": {"none": 0.875, "mech1_0": 0.5234375, "mech1_80": 0.6328125, "open_A": 0.875, "open_B": 0.7265625}, "1": {"none": 0.90625, "mech1_0": 0.6484375, "mech1_80": 0.6015625, "open_A": 0.90625, "open_B": 0.8203125}, "2": {"none": 0.84375, "mech1_0": 0.5, "mech1_80": 0.5703125, "open_A": 0.84375, "open_B": 0.8359375}}}
+{"level": 4, "family": "view", "chosen_seed": 2, "confirm": {"0": {"none": 0.9921875, "mech1_0": 0.90625, "mech1_80": 0.578125, "open_A": 0.9921875, "open_B": 0.9765625}, "1": {"none": 0.9453125, "mech1_0": 0.90625, "mech1_80": 0.53125, "open_A": 0.9453125, "open_B": 0.984375}, "2": {"none": 0.96875, "mech1_0": 0.921875, "mech1_80": 0.6796875, "open_A": 0.96875, "open_B": 1.0}}}
+L4 trial3/view_seeds/s0 ckpt 303k T1.0 P90 202 B_L 220
+  none      win 0.99 | won median 152 | lost: death 0 (median step 0) timeout 1
+  tau80_fb  win 0.23 in budget 0.23 | won median 206 | lost: death 0 (median step 0) timeout 99
+  tau80_wg  win 0.97 in budget 0.97 | won median 212 | lost: death 2 (median step 217) timeout 2
+  open_A    win 0.99 | won median 152 | lost: death 0 (median step 0) timeout 1
+  open_B    win 1.00 | won median 74 | lost: death 0 (median step 0) timeout 0
+L4 trial3/view_seeds/s2 ckpt 501k T1.0 P90 217 B_L 220
+  none      win 0.93 | won median 168 | lost: death 6 (median step 166) timeout 3
+  tau80_fb  win 0.40 in budget 0.40 | won median 203 | lost: death 1 (median step 161) timeout 76
+  tau80_wg  win 0.96 in budget 0.96 | won median 210 | lost: death 1 (median step 293) timeout 4
+  open_A    win 0.93 | won median 168 | lost: death 6 (median step 166) timeout 3
+  open_B    win 0.99 | won median 69 | lost: death 1 (median step 44) timeout 0
+L4 trial3/view_seeds/s1 ckpt 203k T1.0 P90 190 B_L 215
+  none      win 0.96 | won median 125 | lost: death 2 (median step 134) timeout 3
+  tau80_fb  win 0.08 in budget 0.08 | won median 219 | lost: death 1 (median step 190) timeout 117
+  tau80_wg  win 0.98 in budget 0.97 | won median 203 | lost: death 2 (median step 185) timeout 1
+  open_A    win 0.96 | won median 125 | lost: death 2 (median step 134) timeout 3
+  open_B    win 0.98 | won median 80 | lost: death 2 (median step 66) timeout 0
+L1 trial3/view_seeds/s0 ckpt 403k T1.0 P90 308 B_L 270
+  none      win 0.75 | won median 262 | lost: death 21 (median step 33) timeout 11
+  tau80_fb  win 0.70 in budget 0.70 | won median 305 | lost: death 18 (median step 40) timeout 21
+  tau80_wg  win 0.45 in budget 0.45 | won median 316 | lost: death 30 (median step 94) timeout 40
+  open_A    win 0.75 | won median 262 | lost: death 21 (median step 33) timeout 11
+  open_B    win 0.72 | won median 278 | lost: death 12 (median step 38) timeout 24
+L1 trial3/view_seeds/s1 ckpt 500k T1.0 P90 307 B_L 270
+  none      win 0.91 | won median 245 | lost: death 1 (median step 37) timeout 11
+  tau80_fb  win 0.62 in budget 0.62 | won median 308 | lost: death 3 (median step 111) timeout 46
+  tau80_wg  win 0.61 in budget 0.61 | won median 309 | lost: death 11 (median step 95) timeout 39
+  open_A    win 0.91 | won median 245 | lost: death 1 (median step 37) timeout 11
+  open_B    win 0.77 | won median 262 | lost: death 4 (median step 38) timeout 25
+L1 trial3/view_seeds/s2 ckpt 502k T1.0 P90 314 B_L 270
+  none      win 0.84 | won median 266 | lost: death 3 (median step 38) timeout 17
+  tau80_fb  win 0.65 in budget 0.65 | won median 307 | lost: death 1 (median step 15) timeout 44
+  tau80_wg  win 0.62 in budget 0.62 | won median 312 | lost: death 6 (median step 94) timeout 43
+  open_A    win 0.84 | won median 266 | lost: death 3 (median step 38) timeout 17
+  open_B    win 0.76 | won median 283 | lost: death 3 (median step 35) timeout 28
+```
