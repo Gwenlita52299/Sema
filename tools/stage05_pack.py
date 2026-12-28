@@ -5,7 +5,7 @@
 
 The files keep their format: TeacherPolicy.from_checkpoint reads them as they are. Of the skills only the .raw.pt is
 kept, which is what others start from; `view` keeps the .pt as well. The families keep the selected and the final weights and every game
-of the confirmation stage. SHA256SUMS lists all packed files (check with sha256sum -c).
+of the confirmation stage. Each finished seed of `view` (view_seeds/) is kept by itself, so that a restart does not repeat it. SHA256SUMS lists all packed files (check with sha256sum -c).
 """
 from __future__ import annotations
 
@@ -33,10 +33,13 @@ def main() -> int:
     a = ap.parse_args()
     src, dst, dtype = (a.packed, a.runs, torch.float32) if a.restore else (a.runs, a.packed, torch.float16)
     n = 0
-    for done in sorted(src.glob("*/level_*.done")):
+    seeds = "view_seeds/s*/view/level_*"
+    for done in sorted([*src.glob("*/level_*.done"), *src.glob(f"{seeds}.done")]):
+        if done.stat().st_size == 0:  # being written; next time
+            continue
         if done.parent.is_symlink():  # a family borrowed from another directory of runs, which packs it itself
             continue
-        fam, out = done.parent.name, dst / done.parent.name
+        fam, out = done.parent.name, dst / done.parent.relative_to(src)
         weights = done.with_suffix(".raw.pt" if fam in ("skill", "view") else ".pt")
         target = out / weights.name
         if target.exists() and target.stat().st_mtime >= weights.stat().st_mtime:
@@ -44,7 +47,7 @@ def main() -> int:
         out.mkdir(parents=True, exist_ok=True)
         torch.save(cast(torch.load(weights, map_location="cpu", weights_only=False), dtype), target)
         last = done.with_suffix(".last.pt")
-        if fam not in ("skill", "view") and last.exists():      # the final weights, whatever was selected
+        if (fam not in ("skill", "view") or "view_seeds" in out.parts) and last.exists():      # the final weights, whatever was selected
             torch.save(cast(torch.load(last, map_location="cpu", weights_only=False), dtype), out / last.name)
         if fam == "view":                                       # with its temperature, for tools/stage05_conflict_set.py
             torch.save(cast(torch.load(done.with_suffix(".pt"), map_location="cpu", weights_only=False), dtype), out / f"{done.stem}.pt")
@@ -53,7 +56,7 @@ def main() -> int:
                 shutil.copy(extra, out / extra.name)
         n += 1
     if not a.restore:
-        files = sorted(p for p in dst.glob("*/level_*") if p.is_file())
+        files = sorted(p for p in [*dst.glob("*/level_*"), *dst.glob(seeds)] if p.is_file())
         (dst / "SHA256SUMS").write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(dst)}\n" for p in files))
     print(f"{n} runs copied to {dst}")
     return 0
