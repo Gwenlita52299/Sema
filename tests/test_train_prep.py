@@ -106,7 +106,7 @@ def test_resume_checks_what_the_checkpoint_was_trained_with(tmp_path):
 
 
 def test_sft_data_says_its_prompt():
-    row = {"schema_version": "v3.1", "image_version": pc.IMAGES, "history": [], "prompt_style": "full", "current": {"global_image": "g", "ego_image": "e"}}
+    row = {"schema_version": "v3.1", "image_version": pc.IMAGES, "cot_version": pc.COT, "history": [], "prompt_style": "full", "current": {"global_image": "g", "ego_image": "e"}}
     assert ts.prompt_of_rows([row], ts.DEFAULTS) == pc.V31               # the config's style is what is rendered
     with pytest.raises(pc.PromptMismatch, match="prompt_style"):
         ts.prompt_of_rows([row], {**ts.DEFAULTS, "prompt_style": None})
@@ -136,7 +136,7 @@ def chunk_of(tmp_path, n=4, old=0):
         aid = 2
         rows.append({"sample_id": f"s{t}", "episode": "e", "role": "fb", "level": 5, "t": t, "ccg10_id": aid, "schema_version": "v3.1",
                      "action": ccg10.ccg10_string(aid), "msg": "NEED blue platform @4,6: something longer" if changed else "HOLD red button @2,3" if t == 1 else None,
-                     "cot": f"fb@{t + (9 if changed else 0)},2 aim:run_r@3,4" + (" and more words" if changed else ""),
+                     "cot": f"fb@{t + (5 if changed else 0)},2 aim:run_r@{t + (6 if changed else 1)},3" + (" and more words" if changed else ""),
                      **cur, "current": {**cur, "extra": "Open tasks:\n#1" if t == 2 else ""}, "history": []})
     return ps.pack_trajectories(rows, chunk_size=n, history_window=1, mode="sema")[0]
 
@@ -217,7 +217,7 @@ def test_a_mask_on_one_long_sequence_would_leak(tmp_path, lab, tiny):
         ch = chunk_of(tmp_path, old=old)
         if old:                                            # same length, so that positions are the same: only pictures and digits
             ref = chunk_of(tmp_path, old=0)["steps"][0]
-            ch["steps"][0].update(action=ref["action"], msg=ref["msg"], cot="fb@9,2 aim:run_r@3,4")
+            ch["steps"][0].update(action=ref["action"], msg=ref["msg"], cot="fb@8,2 aim:run_r@9,3")
         w = [m for m, _ in ts.chunk_windows(ch)]
         msgs = w[0] + [x for m in w[1:] for x in m[-2:]]
         enc = proc.apply_chat_template(msgs, tokenize=True, return_dict=True, return_tensors="pt", add_generation_prompt=False)

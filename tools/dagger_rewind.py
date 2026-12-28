@@ -604,7 +604,7 @@ def run_teacher_takeover(
             act_pair[role] = c_star
 
             pos = mv._char_pos(rec, role) or (0.0, 0.0)
-            cot = gtd.build_aligned_cot(env.level, role, pos, c_star, target_pos=out["waypoint"])
+            cot = gtd.build_aligned_cot(env.level, role, pos, c_star, target_pos=out["waypoint"], still=out["still"])
 
             comm_id = gtd.draw_message(out, message_seed, t_cur, role)
             comm_prim = gtd.COMM_PRIMITIVES[comm_id]
@@ -673,6 +673,7 @@ def run_teacher_takeover(
                 mech_validated=True,
                 source=f"stage2_dagger_r{cfg.round_idx}",
                 extra_meta={
+                    "aim_from": gtd.aim_of(pos, c_star, out["waypoint"], out["still"])[1],
                     **gtd.message_record(out, comm_id, message_seed),
                     "dagger_round": cfg.round_idx,
                     "trigger_type": trigger.trigger_type,

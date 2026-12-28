@@ -60,7 +60,7 @@ def teacher_decider(env: Any, teacher_fn: Callable[..., Any], header_fn: Callabl
         a = max(range(10), key=lambda i: out["action_probs"][i])
         if rng.random() < noise:
             a = rng.randrange(10)
-        cot = gtd.build_aligned_cot(env.level, role, mv._char_pos(rec, role) or (0.0, 0.0), a, target_pos=out["waypoint"])
+        cot = gtd.build_aligned_cot(env.level, role, mv._char_pos(rec, role) or (0.0, 0.0), a, target_pos=out["waypoint"], still=out["still"])
         said = gtd.draw_message(out, xi, t, role) if draw else out["comm_id"]
         header, info = header_fn(role, said, rec, q, sidecar) if header_fn and said else (None, None)
         if not header:
@@ -351,7 +351,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = {k: str(v) for k, v in sorted(vars(a).items()) if k not in ("out", "episodes", "critic_steps")}
     if a.teacher_ckpt:
         settings["teachers"] = make_teacher.manifest
-    settings.update(images=pc.IMAGES, messages=gtd.MESSAGE_RULE, critic_state=cc.STATE_VERSION)
+    settings.update(images=pc.IMAGES, cot=pc.COT, messages=gtd.MESSAGE_RULE, critic_state=cc.STATE_VERSION)
     run_file = a.out / "run.json"
     if run_file.exists() and json.loads(run_file.read_text(encoding="utf-8")) != settings:
         raise SystemExit(f"{a.out} holds a run with other settings; choose another --out")

@@ -1,0 +1,210 @@
+{
+ "not_for_training": true,
+ "failed": 0,
+ "teachers": {
+  "7": {
+   "path": "../fm/oracle_comm/level_07.pt",
+   "sha256": "2617e84b2e055c69",
+   "mode": "oracle_comm",
+   "selection": {
+    "oracle_comm": 1.9192708333333335
+   },
+   "temperature": 1.0,
+   "protocol": "strict-v3.2",
+   "horizon": 450
+  },
+  "8": {
+   "path": "../fm/oracle_comm/level_08.pt",
+   "sha256": "351c57a7b4dd2c6f",
+   "mode": "oracle_comm",
+   "selection": {
+    "oracle_comm": 1.3072916666666667
+   },
+   "temperature": 0.5,
+   "protocol": "strict-v3.2",
+   "horizon": 450
+  }
+ },
+ "levels": {
+  "7": {
+   "count": {
+    "against_far_goal": 890,
+    "against_now": 0,
+    "against_way": 156,
+    "fallback": 76,
+    "fallback, against the way: in the air": 69,
+    "fallback, against the way: other": 7,
+    "go_question": 0,
+    "label_idle": 3229,
+    "label_presses_and_stands": 580,
+    "label_presses_and_stands, something else": 575,
+    "label_presses_and_stands, wall": 5,
+    "moves": 1579,
+    "own_cell": 1535,
+    "own_cell_far_goal": 0,
+    "steps": 4836,
+    "verified": 4836,
+    "waiting": 94,
+    "waiting or fallback": 170,
+    "waiting, and moved 8 px or more in this step": 7,
+    "waiting, pictures: it moved 8 px or more": 1,
+    "waiting, pictures: it moved by less than 8 px": 87,
+    "waiting, pictures: no earlier one": 6
+   },
+   "share": {
+    "against_far_goal": 0.5636,
+    "against_now": 0.0,
+    "against_way": 0.0988,
+    "fallback": 0.0157,
+    "fallback, against the way: in the air": 0.0143,
+    "fallback, against the way: other": 0.0014,
+    "go_question": 0.0,
+    "label_idle": 0.6677,
+    "label_presses_and_stands": 0.1199,
+    "label_presses_and_stands, something else": 0.1189,
+    "label_presses_and_stands, wall": 0.001,
+    "moves": 0.3265,
+    "own_cell": 0.3174,
+    "own_cell_far_goal": 0.0,
+    "steps": 1.0,
+    "verified": 1.0,
+    "waiting": 0.0194,
+    "waiting or fallback": 0.0352,
+    "waiting, and moved 8 px or more in this step": 0.0745,
+    "waiting, pictures: it moved 8 px or more": 0.0106,
+    "waiting, pictures: it moved by less than 8 px": 0.9255,
+    "waiting, pictures: no earlier one": 0.0638
+   }
+  },
+  "8": {
+   "count": {
+    "against_far_goal": 1291,
+    "against_now": 0,
+    "against_way": 1370,
+    "fallback": 796,
+    "fallback, against the way: in the air": 534,
+    "fallback, against the way: other": 249,
+    "fallback, no way": 13,
+    "go_question": 0,
+    "label_idle": 653,
+    "label_presses_and_stands": 2454,
+    "label_presses_and_stands, something else": 2447,
+    "label_presses_and_stands, wall": 7,
+    "moves": 4433,
+    "own_cell": 1222,
+    "own_cell_far_goal": 0,
+    "steps": 5400,
+    "verified": 5400,
+    "waiting": 760,
+    "waiting or fallback": 1556,
+    "waiting, and moved 8 px or more in this step": 49,
+    "waiting, pictures: it did not move": 638,
+    "waiting, pictures: it did not move although it did something else": 1,
+    "waiting, pictures: it did not move although it pressed that way": 637,
+    "waiting, pictures: it moved 8 px or more": 53,
+    "waiting, pictures: it moved by less than 8 px": 69
+   },
+   "share": {
+    "against_far_goal": 0.2912,
+    "against_now": 0.0,
+    "against_way": 0.309,
+    "fallback": 0.1474,
+    "fallback, against the way: in the air": 0.0989,
+    "fallback, against the way: other": 0.0461,
+    "fallback, no way": 0.0024,
+    "go_question": 0.0,
+    "label_idle": 0.1209,
+    "label_presses_and_stands": 0.4544,
+    "label_presses_and_stands, something else": 0.4531,
+    "label_presses_and_stands, wall": 0.0013,
+    "moves": 0.8209,
+    "own_cell": 0.2263,
+    "own_cell_far_goal": 0.0,
+    "steps": 1.0,
+    "verified": 1.0,
+    "waiting": 0.1407,
+    "waiting or fallback": 0.2881,
+    "waiting, and moved 8 px or more in this step": 0.0645,
+    "waiting, pictures: it did not move": 0.8395,
+    "waiting, pictures: it did not move although it did something else": 0.0013,
+    "waiting, pictures: it did not move although it pressed that way": 0.8382,
+    "waiting, pictures: it moved 8 px or more": 0.0697,
+    "waiting, pictures: it moved by less than 8 px": 0.0908
+   }
+  }
+ },
+ "episodes": [
+  {
+   "level": 7,
+   "episode": 0,
+   "outcome": "timeout",
+   "steps": 900
+  },
+  {
+   "level": 8,
+   "episode": 0,
+   "outcome": "timeout",
+   "steps": 900
+  },
+  {
+   "level": 7,
+   "episode": 1,
+   "outcome": "success",
+   "steps": 714
+  },
+  {
+   "level": 8,
+   "episode": 1,
+   "outcome": "timeout",
+   "steps": 900
+  },
+  {
+   "level": 7,
+   "episode": 2,
+   "outcome": "timeout",
+   "steps": 900
+  },
+  {
+   "level": 8,
+   "episode": 2,
+   "outcome": "timeout",
+   "steps": 900
+  },
+  {
+   "level": 7,
+   "episode": 3,
+   "outcome": "success",
+   "steps": 712
+  },
+  {
+   "level": 8,
+   "episode": 3,
+   "outcome": "timeout",
+   "steps": 900
+  },
+  {
+   "level": 7,
+   "episode": 4,
+   "outcome": "timeout",
+   "steps": 900
+  },
+  {
+   "level": 8,
+   "episode": 4,
+   "outcome": "timeout",
+   "steps": 900
+  },
+  {
+   "level": 7,
+   "episode": 5,
+   "outcome": "success",
+   "steps": 710
+  },
+  {
+   "level": 8,
+   "episode": 5,
+   "outcome": "timeout",
+   "steps": 900
+  }
+ ]
+}

@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import conflict_scenarios as cs  # noqa: E402
+import cot_aim  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
 import door_state as ds  # noqa: E402
 import gen_teacher_data as gtd  # noqa: E402
@@ -101,18 +102,18 @@ def mech(lever, at=(900.0, 100.0)):
 def test_a_device_out_of_sight_does_not_move_the_aim():
     far = next(p for p in ((100.0, 100.0), (1150.0, 100.0), (100.0, 850.0), (1150.0, 850.0))
                if all(np.hypot(p[0] - d["x"], p[1] - d["y"]) > 200 for d in SIDE["devices"] if d.get("group") == G))
-    look = lambda lever, memory: gtd.waypoint_seen(tobs.build_actor_obs(LV, "fb", mech(lever, far), conflict_cfg=CONF["A"], group_memory=memory))  # noqa: E731
+    look = lambda lever, memory: cot_aim.next_place(LV, "fb", tobs.build_actor_obs(LV, "fb", mech(lever, far), conflict_cfg=CONF["A"], group_memory=memory))  # noqa: E731
     assert look(0, {}) == look(1, {})
     known = {"on": {G: True}, "recv": {G: True}}           # it has seen the platform move: that counts, whatever happens there now
     assert look(0, json.loads(json.dumps(known), object_hook=lambda d: {int(k) if k.isdigit() else k: v for k, v in d.items()})) == look(1, known)
 
 
-def test_the_aim_is_a_place_on_the_map_wherever_one_stands():
+def test_the_goal_is_a_place_on_the_map_wherever_one_stands():
     target = np.array([640.0, 512.0])                      # on the border of two cells: must not flicker with the rounding
     for x, y in np.random.default_rng(0).uniform((40, 40), (1200, 880), (200, 2)):
         obs = np.zeros(384, np.float32)
         obs[:2], obs[374:376] = (x / 1248, y / 928), ((target[0] - x) / 1248, (target[1] - y) / 928)
-        assert gtd.waypoint_seen(obs.tolist()) == (640.0, 512.0)
+        assert cot_aim.goal_seen(obs.tolist()) == (640.0, 512.0)
 
 
 def test_no_text_is_made_from_the_true_state(tmp_path, monkeypatch):
@@ -123,11 +124,18 @@ def test_no_text_is_made_from_the_true_state(tmp_path, monkeypatch):
         raise AssertionError("the waypoint from the true state must not get into a text")
 
     monkeypatch.setattr(gtd, "resolve_dag_waypoint", never)
-    teacher = lambda role, _r, _q, t: {**_out(0.3), "waypoint": (650.0, 130.0)}  # noqa: E731
+    def teacher(role, r, _q, t):                           # it goes to the next cell on the right, or stays where the map ends
+        x, y = mv._char_pos(r, role)
+        out = _out(0.3)
+        out["action_probs"] = np.eye(10)[2].tolist()
+        return {**out, "waypoint": (min(x + sf.CELL, 1247.0), y)}
+
+    right = lambda s: (min(9, gtd.parse_v3_cot(s)["cell"][0] + 1), gtd.parse_v3_cot(s)["cell"][1])  # noqa: E731
     rows = _episode(tmp_path, teacher, steps=5)["samples"]
-    assert rows and all(gtd.parse_v3_cot(s["cot"])["aim_cell"] == (5, 1) for s in rows)
+    assert rows and all(gtd.parse_v3_cot(s["cot"])["aim_cell"] == right(s["cot"]) and s["aim_from"] == "way" for s in rows)
     env = _env()
-    assert gtd.parse_v3_cot(vo.teacher_decider(env, teacher, None, 0.0)("fb", env.get_step_record(), sf.TaskQueue(level=5), 0, 1)[2])["aim_cell"] == (5, 1)
+    cot = vo.teacher_decider(env, teacher, None, 0.0)("fb", env.get_step_record(), sf.TaskQueue(level=5), 0, 1)[2]
+    assert gtd.parse_v3_cot(cot)["aim_cell"] == right(cot)
 
 
 # ---------------------------------------------------------------- in the game

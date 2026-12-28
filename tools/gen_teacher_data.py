@@ -57,6 +57,7 @@ for _p in (str(TOOLS_DIR), str(GW_DIR)):
 
 import ccg10  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
+import cot_aim  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
 import door_state as ds  # noqa: E402
 import mech_validator as mv  # noqa: E402
@@ -179,25 +180,25 @@ class TeacherStepOutput(Protocol):
 
 
 def normalize_teacher_output(out: Any) -> dict[str, Any]:
-    """Normalize teacher policy output into `{action_probs, advantages, comm_id, comm_probs, message_probs, message_temperature, waypoint}`.
+    """Normalize teacher policy output into `{action_probs, advantages, comm_id, comm_probs, message_probs, message_temperature, waypoint, still}`.
 
     `comm_id` is the teacher's first choice among the legal messages. What it says is drawn from `message_probs` (`draw_message`);
-    None: it always says its first choice. `waypoint` (`waypoint_seen`) is None for a stand-in that plays without looking: its CoT then
-    aims where its action goes."""
+    None: it always says its first choice. `waypoint` (`cot_aim.next_place`) is None where no way is known and for a stand-in that plays without looking: its CoT then
+    aims where its action goes. `still` (`cot_aim.standing`): it is on the ground and does not move."""
     if isinstance(out, dict):
         probs = list(out.get("action_probs") or out.get("probs") or [])
         advs = out.get("advantages")
         comm_id = int(out.get("comm_id", 0))
         comm_probs = out.get("comm_probs")
         message_probs, message_temperature = out.get("message_probs"), out.get("message_temperature")
-        waypoint = out.get("waypoint")
+        waypoint, still = out.get("waypoint"), bool(out.get("still"))
     else:
         probs = list(getattr(out, "action_probs", getattr(out, "probs", ())))
         advs = getattr(out, "advantages", None)
         comm_id = int(getattr(out, "comm_id", 0))
         comm_probs = getattr(out, "comm_probs", None)
         message_probs, message_temperature = getattr(out, "message_probs", None), getattr(out, "message_temperature", None)
-        waypoint = getattr(out, "waypoint", None)
+        waypoint, still = getattr(out, "waypoint", None), bool(getattr(out, "still", False))
     if len(probs) != len(ccg10.CCG10_NAMES):
         raise ValueError(f"teacher must output 10 CCG-10 action probs, got {len(probs)}")
     total = sum(max(0.0, float(p)) for p in probs)
@@ -223,6 +224,7 @@ def normalize_teacher_output(out: Any) -> dict[str, Any]:
         "message_probs": [float(p) for p in message_probs] if message_probs is not None else None,
         "message_temperature": message_temperature,
         "waypoint": waypoint,
+        "still": still,
     }
 
 
@@ -340,7 +342,7 @@ def resolve_dag_waypoint(
 ) -> tuple[tuple[float, float] | None, str | None]:
     """Query `dag_pbrs.DAGPBRS.role_subgoal` for the current `(target_xy, subgoal_kind)`.
 
-    From the true state of all mechanisms, hidden ones too: never for a text a student learns (that is `waypoint_seen`)."""
+    From the true state of all mechanisms, hidden ones too: never for a text a student learns (that is `cot_aim.next_place`)."""
     lv = assert_train_level(level)
     mech = step_rec.get("mechanisms") or {}
     if not mech:
@@ -349,14 +351,6 @@ def resolve_dag_waypoint(
     dstate = ds.dag_state(lv, step_rec, active_requests=active_requests, allow_holdout=False)
     sg = dag.role_subgoal(role, dstate)
     return sg.target_xy, sg.kind
-
-
-def waypoint_seen(obs: Sequence[float]) -> tuple[float, float]:
-    """Where a teacher's observation says that its character goes next: the aim of the CoT.
-
-    observeV2 works it out from the map, the character's own place and the mechanisms as it sees them, or saw them last (never
-    seen: as on the map). So equal observations give equal texts, and neither a hidden device nor theta gets into one."""
-    return round((obs[0] + obs[374]) * tobs.MAP_PX_W, 1), round((obs[1] + obs[375]) * tobs.MAP_PX_H, 1)
 
 
 def build_teacher_actor_obs(
@@ -594,8 +588,8 @@ def make_teacher_policy_fn(
     recurrent = getattr(teacher_policy, "recurrent", False)
     temperature = (getattr(teacher_policy, "metadata", None) or {}).get("temperature")
 
-    def spoken(out: Any, obs: Any) -> Any:                 # the action stays the teacher's best one; only messages are drawn
-        out.waypoint = waypoint_seen(obs)
+    def spoken(role: str, out: Any, obs: Any) -> Any:                 # the action stays the teacher's best one; only messages are drawn
+        out.waypoint, out.still = cot_aim.next_place(lv, role, obs), cot_aim.standing(obs)
         out.message_probs = message_probs(out.comm_logits, temperature) if comm_enabled else None
         out.message_temperature = temperature
         return out
@@ -619,7 +613,7 @@ def make_teacher_policy_fn(
 
         def _live_fn(role: str, step_rec: dict[str, Any], q: sf.TaskQueue, t: int) -> Any:
             obs, before = _look(role, step_rec, q, t)
-            out = spoken(teacher_policy.act(obs, greedy=True, safety_mask=env.safety_mask(role) if use_safety_mask else None,
+            out = spoken(role, teacher_policy.act(obs, greedy=True, safety_mask=env.safety_mask(role) if use_safety_mask else None,
                                             hidden=before, comm_mask=comm.legal(role, step_rec, q).mask if comm_enabled else None), obs)
             if memory:
                 memory.store(role, t, before, out.hidden)
@@ -647,7 +641,7 @@ def make_teacher_policy_fn(
             dag_pbrs_obj=dag,
         )
         smask = compute_teacher_safety_mask(lv, role, step_rec) if use_safety_mask else None
-        return spoken(teacher_policy.act(obs_i, greedy=True, safety_mask=smask,
+        return spoken(role, teacher_policy.act(obs_i, greedy=True, safety_mask=smask,
                                          comm_mask=comm.legal(role, step_rec, q).mask if comm_enabled else None), obs_i)
 
     return _fn
@@ -733,17 +727,10 @@ def _clamp_cell(c: int, r: int) -> tuple[int, int]:
     return max(0, min(9, int(c))), max(0, min(7, int(r)))
 
 
-def _default_aim_cell(c: int, r: int, action_id: int, target_pos: tuple[float, float] | None = None) -> tuple[int, int]:
-    if target_pos is not None:
-        tc, tr = sf.cell(float(target_pos[0]), float(target_pos[1]))
-        return _clamp_cell(tc, tr)
-    if action_id in (1, 3, 6, 8):
-        return _clamp_cell(c - 1, r)
-    if action_id in (2, 4, 7, 9):
-        return _clamp_cell(c + 1, r)
-    if action_id == 5:
-        return _clamp_cell(c, r - 1)
-    return _clamp_cell(c, r)
+def aim_of(pos: tuple[float, float], action_id: int, target_pos: tuple[float, float] | None,
+           still: bool = False) -> tuple[tuple[int, int], str]:
+    """The cell that a CoT names, and how it was found (`cot_aim.aim_cell`): `aim_from` of a sample."""
+    return cot_aim.aim_cell(_clamp_cell(*sf.cell(float(pos[0]), float(pos[1]))), action_id, target_pos, still)
 
 
 def _select_subgoal_name(action_id: int, context_hint: str | None = None) -> str:
@@ -761,6 +748,7 @@ def build_aligned_cot(
     action_id: int,
     *,
     target_pos: tuple[float, float] | None = None,
+    still: bool = False,
     subgoal_hint: str | None = None,
     mirror: bool = False,
     haz_tag: str | None = None,
@@ -793,7 +781,7 @@ def build_aligned_cot(
         tx, ty = float(target_pos[0]), float(target_pos[1])
         eff_target = (sf.mirror_x(tx) if mirror else tx, ty)
 
-    ac, ar = _default_aim_cell(c, r, eff_action, eff_target)
+    (ac, ar), _ = aim_of((eff_x, y), eff_action, eff_target, still)
     subgoal = _select_subgoal_name(eff_action, subgoal_hint)
 
     parts = [f"{role}@{c},{r}"]
@@ -856,6 +844,8 @@ def verify_cot_ccg10_alignment(cot: str, action_id: int, action_str: str) -> tup
     subgoal = m.group("subgoal")
     if subgoal not in _ALLOWED_SUBGOALS_BY_ACTION[parsed_id]:
         return False, f"subgoal_{subgoal}_inconsistent_with_{ccg10.ccg10_name(parsed_id)}"
+    if not cot_aim.fits((c, r), (ac, ar), parsed_id):
+        return False, f"aim_{ac},{ar}_from_{c},{r}_inconsistent_with_{ccg10.ccg10_name(parsed_id)}"
     if ccg10.has_prohibit_jump_lock_risk(ccg10.ccg10_slots(parsed_id)):
         return False, "prohibit_jump_lock_risk"
     return True, "ok"
@@ -1275,6 +1265,7 @@ def build_sft_sample(
         "mech_validated": bool(mech_validated),
         "source": source,
         "image_version": pc.IMAGES,
+        "cot_version": pc.COT,
     }
     if extra_meta:
         row.update(extra_meta)
@@ -1467,7 +1458,7 @@ def generate_counterfactual_twin(
             out_r = out_fb if receiver == "fb" else out_wg
             c_r = c_fb if receiver == "fb" else c_wg
             pos_r = mv._char_pos(rec, receiver) or (0.0, 0.0)
-            cot_r = build_aligned_cot(env.level, receiver, pos_r, c_r, target_pos=out_r["waypoint"])
+            cot_r = build_aligned_cot(env.level, receiver, pos_r, c_r, target_pos=out_r["waypoint"], still=out_r["still"])
 
             said = draw_message(out_r, message_seed, t_cur, receiver)
             comm_r = COMM_PRIMITIVES[said]
@@ -1512,7 +1503,7 @@ def generate_counterfactual_twin(
                 twin_branch=branch_label,
                 mech_validated=True,
                 source="stage1_counterfactual_twin",
-                extra_meta=message_record(out_r, said, message_seed),
+                extra_meta={**message_record(out_r, said, message_seed), "aim_from": aim_of(pos_r, c_r, out_r["waypoint"], out_r["still"])[1]},
             )
             branch_samples.append(sample)
             hist_buf.append({
@@ -1643,7 +1634,7 @@ def collect_episode_from_env(
             exec_actions[role] = c_exec
 
             pos = mv._char_pos(rec, role) or (0.0, 0.0)
-            cot = build_aligned_cot(env.level, role, pos, c_star, target_pos=out["waypoint"])
+            cot = build_aligned_cot(env.level, role, pos, c_star, target_pos=out["waypoint"], still=out["still"])
 
             # Resolve proposed message from teacher's comm primitive
             comm_id = draw_message(out, seed, t, role)
@@ -1728,7 +1719,7 @@ def collect_episode_from_env(
                 unlabelled_reason=verdict.unlabelled,
                 mech_validated=True,
                 source="stage1_teacher",
-                extra_meta=record,
+                extra_meta={**record, "aim_from": aim_of(pos, c_star, out["waypoint"], out["still"])[1]},
             )
             samples.append(sample)
 
@@ -1856,6 +1847,8 @@ def write_dataset_shards(
         "unlabelled_messages": sum(1 for s in samples if s.get("unlabelled_msg")),
         "speech": speech_stats(samples),
         "image_version": pc.IMAGES,
+        "cot_version": pc.COT,
+        "aim_from": cot_aim.reasons(samples),
         "config": asdict(cfg) if cfg is not None else None,
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
@@ -2003,7 +1996,7 @@ def generate_dataset(
     settings = {k: v for k, v in asdict(cfg).items() if k not in ("target_steps", "target_twin_pairs", "num_pages")}
     settings = json.loads(json.dumps({**settings, "teacher": teacher, "smoke": smoke, "keep_failed": keep_failed,
                                       "teachers": getattr(make_teacher, "manifest", None),
-                                      "image_version": pc.IMAGES, "messages": MESSAGE_RULE}))
+                                      "image_version": pc.IMAGES, "cot_version": pc.COT, "messages": MESSAGE_RULE}))
     outside = {lv: m["temperature"] for lv, m in (getattr(make_teacher, "manifest", None) or {}).items()
                if m["temperature"] is not None and not cfg.temp_min <= m["temperature"] <= cfg.temp_max}
     if outside:
@@ -2133,6 +2126,8 @@ def _join_episodes(out: Path, rows: list[dict[str, Any]], cfg: DataGenConfig, *,
         "unlabelled_messages": sum(s["unlabelled_messages"] for s in sums),
         "speech": speech_stats(json.loads(x) for x in (out / "stage1_main.jsonl").open(encoding="utf-8")),
         "image_version": pc.IMAGES,
+        "cot_version": pc.COT,
+        "aim_from": {k: sum(s["aim_from"].get(k, 0) for s in sums) for k in sorted({k for s in sums for k in s["aim_from"]})},
         "config": asdict(cfg),
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")

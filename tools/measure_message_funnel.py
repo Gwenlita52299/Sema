@@ -14,9 +14,6 @@ temporary directory):
             once per task, so repeating a message that nobody hears does not add to it
   forks     requests at which twins were tried; `twin_*`: why there was none, or that both branches acted alike (left out too)
   twins     pairs in the data set (only of successful episodes: `kept`)
-  aim_*     steps of the episode in which the teacher's best action moves sideways (`aim_moves`), and of these, how often the aim of
-            the CoT lies in another column on the other side: the aim in the data (`aim_against`), and the one worked out from the
-            true state of all mechanisms, as it was before (`aim_against_true_state`); `aim_other_cell`: steps where the two differ
 
 `--drop-refused` is the old way (the partner does not hear what is no label), `--remote-hold` lets Mechanism I ask for a HOLD from
 any distance. Nothing is written that could be trained on. Training levels only.
@@ -44,13 +41,11 @@ import batch_rollout as br  # noqa: E402
 import gen_teacher_data as gtd  # noqa: E402
 import live_env as le  # noqa: E402
 import mech_validator as mv  # noqa: E402
-import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
 import strict_v3 as sv  # noqa: E402
 from stage05_train import at_temperature  # noqa: E402
 
 KINDS = gtd.COMM_PRIMITIVES
-LEFT, RIGHT = (1, 3, 6, 8), (2, 4, 7, 9)                    # CCG-10 actions, as in gen_teacher_data._default_aim_cell
 
 
 def detail(sender: str, msg: str, rec: dict[str, Any], *, sidecar: dict[str, Any], **_: Any) -> str:
@@ -97,20 +92,6 @@ def play(pool: le.LivePool, page: int, make: Any, cfg: gtd.DataGenConfig, level:
     why: list[str] = []
     released: set[tuple[str, int]] = set()
 
-    def teacher(role: str, rec: Any, q: Any, t: int) -> Any:
-        out = teacher_fn(role, rec, q, t)
-        if not inside[0]:
-            best = int(np.argmax(out.action_probs))
-            move = -(best in LEFT) + (best in RIGHT)
-            here = sf.cell(*mv._char_pos(rec, role))[0]
-            seen, true = (sf.cell(*xy) for xy in (out.waypoint, gtd.resolve_dag_waypoint(level, role, rec)[0]))
-            c["aim_steps"] += 1
-            c["aim_other_cell"] += seen != true
-            c["aim_moves"] += bool(move)
-            c["aim_against"] += (seen[0] - here) * move < 0
-            c["aim_against_true_state"] += (true[0] - here) * move < 0
-        return out
-
     def count_suppressed(sender: str, msg: str | None, *a: Any, **k: Any) -> Any:
         out = suppress(sender, msg, *a, **k)
         if msg and not inside[0]:
@@ -148,7 +129,7 @@ def play(pool: le.LivePool, page: int, make: Any, cfg: gtd.DataGenConfig, level:
     run = {"should_suppress_message": count_suppressed, "generate_counterfactual_twin": count_fork}
     with tempfile.TemporaryDirectory() as tmp:
         res = PATCH.run(run, note, lambda: gtd.collect_episode_from_env(
-            env, teacher, episode=f"L{level}_{n}", sidecar=side, frames_dir=Path(tmp), cfg=replace(cfg, max_steps_per_ep=cap),
+            env, teacher_fn, episode=f"L{level}_{n}", sidecar=side, frames_dir=Path(tmp), cfg=replace(cfg, max_steps_per_ep=cap),
             seed=rng.randrange(2**31), conflict=gtd.conflict_meta(conflict), comm_header_fn=header, max_twins_per_ep=forks, rules=rules))
     c["unlabelled_heard"], c["silent_negatives"] = res["unlabelled_messages"], res["silent_negatives"]
     c.update({f"speech_{k}": v for k, v in gtd.speech_stats(res["samples"]).items()})

@@ -14,6 +14,7 @@ import pytest
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "tools"), str(Path(__file__).resolve().parent)]
 
 import dagger_rewind as dr  # noqa: E402
+import cot_aim  # noqa: E402
 import gen_teacher_data as gtd  # noqa: E402
 import pack_sft as ps  # noqa: E402
 import prompt_contract as pc  # noqa: E402
@@ -186,6 +187,12 @@ def test_old_and_new_pictures_do_not_mix(tmp_path):
         ts.prompt_of_rows(ps.pack_trajectories(old), ts.DEFAULTS)
     with pytest.raises(ValueError, match="different versions"):
         ps.pack_trajectories(rows[:2] + old[2:])
+    assert {r["cot_version"] for r in rows} == {pc.COT} == {cot_aim.VERSION} and all(r["aim_from"] for r in rows)
+    far = [{k: v for k, v in r.items() if k != "cot_version"} for r in rows]                   # the aim was the far goal
+    with pytest.raises(pc.PromptMismatch, match="cot"):
+        ts.prompt_of_rows(ps.pack_trajectories(far), ts.DEFAULTS)
+    with pytest.raises(ValueError, match="different versions"):
+        ps.pack_trajectories(rows[:2] + far[2:])
     (tmp_path / pc.FILE).write_text(json.dumps({k: v for k, v in pc.V31.items() if k != "images"}))
     with pytest.raises(pc.PromptMismatch, match="images"):                        # a model trained before
         pc.check_checkpoint(tmp_path, pc.V31, unchecked=True)

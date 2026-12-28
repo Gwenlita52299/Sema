@@ -248,6 +248,9 @@ def pack_trajectories(
         versions = {r.get("image_version") for r in grp}
         if len(versions) > 1:
             raise ValueError(f"level {level}, {episode}, {role}: pictures of different versions in one episode: {versions}")
+        texts = {r.get("cot_version") for r in grp}
+        if len(texts) > 1:
+            raise ValueError(f"level {level}, {episode}, {role}: CoT of different versions in one episode: {texts}")
         for run in runs:
             canon_steps = [_canonicalize_step(r, mode, require_ccg10=require_ccg10) for r in run]
             for start in range(0, len(canon_steps), chunk_size):
@@ -288,6 +291,7 @@ def pack_trajectories(
                     "mirror": bool(run[start].get("mirror", False)),
                     "prompt_style": prompt_style or run[start].get("prompt_style", "v3"),
                     "image_version": grp[0].get("image_version"),
+                    "cot_version": grp[0].get("cot_version"),
                     "not_for_training": any(bool(r.get("not_for_training")) for r in run),
                 })
                 chunk_idx += 1

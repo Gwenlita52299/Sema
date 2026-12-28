@@ -17,7 +17,11 @@ from typing import Any
 # some hours before, still had the texts. Before that the gems vanished; rows and checkpoints without a mark are from then. None of them mix.
 IMAGES = "partner-gems-no-hints"
 OLD_IMAGES = "gems-vanish"
-V31: dict[str, Any] = {"prompt_style": "v3", "hist_actions": "full", "history": 1, "vision_mode": "dual", "images": IMAGES}
+# What the aim of a CoT is (cot_aim.VERSION). "next-cell", from 2026-12-28 on: the coarse cell the character gets into next, never on the other
+# side than its action. Before that the cell of the far goal; rows and checkpoints without a mark are from then. The two do not mix.
+COT = "next-cell"
+OLD_COT = "far-goal"
+V31: dict[str, Any] = {"prompt_style": "v3", "hist_actions": "full", "history": 1, "vision_mode": "dual", "images": IMAGES, "cot": COT}
 FILE = "sema_prompt.json"
 
 
@@ -26,11 +30,11 @@ class PromptMismatch(ValueError):
 
 
 def contract(prompt_style: str, hist_actions: str | bool, history: int, vision_mode: str,
-             images: str = IMAGES) -> dict[str, Any]:
+             images: str = IMAGES, cot: str = COT) -> dict[str, Any]:
     if isinstance(hist_actions, bool):
         hist_actions = "full" if hist_actions else "none"
     return {"prompt_style": prompt_style, "hist_actions": hist_actions, "history": int(history), "vision_mode": vision_mode,
-            "images": images}
+            "images": images, "cot": cot}
 
 
 def compare(trained: dict[str, Any] | None, asked: dict[str, Any], where: str, *, unchecked: bool = False) -> None:
@@ -41,7 +45,7 @@ def compare(trained: dict[str, Any] | None, asked: dict[str, Any], where: str, *
                                  "If that is known to be right, say so: --unchecked-prompt, or prompt_unchecked in a config")
         print(f"[prompt] WARNING: {where} does not say which prompt it was trained with; asked with {asked}", flush=True)
         return
-    trained = {"images": OLD_IMAGES, **trained}
+    trained = {"images": OLD_IMAGES, "cot": OLD_COT, **trained}
     bad = {k: (trained.get(k), v) for k, v in asked.items() if trained.get(k) != v}
     if bad:                                                # `unchecked` does not excuse a difference that is known
         raise PromptMismatch(f"{where}: " + ", ".join(f"{k} was {a!r} in training, is {b!r} now" for k, (a, b) in bad.items()))

@@ -1,0 +1,58 @@
+{
+ "not_for_training": true,
+ "note": "same episodes (seed 1, Mechanism I and II in turn); only how the played action is drawn differs",
+ "runs": [
+  {
+   "level": 2,
+   "family": "oracle_comm",
+   "episodes": 10,
+   "data_rule": {
+    "won": 1,
+    "waiting": 0.158
+   },
+   "softmax_at_0.5": {
+    "won": 8,
+    "waiting": 0.14
+   }
+  },
+  {
+   "level": 5,
+   "family": "oracle_comm",
+   "episodes": 6,
+   "data_rule": {
+    "won": 5,
+    "waiting": 0.2571
+   },
+   "softmax_at_0.5": {
+    "won": 5,
+    "waiting": 0.058
+   }
+  },
+  {
+   "level": 5,
+   "family": "oracle_comm_gru",
+   "episodes": 6,
+   "data_rule": {
+    "won": 4,
+    "waiting": 0.1656
+   },
+   "softmax_at_0.5": {
+    "won": 4,
+    "waiting": 0.067
+   }
+  },
+  {
+   "level": 8,
+   "family": "oracle_comm_gru",
+   "episodes": 6,
+   "data_rule": {
+    "won": 1,
+    "waiting": 0.06
+   },
+   "softmax_at_0.5": {
+    "won": 3,
+    "waiting": 0.029
+   }
+  }
+ ]
+}
