@@ -130,5 +130,16 @@
   "horizon": 650,
   "b_l": 449,
   "budget_too_short": false
+ },
+ {
+  "level": 17,
+  "p90": 209.0,
+  "source": "nominal_policy",
+  "win_rate_design": 1.0,
+  "n": 64,
+  "ref_steps": 284,
+  "horizon": 450,
+  "b_l": 234,
+  "budget_too_short": false
  }
 ]
