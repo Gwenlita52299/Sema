@@ -1,6 +1,6 @@
 """measure.py for the rules strict-v3.2: the same seeds, games and definitions, so that the numbers can stand side by side.
 
-usage: measure_v32.py TEACHER_DIR OUT.json. New: requests, RELEASEs and expired tasks as shares of the requests, and the win rate
+usage: measure_v32.py TEACHER_DIR OUT.json [LEVEL ...]. New: requests, RELEASEs and expired tasks as shares of the requests, and the win rate
 with the channel cut (same games). Crossing is decided by mech_validator, not by the kernel.
 """
 import sys,asyncio,collections,json; sys.path.insert(0,'tools')
@@ -17,8 +17,8 @@ async def one(d,fam,lv):
             if m!='none' and not (s5.is_mech1_temporal_conflict(lv) if m=='mech1' else lv in (1,2,4,7,8,9,11,15,16,17,19,20,21,23,24,27,28,30,31)): continue
             cf=[]
             for k in range(N): cf+=[s5.scenario(lv,'none',1_020_000+k)] if m=='none' else list(s5.paired_scenario(lv,m,1_020_000+k))
-            eps=await env.play(w,[c for c,_ in cf],comm=True,greedy=not T,protocol=s5.PROTOCOL_STRICT)
-            off=await env.play(w,[c for c,_ in cf],comm=True,greedy=not T,protocol=s5.PROTOCOL_STRICT,cut=True)
+            eps=await env.play(w,[c for c,_ in cf],comm=True,greedy=not T,protocol=s5.PROTOCOL_STRICT,obs=False)
+            off=await env.play(w,[c for c,_ in cf],comm=True,greedy=not T,protocol=s5.PROTOCOL_STRICT,obs=False,cut=True)
             cnt=collections.Counter(); gone=sum(len(e['expired']) for e in eps); rep=tot=0; why=collections.Counter(); byk=collections.defaultdict(list); gap=[]; dur=[]; unrel=0; acts=[]
             for e in eps:
                 pos=np.vstack([env.shape.spawn[None],e['states']]); seen=set(); tasks={}; last={}
@@ -43,6 +43,6 @@ async def one(d,fam,lv):
             print(fam,lv,m,json.dumps(out[m]),flush=True)
     return out
 async def main():
-    res={f:{lv:await one(sys.argv[1],f,lv) for lv in (1,4)} for f in s5.COMM}
+    res={f:{lv:await one(sys.argv[1],f,lv) for lv in map(int,sys.argv[3:] or (1,4))} for f in s5.COMM}
     Path(sys.argv[2]).write_text(json.dumps(res,indent=1))
 asyncio.run(main())
