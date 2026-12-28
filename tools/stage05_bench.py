@@ -3,7 +3,7 @@
   .venv/bin/python tools/stage05_bench.py --teachers checkpoints/stage05_v3 --out experiments/stage05 [--jobs 4]
 
 Guarantees:
-  - Paired held-out evaluation seeds (`TEST_SEED0 = 2_000_000`, >= 32 matched pairs/level for Mech I `(0, 80)` and
+  - Paired held-out evaluation seeds (`TEST_SEED0`, >= 32 matched pairs/level for Mech I `(0, 80)` and
     Mech II `(A, B)`), identical episodes across all 4 families.
   - Strict `protocol = "strict-v3"` enforcement, exact zero-delivery `cut = True` counterfactual, and zero-orphan
     message audit (`orphan_rate == 0.0`).
@@ -37,7 +37,11 @@ import stage05_train as s5  # noqa: E402
 import teacher_obs as to  # noqa: E402
 import train_teacher as tt  # noqa: E402
 
-TEST_SEED0 = 2_000_000
+# The final test seeds, used once, after all weights are fixed. 2_000_000 was looked at in three pilots. Already used elsewhere:
+# [0, 1M) training scenarios, 1M screening, 1.01M confirmation, 1.6M stage05_solvable, 2M pilots and history, 3M B_L design,
+# 4M/5M/8.3M solvability witnesses, [1, 2**30) action sampling in training. This is above all of them and below 2**31 (JS int32).
+TEST_SEED0 = 1_500_000_000
+DEV_SEED0 = 1_020_000                                      # --dev: trial runs on selection seeds, never reported as a result
 N_EPISODES: dict[str, int] = {"none": 32, "mech1": 64, "mech2": 64}   # 32 matched pairs for mech1 & mech2
 MECHS = tuple(N_EPISODES)
 CORE = tuple(range(1, 9))
@@ -149,6 +153,7 @@ async def run_level(
     *,
     n_episodes: dict[str, int] | None = None,
     design_dir: Path | None = None,
+    seed0: int = TEST_SEED0,
 ) -> dict[str, Any]:
     cs.assert_not_holdout(level)
     counts = dict(N_EPISODES if n_episodes is None else n_episodes)
@@ -156,6 +161,7 @@ async def run_level(
     env = s5.LevelEnv(level, points=1)
     out: dict[str, Any] = {
         "level": level,
+        "seed0": int(seed0),
         "horizon": s5.horizon(level),
         "active_budget": int(active_budget),
         "t_nom": float(t_nom),
@@ -179,7 +185,7 @@ async def run_level(
                 pol.actor,
                 comm,
                 counts,
-                TEST_SEED0,
+                seed0,
                 temp,
                 protocol=s5.PROTOCOL_STRICT if comm else None,
                 cut=False,
@@ -191,6 +197,8 @@ async def run_level(
                 "selection": float(sel.get("best", 0.0)),
                 "selection_win": sel.get("selection_win", pol.metadata.get("selection_win", pol.metadata.get("win"))),
                 "steps": steps_trained,
+                "selection_rule": pol.metadata.get("selection_rule"),
+                "selected_steps": int(pol.metadata.get("steps", 0)),
                 "max_steps": int(sel.get("max_steps", pol.metadata.get("max_steps", 0))),
                 "seed": int(sel.get("seed", pol.metadata.get("seed", 0))),
                 "protocol": pol.metadata.get("protocol", s5.PROTOCOL_STRICT if comm else None),
@@ -206,7 +214,7 @@ async def run_level(
                     pol.actor,
                     True,
                     counts,
-                    TEST_SEED0,
+                    seed0,
                     temp,
                     protocol=s5.PROTOCOL_STRICT,
                     cut=True,
@@ -311,6 +319,12 @@ def verify_family_fairness(levels: list[dict[str, Any]]) -> dict[str, Any]:
         budgets = {f: fams[f].get("max_steps") for f in fams if fams[f].get("max_steps")}
         if len(set(budgets.values())) > 1:
             issues.append(f"L{lv}: unequal max_steps budgets {budgets}")
+        done = [int(fams[f].get("steps") or 0) for f in fams]
+        if max(done) > 1.05 * min(done):
+            issues.append(f"L{lv}: unequal trained steps {dict(zip(fams, done))}")
+        rules = {fams[f].get("selection_rule") for f in fams}
+        if len(rules) > 1:
+            issues.append(f"L{lv}: unequal selection rules {rules}")
         act_b = {f: fams[f].get("active_budget") for f in fams if fams[f].get("active_budget")}
         if len(set(act_b.values())) > 1:
             issues.append(f"L{lv}: unequal active_budget {act_b}")
@@ -569,12 +583,13 @@ async def run_all(
     *,
     n_episodes: dict[str, int] | None = None,
     design_dir: Path | None = None,
+    seed0: int = TEST_SEED0,
 ) -> list[dict[str, Any]]:
     sem = asyncio.Semaphore(jobs)
 
     async def one(lv: int) -> dict[str, Any]:
         async with sem:
-            return await run_level(lv, teachers, n_episodes=n_episodes, design_dir=design_dir)
+            return await run_level(lv, teachers, n_episodes=n_episodes, design_dir=design_dir, seed0=seed0)
 
     return list(await asyncio.gather(*[one(lv) for lv in levels]))
 
@@ -587,7 +602,11 @@ def main() -> int:
     ap.add_argument("--levels", type=int, nargs="*", default=list(dp.TRAIN_LEVELS))
     ap.add_argument("--pairs", type=int, default=32, help="matched pairs per level for mech1 and mech2 (minimum 32)")
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--dev", action="store_true", help="trial run on selection seeds instead of the final test seeds")
     a = ap.parse_args()
+    seed0, table = DEV_SEED0 if a.dev else TEST_SEED0, a.out / "oracle_delta.json"
+    if not a.dev and table.exists() and json.loads(table.read_text()).get("seed0") == TEST_SEED0:
+        ap.error(f"{table} already holds a run on the final test seeds; keep it and write a justified repeat to another --out")
 
     for lv in a.levels:
         cs.assert_not_holdout(lv)
@@ -599,8 +618,8 @@ def main() -> int:
     if not have:
         print("ERROR: no levels with all four trained families found.", file=sys.stderr)
         return 1
-    levels = asyncio.run(run_all(have, a.teachers, a.jobs, n_episodes=n_eps, design_dir=a.design))
-    rep = summarise(levels, paired=True)
+    levels = asyncio.run(run_all(have, a.teachers, a.jobs, n_episodes=n_eps, design_dir=a.design, seed0=seed0))
+    rep = dict(summarise(levels, paired=True), seed0=seed0)
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "episodes.json").write_text(json.dumps(levels, separators=(",", ":")))
     (a.out / "oracle_delta.json").write_text(json.dumps(rep, indent=1))

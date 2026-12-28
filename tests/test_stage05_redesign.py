@@ -790,6 +790,13 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         self.assertIsNot(s5.pick_winner(fin, 9), end)
         self.assertGreaterEqual(min(s5.CONFIRM_N.values()), 128)
 
+    def test_final_test_seeds_are_unused_elsewhere(self):
+        self.assertGreater(s5b.TEST_SEED0, 2**30)          # training samples actions with seeds below 2**30
+        self.assertLess(s5b.TEST_SEED0 + 10_000, 2**31)    # the page reads seeds as int32
+        used = [s5.EVAL_SEED0, s5.CONFIRM_SEED0, s5b.DEV_SEED0, s5.DESIGN_SEED0, s5a.WITNESS_SEED0]
+        self.assertTrue(all(abs(s5b.TEST_SEED0 - u) > 1_000_000 for u in used))
+        self.assertTrue(all(b - a >= 10_000 for a, b in zip(sorted(used), sorted(used)[1:])))
+
     def test_stage05_audit_structure_axioms_and_holdout_guard(self):
         # Holdout levels must be strictly refused
         for h_lv in cs.HOLDOUT_LEVELS:
