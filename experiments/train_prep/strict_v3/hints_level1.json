@@ -1,0 +1,301 @@
+{
+ "level": 1,
+ "pairs": [
+  {
+   "ego": "fb",
+   "same_observation": 79,
+   "steps_told_apart": 70,
+   "first": [
+    9
+   ],
+   "hint_only_by_partner_steps": 6,
+   "partner_really_there": 5,
+   "n": 6,
+   "partner_beyond_192px": 1
+  },
+  {
+   "ego": "wg",
+   "same_observation": 78,
+   "steps_told_apart": 67,
+   "first": [
+    11
+   ],
+   "hint_only_by_partner_steps": 4,
+   "partner_really_there": 10,
+   "n": 11,
+   "partner_beyond_192px": 0
+  }
+ ],
+ "hints": [
+  {
+   "text": "Use",
+   "at": [
+    160,
+    680
+   ],
+   "rects": [
+    [
+     16,
+     664,
+     464,
+     248
+    ]
+   ]
+  },
+  {
+   "text": "to move WaterGirl",
+   "at": [
+    160,
+    720
+   ],
+   "rects": [
+    [
+     16,
+     664,
+     464,
+     248
+    ]
+   ]
+  },
+  {
+   "text": "Use the arrow keys",
+   "at": [
+    144,
+    808
+   ],
+   "rects": [
+    [
+     16,
+     664,
+     464,
+     248
+    ]
+   ]
+  },
+  {
+   "text": "to move FireBoy",
+   "at": [
+    192,
+    848
+   ],
+   "rects": [
+    [
+     16,
+     664,
+     464,
+     248
+    ]
+   ]
+  },
+  {
+   "text": "Never mix Fire & Water!",
+   "at": [
+    608,
+    768
+   ],
+   "rects": [
+    [
+     480,
+     728,
+     760,
+     184
+    ]
+   ]
+  },
+  {
+   "text": "Green goo",
+   "at": [
+    608,
+    576
+   ],
+   "rects": [
+    [
+     672,
+     536,
+     360,
+     184
+    ]
+   ]
+  },
+  {
+   "text": "hurts them both",
+   "at": [
+    648,
+    616
+   ],
+   "rects": [
+    [
+     672,
+     536,
+     360,
+     184
+    ]
+   ]
+  },
+  {
+   "text": "Levers remain as",
+   "at": [
+    80,
+    528
+   ],
+   "rects": [
+    [
+     160,
+     480,
+     384,
+     184
+    ]
+   ]
+  },
+  {
+   "text": "you leave them",
+   "at": [
+    320,
+    560
+   ],
+   "rects": [
+    [
+     160,
+     480,
+     384,
+     184
+    ]
+   ]
+  },
+  {
+   "text": "Buttons however",
+   "at": [
+    328,
+    392
+   ],
+   "rects": [
+    [
+     160,
+     368,
+     736,
+     136
+    ]
+   ]
+  },
+  {
+   "text": "must be held",
+   "at": [
+    520,
+    432
+   ],
+   "rects": [
+    [
+     160,
+     368,
+     736,
+     136
+    ]
+   ]
+  },
+  {
+   "text": "They can push ",
+   "at": [
+    800,
+    224
+   ],
+   "rects": [
+    [
+     368,
+     216,
+     736,
+     136
+    ]
+   ]
+  },
+  {
+   "text": "boxes around",
+   "at": [
+    912,
+    264
+   ],
+   "rects": [
+    [
+     368,
+     216,
+     736,
+     136
+    ]
+   ]
+  },
+  {
+   "text": "Don't forget to ",
+   "at": [
+    48,
+    48
+   ],
+   "rects": [
+    [
+     24,
+     16,
+     344,
+     336
+    ]
+   ]
+  },
+  {
+   "text": "grab some",
+   "at": [
+    48,
+    88
+   ],
+   "rects": [
+    [
+     24,
+     16,
+     344,
+     336
+    ]
+   ]
+  },
+  {
+   "text": "diamonds!",
+   "at": [
+    48,
+    128
+   ],
+   "rects": [
+    [
+     24,
+     16,
+     344,
+     336
+    ]
+   ]
+  },
+  {
+   "text": "Open the finish doors",
+   "at": [
+    480,
+    72
+   ],
+   "rects": [
+    [
+     512,
+     16,
+     712,
+     208
+    ]
+   ]
+  },
+  {
+   "text": "by standing in front of them.",
+   "at": [
+    480,
+    112
+   ],
+   "rects": [
+    [
+     512,
+     16,
+     712,
+     208
+    ]
+   ]
+  }
+ ]
+}
