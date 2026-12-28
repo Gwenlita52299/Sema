@@ -1,1 +1,13 @@
-[]
+[
+ {
+  "level": 3,
+  "p90": 93.0,
+  "source": "nominal_policy",
+  "win_rate_design": 1.0,
+  "n": 64,
+  "ref_steps": 194,
+  "horizon": 300,
+  "b_l": 118,
+  "budget_too_short": false
+ }
+]
