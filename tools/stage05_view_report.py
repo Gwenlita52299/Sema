@@ -80,6 +80,11 @@ def main() -> int:
         print(f"- {NAMES[k]}：{len(solved[k])} / {len(have)} 关；未达标：{[lv for lv in have if lv not in solved[k]]}")
     print(f"- 机制 I 两分支都达标：{[lv for lv in solved['mech1_0'] if lv in solved['mech1_80']]}")
     print(f"- 无干扰与 θ=B 都达标：{[lv for lv in solved['open_B'] if lv in solved['none']]}")
+    if any(lv == 8 for lv, _, _ in best):
+        print("- L8：“最弱分支优先”选中的种子无干扰偏慢（失败多为超时），另两个种子无干扰更高，但在 θ=B 上几乎全败。四家族从它蒸馏，"
+              "可能拖低 L8 的无干扰成绩；解读“逐关无干扰 ≥ 90%”和“L1–L8 全通过”时须考虑这一点。选种规则没有因看过成绩而改。")
+    if any(lv == 11 for lv, _, _ in best):
+        print("- L11：θ=B 三个种子全部超时。事先也没有找到这一关走得通的见证；这不证明走不通，机制 II 按规则记“未解出”。")
     print(f"- 时限不足（B_L < P90）：{short}\n\n## B_L 标定（64 局设计种子）\n\n| 关 | P90 | B_L | H | 时限不足 |\n|--:|--:|--:|--:|---|")
     for lv, _, b in best:
         print(f"| {lv} | {b['p90']:.0f} | {b['b_l']} | {b['horizon']} | {'是' if b['budget_too_short'] else ''} |")
