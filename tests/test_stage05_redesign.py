@@ -154,6 +154,8 @@ class TestMaskedCommAndCOMA(unittest.TestCase):
         mask = torch.full((60, 2), 0b11, dtype=torch.long)
         self.assertEqual(float(s5.paired_signaling_loss(la, lb, mask, mask, a, b, alpha_sig=0.15, window=w)), 0.0)
         self.assertLess(float(s5.paired_signaling_loss(la, lb, mask, mask, a, b, alpha_sig=0.15)), -0.01)
+        cooling = torch.ones(60, 2, dtype=torch.long)      # one branch on cooldown: the gap is not the sender's doing
+        self.assertEqual(float(s5.paired_signaling_loss(la, lb, mask, cooling, a, b, alpha_sig=0.15)), 0.0)
 
     def test_paired_signaling_loss_and_annealing(self):
         self.assertAlmostEqual(s5.annealed_sig_alpha(0.0), 0.15, places=6)

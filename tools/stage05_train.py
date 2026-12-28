@@ -337,7 +337,7 @@ def paired_signaling_loss(
 ) -> torch.Tensor:
     """Eccles et al. (NeurIPS 2019) Positive-Signaling Loss `L_sig` on matched pairs `(A, B)`.
 
-    For sender steps where at least one branch has a legal non-NONE comm primitive (`has_choice`) AND the
+    For sender steps where both branches have a legal non-NONE comm primitive (`has_choice`) AND the
     sender's own local observation differs across the pair (`||obs_A - obs_B||_inf > obs_tol`, excluding
     TaskQueue dims `358:374` so silent controls and pre-observation steps get exact `0.0`), returns:
         L_sig = -alpha_sig * E[ ||pi_comm(.|o_A) - pi_comm(.|o_B)||_1 ]
@@ -348,8 +348,9 @@ def paired_signaling_loss(
         return lc_a.new_tensor(0.0)
     da, legal_a = masked_comm_distribution(lc_a, mask_a)
     db, legal_b = masked_comm_distribution(lc_b, mask_b)
-    has_choice_any = (legal_a.sum(dim=-1) > 1) | (legal_b.sum(dim=-1) > 1)
-    eligible = has_choice_any & sender_obs_differs(obs_a, obs_b, obs_tol)
+    # On cooldown only NONE is legal: against a branch that may speak that would be a full score for speaking all the time
+    has_choice = (legal_a.sum(dim=-1) > 1) & (legal_b.sum(dim=-1) > 1)
+    eligible = has_choice & sender_obs_differs(obs_a, obs_b, obs_tol)
     if window is not None:
         eligible = eligible & window
     if not eligible.any():
