@@ -894,6 +894,11 @@ class TaskQueue:
             self.sent[about["key"]] = t
         self.pending.append((t + self.delay, sender, msg, about))
 
+    def refuses(self, sender: str, h: dict[str, Any]) -> bool:
+        """Would the rules refuse the message with this header now (`parse_header`)?"""
+        cid = _COMM_ID.get(h["type"])
+        return cid is not None and sv.admit(cid, sender, h.get("ref"), {n: k["from"] for n, k in self.open.items()}, self.capacity) != "ok"
+
     def deliver(self, t: int) -> None:
         """Process every message due at step t (call once per step, before view())."""
         self.now = t

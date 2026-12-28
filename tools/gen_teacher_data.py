@@ -19,10 +19,11 @@ Runs a frozen native CCG-10 information-shielded privileged teacher with uniform
      - At cooperation trigger points saves `snap_t`, forks `deliver` vs `drop` (or conflicting
        `theta_1` vs `theta_2`) with bit-identical receiver visual history `o_{<=t}^j`, 100%
        physically verified through `tools/mech_validator.py`.
-  4. Anti-hallucination silent negatives:
-     - Forbids messages at exit door, when unblocked, or on duplicate active queue tasks.
-     - Forbids `DONE / READY / RELEASE` when `mech_validator.py` confirms no physical transition /
-       traversal.
+  4. No hallucinated messages as labels (`judge_message`):
+     - Not at the exit door, when unblocked, or on duplicate active queue tasks.
+     - No `DONE / READY / RELEASE` when `mech_validator.py` confirms no physical transition / traversal.
+     - If the teacher says such a message all the same, the partner hears it, as in its training, and the row says so
+       (`unlabelled_msg`): neither the message nor silence is a label there. A silent negative is a step in which nothing was said.
   5. Strict holdout guard:
      - NEVER opens or generates data on holdout levels `{10, 13, 14, 18, 22, 25, 29, 32}`.
 """
@@ -938,6 +939,47 @@ def _has_duplicate_active_task(
     return False
 
 
+@dataclass(frozen=True)
+class MessageRules:
+    """What becomes of a teacher's message that `should_suppress_message` refuses. Both switches are for measurements only."""
+    deliver_refused: bool = True                           # False: as before, the partner does not hear it either
+    remote_hold: bool = False                              # True: Mechanism I may ask for a HOLD from any distance
+
+
+@dataclass(frozen=True)
+class Verdict:
+    msg: str | None = None                                 # what is said; None: nothing
+    unlabelled: str | None = None                          # said, but no label for a student, for this reason
+    silent: str | None = None                              # not said, for this reason: silence is right here
+
+
+def judge_message(
+    sender: str,
+    msg: str | None,
+    step_rec: dict[str, Any],
+    q: sf.TaskQueue,
+    *,
+    rules: MessageRules = MessageRules(),
+    conflict: Any = None,
+    **context: Any,
+) -> Verdict:
+    """The one rule for the messages of a teacher, in the data generation, DAgger and the VoI measurement.
+
+    The teachers were trained with every legal message reaching the partner. So one that a student must not learn is still
+    delivered, with its task and its cooldown, and the step is marked: neither the message nor silence is a label there. Only
+    what the protocol itself refuses is not said. `context`: the other arguments of `should_suppress_message`.
+    """
+    mech = conflict.get("mechanism") if isinstance(conflict, dict) else getattr(conflict, "mechanism", None)
+    refused, why = should_suppress_message(sender, msg, step_rec, open_tasks=q.open,
+                                           remote_hold=rules.remote_hold and mech in ("mech1", "both"), **context)
+    if not msg or not refused:
+        return Verdict(msg or None)
+    head = sf.parse_header(msg)
+    if not rules.deliver_refused or head is None or q.refuses(sender, head):
+        return Verdict(silent=why)
+    return Verdict(msg, unlabelled=why)
+
+
 def should_suppress_message(
     sender: str,
     msg_text: str | None,
@@ -948,8 +990,11 @@ def should_suppress_message(
     steps_so_far: list[dict[str, Any]] | None = None,
     emit_step: int = 0,
     task_info: dict[str, Any] | None = None,
+    remote_hold: bool = False,
 ) -> tuple[bool, str | None]:
-    """Anti-hallucination silent-negative filter.
+    """Which messages of a teacher are no label for a student (`judge_message` says what happens to them).
+
+    `remote_hold`: a HOLD may be about a group that is out of reach.
 
     Returns `(suppress: bool, negative_type: str | None)`:
       - `("at_exit")` when sender is already at exit door.
@@ -987,6 +1032,7 @@ def should_suppress_message(
             near = [
                 d for d in hits
                 if math.hypot(sender_p[0] - float(d["x"]), sender_p[1] - float(d["y"])) <= mv.BLOCKED_DIST_PX
+                or (remote_hold and mtype == "HOLD")
             ]
             if not near:
                 return True, "unblocked"
@@ -1081,6 +1127,8 @@ def build_sft_sample(
     twin_branch: str | None = None,
     is_silent_negative: bool = False,
     negative_type: str | None = None,
+    unlabelled_msg: str | None = None,
+    unlabelled_reason: str | None = None,
     mech_validated: bool = True,
     source: str = "stage1_teacher",
     extra_meta: dict[str, Any] | None = None,
@@ -1093,6 +1141,8 @@ def build_sft_sample(
         raise ValueError(f"CoT/CCG-10 alignment failed for {sample_id}: {reason}")
     if msg is not None and msg_tier is None:
         msg_tier = infer_msg_tier(msg)
+    if unlabelled_msg and (msg or is_silent_negative):
+        raise ValueError(f"{sample_id}: a step with an unlabelled message has neither a message nor silence as its label")
 
     row: dict[str, Any] = {
         "id": sample_id,
@@ -1127,6 +1177,9 @@ def build_sft_sample(
         "twin_branch": twin_branch,
         "is_silent_negative": bool(is_silent_negative),
         "negative_type": negative_type,
+        # Said by the teacher and heard by the partner, but not a label. No label for silence either: train_sft masks it.
+        "unlabelled_msg": unlabelled_msg,
+        "unlabelled_reason": unlabelled_reason if unlabelled_msg else None,
         "mech_validated": bool(mech_validated),
         "source": source,
     }
@@ -1261,6 +1314,7 @@ def generate_counterfactual_twin(
     task_info_a: dict[str, Any] | None = None,
     rng: random.Random | None = None,
     comm_header_fn: Callable[..., tuple[str | None, dict[str, Any] | None]] | None = None,
+    rules: MessageRules = MessageRules(),
 ) -> CounterfactualTwinPair | None:
     """Fork `deliver` vs `drop` (or `theta_1` vs `theta_2`) from exact `snap_t`.
 
@@ -1318,15 +1372,17 @@ def generate_counterfactual_twin(
             cot_r = build_aligned_cot(env.level, receiver, pos_r, c_r, target_pos=wp_r)
 
             comm_r = COMM_PRIMITIVES[out_r["comm_id"]] if 0 <= out_r["comm_id"] < len(COMM_PRIMITIVES) else "NONE"
-            msg_r = None
-            tier_r = None
+            verdict, tier_r = Verdict(), None
             if comm_r != "NONE":
                 hdr, info = (comm_header_fn(receiver, out_r["comm_id"], rec, q, sidecar) if comm_header_fn is not None
                              else reference_header(q, receiver, comm_r, sidecar))
-                if hdr and not should_suppress_message(receiver, hdr, rec, open_tasks=q.open, sidecar=sidecar, task_info=info)[0]:
+                if hdr:
                     tier_r = sample_msg_tier(rng)
-                    msg_r = format_tiered_message(hdr, tier_r, rng)
-                    q.send(receiver, msg_r, t_cur, about=info)
+                    verdict = judge_message(receiver, format_tiered_message(hdr, tier_r, rng), rec, q, rules=rules,
+                                            conflict=conflict, sidecar=sidecar, task_info=info)
+                if verdict.msg:
+                    q.send(receiver, verdict.msg, t_cur, about=info)
+            msg_r = None if verdict.unlabelled else verdict.msg
 
             extra_r = q.view(receiver, t_cur)
             sample = build_sft_sample(
@@ -1346,6 +1402,8 @@ def generate_counterfactual_twin(
                 msg=msg_r,
                 msg_tier=tier_r,
                 comm_primitive=comm_r if msg_r else "NONE",
+                unlabelled_msg=verdict.msg if verdict.unlabelled else None,
+                unlabelled_reason=verdict.unlabelled,
                 conflict=conflict,
                 key=True,
                 response=bool(extra_r),
@@ -1364,7 +1422,7 @@ def generate_counterfactual_twin(
                 "extra": extra_r,
                 "action": sample["action"],
                 "ccg10_id": c_r,
-                "msg": msg_r,
+                "msg": verdict.msg,
                 "cot": cot_r,
             })
 
@@ -1395,6 +1453,7 @@ def generate_counterfactual_twin(
         sidecar,
         task_info=task_info_a,
         horizon=len(steps_a),
+        remote_hold=rules.remote_hold and (conflict or {}).get("mechanism") in ("mech1", "both"),
     )
     if not val_a.valid:
         return None
@@ -1445,6 +1504,7 @@ def collect_episode_from_env(
     comm_header_fn: Callable[[str, int, dict[str, Any], sf.TaskQueue, dict[str, Any]], tuple[str | None, dict[str, Any] | None]] | None = None,
     collect_twins: bool = True,
     max_twins_per_ep: int = 2,
+    rules: MessageRules = MessageRules(),
 ) -> dict[str, Any]:
     """Collect one diverse teacher trajectory + anti-hallucination negatives + counterfactual twins."""
     assert_train_level(env.level)
@@ -1457,7 +1517,7 @@ def collect_episode_from_env(
     steps_records: list[dict[str, Any]] = []
     hist_by_role: dict[str, list[dict[str, Any]]] = {"fb": [], "wg": []}
     hash_by_role: dict[str, list[str]] = {"fb": [], "wg": []}
-    silent_neg_count = 0
+    silent_neg_count = unlabelled_count = 0
     outcome = "timeout"
 
     for t in range(cfg.max_steps_per_ep or DEFAULT_MAX_STEPS):
@@ -1502,11 +1562,13 @@ def collect_episode_from_env(
                 tier = sample_msg_tier(rng, cfg.tier_probs)
                 proposed_msg = format_tiered_message(raw_header, tier, rng)
 
-            suppress, neg_type = should_suppress_message(
+            verdict = judge_message(
                 role,
                 proposed_msg,
                 rec,
-                open_tasks=q.open,
+                q,
+                rules=rules,
+                conflict=conflict,
                 sidecar=sidecar,
                 steps_so_far=steps_records,
                 emit_step=t,
@@ -1516,15 +1578,18 @@ def collect_episode_from_env(
             final_msg: str | None = None
             final_tier: str | None = None
             final_prim = "NONE"
-            is_silent_neg = False
-            if suppress:
+            is_silent_neg, neg_type = False, verdict.silent
+            if verdict.msg:
+                q.send(role, verdict.msg, t, about=task_info)
+            if verdict.silent:
                 is_silent_neg = True
                 silent_neg_count += 1
-            elif proposed_msg:
-                final_msg = proposed_msg
+            elif verdict.unlabelled:
+                unlabelled_count += 1
+            elif verdict.msg:
+                final_msg = verdict.msg
                 final_tier = tier
                 final_prim = comm_prim
-                q.send(role, final_msg, t, about=task_info)
                 if comm_prim in ("NEED", "HOLD") and collect_twins and len(twins) < max_twins_per_ep:
                     pending_triggers.append((role, final_msg, task_info))
             elif _is_at_exit_door(role, rec, sidecar):
@@ -1556,6 +1621,8 @@ def collect_episode_from_env(
                 response=bool(extra),
                 is_silent_negative=is_silent_neg,
                 negative_type=neg_type,
+                unlabelled_msg=verdict.msg if verdict.unlabelled else None,
+                unlabelled_reason=verdict.unlabelled,
                 mech_validated=True,
                 source="stage1_teacher",
             )
@@ -1570,7 +1637,7 @@ def collect_episode_from_env(
                 "extra": extra,
                 "action": sample["action"],
                 "ccg10_id": c_star,
-                "msg": final_msg,
+                "msg": verdict.msg,
                 "cot": cot,
             })
             hash_by_role[role] = (hash_by_role[role][-2:] + [hash_frame_bytes(g_bytes), hash_frame_bytes(e_bytes)])
@@ -1602,6 +1669,7 @@ def collect_episode_from_env(
                 task_info_a=trig_task_info,
                 rng=rng,
                 comm_header_fn=comm_header_fn,
+                rules=rules,
             )
             if twin is not None:
                 twins.append(twin)
@@ -1622,6 +1690,7 @@ def collect_episode_from_env(
         "samples": samples,
         "twins": twins,
         "silent_negatives": silent_neg_count,
+        "unlabelled_messages": unlabelled_count,
     }
 
 
@@ -1680,6 +1749,7 @@ def write_dataset_shards(
         "airborne_go_q_rate": round(n_go_q / max(1, len(samples)), 6),
         "msg_tier_counts": tier_counts,
         "silent_negatives": sum(1 for s in samples if s.get("is_silent_negative")),
+        "unlabelled_messages": sum(1 for s in samples if s.get("unlabelled_msg")),
         "config": asdict(cfg) if cfg is not None else None,
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
@@ -1950,6 +2020,7 @@ def _join_episodes(out: Path, rows: list[dict[str, Any]], cfg: DataGenConfig, *,
         "airborne_go_q_rate": round(sum(s["airborne_go_q_rate"] * s["main_samples"] for s in sums) / max(1, n), 6),
         "msg_tier_counts": {t: sum(s["msg_tier_counts"][t] for s in sums) for t in MSG_TIERS},
         "silent_negatives": sum(s["silent_negatives"] for s in sums),
+        "unlabelled_messages": sum(s["unlabelled_messages"] for s in sums),
         "config": asdict(cfg),
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")

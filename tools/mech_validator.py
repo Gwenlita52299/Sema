@@ -156,8 +156,11 @@ def validate_message(
     *,
     task_info: dict[str, Any] | None = None,
     horizon: int = 80,
+    remote_hold: bool = False,
 ) -> ValidationResult:
-    """Validate a single message emitted by `sender` at `emit_step` against `steps`."""
+    """Validate a single message emitted by `sender` at `emit_step` against `steps`.
+
+    `remote_hold`: a HOLD may be asked for from any distance (`gen_teacher_data.MessageRules`; for measurements)."""
     parsed = parse_msg_header(msg_text)
     if parsed is None:
         return ValidationResult(False, None, "malformed_header", {})
@@ -184,7 +187,7 @@ def validate_message(
         matched_dev = hits[0]
         if sender_p is not None:
             for d in hits:
-                if _dist(sender_p, (float(d["x"]), float(d["y"]))) <= BLOCKED_DIST_PX or mtype == "DO":
+                if _dist(sender_p, (float(d["x"]), float(d["y"]))) <= BLOCKED_DIST_PX or mtype == "DO" or (remote_hold and mtype == "HOLD"):
                     stage1 = True
                     matched_dev = d
                     break

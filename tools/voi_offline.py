@@ -41,7 +41,8 @@ import sidecar_events as se  # noqa: E402
 import voi_estimator as ve  # noqa: E402
 
 ROLES = ("fb", "wg")
-# decide(role, record, queue, t, xi) -> (action id, message or None, CoT or None, `about` of TaskQueue.send or None)
+# decide(role, record, queue, t, xi) -> (action id, message or None, CoT or None, `about` of TaskQueue.send or None).
+# `about["unlabelled"]`: why a message that is said is no label for a student (`gtd.judge_message`); its value is not measured.
 Decide = Callable[[str, dict[str, Any], sf.TaskQueue, int, int], tuple[int, str | None, str | None, dict[str, Any] | None]]
 
 
@@ -61,8 +62,8 @@ def teacher_decider(env: Any, teacher_fn: Callable[..., Any], header_fn: Callabl
         if not header:
             return a, None, cot, None
         msg = gtd.format_tiered_message(header, gtd.sample_msg_tier(rng), rng)
-        hide, _ = gtd.should_suppress_message(role, msg, rec, open_tasks=q.open, sidecar=sidecar, task_info=info)
-        return a, None if hide else msg, cot, info
+        verdict = gtd.judge_message(role, msg, rec, q, sidecar=sidecar, task_info=info)
+        return a, verdict.msg, cot, {**(info or {}), "unlabelled": verdict.unlabelled} if verdict.unlabelled else info
 
     return decide
 
@@ -178,7 +179,7 @@ def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: i
                  max_events: int, terminal_potential: str = dp.DAGPBRSConfig.terminal_potential) -> tuple[list[ve.CalibrationEvent], dict[str, Any]]:
     q, track, events = sf.TaskQueue(), Track(env, max_steps, terminal_potential), []
     ret, log = 0.0, []
-    outcome, steps, fork_steps, t = "timeout", 0, 0, 0
+    outcome, steps, fork_steps, t, unlabelled = "timeout", 0, 0, 0, 0
     for t in range(max_steps):
         q.deliver(t)
         rec, acts, sent = env.get_step_record(), {}, []
@@ -190,7 +191,10 @@ def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: i
             track.acted(role, t, a, msg, cot)
             if msg:
                 q.send(role, msg, t, about=about)
-                sent.append((role, msg))
+                if (about or {}).get("unlabelled"):
+                    unlabelled += 1
+                else:
+                    sent.append((role, msg))
             log[-1][role] = {"action": ccg10.ccg10_string(a), "msg": msg}
         rec = env.step(acts["fb"], acts["wg"])
         steps += 1
@@ -226,7 +230,7 @@ def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: i
                 deliver_branches=pairs["deliver"], drop_branches=pairs["drop"], delta_j_inf=float(np.mean(dj)),
                 mech_completed_gain=switched["deliver"] > switched["drop"]))
     return events, {"episode": episode, "level": env.level, "outcome": outcome, "steps": steps, "events": len(events),
-                    "fork_steps": fork_steps, "return": ret, "steps_log": log, "queue_log": q.log,
+                    "unlabelled_messages": unlabelled, "fork_steps": fork_steps, "return": ret, "steps_log": log, "queue_log": q.log,
                     "gamma_phi_end": ve.VoIConfig.gamma ** steps * track.phi_end}
 
 

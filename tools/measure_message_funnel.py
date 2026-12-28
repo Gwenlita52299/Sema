@@ -8,12 +8,15 @@ temporary directory):
   kernel    the same teacher in the training kernel, same conflict and start: messages of an episode sampled there
   chosen    messages the teacher chose on the production path
   no_text   of these, without a text form (must be 0: only legal ones can be chosen)
-  dropped   left out by `should_suppress_message`, by kind and reason
-  sent      in the training samples
+  dropped   no label by `should_suppress_message`, by kind and reason (heard by the partner all the same, unless --drop-refused)
+  sent      labels in the training samples
+  released  tasks for which the teacher chose RELEASE; `released_uncrossed`: without having crossed the first time it did. Counted
+            once per task, so repeating a message that nobody hears does not add to it
   forks     requests at which twins were tried; `twin_*`: why there was none, or that both branches acted alike (left out too)
   twins     pairs in the data set (only of successful episodes: `kept`)
 
-Nothing is written that could be trained on. Training levels only.
+`--drop-refused` is the old way (the partner does not hear what is no label), `--remote-hold` lets Mechanism I ask for a HOLD from
+any distance. Nothing is written that could be trained on. Training levels only.
 """
 from __future__ import annotations
 
@@ -25,7 +28,7 @@ import random
 import sys
 import tempfile
 import time
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +58,8 @@ def detail(sender: str, msg: str, rec: dict[str, Any], *, sidecar: dict[str, Any
     return "unblocked, more than 192 px away" if far else "unblocked, group already active"
 
 
-def play(pool: le.LivePool, page: int, make: Any, cfg: gtd.DataGenConfig, level: int, n: int, forks: int) -> dict[str, Any]:
+def play(pool: le.LivePool, page: int, make: Any, cfg: gtd.DataGenConfig, level: int, n: int, forks: int,
+         rules: gtd.MessageRules) -> dict[str, Any]:
     rng = random.Random(f"{cfg.seed}/{level}/{n}")
     conflict = gtd.sample_conflict_config(level, cfg, rng, mechanism=("mech1", "mech2")[n % 2])
     jitter = tuple(rng.uniform(-cfg.jitter_px, cfg.jitter_px) for _ in range(2))
@@ -84,11 +88,17 @@ def play(pool: le.LivePool, page: int, make: Any, cfg: gtd.DataGenConfig, level:
 
     suppress, fork, validate = PATCH.real["should_suppress_message"], PATCH.real["generate_counterfactual_twin"], PATCH.validate
     why: list[str] = []
+    released: set[tuple[str, int]] = set()
 
     def count_suppressed(sender: str, msg: str | None, *a: Any, **k: Any) -> Any:
         out = suppress(sender, msg, *a, **k)
         if msg and not inside[0]:
             kind = msg.split()[0]
+            task = (sender, mv.parse_msg_header(msg).get("ref"))
+            if kind == "RELEASE" and task not in released:
+                released.add(task)
+                c["released"] += 1
+                c["released_uncrossed"] += not validate(msg, sender, k["emit_step"], k["steps_so_far"], k["sidecar"], task_info=k["task_info"]).valid
             c["dropped" if out[0] else "sent"] += 1
             c[f"dropped {kind}: {detail(sender, msg, *a, **k) if out[1] == 'unblocked' else out[1]}" if out[0] else f"sent {kind}"] += 1
         return out
@@ -118,7 +128,8 @@ def play(pool: le.LivePool, page: int, make: Any, cfg: gtd.DataGenConfig, level:
     with tempfile.TemporaryDirectory() as tmp:
         res = PATCH.run(run, note, lambda: gtd.collect_episode_from_env(
             env, teacher_fn, episode=f"L{level}_{n}", sidecar=side, frames_dir=Path(tmp), cfg=replace(cfg, max_steps_per_ep=cap),
-            seed=rng.randrange(2**31), conflict=gtd.conflict_meta(conflict), comm_header_fn=header, max_twins_per_ep=forks))
+            seed=rng.randrange(2**31), conflict=gtd.conflict_meta(conflict), comm_header_fn=header, max_twins_per_ep=forks, rules=rules))
+    c["unlabelled_heard"], c["silent_negatives"] = res["unlabelled_messages"], res["silent_negatives"]
     kept = res["outcome"] == "success"
     return {"level": level, "conflict": gtd.conflict_meta(conflict), "kernel_outcome": ep["outcome"], "outcome": res["outcome"],
             "steps": res["n_steps"], "kept": kept, "twins": c["twins_diverged"] * kept, **c}
@@ -169,10 +180,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--levels", type=int, nargs="+", required=True)
     ap.add_argument("--episodes", type=int, default=4, help="per level, Mechanism I and II in turn")
     ap.add_argument("--forks", type=int, default=2, help="twins tried per episode (2 in the data generation)")
+    ap.add_argument("--drop-refused", action="store_true")
+    ap.add_argument("--remote-hold", action="store_true")
     ap.add_argument("--pages", type=int, default=4)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
+    rules = gtd.MessageRules(deliver_refused=not a.drop_refused, remote_hold=a.remote_hold)
     make = gtd.load_teacher(a.teacher_ckpt, levels=a.levels, allow_partial=a.partial_teachers)
     cfg, rows, t0 = gtd.DataGenConfig(levels=tuple(a.levels), seed=a.seed), [], time.time()
 
@@ -185,8 +199,8 @@ def main(argv: list[str] | None = None) -> int:
     PATCH.install()
     with le.LivePool(a.pages) as pool:
         failed = pool.run([(lv, n) for n in range(a.episodes) for lv in a.levels],
-                          lambda i, j: play(pool, i, make, cfg, j[0], j[1], a.forks), done)
-    res = {"not_for_training": True, "failed": int(failed), "all": summary(rows),
+                          lambda i, j: play(pool, i, make, cfg, j[0], j[1], a.forks, rules), done)
+    res = {"not_for_training": True, "rules": asdict(rules), "seed": a.seed, "failed": int(failed), "all": summary(rows),
            **{m: summary([r for r in rows if r["conflict"]["mechanism"] == m]) for m in ("mech1", "mech2")}, "rows": rows}
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(res, indent=1))

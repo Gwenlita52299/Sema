@@ -188,7 +188,7 @@ flowchart TD
    - 在每个协作触发点保存精确快照 `snap_t`（此时接收者可见画面历史 $o_{\le t}^j$ 完全固定），分别分叉 roll 出：
      - **`deliver` 分支**：正常投递 `NEED / HOLD / READY`（或不同颜色机关请求 $\theta_1$ vs $\theta_2$），教师立即 `ACK` 并前往操作/按住目标机关；
      - **`drop`（或冲突请求）分支**：抹除该消息（或投递另一冲突分支请求），教师继续自身路线或前往另一机关；
-   - 配对加入反幻觉负例（已在门口、未受阻、队列已存在同任务时严禁发消息；未通过 `mech_validator` 状态跃迁严禁发 `DONE / RELEASE`）。
+   - 配对加入反幻觉负例（已在门口、未受阻、队列已存在同任务时严禁发消息；未通过 `mech_validator` 状态跃迁严禁发 `DONE / RELEASE`）。教师自己说了这类消息时，照常投递给搭档，样本以 `unlabelled_msg` 标明，消息和静默都不作标签，也不算静默负例（`gen_teacher_data.judge_message`）。
 
 ### 5.4 第四步：首版 SFT + 2 轮 `snapshot.js` 回退 10–15 步教师接管闭环 DAgger（3–5 万步）
 
