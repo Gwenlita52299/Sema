@@ -1601,7 +1601,9 @@ async def evaluate(
     cut: bool = False,
     active_budget: int | None = None,
     t_nom: float | None = None,
+    clear: bool = False,
 ) -> dict[str, list[dict]]:
+    """Play the evaluation set of every scenario in `n`. `clear` takes the masks off, which is what `view` sees."""
     out: dict[str, list[dict]] = {}
     weights = at_temperature(actor, temperature)
     fallback_budget, fallback_tnom = default_active_budget(env.level)
@@ -1610,6 +1612,8 @@ async def evaluate(
     play_comm = True if cut else bool(comm)
     for mech, k in n.items():
         sets = eval_set(env.level, mech, k, seed0)
+        if clear:
+            sets = [(dict(e, conflict=lift(c).to_js_config()), c) for e, c in sets]
         eps = await env.play(
             weights,
             [e for e, _ in sets],
@@ -1931,6 +1935,9 @@ async def train(
                             info.append((None, None, cc, e.get("jitter"), pid))
                     else:
                         e, cc = scenario(level, mech, s % EVAL_SEED0)
+                        if family == VIEW:                 # sees everything in every scenario, mech1 included
+                            cc = lift(cc)
+                            e["conflict"] = cc.to_js_config()
                         e.update(seed=s, stall=80)
                         if family == VIEW and cc.phase_theta == "B" and b_win_ema < 0.05 and rng.random() < 0.5:
                             e["explore"] = [80, 0.2]
@@ -2077,6 +2084,7 @@ async def train(
                         protocol=protocol,
                         active_budget=active_budget,
                         t_nom=t_nom,
+                        clear=family == VIEW,
                     )
                     w_eval: dict[str, float] = {}
                     for m_key, r_list in res.items():
@@ -2131,7 +2139,7 @@ async def train(
                     learner.policy(**run_meta(win, temp, steps)).save_checkpoint(path, export_blob=False)
                     torch.save(raw_state(learner.state()), path.with_suffix(".raw.pt"))
 
-                check_keys = ("none", "open_A", "open_B") if family == VIEW else ("none",)
+                check_keys = ("none", "mech1", "open_A", "open_B") if family == VIEW else ("none",)
                 # The families never stop early: equal budgets mean equal steps.
                 streak = streak + 1 if family not in FAMILIES and min(win[k] for k in check_keys) >= target else 0
                 path.with_suffix(".json").write_text(json.dumps({

@@ -32,6 +32,7 @@ import route_plan as rp  # noqa: E402
 import sidecar_events as se  # noqa: E402
 import skill_metrics as sm  # noqa: E402
 import stage05_audit as s5a  # noqa: E402
+import stage05_conflict_set as cset  # noqa: E402
 import stage05_bench as s5b  # noqa: E402
 import stage05_train as s5  # noqa: E402
 import teacher_obs as to  # noqa: E402
@@ -816,6 +817,99 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         rep_orphan = s5b.summarise(orphan_levels, paired=True)
         self.assertGreater(rep_orphan["orphan_audit"]["orphan_msgs"], 0)
         self.assertFalse(rep_orphan["gates"]["Zero orphan messages (strict-v3 orphan_rate == 0.0)"])
+
+    def _conflict_set(self, mech1, mech2):
+        ch = {"mech1": mech1, "mech2": mech2}
+        return {"min_levels": 6, "chosen": ch,
+                "levels": {m: {str(lv): {"strong_no_comm": "no_comm_mlp", "in_set": lv in ch[m]} for lv in cset.candidates(m)} for m in ch},
+                "channel_family": {m: {str(lv): {"family": "oracle_comm_gru"} for lv in cset.candidates(m)} for m in ch}}
+
+    def test_acceptance_on_the_frozen_levels(self):
+        levels = [self._make_bench_level(lv) for lv in dp.TRAIN_LEVELS]
+        m1, m2 = cset.candidates("mech1"), cset.candidates("mech2")
+        self.assertEqual((len(m1), len(m2)), (16, 19))
+        rep = s5b.summarise(levels, conflict_set=self._conflict_set(m1[:6], m2[:5]))
+        a, b = rep["real_conflict"]["mech1"], rep["real_conflict"]["mech2"]
+        self.assertEqual((a["result"], b["result"]), ("PASS", "INSUFFICIENT_SCENARIOS"))   # five levels never pass
+        self.assertAlmostEqual(a["delta"], 0.5)
+        gate = {m: v for k, v in rep["gates"].items() for m in ("mech1", "mech2") if m in k}
+        self.assertEqual(gate, {"mech1": True, "mech2": False})
+        self.assertEqual(rep["rows"][0]["mech1"]["strong_family"], "no_comm_mlp")          # the frozen pair, everywhere
+        self.assertEqual(rep["rows"][0]["mech1"]["oracle_family"], "oracle_comm_gru")
+        self.assertEqual(rep["summary"]["mech1 | structural_conflict"]["levels"], 16)      # all candidates stay in the report
+        self.assertIn("INSUFFICIENT_SCENARIOS", s5b.markdown(rep))
+        # a mean of 25 points carried by a few levels does not pass
+        for L in levels:
+            if L["level"] in m1[:4]:
+                for f in ("no_comm_mlp",):
+                    for e in L["families"][f]["episodes"]["mech1"]:
+                        e["active_win"] = True
+        r = s5b.real_conflict_result(levels, self._conflict_set(m1[:6], m2), "mech1")
+        self.assertLess(r["delta"], 0.25)
+        self.assertEqual(r["result"], "FAIL")
+
+    def test_choice_of_real_conflict_levels(self):
+        ok = cset.choose_level((0.95, 0.92), (0.5, 0.6), (0.7, 0.7))
+        self.assertTrue(ok["in_set"])                      # 70% exactly is still in
+        self.assertEqual(ok["strong_no_comm"], "no_comm_gru")
+        for view, mlp, gru in (((1.0, 0.89), (0.5, 0.5), (0.5, 0.5)), ((1.0, 1.0), (1.0, 0.5), (0.5, 0.5))):
+            r = cset.choose_level(view, mlp, gru)
+            self.assertFalse(r["in_set"])
+            self.assertEqual(len(r["why_not"]), 1)
+        # nothing about a family with a channel can be passed to the rule
+        self.assertEqual(list(inspect.signature(cset.choose_level).parameters), ["view", "no_comm_mlp", "no_comm_gru"])
+        rows = [{"tau": t, "theta": h, "win": True, "active_win": t == 0} for t, h in ((0, "A"), (80, "B"))]
+        self.assertEqual(cset.branch_wins(rows, "mech1"), (1.0, 0.0))
+        self.assertEqual(cset.branch_wins(rows, "mech2"), (1.0, 1.0))
+
+    def test_seeds_of_the_choice_are_unused_elsewhere(self):
+        lo, hi = cset.SET_SEED0, cset.SET_SEED0 + cset.SET_PAIRS
+        self.assertGreater(lo, 2**30)
+        self.assertLess(hi, s5b.TEST_SEED0)
+
+    def test_test_seeds_stay_closed_without_the_committed_choice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, w = Path(tmp), Path(tmp) / "t" / "view" / "level_01.pt"
+            w.parent.mkdir(parents=True)
+            w.write_bytes(b"weights")
+            f = root / "conflict_set.json"
+            good = {"rule": cset.RULE, "seed0": cset.SET_SEED0, "pairs": cset.SET_PAIRS, "complete": True,
+                    "weights_sha256": {"view/level_01.pt": cset.sha256(w)}}
+            f.write_text(json.dumps(good))
+            git = lambda *a: subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)  # noqa: E731
+            git("init", "-q")
+            check = lambda: cset.check_frozen(f, root / "t", root=root)  # noqa: E731
+            with self.assertRaises(RuntimeError):          # not committed
+                check()
+            git("add", "conflict_set.json")
+            git("commit", "-q", "--no-gpg-sign", "-m", "x")
+            self.assertEqual(check(), good)
+            w.write_bytes(b"other weights")
+            with self.assertRaises(RuntimeError):
+                check()
+            w.write_bytes(b"weights")
+            f.write_text(json.dumps(dict(good, chosen={})))
+            with self.assertRaises(RuntimeError):          # changed after the commit
+                check()
+            f.write_text(json.dumps(dict(good, complete=False)))
+            git("commit", "-q", "--no-gpg-sign", "-am", "y")
+            with self.assertRaises(RuntimeError):          # a trial on some levels
+                check()
+
+    def test_view_is_evaluated_without_masks(self):
+        seen = {}
+
+        class Env:
+            level, H = 1, 300
+            shape = type("S", (), {"sync": []})()
+
+            async def play(self, weights, cfgs, **kw):
+                seen["cfgs"] = cfgs
+                return [{"outcome": "success", "steps": 100, "states": np.zeros((1, 12)), "messages": [], "com": np.zeros((1, 2))} for _ in cfgs]
+
+        for clear in (True, False):
+            asyncio.run(s5.evaluate(Env(), s5.Learner("no_comm_mlp").actor, False, {"mech1": 2}, 0, 0.0, active_budget=200, t_nom=100.0, clear=clear))
+            self.assertEqual({c["conflict"]["mask_remote_partner_signals"] for c in seen["cfgs"]}, {not clear})
 
     def test_nominal_floor_selection_parity_both_sides(self):
         # family_selection_score enforces lexicographic nominal floor >= 0.90 identically for any family

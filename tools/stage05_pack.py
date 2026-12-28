@@ -3,8 +3,8 @@
   .venv/bin/python tools/stage05_pack.py                 # checkpoints/stage05_r2 -> experiments/stage05/teachers
   .venv/bin/python tools/stage05_pack.py --restore       # the other way; tools/stage05_train.py --all then goes on from there
 
-The files keep their format: TeacherPolicy.from_checkpoint reads them as they are. Of the skills and the policies that see all
-gates only the .raw.pt is kept, which is what others start from. The families keep the selected and the final weights and every game
+The files keep their format: TeacherPolicy.from_checkpoint reads them as they are. Of the skills only the .raw.pt is
+kept, which is what others start from; `view` keeps the .pt as well. The families keep the selected and the final weights and every game
 of the confirmation stage. SHA256SUMS lists all packed files (check with sha256sum -c).
 """
 from __future__ import annotations
@@ -46,6 +46,8 @@ def main() -> int:
         last = done.with_suffix(".last.pt")
         if fam not in ("skill", "view") and last.exists():      # the final weights, whatever was selected
             torch.save(cast(torch.load(last, map_location="cpu", weights_only=False), dtype), out / last.name)
+        if fam == "view":                                       # with its temperature, for tools/stage05_conflict_set.py
+            torch.save(cast(torch.load(done.with_suffix(".pt"), map_location="cpu", weights_only=False), dtype), out / f"{done.stem}.pt")
         for extra in (done, done.with_suffix(".json"), done.with_suffix(".episodes.json.gz")):
             if extra.exists():
                 shutil.copy(extra, out / extra.name)

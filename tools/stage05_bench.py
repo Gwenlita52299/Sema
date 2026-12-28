@@ -341,7 +341,46 @@ def verify_family_fairness(levels: list[dict[str, Any]]) -> dict[str, Any]:
     return {"fair": len(issues) == 0, "issues": issues, "ppo_grad_steps": grads}
 
 
-def summarise(levels: list[dict[str, Any]], solved_at: float = 0.9, *, paired: bool = True) -> dict[str, Any]:
+def real_conflict_result(levels: list[dict[str, Any]], conflict_set: dict[str, Any], mech: str) -> dict[str, Any]:
+    """Acceptance on the levels frozen in conflict_set.json, with the two families fixed there (tools/stage05_conflict_set.py).
+
+    PASS needs at least `min_levels` levels, a mean delta J of 25 points or more and a paired hierarchical bootstrap interval
+    (levels, then seed pairs within a level) above 0. Too few levels is INSUFFICIENT_SCENARIOS, never a pass.
+    """
+    by_id = {int(L["level"]): L for L in levels}
+    ids = [int(lv) for lv in conflict_set["chosen"][mech]]
+    out: dict[str, Any] = {"levels": ids, "min_levels": conflict_set["min_levels"], "per_level": {}}
+    diffs: dict[str, list[np.ndarray]] = {"primary": [], "raw": []}
+    for lv in ids:
+        orc = conflict_set["channel_family"][mech][str(lv)]["family"]
+        nc = conflict_set["levels"][mech][str(lv)]["strong_no_comm"]
+        L = by_id[lv]
+        for key, store in diffs.items():
+            store.append((episode_metric(L, orc, mech, key) - episode_metric(L, nc, mech, key)).reshape(-1, 2).mean(axis=1))
+        out["per_level"][lv] = {"oracle": orc, "strong_no_comm": nc, "delta": float(diffs["primary"][-1].mean()),
+                                "raw_delta": float(diffs["raw"][-1].mean())}
+    if ids:
+        out.update(delta=float(np.mean([d.mean() for d in diffs["primary"]])), ci95=list(bootstrap(diffs["primary"])),
+                   raw_delta=float(np.mean([d.mean() for d in diffs["raw"]])), raw_ci95=list(bootstrap(diffs["raw"])))
+    if len(ids) < int(conflict_set["min_levels"]):
+        out["result"] = "INSUFFICIENT_SCENARIOS"
+    else:
+        out["result"] = "PASS" if out["delta"] >= 0.25 and out["ci95"][0] > 0.0 else "FAIL"
+    return out
+
+
+def branch_steps(level: dict[str, Any], family: str) -> dict[str, float | None]:
+    """Mean length of the games won on theta = A and theta = B, and what B takes longer on pairs won on both."""
+    eps = level["families"][family]["episodes"]["mech2"]
+    a, b = eps[::2], eps[1::2]
+    mean = lambda v: float(np.mean(v)) if v else None  # noqa: E731
+    return {"A": mean([e["steps"] for e in a if e["win"]]), "B": mean([e["steps"] for e in b if e["win"]]),
+            "B_minus_A": mean([y["steps"] - x["steps"] for x, y in zip(a, b) if x["win"] and y["win"]])}
+
+
+def summarise(
+    levels: list[dict[str, Any]], solved_at: float = 0.9, *, paired: bool = True, conflict_set: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     ids = [int(level["level"]) for level in levels]
     if not ids or len(set(ids)) != len(ids) or not set(ids).issubset(dp.TRAIN_LEVELS):
         raise ValueError("expected unique training levels (holdout levels strictly forbidden)")
@@ -366,6 +405,10 @@ def summarise(levels: list[dict[str, Any]], solved_at: float = 0.9, *, paired: b
             "oracle": orc,
         }
         for m in MECHS:
+            # Fixed per mechanism beforehand on seeds of their own, where there is a frozen set; else the model selection's choice
+            frozen = (conflict_set or {}).get("levels", {}).get(m, {}).get(str(lv))
+            nc = frozen["strong_no_comm"] if frozen else row["strong_no_comm"]
+            orc = conflict_set["channel_family"][m][str(lv)]["family"] if frozen else row["oracle"]
             j = {f: float(wins(L, f, m).mean()) for f in s5.FAMILIES if f in L["families"]}
             cut_j = float(wins(L, orc + " cut", m).mean()) if (orc + " cut") in L["families"] else 0.0
             orc_eps = L["families"][orc]["episodes"][m]
@@ -374,6 +417,8 @@ def summarise(levels: list[dict[str, Any]], solved_at: float = 0.9, *, paired: b
             total_orphans_all += audit["orphan_msgs"]
             entry: dict[str, Any] = {
                 **j,
+                "oracle_family": orc,
+                "strong_family": nc,
                 "best_oracle": j[orc],
                 "cut": cut_j,
                 "strong": j[nc],
@@ -402,15 +447,17 @@ def summarise(levels: list[dict[str, Any]], solved_at: float = 0.9, *, paired: b
                     "speed_strong": spd_nc,
                     "speed_delta": spd_o - spd_nc,
                 })
+            if m == "mech2":
+                entry["steps_won"] = {"oracle": branch_steps(L, orc), "strong_no_comm": branch_steps(L, nc)}
             row[m] = entry
         rows.append(row)
 
     def _agg(m: str, sel: list[tuple[dict[str, Any], dict[str, Any]]]) -> dict[str, Any]:
-        d = [wins(L, r["oracle"], m) - wins(L, r["strong_no_comm"], m) for r, L in sel]
+        d = [wins(L, r[m]["oracle_family"], m) - wins(L, r[m]["strong_family"], m) for r, L in sel]
         if paired and m != "none":
             d = [diff[: 2 * (len(diff) // 2)].reshape(-1, 2).mean(axis=1) if len(diff) >= 2 else diff for diff in d]
         o_msgs = sum(r[m]["orphan_msgs"] for r, _ in sel)
-        t_msgs = sum(int(round(r[m]["msgs"] * len(L["families"][r["oracle"]]["episodes"][m]))) for r, L in sel)
+        t_msgs = sum(int(round(r[m]["msgs"] * len(L["families"][r[m]["oracle_family"]]["episodes"][m]))) for r, L in sel)
         out_s: dict[str, Any] = {
             "levels": len(sel),
             "oracle": float(np.mean([r[m]["best_oracle"] for r, _ in sel])),
@@ -479,18 +526,27 @@ def summarise(levels: list[dict[str, Any]], solved_at: float = 0.9, *, paired: b
         summary.get("mech2 | controls", {}).get("msgs", 0.0),
     )
 
+    real = {m: real_conflict_result(levels, conflict_set, m) for m in ("mech1", "mech2")} if conflict_set else None
+    if real:                                               # rule of 2026-12-28, see ARCHITECTURE_V3.md §4.1
+        delta_gates = {f"Delta J_oracle on the frozen real-conflict levels, {m} (>= 6 levels, >= +25%, CI above 0)": complete and r["result"] == "PASS"
+                       for m, r in real.items()}
+    else:                                                  # tables made before that rule
+        delta_gates = {
+            "Delta J_oracle >= +25% mech1 (structural active-budget)": complete and m1_struct_delta >= 0.25,
+            "Delta J_oracle >= +25% mech2 (structural fog-separated)": complete and m2_struct_delta >= 0.25,
+        }
     gates = {
         "teacher wins >= 90% on every training level (nominal)": len(solved) == len(dp.TRAIN_LEVELS),
         "teacher mean win rate >= 90% (nominal)": float(np.mean([r["none"]["best_oracle"] for r in rows])) >= 0.9
         and len(rows) == len(dp.TRAIN_LEVELS),
         "levels 1-8 all won": all(lv in solved for lv in CORE),
-        "Delta J_oracle >= +25% mech1 (structural active-budget)": complete and m1_struct_delta >= 0.25,
-        "Delta J_oracle >= +25% mech2 (structural fog-separated)": complete and m2_struct_delta >= 0.25,
+        **delta_gates,
         "Zero orphan messages (strict-v3 orphan_rate == 0.0)": orphan_audit["orphan_msgs"] == 0,
         "Equal family training budgets & seeds": fairness["fair"],
         "Silent controls low chatter (<= 0.5 msgs/ep)": complete and ctrl_msgs <= 0.5,
     }
     return {
+        "real_conflict": real,
         "rows": rows,
         "summary": summary,
         "solved_nominal": solved,
@@ -514,6 +570,14 @@ def markdown(rep: dict[str, Any]) -> str:
         "|---|---|",
     ]
     o += [f"| {k} | {'PASS' if v else 'FAIL'} |" for k, v in rep["gates"].items()]
+
+    if rep.get("real_conflict"):
+        o += ["", "Levels chosen beforehand as real conflicts (`conflict_set.json`; proposed after the pilots had been seen, before the "
+              "final test seeds were opened):", "", "| mechanism | levels | delta J | 95% CI | delta J fixed H | result |", "|---|---|--:|---|--:|---|"]
+        for m, r in rep["real_conflict"].items():
+            ci = r.get("ci95")
+            o.append(f"| {m} | {len(r['levels'])}: {r['levels']} | " + (f"{r['delta']:+.3f} | [{ci[0]:+.3f}, {ci[1]:+.3f}] | {r['raw_delta']:+.3f}"
+                     if ci else "- | - | -") + f" | {r['result']} |")
 
     oa = rep["orphan_audit"]
     fair = rep["fairness"]
@@ -572,7 +636,7 @@ def markdown(rep: dict[str, Any]) -> str:
             tags.append("m2" if r["mech2_structural"] else "no-fog")
         cell = lambda m: " / ".join(  # noqa: E731
             [
-                f"{r[m][f]:.2f}{'*' if f in (r['oracle'], r['strong_no_comm']) else ''}"
+                f"{r[m][f]:.2f}{'*' if f in (r[m]['oracle_family'], r[m]['strong_family']) else ''}"
                 if f in r[m] else "—"
                 for f in ("oracle_comm", "oracle_comm_gru", "no_comm_mlp", "no_comm_gru")
             ]
@@ -611,6 +675,7 @@ def main() -> int:
     ap.add_argument("--levels", type=int, nargs="*", default=list(dp.TRAIN_LEVELS))
     ap.add_argument("--pairs", type=int, default=32, help="matched pairs per level for mech1 and mech2 (minimum 32)")
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--conflict-set", type=Path, default=s5.ROOT / "experiments" / "stage05" / "conflict_set.json")
     ap.add_argument("--dev", action="store_true", help="trial run on selection seeds instead of the final test seeds")
     a = ap.parse_args()
     seed0, table = DEV_SEED0 if a.dev else TEST_SEED0, a.out / "oracle_delta.json"
@@ -619,6 +684,16 @@ def main() -> int:
 
     for lv in a.levels:
         cs.assert_not_holdout(lv)
+    import stage05_conflict_set as cset  # it imports this module
+    if a.dev:
+        chosen = json.loads(a.conflict_set.read_text()) if a.conflict_set.exists() else None
+    else:
+        if set(a.levels) != set(dp.TRAIN_LEVELS):
+            ap.error("the final test seeds are opened once, for all levels together")
+        try:
+            chosen = cset.check_frozen(a.conflict_set, a.teachers)
+        except (RuntimeError, OSError, ValueError, KeyError) as e:
+            ap.error(f"the final test seeds stay closed: {e}")
     n_eps = {"none": max(32, a.pairs), "mech1": 2 * a.pairs, "mech2": 2 * a.pairs}
     have = [lv for lv in a.levels if all((a.teachers / f / f"level_{lv:02d}.pt").exists() for f in s5.FAMILIES)]
     missing = sorted(set(a.levels) - set(have))
@@ -628,7 +703,7 @@ def main() -> int:
         print("ERROR: no levels with all four trained families found.", file=sys.stderr)
         return 1
     levels = asyncio.run(run_all(have, a.teachers, a.jobs, n_episodes=n_eps, design_dir=a.design, seed0=seed0))
-    rep = dict(summarise(levels, paired=True), seed0=seed0)
+    rep = dict(summarise(levels, paired=True, conflict_set=chosen), seed0=seed0)
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "episodes.json").write_text(json.dumps(levels, separators=(",", ":")))
     (a.out / "oracle_delta.json").write_text(json.dumps(rep, indent=1))
