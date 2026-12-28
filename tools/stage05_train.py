@@ -33,6 +33,7 @@ import argparse
 import asyncio
 import copy
 import dataclasses
+import gzip
 import json
 import math
 import shutil
@@ -71,8 +72,15 @@ MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))
 VIEW_MIX = (("none", 0.20), ("mech1", 0.15), ("open_A", 0.15), ("open_B", 0.50))
 
 TEMPERATURES = (0.0, 0.5, 1.0)
+# Model selection of the four families, fixed before any benchmark result (see family_selection_score / pick_finalists):
+SELECTION_RULE = "structural-confirm-v1"
+NOMINAL_FLOOR, SCREEN_FLOOR, N_FINALISTS = 0.90, 0.80, 5
+VIEW_RULE, VIEW_EVAL_EVERY = "view-weakest-branch-v1", 100_000
+SCREEN_N: dict[str, int] = {"none": 32, "mech1": 32, "mech2": 32}
+CONFIRM_N: dict[str, int] = {"none": 128, "mech1": 128, "mech2": 128}
 JITTER_PX = 16
-EVAL_SEED0 = 1_000_000                                     # model selection; benchmark uses 2_000_000; design uses 3_000_000
+EVAL_SEED0 = 1_000_000                                     # screening; training seeds are taken modulo this number
+CONFIRM_SEED0 = 1_010_000                                  # confirmation of the finalists (also selection, never the benchmark)
 DESIGN_SEED0 = 3_000_000
 SHORT = 48
 QUANT = 8
@@ -87,6 +95,8 @@ LISTEN_ANNEAL_FRAC = 0.45
 LISTEN_KL_CAP = 0.5
 DEFAULT_ALPHA_SIG = 0.15
 SIG_ANNEAL_FRAC = 0.45
+CALIBRATION_N = 64                     # design-seed games behind the P90 of the nominal win time
+SIG_WINDOW = 24                        # steps after the sender first sees a difference in which L_sig acts (> 2 comm cooldowns)
 CRITIC_TQ_SLICE = slice(54, 61)                            # 7 TaskQueue dims (54..60 inclusive) in 64-dim critic state
 
 
@@ -171,7 +181,12 @@ def horizon(level: int, refs: dict | None = None) -> int:
 def default_active_budget(level: int, delta: int = BUDGET_DELTA, refs: dict | None = None) -> tuple[int, float]:
     """Deterministic fallback `(B_L, T_nom)` from reference length when no calibrated nominal policy exists yet."""
     t_nom = float((refs or json.loads(REFS.read_text()))[str(level)]["steps"])
-    return int(math.ceil(t_nom + delta)), t_nom
+    return min(horizon(level, refs) - MECH1_PAIR_DELAYS[1], int(math.ceil(t_nom + delta))), t_nom
+
+
+def budget_too_short(active_budget: int, t_nom_view: float) -> bool:
+    """B_L < P90 ("时限不足"): the horizon leaves less than the time `view` itself takes. Reported; nothing is changed for it."""
+    return int(active_budget) < float(t_nom_view)
 
 
 def active_budget_win(outcome: str, steps: int, tau: int, budget: int) -> bool:
@@ -298,6 +313,24 @@ def annealed_sig_alpha(frac: float, alpha0: float = DEFAULT_ALPHA_SIG, cutoff: f
     return float(alpha0) * max(0.0, 1.0 - max(0.0, float(frac)) / float(cutoff))
 
 
+def sender_obs_differs(obs_a: torch.Tensor, obs_b: torch.Tensor, tol: float = 1e-3) -> torch.Tensor:
+    """Where a sender's own local observation (without the incoming TaskQueue slice `358:374`) differs across a pair."""
+    diff = (torch.as_tensor(obs_a, dtype=torch.float32) - torch.as_tensor(obs_b, dtype=torch.float32)).abs()
+    if diff.shape[-1] >= to.OBS_DIM_V1 + to.TASK_QUEUE_DIM:
+        diff[..., to.OBS_DIM_V1 : to.OBS_DIM_V1 + to.TASK_QUEUE_DIM] = 0.0
+    return diff.max(dim=-1).values > float(tol)
+
+
+def signaling_window(obs_a: torch.Tensor, obs_b: torch.Tensor, steps: int = SIG_WINDOW) -> torch.Tensor:
+    """`(T, 2)` mask of the `steps` steps from each sender's first difference on, for the common steps of one pair.
+
+    Up to that point the two episodes are the same run, so the difference is the private fact itself (`theta` or `tau`). Later the
+    trajectories have drifted apart and `L_sig` could be earned by announcing any position, which tells the listener nothing.
+    """
+    seen = sender_obs_differs(obs_a, obs_b).long().cumsum(0) > 0
+    return seen & (seen.long().cumsum(0) <= steps)
+
+
 def paired_signaling_loss(
     lc_a: torch.Tensor,
     lc_b: torch.Tensor,
@@ -308,29 +341,27 @@ def paired_signaling_loss(
     *,
     alpha_sig: float = DEFAULT_ALPHA_SIG,
     obs_tol: float = 1e-3,
+    window: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Eccles et al. (NeurIPS 2019) Positive-Signaling Loss `L_sig` on matched pairs `(A, B)`.
 
-    For sender steps where at least one branch has a legal non-NONE comm primitive (`has_choice`) AND the
+    For sender steps where both branches have the same legal comm primitives and not only NONE (`has_choice`) AND the
     sender's own local observation differs across the pair (`||obs_A - obs_B||_inf > obs_tol`, excluding
     TaskQueue dims `358:374` so silent controls and pre-observation steps get exact `0.0`), returns:
         L_sig = -alpha_sig * E[ ||pi_comm(.|o_A) - pi_comm(.|o_B)||_1 ]
+    `window` (`signaling_window`) restricts it to the steps right after the sender first sees the difference.
     Strictly `0.0` when `obs_A == obs_B`, when no non-NONE comm is legal, or when `alpha_sig <= 0.0`.
     """
     if alpha_sig <= 0.0 or lc_a.numel() == 0 or lc_b.numel() == 0:
         return lc_a.new_tensor(0.0)
     da, legal_a = masked_comm_distribution(lc_a, mask_a)
     db, legal_b = masked_comm_distribution(lc_b, mask_b)
-    has_choice_any = (legal_a.sum(dim=-1) > 1) | (legal_b.sum(dim=-1) > 1)
-    # Compare sender's own local observation (exclude incoming TaskQueue slice 358:374)
-    oa = obs_a.to(device=lc_a.device, dtype=torch.float32)
-    ob = obs_b.to(device=lc_a.device, dtype=torch.float32)
-    diff = (oa - ob).abs()
-    if diff.shape[-1] >= to.OBS_DIM_V1 + to.TASK_QUEUE_DIM:
-        diff = diff.clone()
-        diff[..., to.OBS_DIM_V1 : to.OBS_DIM_V1 + to.TASK_QUEUE_DIM] = 0.0
-    obs_diff = diff.max(dim=-1).values > float(obs_tol)
-    eligible = has_choice_any & obs_diff
+    # Different legal sets give a gap for free: on cooldown only NONE is legal, which rewarded speaking all the time, and only an
+    # open ticket can be released, which rewarded RELEASE right after NEED, so that the listener's queue was empty again at once.
+    has_choice = (legal_a.sum(dim=-1) > 1) & (legal_a == legal_b).all(dim=-1)
+    eligible = has_choice & sender_obs_differs(obs_a, obs_b, obs_tol)
+    if window is not None:
+        eligible = eligible & window
     if not eligible.any():
         return lc_a.new_tensor(0.0)
     l1_div = (da.probs - db.probs).abs().sum(dim=-1)
@@ -438,6 +469,7 @@ class Shaping:
     REACH_PX, AHEAD, LEAD, BRUSH = 48, 20, 12, 10
     D_BLOCKED = 280.0
     D_HELP_OFFSET = 80.0
+    ERRAND_BONUS = 40.0                                    # an errand done on theta=B, in units of distance
     LATE_WIN_SCALE = 0.0
     direct = True
     strict = 0
@@ -448,6 +480,7 @@ class Shaping:
         self.group = [d["g"] for d in devices]
         has_recv = {d["g"] for d in devices if d["g"] is not None and not d["trig"]}
         self.counts = [d["g"] is not None and (not d["trig"] or d["g"] not in has_recv) for d in devices]
+        self.momentary = frozenset(d["g"] for d in devices if d["g"] is not None and d["trig"] and d["type"] == "pusher")
         self.pulleys: dict[int, str] = {}
         nodes = [n.id for n in self.p.skeleton.nodes if n.kind == "pulley_used"]
         for nid in nodes:
@@ -569,6 +602,82 @@ class Shaping:
                     self.cache[key] = (True, rp._dijkstra(self.level, role, on, targets)[0].get(n))
         return self.cache[key]
 
+    def b_errands(self, flipped: frozenset) -> list[list[tuple[int, int, bool, tuple]]]:
+        """What each character still has to do on `theta = B`: the device changes of the reference run without the flipped groups.
+
+        `(t, group, state, (x, y))` per role in reference order, `(x, y)` = where that character stood when it happened.
+        Of a group that changes several times only the last change counts: a lever moved to and fro pays once, and the changes in
+        between are asked for by whoever is blocked (b_distances). Letting go of a button is no errand (it would pay for leaving).
+        """
+        real = {d["g"] for d in self.devices if d["trig"]}
+        out: list[list] = [[], []]
+        last = {g: t for t, g, *_ in self.sync}
+        for t, g, _i, state, who in self.sync:
+            if last[g] != t:
+                continue
+            if g not in real or who is None or g in flipped or (not state and g in self.momentary):
+                continue
+            out[who].append((t, g, state, (float(self.route[t, 2 * who]), float(self.route[t, 2 * who + 1]))))
+        return out
+
+    def to_point(self, role: str, x: float, y: float, on: frozenset, xy: tuple[float, float]) -> float | None:
+        """Tile-graph distance from `(x, y)` to the standing node at `xy` (None: not reachable, or not on the graph)."""
+        key = ("pt", role, int(x // rp.TILE), int(y // rp.TILE), on, xy)
+        if key not in self.cache:
+            G = rp.graph(self.level, role, on)[0]
+            n, goal = G.node_of(x, y), G.node_of(*xy) or G.near(int(xy[0] // rp.TILE), int(xy[1] // rp.TILE))
+            self.cache[key] = None if n is None or goal is None else rp._dijkstra(self.level, role, on, (goal,))[0].get(n)
+        return self.cache[key]
+
+    def b_distances(self, row, on: frozenset, flipped: frozenset, errand: list, wind_flipped: frozenset, held: list) -> list[float]:
+        """Effective distance of both characters on `theta = B`, a function of (positions, `on`, next errands) only.
+
+        1. The goal of a character is the place of its next errand, else its door.
+        2. A goal that cannot be reached is blocked by some group: the flipped one is tried first, then the others of the level.
+           Whoever is closer to a trigger of that group goes there, unless busy with a reachable errand that comes earlier in the
+           reference run than the one that is blocked. If no single
+           change opens the way (a lift that has to be ridden), it is the trigger of the flipped group.
+        3. A flipped fan that blows blocks as well, though the tile graph has no wall there.
+        """
+        xy = [(float(row[4 * c]), float(row[4 * c + 1])) for c in (0, 1)]
+        roles = ("fb", "wg")
+        raw = [self.to_point(roles[c], *xy[c], on, errand[c][3]) if errand[c] else self.to_door(roles[c], *xy[c], on) for c in (0, 1)]
+        d_eff = [float(raw[c]) if raw[c] is not None else self.D_BLOCKED + min(80.0, float(held[c])) for c in (0, 1)]
+
+        def busy(c: int, stuck: int | None) -> bool:
+            theirs = errand[stuck] if stuck is not None else None
+            return errand[c] is not None and raw[c] is not None and (theirs is None or errand[c][0] < theirs[0])
+
+        def send(groups: frozenset, stuck: int | None = None) -> int | None:
+            # a button works only while somebody stands on it: that does not help the one who has to pass
+            cand = [(d, c) for c in (0, 1) if not busy(c, stuck) and not (c == stuck and groups & self.momentary)
+                    for d in (self.to_triggers(roles[c], *xy[c], on, groups),) if d is not None]
+            if not cand:
+                return None
+            d, h = min(cand)
+            d_eff[h] = float(d) + self.D_HELP_OFFSET
+            return h
+
+        others = sorted({d["g"] for d in self.devices if d["trig"] and d["g"] is not None} - flipped)
+        blocked = sorted((c for c in (0, 1) if raw[c] is None), key=lambda c: errand[c] is None)
+        for c in blocked:
+            for h in [*sorted(flipped), *others]:
+                now = on ^ {h}
+                open_ = (self.to_point(roles[c], *xy[c], now, errand[c][3]) if errand[c] else self.to_door(roles[c], *xy[c], now)) is not None
+                if open_ and send(frozenset({h}), c) is not None:
+                    return d_eff
+        blowing = wind_flipped & on
+        if blowing:
+            h = send(blowing)
+            if h is not None:
+                b = 1 - h
+                d_eff[b] = self.D_BLOCKED + (0.5 * float(raw[b]) if raw[b] is not None else min(80.0, float(held[b])))
+        elif flipped - wind_flipped:
+            for c in blocked:
+                if send(flipped - wind_flipped, c) is not None:
+                    break
+        return d_eff
+
     def _dist(self, role: str, x: float, y: float, cleared: frozenset, on: frozenset) -> tuple[str, float | None]:
         key = (role, int(x // QUANT), int(y // QUANT), cleared, on)
         d = self.cache.get(key)
@@ -614,8 +723,14 @@ class Shaping:
         at = [(start or {}).get("t0", 0)] * 2 if self.route is not None else None
         base0 = self.BETA * sum(at) if (at and not flipped) else 0.0
         stray = np.zeros((T + 1, 2), np.float32)
-        door: list[float | None] = [None, None]
-        trig_d: list[float | None] = [None, None]
+        b_todo: list[list] = [[], []]
+        b_off = [0.0, 0.0]                                 # keeps the potential continuous when the next errand begins
+        b_left: list[tuple[int, int]] = []
+        if flipped and self.route is not None:
+            b_todo = self.b_errands(flipped)
+            for c, n_left in enumerate((start or {}).get("b_left", ())):
+                b_todo[c] = b_todo[c][len(b_todo[c]) - n_left:]
+        b_pos = np.array(rows[0], np.float64)              # last places on the ground: in the air nobody changes the distance
         wind_flipped = frozenset(
             g for g in flipped
             if any(d["g"] == g and d["type"] == "wind" for d in self.devices)
@@ -660,14 +775,9 @@ class Shaping:
 
                 if flipped:
                     # theta=B: NEVER freeze on theta=A's `todo` sync events and NEVER penalize `stray`!
-                    dev_changed = bool(k and by_step.get(k - 1))
-                    if ground[k, c] or not k or dev_changed:
-                        on_g, d_val = self._to_door_status(role, r[4 * c], r[4 * c + 1], on)
-                        if on_g or not k:
-                            door[c] = d_val
-                        on_tg, td_val = self._to_triggers_status(role, r[4 * c], r[4 * c + 1], on, flipped)
-                        if on_tg or not k:
-                            trig_d[c] = td_val
+                    if ground[k, c] or not k:
+                        if not k or rp.graph(self.level, role, on)[0].node_of(r[4 * c], r[4 * c + 1]) is not None:
+                            b_pos[4 * c:4 * c + 2] = r[4 * c:4 * c + 2]
                     # Unconstrained route index purely for diagnostics (no todo stop, no stray penalty)
                     if at and k:
                         lo, hi = at[c] + 1, min(at[c] + self.AHEAD, len(self.route) - 1) + 1
@@ -699,40 +809,19 @@ class Shaping:
                         stray[k, c] = self.W_STRAY * min(1.0, math.hypot(q[0] - r[4 * c], q[1] - r[4 * c + 1]) / 128)
 
             if flipped:
-                # Altruism-compatible pure state potential Phi(s) on theta=B (100% identical across all 4 families!):
-                # When one partner is blocked (door[1-c] is None or a flipped blocking wind is ON), the helper's
-                # target switches to the flipped group's trigger (`trig_d[h] + D_HELP_OFFSET`) so walking back to
-                # pull the lever earns strictly POSITIVE reward and unblocking sharply lowers `sum(d_eff)` with zero farming.
-                d_eff = [
-                    float(door[c]) if door[c] is not None else (self.D_BLOCKED + min(80.0, float(held[c])))
-                    for c in (0, 1)
-                ]
-                blocking_winds = wind_flipped & on
-                if door[0] is not None and door[1] is None:
-                    if trig_d[0] is not None:
-                        d_eff[0] = float(trig_d[0]) + self.D_HELP_OFFSET
-                elif door[1] is not None and door[0] is None:
-                    if trig_d[1] is not None:
-                        d_eff[1] = float(trig_d[1]) + self.D_HELP_OFFSET
-                elif blocking_winds:
-                    # Wind receiver is active (blocks partner even though route_plan doesn't wall off wind columns):
-                    # route whichever character can reach the wind's trigger (closer one if both) toward the trigger.
-                    if blocking_winds == flipped:
-                        w_td = list(trig_d)
-                    else:
-                        w_td = [
-                            self.to_triggers(("fb", "wg")[c], r[4 * c], r[4 * c + 1], on, blocking_winds)
-                            if (ground[k, c] or not k) else trig_d[c]
-                            for c in (0, 1)
-                        ]
-                    cands = [(float(w_td[c]), c) for c in (0, 1) if w_td[c] is not None]
-                    if cands:
-                        dt_h, h = min(cands)
-                        b = 1 - h
-                        d_eff[h] = dt_h + self.D_HELP_OFFSET
-                        d_eff[b] = self.D_BLOCKED + (
-                            0.5 * float(door[b]) if door[b] is not None else min(80.0, float(held[b]))
-                        )
+                # Potential on theta=B (identical for view and all 4 families): see b_distances. Errands are done once and in
+                # order, so nothing can be farmed; without open errands it depends on (positions, on) alone.
+                done = [False, False]
+                for c in (0, 1):
+                    while b_todo[c] and (b_todo[c][0][1] in on) == b_todo[c][0][2]:
+                        b_todo[c].pop(0)
+                        done[c] = bool(k)
+                raw_eff = self.b_distances(b_pos, on, flipped, [b[0] if b else None for b in b_todo], wind_flipped, held)
+                for c in (0, 1):
+                    if done[c]:
+                        b_off[c] = prev_d_eff[c] - self.ERRAND_BONUS - raw_eff[c]
+                d_eff = [raw_eff[c] + b_off[c] for c in (0, 1)]
+                b_left.append((len(b_todo[0]), len(b_todo[1])))
                 if prev_d_eff is not None:
                     for c in (0, 1):
                         delta_d = prev_d_eff[c] - d_eff[c]
@@ -790,6 +879,7 @@ class Shaping:
             "route": min(at) if at else 0,
             "open": opened,
             "theta_b_progress": theta_b_progress,
+            "b_left": b_left,
         }
 
     def critic(self, ep: dict, tr: dict, conflict, H: int) -> np.ndarray:
@@ -903,6 +993,7 @@ class LevelEnv:
             "t0": int(t_snap),
             "row": ep["states"][t_snap - 1].copy(),
             "cleared": tr["cleared"][t_snap],
+            "b_left": tr["b_left"][t_snap],
             "cc": cc,
         }
         if slot < len(self.b_starts):
@@ -1079,6 +1170,7 @@ class Learner:
         self.critic.net[-1] = nn.Linear(self.critic.hidden_dim, 2)
         self.V = self.critic.net
         self.k, self.c = input_scale()
+        self.grad_steps = {"distill": 0, "ppo": 0}
         self.opt = torch.optim.Adam([{"params": self.actor.parameters(), "lr": lr},
                                      {"params": self.critic.parameters(), "lr": 1e-3}], eps=1e-5)
         self.lr, self.mean, self.var, self.count = lr, 0.0, 1.0, 1e-4
@@ -1189,7 +1281,7 @@ class Learner:
         # Identify matched episode pairs `(ep_i, ep_j)` tagged with the same `pair_id` for positive-signaling loss L_sig
         ep_pairs: list[tuple[int, int]] = []
         pair_groups_ep: list[list[int]] = []
-        if self.comm and alpha_sig > 0.0:
+        if self.gru or (self.comm and alpha_sig > 0.0):      # GRU minibatches keep pairs together, with or without a channel
             by_pid: dict[Any, list[int]] = {}
             singles: list[int] = []
             for idx_e, e in enumerate(eps):
@@ -1210,15 +1302,20 @@ class Learner:
         # Precompute flat paired step indices for fast MLP L_sig evaluation
         mlp_pair_a = mlp_pair_b = None
         if self.comm and alpha_sig > 0.0 and (not self.gru) and ep_pairs:
-            pa_list, pb_list = [], []
+            pa_list, pb_list, pw_list = [], [], []
             for i_a, i_b in ep_pairs:
                 L_c = min(sizes[i_a], sizes[i_b])
                 if L_c > 0:
                     pa_list.append(torch.arange(offs[i_a], offs[i_a] + L_c))
                     pb_list.append(torch.arange(offs[i_b], offs[i_b] + L_c))
+                    win = signaling_window(obs_raw[offs[i_a]:offs[i_a] + L_c], obs_raw[offs[i_b]:offs[i_b] + L_c])
+                    keep = win.any(-1)
+                    pa_list[-1], pb_list[-1] = pa_list[-1][keep], pb_list[-1][keep]
+                    pw_list.append(win[keep])
             if pa_list:
                 mlp_pair_a = torch.cat(pa_list)
                 mlp_pair_b = torch.cat(pb_list)
+                mlp_pair_w = torch.cat(pw_list)
 
         stats: list[tuple[float, float, float, float, float, float]] = []
         kl = 0.0
@@ -1300,7 +1397,7 @@ class Learner:
                         l_sig = None
                         if self.gru and ep_pairs:
                             pos_in_part = {ep_i: b for b, ep_i in enumerate(part)}
-                            lca_l, lcb_l, mka_l, mkb_l, oa_l, ob_l = [], [], [], [], [], []
+                            lca_l, lcb_l, mka_l, mkb_l, oa_l, ob_l, w_l = [], [], [], [], [], [], []
                             for i_a, i_b in ep_pairs:
                                 if i_a in pos_in_part and i_b in pos_in_part:
                                     ba, bb = pos_in_part[i_a], pos_in_part[i_b]
@@ -1312,25 +1409,26 @@ class Learner:
                                         mkb_l.append(comm_mask[offs[i_b]:offs[i_b] + L_c])
                                         oa_l.append(obs_raw[offs[i_a]:offs[i_a] + L_c])
                                         ob_l.append(obs_raw[offs[i_b]:offs[i_b] + L_c])
+                                        w_l.append(signaling_window(oa_l[-1], ob_l[-1]))
                             if lca_l:
                                 l_sig = paired_signaling_loss(
                                     torch.cat(lca_l), torch.cat(lcb_l),
                                     torch.cat(mka_l), torch.cat(mkb_l),
                                     torch.cat(oa_l), torch.cat(ob_l),
-                                    alpha_sig=alpha_sig,
+                                    alpha_sig=alpha_sig, window=torch.cat(w_l),
                                 )
                         elif (not self.gru) and mlp_pair_a is not None and len(mlp_pair_a) > 0:
                             n_p = len(mlp_pair_a)
                             if n_p > minibatch:
                                 sel_p = torch.from_numpy(self.gen.choice(n_p, minibatch, replace=False))
-                                pa, pb = mlp_pair_a[sel_p], mlp_pair_b[sel_p]
+                                pa, pb, pw = mlp_pair_a[sel_p], mlp_pair_b[sel_p], mlp_pair_w[sel_p]
                             else:
-                                pa, pb = mlp_pair_a, mlp_pair_b
+                                pa, pb, pw = mlp_pair_a, mlp_pair_b, mlp_pair_w
                             lc_a = self.actor(obs[pa])[1]
                             lc_b = self.actor(obs[pb])[1]
                             l_sig = paired_signaling_loss(
                                 lc_a, lc_b, comm_mask[pa], comm_mask[pb], obs_raw[pa], obs_raw[pb],
-                                alpha_sig=alpha_sig,
+                                alpha_sig=alpha_sig, window=pw,
                             )
                         if l_sig is not None:
                             loss = loss + l_sig
@@ -1342,6 +1440,7 @@ class Learner:
 
                 self.opt.zero_grad(set_to_none=True)
                 (loss + vl).backward()
+                self.grad_steps["ppo"] += 1
                 nn.utils.clip_grad_norm_(self.actor.parameters(), 0.5)
                 nn.utils.clip_grad_norm_(self.critic.parameters(), 0.5)
                 self.opt.step()
@@ -1389,18 +1488,16 @@ def compute_calibrated_budget(
     """Compute frozen `(active_budget, t_nom_view, source)` from design-seed nominal wins.
 
     Uses `t_nom_view = ceil(p90(win_steps))` when at least half of design trials win, else `ref_steps`,
-    and sets `active_budget = min(horizon - max_delay, t_nom_view + delta)` (clamped `<= ref_steps + delta`
-    when calibrated from the nominal policy so `B_L` never gives extra slack above the reference run).
+    and sets `active_budget = min(horizon - max_delay, t_nom_view + delta)`. Until 2026-12-28 it was also held at
+    `ref_steps + delta` or less, and at `t_nom_view + 10` or more, even beyond `horizon - max_delay`.
     """
     if len(win_steps) >= max(1, n_trials // 2):
         t_nom_view = float(math.ceil(float(np.percentile(win_steps, 90))))
         source = "nominal_policy"
-        raw_budget = min(int(math.ceil(t_nom_view + int(delta))), int(ref_steps) + int(delta))
     else:
         t_nom_view = float(ref_steps)
         source = "ref_fallback"
-        raw_budget = int(math.ceil(t_nom_view + int(delta)))
-    budget = min(max(int(t_nom_view) + 10, int(horizon_steps) - int(max_delay)), raw_budget)
+    budget = min(int(horizon_steps) - int(max_delay), int(math.ceil(t_nom_view)) + int(delta))
     return int(budget), float(t_nom_view), source
 
 
@@ -1409,7 +1506,7 @@ async def calibrate_active_budget(
     actor: nn.Module,
     *,
     temperature: float = 0.0,
-    n: int = 16,
+    n: int = CALIBRATION_N,
     seed0: int = DESIGN_SEED0,
     delta: int = BUDGET_DELTA,
 ) -> dict[str, Any]:
@@ -1428,6 +1525,8 @@ async def calibrate_active_budget(
         "budget_delta": int(delta),
         "active_budget": int(budget),
         "horizon": int(env.H),
+        "ref_steps": int(env.ref["steps"]),
+        "budget_too_short": budget_too_short(budget, t_nom_view),
         "win_rate_design": round(len(win_steps) / max(1, len(eps)), 3),
         "source": source,
         "seed0": int(seed0),
@@ -1435,14 +1534,85 @@ async def calibrate_active_budget(
     }
 
 
-def family_selection_score(w_eval: dict[str, float], *, nominal_floor: float = 0.90) -> float:
-    """Lexicographic nominal-floor selection score applied identically to all 4 families (`oracle` & `no_comm`).
+def selection_scenarios(level: int) -> tuple[str, ...]:
+    """Scenarios that count for model selection on `level`, from the pure sidecar labels alone.
 
-    Any candidate meeting `win["none"] >= nominal_floor` scores in `[1.0, 2.0]` (`1.0 + mean(none, mech1, mech2)`),
-    strictly outranking candidates below `nominal_floor` (`mean` in `[0.0, 1.0)`).
+    `none` always; `mech1` only on the 16 temporal-conflict levels; `mech2` only on the 19 fog-separated levels.
+    So latch-only levels select on (none, mech2), L5 on (none, mech1), the four silent controls on (none,).
     """
-    mean_v = float(np.mean([w_eval["none"], w_eval["mech1"], w_eval["mech2"]]))
+    out = ["none"]
+    if is_mech1_temporal_conflict(level):
+        out.append("mech1")
+    if is_mech2_spatial_conflict(level):
+        out.append("mech2")
+    return tuple(out)
+
+
+def selection_mean(w_eval: dict[str, float], level: int | None = None) -> float:
+    """Mean win rate over the scenarios that apply to `level` (every scenario of `w_eval` when `level` is None)."""
+    keys = [k for k in ("none", "mech1", "mech2") if k in w_eval] if level is None else selection_scenarios(level)
+    return float(np.mean([float(w_eval[k]) for k in keys]))
+
+
+def family_selection_score(w_eval: dict[str, float], level: int | None = None, *, nominal_floor: float = NOMINAL_FLOOR) -> float:
+    """Lexicographic nominal-floor score, the same for all 4 families: `1 + mean` at or above the floor, `mean` below it.
+
+    The floor is meant for the large confirmation sample (`CONFIRM_N`), never for the small screening sample.
+    """
+    mean_v = selection_mean(w_eval, level)
     return (1.0 + mean_v) if float(w_eval["none"]) >= float(nominal_floor) else mean_v
+
+
+def pick_finalists(cands: list[dict[str, Any]], level: int, k: int = N_FINALISTS) -> list[dict[str, Any]]:
+    """The `k` best screened candidates plus, always, the last checkpoint at its best temperature.
+
+    `cands`: `{"steps", "temp", "win"}` in the order of training. Screening uses the lenient `SCREEN_FLOOR`; ties go to the
+    later checkpoint, then to the lower temperature.
+    """
+    key = lambda c: (family_selection_score(c["win"], level, nominal_floor=SCREEN_FLOOR), c["steps"], -c["temp"])  # noqa: E731
+    ranked = sorted(cands, key=key, reverse=True)
+    end = max(c["steps"] for c in cands)
+    last = next(c for c in ranked if c["steps"] == end)
+    out = ranked[:k]
+    return out if any(c is last for c in out) else [*out, last]
+
+
+def pick_winner(finalists: list[dict[str, Any]], level: int) -> dict[str, Any]:
+    """The finalist with the best score on the confirmation sample (`confirm`); same tie-breaks as the screening."""
+    return max(finalists, key=lambda c: (family_selection_score(c["confirm"], level), c["steps"], -c["temp"]))
+
+
+def view_branches(rows: dict[str, list[dict[str, Any]]], level: int, horizon_steps: int, ref_steps: int) -> dict[str, float]:
+    """Win rate of `view` on every branch that counts on `level`, from the games of one candidate.
+
+    mech1 counts wins within the budget that this candidate itself would get: P90 of its own games without interference.
+    The frozen B_L is calibrated afterwards, on design seeds, from the candidate that is chosen.
+    """
+    use, rate = selection_scenarios(level), lambda v: float(np.mean(v))  # noqa: E731
+    out = {"none": rate([r["win"] for r in rows["none"]])}
+    if "mech1" in use:
+        b, _, _ = compute_calibrated_budget([r["steps"] for r in rows["none"] if r["win"]], ref_steps, horizon_steps, n_trials=len(rows["none"]))
+        for tau in MECH1_PAIR_DELAYS:
+            out[f"mech1_{tau}"] = rate([active_budget_win(r["outcome"], r["steps"], r["tau"], b) for r in rows["mech1"] if r["tau"] == tau])
+    if "mech2" in use:
+        for th in ("A", "B"):
+            out[f"open_{th}"] = rate([r["win"] for r in rows["open"] if r["theta"] == th])
+    return out
+
+
+def pick_view(finalists: list[dict[str, Any]]) -> dict[str, Any]:
+    """The finalist whose weakest branch is best (what the choice of real-conflict levels asks of `view`), then the best mean."""
+    return max(finalists, key=lambda c: (min(c["confirm"].values()), float(np.mean(list(c["confirm"].values()))), c["steps"], -c["temp"]))
+
+
+def message_stats(rows: list[dict[str, Any]]) -> dict[str, float]:
+    """Messages per episode and the share whose (sender, primitive, group) was already said in the same episode."""
+    total = repeated = 0
+    for r in rows:
+        said = {tuple(int(v) for v in m[1:4]) for m in r["messages"]}
+        total += len(r["messages"])
+        repeated += len(r["messages"]) - len(said)
+    return {"msgs_per_ep": round(total / max(1, len(rows)), 2), "repeat_rate": round(repeated / max(1, total), 3)}
 
 
 async def evaluate(
@@ -1457,7 +1627,9 @@ async def evaluate(
     cut: bool = False,
     active_budget: int | None = None,
     t_nom: float | None = None,
+    clear: bool = False,
 ) -> dict[str, list[dict]]:
+    """Play the evaluation set of every scenario in `n`. `clear` takes the masks off, which is what `view` sees."""
     out: dict[str, list[dict]] = {}
     weights = at_temperature(actor, temperature)
     fallback_budget, fallback_tnom = default_active_budget(env.level)
@@ -1466,6 +1638,8 @@ async def evaluate(
     play_comm = True if cut else bool(comm)
     for mech, k in n.items():
         sets = eval_set(env.level, mech, k, seed0)
+        if clear:
+            sets = [(dict(e, conflict=lift(c).to_js_config()), c) for e, c in sets]
         eps = await env.play(
             weights,
             [e for e, _ in sets],
@@ -1512,17 +1686,22 @@ async def distill(
     rng: np.random.Generator,
     rounds: int = 18,
     batch: int = 10_000,
+    alpha_sig: float = DEFAULT_ALPHA_SIG,
 ) -> None:
     """Causal matched-pair DAgger distillation from `view` into MLP or GRU families.
 
     - Uses matched pairs `(theta_A, theta_B)` and `(tau=0, tau=80)` so pre-observation divergence
       steps are downweighted/masked via `causal_distill_weights()` (preventing omniscient mode-averaging).
-    - NEVER applies rule-supervised loss on the comm head (comm is trained end-to-end via RL).
+    - NEVER applies rule-supervised loss on the comm head. From round 1 on, the same positive-signaling loss as in RL
+      (`paired_signaling_loss`) already acts on the matched pairs. Otherwise the messages heard during distillation have
+      nothing to do with theta and the listener is taught to ignore them; once they depend on theta, the labels of `view`,
+      which depend on theta as well, teach it to listen. Without a channel the term does not exist; data, rounds, labels
+      and batches are the same for all four families.
     - Gives GRU actors full sequence unrolls and extra optimization epochs so hidden states initialize cleanly.
     """
     view = Learner(VIEW)
     view.load(path)
-    data: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = []
+    data: list[list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None]]] = []    # matched pairs stay together
     opt = torch.optim.Adam(learner.actor.parameters(), 1e-3 if learner.gru else 5e-4, eps=1e-5)
 
     for i in range(rounds):
@@ -1588,41 +1767,55 @@ async def distill(
                 with torch.no_grad():
                     y = torch.softmax(view.actor((torch.from_numpy(seen["obs"][:n_steps].copy()) - view.c) * view.k)[0], dim=-1)
                 x_scaled = (torch.from_numpy(mine["obs"][:n_steps].copy()) - learner.c) * learner.k
-                items.append((mine["obs"][:n_steps], x_scaled, y, live))
+                cm = torch.from_numpy(mine["commMask"][:n_steps].astype(np.int64)) if learner.comm and i > 0 else None
+                items.append((mine["obs"][:n_steps], x_scaled, y, live, cm))
 
             if len(items) == 2:
                 w0, w1 = causal_distill_weights(
                     items[0][0], items[1][0], items[0][2], items[1][2], items[0][3], items[1][3],
                     from_omniscient=(i == 0),
                 )
-                data.append((items[0][1], items[0][2], w0))
-                data.append((items[1][1], items[1][2], w1))
+                data.append([(items[0][1], items[0][2], w0, items[0][4]), (items[1][1], items[1][2], w1, items[1][4])])
             else:
-                for _, x_s, y, live in items:
-                    data.append((x_s, y, live))
+                for _, x_s, y, live, _cm in items:
+                    data.append([(x_s, y, live, None)])
 
         # Keep recent window bounded so RAM/time stay lean while preserving diversity
-        if len(data) > 600:
-            data = data[-600:]
+        while sum(map(len, data)) > 600:
+            data.pop(0)
 
         n_epochs = (6 if learner.gru else 3) if (i == 0 or i == rounds - 1) else (4 if learner.gru else 2)
         for _ in range(n_epochs):
             order = learner.gen.permutation(len(data))
-            for part in np.array_split(order, max(1, len(data) // 16)):
-                T = max(len(data[j][0]) for j in part)
-                x = torch.zeros(len(part), 2, T, br.OBS_DIM_V2)
-                y = torch.zeros(len(part), 2, T, to.N_ACTIONS)
-                m = torch.zeros(len(part), 2, T)
-                for b, j in enumerate(part):
-                    n_s = len(data[j][0])
-                    x[b, :, :n_s] = data[j][0].transpose(0, 1)
-                    y[b, :, :n_s] = data[j][1].transpose(0, 1)
-                    m[b, :, :n_s] = data[j][2].transpose(0, 1)
-                la = learner.actor(x.flatten(0, 1))[0].view(len(part), 2, T, -1)
+            for part in np.array_split(order, max(1, sum(map(len, data)) // 16)):
+                rows = [it for g in part for it in data[g]]
+                T = max(len(it[0]) for it in rows)
+                x = torch.zeros(len(rows), 2, T, br.OBS_DIM_V2)
+                y = torch.zeros(len(rows), 2, T, to.N_ACTIONS)
+                m = torch.zeros(len(rows), 2, T)
+                for b, it in enumerate(rows):
+                    n_s = len(it[0])
+                    x[b, :, :n_s] = it[0].transpose(0, 1)
+                    y[b, :, :n_s] = it[1].transpose(0, 1)
+                    m[b, :, :n_s] = it[2].transpose(0, 1)
+                la, lc = (o.view(len(rows), 2, T, -1) for o in learner.actor(x.flatten(0, 1))[:2])
                 denom = m.sum().clamp(min=1.0)
                 loss = -((y * torch.log_softmax(la, -1)).sum(-1) * m).sum() / denom
+                if learner.comm and alpha_sig > 0.0:
+                    sig, b = [], 0
+                    for g in part:
+                        if len(data[g]) == 2 and data[g][0][3] is not None:
+                            n_c = min(len(data[g][0][0]), len(data[g][1][0]))
+                            raw = [it[0][:n_c] / learner.k + learner.c for it in data[g]]
+                            sig.append([lc[b, :, :n_c].transpose(0, 1), lc[b + 1, :, :n_c].transpose(0, 1),
+                                        *(it[3][:n_c] for it in data[g]), *raw, signaling_window(*raw)])
+                        b += len(data[g])
+                    if sig:
+                        *args, win = (torch.cat(z) for z in zip(*sig))
+                        loss = loss + paired_signaling_loss(*args, alpha_sig=alpha_sig, window=win)
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
+                learner.grad_steps["distill"] += 1
                 nn.utils.clip_grad_norm_(learner.actor.parameters(), 0.5)
                 opt.step()
 
@@ -1656,7 +1849,7 @@ async def train(
     learner, t_start = Learner(family, seed, lr=3e-4 if tune else 5e-4), time.time()
     mix, n_eval = (
         (VIEW_MIX, {"none": 16, "mech1": 16, "open": 24}) if family == VIEW else
-        (MIX, {"none": 16, "mech1": 32, "mech2": 32}) if tune else
+        (MIX, {m: SCREEN_N[m] for m in selection_scenarios(level)}) if tune else
         ((("none", 0.75), ("fog", 0.25)), {"none": 16, "fog": 8})
     )
     init_meta: dict[str, Any] = {}
@@ -1703,13 +1896,41 @@ async def train(
         pace = np.zeros(len(starts))
         first, mean_len, steps, it, best, streak, hist = 0.5 if tune and init else 0.0, 150.0, 0, 0, -1.0, 0, []
         best_win: dict[str, float] = {}
+        cands: list[dict[str, Any]] = []                   # families: every checkpoint x temperature
         b_win_ema = 0.0
 
         if family in FAMILIES and init:
-            await distill(learner, env, init, rng, rounds)
+            await distill(learner, env, init, rng, rounds, alpha_sig=alpha_sig)
 
-        next_eval, eval_every, clock = (0 if family in FAMILIES and init else 200_000), 200_000, np.zeros(3)
+        next_eval, eval_every, clock = (0 if family in FAMILIES and init else VIEW_EVAL_EVERY if family == VIEW else 200_000), VIEW_EVAL_EVERY if family == VIEW else 200_000, np.zeros(3)
         protocol = PROTOCOL_STRICT if learner.comm else None
+
+        def run_meta(w: dict[str, float], tp: float, at_steps: int) -> dict[str, Any]:
+            return {
+                "level": level,
+                "family": family,
+                "win": w,
+                "selection_win": w,
+                "temperature": tp,
+                "steps": at_steps,
+                "max_steps": int(max_steps),
+                "horizon": env.H,
+                "active_budget": int(active_budget),
+                "t_nom": float(t_nom),
+                "t_nom_view": float(t_nom_view),
+                "budget_delta": BUDGET_DELTA,
+                "protocol": protocol,
+                "msg_cost": float(msg_cost) if learner.comm else 0.0,
+                "beta_coma": float(beta_coma) if learner.comm else 0.0,
+                "alpha_sig": float(alpha_sig) if learner.comm else 0.0,
+                "seed": int(seed),
+                "backplay": bool(backplay),
+            }
+
+        def raw_state(st_: dict) -> dict:
+            return dict(st_, direct=direct, active_budget=int(active_budget), t_nom=float(t_nom), t_nom_view=float(t_nom_view))
+
+        kept: dict[int, tuple[tt.TeacherPolicy, dict]] = {}    # families: steps -> weights of that checkpoint
 
         while True:
             p_first = 1.0 if not starts else (0.35 + 0.55 * first if family == VIEW else 0.15 + 0.75 * first)
@@ -1740,6 +1961,9 @@ async def train(
                             info.append((None, None, cc, e.get("jitter"), pid))
                     else:
                         e, cc = scenario(level, mech, s % EVAL_SEED0)
+                        if family == VIEW:                 # sees everything in every scenario, mech1 included
+                            cc = lift(cc)
+                            e["conflict"] = cc.to_js_config()
                         e.update(seed=s, stall=80)
                         if family == VIEW and cc.phase_theta == "B" and b_win_ema < 0.05 and rng.random() < 0.5:
                             e["explore"] = [80, 0.2]
@@ -1886,6 +2110,7 @@ async def train(
                         protocol=protocol,
                         active_budget=active_budget,
                         t_nom=t_nom,
+                        clear=family == VIEW,
                     )
                     w_eval: dict[str, float] = {}
                     for m_key, r_list in res.items():
@@ -1902,8 +2127,11 @@ async def train(
                         sc = 0.35 * w_eval["none"] + 0.15 * w_eval["mech1"] + 0.25 * w_eval["open_A"] + 0.25 * w_eval["open_B"]
                         if w_eval["none"] < 0.9:
                             sc -= 0.2 * (0.9 - w_eval["none"])
+                        cands.append({"steps": steps, "temp": tp, "win": w_eval, "screen": sc})
                     elif tune:
-                        sc = family_selection_score(w_eval)
+                        sc = family_selection_score(w_eval, level, nominal_floor=SCREEN_FLOOR)
+                        w_eval = {m: w_eval[m] for m in selection_scenarios(level)}
+                        cands.append({"steps": steps, "temp": tp, "win": w_eval})
                     else:
                         sc = w_eval["none"] + 0.1 * w_eval["fog"]
                     if sc > score:
@@ -1929,37 +2157,18 @@ async def train(
                 hist.append(row)
                 log(json.dumps(row))
                 torch.save(learner.state(), path.with_suffix(".last.pt"))
-                if score >= best:
+                if tune:                                   # the choice is made after training, see below
+                    best, best_win = max(best, score), dict(win) if score >= best else best_win
+                    kept[steps] = (learner.policy(), copy.deepcopy(learner.state()))
+                elif score >= best:
                     best = score
                     best_win = dict(win)
-                    meta_save = {
-                        "level": level,
-                        "family": family,
-                        "win": win,
-                        "selection_win": win,
-                        "temperature": temp,
-                        "steps": steps,
-                        "max_steps": int(max_steps),
-                        "horizon": env.H,
-                        "active_budget": int(active_budget),
-                        "t_nom": float(t_nom),
-                        "t_nom_view": float(t_nom_view),
-                        "budget_delta": BUDGET_DELTA,
-                        "protocol": protocol,
-                        "msg_cost": float(msg_cost) if learner.comm else 0.0,
-                        "beta_coma": float(beta_coma) if learner.comm else 0.0,
-                        "alpha_sig": float(alpha_sig) if learner.comm else 0.0,
-                        "seed": int(seed),
-                        "backplay": bool(backplay),
-                    }
-                    learner.policy(**meta_save).save_checkpoint(path, export_blob=False)
-                    torch.save(
-                        dict(learner.state(), direct=direct, active_budget=int(active_budget), t_nom=float(t_nom), t_nom_view=float(t_nom_view)),
-                        path.with_suffix(".raw.pt"),
-                    )
+                    learner.policy(**run_meta(win, temp, steps)).save_checkpoint(path, export_blob=False)
+                    torch.save(raw_state(learner.state()), path.with_suffix(".raw.pt"))
 
-                check_keys = ("none", "open_A", "open_B") if family == VIEW else (("none", "mech1", "mech2") if tune else ("none",))
-                streak = streak + 1 if min(win[k] for k in check_keys) >= target else 0
+                check_keys = ("none", "mech1", "open_A", "open_B") if family == VIEW else ("none",)
+                # The families never stop early: equal budgets mean equal steps.
+                streak = streak + 1 if family not in FAMILIES and min(win[k] for k in check_keys) >= target else 0
                 path.with_suffix(".json").write_text(json.dumps({
                     "best": best,
                     "selection_win": best_win,
@@ -1970,10 +2179,59 @@ async def train(
                     "t_nom_view": float(t_nom_view),
                     "budget_delta": BUDGET_DELTA,
                     "protocol": protocol,
+                    "grad_steps": dict(learner.grad_steps),
                     "history": hist,
                 }, indent=1))
-                if streak >= 2 or steps >= max_steps * (2 if not tune and win["none"] < 0.5 else 1):
+                if streak >= (4 if family == VIEW else 2) or steps >= max_steps * (2 if not tune and win["none"] < 0.5 else 1):
                     break
+
+        if family == VIEW:                                 # screened on few games, chosen on many, like the families
+            order = sorted(cands, key=lambda c: (c["screen"], c["steps"], -c["temp"]), reverse=True)
+            finalists = order[:N_FINALISTS]
+            last = max((c for c in cands if c["steps"] == steps), key=lambda c: c["screen"])
+            finalists += [] if any(c is last for c in finalists) else [last]
+            games = []
+            for c in finalists:
+                res = await evaluate(env, kept[c["steps"]][0].actor, False, {"none": 128, "mech1": 256, "open": 256}, CONFIRM_SEED0, c["temp"],
+                                     protocol=None, active_budget=active_budget, t_nom=t_nom, clear=True)
+                c["confirm"] = view_branches(res, level, env.H, int(env.ref["steps"]))
+                games.append({"steps": c["steps"], "temp": c["temp"], "episodes": res})
+            won_by = pick_view(finalists)
+            best, best_win = min(won_by["confirm"].values()), dict(won_by["win"])
+            pol, st_best = kept[won_by["steps"]]
+            pol.metadata.update(run_meta(best_win, won_by["temp"], won_by["steps"]), confirm=won_by["confirm"], selection_rule=VIEW_RULE)
+            pol.save_checkpoint(path, export_blob=False)
+            torch.save(raw_state(st_best), path.with_suffix(".raw.pt"))
+            path.with_suffix(".episodes.json.gz").write_bytes(gzip.compress(json.dumps(games, separators=(",", ":")).encode(), mtime=0))
+            d = json.loads(path.with_suffix(".json").read_text())
+            d.update(best=best, selection_win=best_win, selection_rule=VIEW_RULE, chosen=won_by, candidates=cands)
+            path.with_suffix(".json").write_text(json.dumps(d, indent=1))
+            log(json.dumps({"level": level, "family": family, "chosen": won_by}))
+        if family in FAMILIES:
+            finalists, games = pick_finalists(cands, level), []
+            for c in finalists:
+                res = await evaluate(env, kept[c["steps"]][0].actor, learner.comm, {m: CONFIRM_N[m] for m in selection_scenarios(level)},
+                                     CONFIRM_SEED0, c["temp"], protocol=protocol, active_budget=active_budget, t_nom=t_nom)
+                c["confirm"] = {m: float(np.mean([e["active_win" if m == "mech1" else "win"] for e in r])) for m, r in res.items()}
+                if learner.comm:
+                    c["messages"] = {m: message_stats(r) for m, r in res.items()}
+                games.append({"steps": c["steps"], "temp": c["temp"], "episodes": res})
+            won_by = pick_winner(finalists, level)
+            best, best_win = family_selection_score(won_by["confirm"], level), won_by["confirm"]
+            pol, st_best = kept[won_by["steps"]]
+            pol.metadata.update(run_meta(best_win, won_by["temp"], won_by["steps"]), selection_rule=SELECTION_RULE, trained_steps=steps)
+            pol.save_checkpoint(path, export_blob=False)
+            torch.save(raw_state(st_best), path.with_suffix(".raw.pt"))
+            # Every game of the confirmation stage, so that the choice can be checked without the weights
+            path.with_suffix(".episodes.json.gz").write_bytes(gzip.compress(json.dumps(games, separators=(",", ":")).encode(), mtime=0))
+            js = json.loads(path.with_suffix(".json").read_text())
+            js.update(best=best, selection_win=best_win, selection={
+                "rule": SELECTION_RULE, "scenarios": list(selection_scenarios(level)), "screen_seed0": EVAL_SEED0, "screen_n": SCREEN_N,
+                "confirm_seed0": CONFIRM_SEED0, "confirm_n": CONFIRM_N, "nominal_floor": NOMINAL_FLOOR, "screen_floor": SCREEN_FLOOR,
+                "steps": won_by["steps"], "temperature": won_by["temp"], "candidates": cands,
+            })
+            path.with_suffix(".json").write_text(json.dumps(js, indent=1))
+            log(json.dumps({"level": level, "family": family, "chosen": {k: won_by[k] for k in ("steps", "temp", "win", "confirm")}}))
 
         # After view finishes, calibrate frozen active_budget B_L from best view checkpoint and persist into .pt, .raw.pt, AND .json!
         if family == VIEW and path.exists():
@@ -2096,11 +2354,10 @@ def main() -> int:
     ap.add_argument("--init", type=Path, help="start from this .raw.pt checkpoint")
     a = ap.parse_args()
     if a.all:
-        skills = sorted(a.levels, key=lambda lv: lv != FIRST_LEVEL)
-        late = [f for f in a.families if f == "no_comm_mlp"]
+        # Level by level, so that a finished level can be packed and pushed; FIRST_LEVEL's skill is what the other skills start from.
+        order = sorted(a.levels, key=lambda lv: lv != FIRST_LEVEL)
         return queue(
-            [(lv, f) for lv in skills for f in (SKILL, *((VIEW,) if a.families else ()), *(f for f in a.families if f not in late))]
-            + [(lv, f) for f in late for lv in skills],
+            [(lv, f) for lv in order for f in (SKILL, VIEW, *a.families)],
             a.jobs,
             a,
         )

@@ -54,6 +54,8 @@ DEFAULT_FOG_DYNAMIC_TYPES: tuple[str, ...] = (
     "ball",
     "pulley",
     "wind",
+    "hanging",
+    "roman",
 )
 
 
@@ -660,7 +662,8 @@ def check_decision_conflict_axioms(
     j_strong_no_comm: float | None = None,
     min_delta_j: float = 0.0,
 ) -> AxiomCheckResult:
-    """Verify the four decision-conflict axioms from ARCHITECTURE_V3.md §4.1:
+    """Check the four structural assumptions of ARCHITECTURE_V3.md §4.1. The caller supplies the optimal actions (3) and the
+    returns (4); this function measures neither:
 
     1. identical_receiver_obs:        receiver visible history o_{<=t}^j is identical under theta_1 and theta_2,
                                       partner & remote signals are shielded, and Mech II flipped groups are fog-separated.

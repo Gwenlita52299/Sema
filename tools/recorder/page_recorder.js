@@ -34,7 +34,8 @@
   const CAMERA_SCALE = 0.75;
   const DEFAULT_FOG_RADIUS_PX = 6 * 32;        // R = 6 tiles = 192 px
   const DEFAULT_FOG_TYPES = new Set([
-    "platform", "bar", "door", "lever", "pusher", "button", "box", "ball", "pulley", "wind"
+    "platform", "bar", "door", "lever", "pusher", "button", "box", "ball", "pulley", "wind",
+    "hanging", "roman"
   ]);
 
   // Active conflict scenario runtime config (set via setConflictConfig)

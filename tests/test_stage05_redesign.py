@@ -10,13 +10,17 @@
 """
 from __future__ import annotations
 
+import asyncio
 import inspect
+import contextlib
+import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import torch
@@ -31,6 +35,7 @@ import route_plan as rp  # noqa: E402
 import sidecar_events as se  # noqa: E402
 import skill_metrics as sm  # noqa: E402
 import stage05_audit as s5a  # noqa: E402
+import stage05_conflict_set as cset  # noqa: E402
 import stage05_bench as s5b  # noqa: E402
 import stage05_train as s5  # noqa: E402
 import teacher_obs as to  # noqa: E402
@@ -140,6 +145,24 @@ class TestMaskedCommAndCOMA(unittest.TestCase):
         self.assertAlmostEqual(s5.scheduled_msg_cost(0.65, c), c, places=7)
         self.assertAlmostEqual(s5.scheduled_msg_cost(0.95, c), c, places=7)
         self.assertEqual(s5.scheduled_msg_cost(0.95, 0.0), 0.0)
+
+    def test_signaling_window_covers_only_the_steps_after_the_first_difference(self):
+        a = torch.zeros(60, 2, s5.br.OBS_DIM_V2)
+        b = a.clone()
+        b[10:, 0, 50] = 1.0                  # Fireboy sees it from step 10 on, Watergirl never
+        b[5:, 1, 360] = 1.0                  # a message received is not an observation
+        w = s5.signaling_window(a, b)
+        self.assertEqual(torch.nonzero(w[:, 0]).flatten().tolist(), list(range(10, 10 + s5.SIG_WINDOW)))
+        self.assertFalse(bool(w[:, 1].any()))
+        la, lb = torch.zeros(60, 2, 6), torch.zeros(60, 2, 6)
+        lb[40:, 0, 1] = 20.0                 # differs only after the window: no reward
+        mask = torch.full((60, 2), 0b11, dtype=torch.long)
+        self.assertEqual(float(s5.paired_signaling_loss(la, lb, mask, mask, a, b, alpha_sig=0.15, window=w)), 0.0)
+        self.assertLess(float(s5.paired_signaling_loss(la, lb, mask, mask, a, b, alpha_sig=0.15)), -0.01)
+        cooling = torch.ones(60, 2, dtype=torch.long)      # one branch on cooldown: the gap is not the sender's doing
+        self.assertEqual(float(s5.paired_signaling_loss(la, lb, mask, cooling, a, b, alpha_sig=0.15)), 0.0)
+        open_ticket = torch.full((60, 2), 0b10001, dtype=torch.long)      # NONE or RELEASE against NONE or NEED
+        self.assertEqual(float(s5.paired_signaling_loss(la, lb, open_ticket, mask, a, b, alpha_sig=0.15)), 0.0)
 
     def test_paired_signaling_loss_and_annealing(self):
         self.assertAlmostEqual(s5.annealed_sig_alpha(0.0), 0.15, places=6)
@@ -278,6 +301,18 @@ class TestMech1BudgetAndCausalDistill(unittest.TestCase):
         self.assertLess(budget, 247 + 25)
 
         # Clamped to H - 80 when t_nom_view + 25 would exceed H - 80
+        self.assertEqual(s5.compute_calibrated_budget([290] * 64, ref_steps=227, horizon_steps=400, n_trials=64)[0], 315)  # not 227 + 25
+        # L1: P90 = 276 leaves min(350 - 80, 301) = 270, the same for tau = 0 and tau = 80, and is marked
+        b1, t1, _ = s5.compute_calibrated_budget([276] * 64, ref_steps=227, horizon_steps=350, n_trials=64)
+        self.assertEqual((b1, s5.budget_too_short(b1, t1)), (270, True))
+        self.assertFalse(s5.budget_too_short(135, 110.0))
+        self.assertEqual(s5.compute_calibrated_budget([200], ref_steps=227, horizon_steps=350, n_trials=64), (252, 227.0, "ref_fallback"))
+        for h in (300, 350, 500):
+            for t in range(100, h + 1, 7):
+                for wins in ([t] * 64, [t]):
+                    self.assertLessEqual(s5.compute_calibrated_budget(wins, ref_steps=t, horizon_steps=h, n_trials=64)[0], h - 80)
+        for lv in dp.TRAIN_LEVELS:
+            self.assertLessEqual(s5.default_active_budget(lv)[0], s5.horizon(lv) - 80)
         b_clamp, t_c, _ = s5.compute_calibrated_budget([210] * 10, ref_steps=250, horizon_steps=300, n_trials=10)
         self.assertEqual(t_c, 210.0)
         self.assertEqual(b_clamp, 220)  # min(300 - 80, 210 + 25) = 220
@@ -559,6 +594,81 @@ class TestShapingThetaBAndMech1Budget(unittest.TestCase):
         # Opening g=0 at step 4 (unblocking FB's door) gives a large net positive gain!
         self.assertGreater(float(tr28["r"][4].sum()) + sh28.C_STEP, 1.5)
 
+    def test_remote_masking_hides_every_device_type(self):
+        """After masking no device beyond the radius is left in an actor's observation, on any training level that has one."""
+        missing = {d["type"] for lv in dp.TRAIN_LEVELS for d in se.load_sidecar(lv)["devices"]} - set(cs.DEFAULT_FOG_DYNAMIC_TYPES)
+        self.assertEqual(missing, set())
+        js = (s5.ROOT / "tools" / "recorder" / "page_recorder.js").read_text()
+        listed = js.split("DEFAULT_FOG_TYPES = new Set([")[1].split("])")[0]
+        self.assertEqual({w.strip(' \n"') for w in listed.split(",")}, set(cs.DEFAULT_FOG_DYNAMIC_TYPES))
+
+        async def farthest(lv, mech):
+            async with s5.LevelEnv(lv, points=1) as env:
+                acts = env.ref["actions"][:150]
+                cfgs = [{"seed": 3, "actions": acts, "conflict": c.to_js_config()} for _, c in s5.paired_scenario(lv, mech, 990_100)]
+                eps = await env.play(None, cfgs, comm=False, protocol=None)
+            seen = np.concatenate([e["obs"][:, :, 218:358].reshape(-1, 7) for e in eps])
+            seen = seen[np.abs(seen).max(-1) > 0]
+            return float(np.hypot(seen[:, 1] * to.MAP_PX_W, seen[:, 2] * to.MAP_PX_H).max(initial=0.0))
+
+        for lv, mech in ((2, "mech1"), (12, "mech1"), (19, "mech1"), (19, "mech2"), (24, "mech1")):
+            far = asyncio.run(farthest(lv, mech))
+            self.assertLessEqual(far, 192.01, (lv, mech))
+            self.assertTrue(far > 0 or lv == 12, (lv, mech))        # nothing comes near anybody in these steps of L12
+
+    def test_message_stats_count_what_was_already_said(self):
+        rows = [{"messages": [[1, 0, 1, 2, 1], [5, 0, 1, 2, 2], [6, 1, 5, 2, 2]]}, {"messages": [[1, 0, 1, 2, 1]]}]
+        self.assertEqual(s5.message_stats(rows), {"msgs_per_ep": 2.0, "repeat_rate": 0.25})
+
+    def test_theta_b_errands_lead_to_the_other_gates_in_order(self):
+        """L28, theta=B (g0 starts open): the way is closed by g3 and g4, so nobody may be sent to the lever of g0."""
+        sh, sc = self._make_shaping(28)
+        flip = frozenset({0})
+        sh.route = np.tile(np.array([*sc["spawn"]["fb"], *sc["spawn"]["wg"]], np.float32), (200, 1))
+        sh.route[70, 2:4], sh.route[83, :2], sh.route[132, :2], sh.route[146, :2] = (1158, 700), (516, 348), (117, 476), (462, 820)
+        sh.sync = [(70, 4, None, False, 1), (83, 3, None, True, 0), (132, 0, None, True, 0), (146, 1, None, False, 0)]
+        todo = sh.b_errands(flip)
+        self.assertEqual([[e[:3] for e in t] for t in todo], [[(83, 3, True), (146, 1, False)], [(70, 4, False)]])
+        sync, sh.sync = sh.sync, [(60, 4, None, False, 1), (65, 4, None, True, 1), *sh.sync]
+        self.assertEqual(sh.b_errands(flip), todo)         # a group that changes several times is one errand
+        sh.sync = sync
+        cc = cs.build_conflict_scenario(28, "mech2", theta="B", flip_groups=(0,), seed=0)
+        g4 = next(i for i, d in enumerate(sh.devices) if d["g"] == 4 and not d["trig"])
+        dev0 = [int(d["g"] in (0, 1, 4) and not d["trig"]) for d in sh.devices]
+
+        def run(wg, events=()):
+            T = len(wg)
+            st = np.tile(np.array([*sc["spawn"]["fb"], 0, 0, 0, 0, 0, 0, 0, 0], np.float32), (T, 1))
+            st[:, 4:6] = wg
+            obs = np.zeros((T, 2, to.OBS_DIM_V2), np.float32)
+            obs[:, :, 4] = 1.0
+            ep = {"steps": T, "dev0": dev0, "events": list(events), "states": st, "obs": obs, "outcome": "timeout", "t0": 0,
+                  "travel": np.zeros((T, len(sh.devices)), np.float32)}
+            return sh.trace(ep, {"row": st[0], "t0": 0, "cleared": frozenset()}, cc)
+
+        gain = lambda tr, T: float(tr["r"].sum()) + T * sh.C_STEP  # noqa: E731
+        near, far = (1158.0, 700.0), (1072.0, 720.0)
+        self.assertGreater(gain(run([far, near, near]), 3), 0.1)                # towards its own errand, the lever of g4
+        self.assertAlmostEqual(gain(run([far, near, far, far]), 4), 0.0, places=4)   # there and back pays nothing
+        once = run([near, near, near], [(0, 0, g4, 0)])
+        self.assertAlmostEqual(gain(once, 3), sh.BETA * sh.ERRAND_BONUS, places=4)
+        again = run([near] * 5, [(0, 0, g4, 0), (1, 0, g4, 1), (2, 0, g4, 0)])
+        self.assertAlmostEqual(gain(again, 5), sh.BETA * sh.ERRAND_BONUS, places=4)   # an errand pays once
+        self.assertEqual((once["b_left"][0], once["b_left"][-1]), ((2, 1), (2, 0)))
+
+    def test_theta_b_blocked_partner_is_freed_by_the_lift_button(self):
+        """L19, theta=B: Fireboy waits above the lifts of g5; Watergirl is drawn to the button she can reach."""
+        sh, sc = self._make_shaping(19)
+        flip, on = frozenset({5}), frozenset({5})
+        fb, wg = sc["spawn"]["fb"], sc["spawn"]["wg"]
+        ball = (0, 2, True, (160.0, 380.0))                # Fireboy's errand: the ball that opens g2
+        row = lambda w: [*fb, 0, 0, *w, 0, 0, 0, 0]  # noqa: E731
+        far = sh.b_distances(row(wg), on, flip, [ball, None], frozenset(), [0, 0])
+        near = sh.b_distances(row((1140, 860)), on, flip, [ball, None], frozenset(), [0, 0])
+        self.assertEqual(far[0], near[0])
+        self.assertLess(near[1], far[1] - 50)
+        self.assertLess(far[1], sh.D_BLOCKED)
+
     def test_shaping_mech1_active_budget_bonus_and_zero_late_bonus(self):
         sh, sc = self._make_shaping(1)
         cc_fast = cs.build_conflict_scenario(1, "mech1", tau_priv=0, delayed_role="fb", seed=0)
@@ -723,6 +833,206 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         self.assertGreater(rep_orphan["orphan_audit"]["orphan_msgs"], 0)
         self.assertFalse(rep_orphan["gates"]["Zero orphan messages (strict-v3 orphan_rate == 0.0)"])
 
+    def _conflict_set(self, mech1, mech2):
+        ch = {"mech1": mech1, "mech2": mech2}
+        return {"min_levels": 6, "chosen": ch,
+                "levels": {m: {str(lv): {"strong_no_comm": "no_comm_mlp", "in_set": lv in ch[m]} for lv in cset.candidates(m)} for m in ch},
+                "channel_family": {m: {str(lv): {"family": "oracle_comm_gru"} for lv in cset.candidates(m)} for m in ch}}
+
+    def test_acceptance_on_the_frozen_levels(self):
+        levels = [self._make_bench_level(lv) for lv in dp.TRAIN_LEVELS]
+        m1, m2 = cset.candidates("mech1"), cset.candidates("mech2")
+        self.assertEqual((len(m1), len(m2)), (16, 19))
+        rep = s5b.summarise(levels, conflict_set=self._conflict_set(m1[:6], m2[:5]))
+        a, b = rep["real_conflict"]["mech1"], rep["real_conflict"]["mech2"]
+        self.assertEqual((a["result"], b["result"]), ("PASS", "INSUFFICIENT_SCENARIOS"))   # five levels never pass
+        self.assertAlmostEqual(a["delta"], 0.5)
+        gate = {m: v for k, v in rep["gates"].items() for m in ("mech1", "mech2") if m in k}
+        self.assertEqual(gate, {"mech1": True, "mech2": False})
+        self.assertEqual(rep["rows"][0]["mech1"]["strong_family"], "no_comm_mlp")          # the frozen pair, everywhere
+        self.assertEqual(rep["rows"][0]["mech1"]["oracle_family"], "oracle_comm_gru")
+        self.assertEqual(rep["summary"]["mech1 | structural_conflict"]["levels"], 16)      # all candidates stay in the report
+        self.assertIn("INSUFFICIENT_SCENARIOS", s5b.markdown(rep))
+        self.assertNotIn("m1,m2,时限不足", s5b.markdown(rep))
+        tight = [dict(L, t_nom=L["active_budget"] + 1.0) for L in levels]
+        self.assertTrue(s5b.summarise(tight)["rows"][0]["budget_too_short"])
+        self.assertIn("m1,m2,时限不足", s5b.markdown(s5b.summarise(tight)))
+        # a mean of 25 points carried by a few levels does not pass
+        for L in levels:
+            if L["level"] in m1[:4]:
+                for f in ("no_comm_mlp",):
+                    for e in L["families"][f]["episodes"]["mech1"]:
+                        e["active_win"] = True
+        r = s5b.real_conflict_result(levels, self._conflict_set(m1[:6], m2), "mech1")
+        self.assertLess(r["delta"], 0.25)
+        self.assertEqual(r["result"], "FAIL")
+
+    def test_choice_of_real_conflict_levels(self):
+        ok = cset.choose_level((0.95, 0.92), (0.5, 0.6), (0.7, 0.7))
+        self.assertTrue(ok["in_set"])                      # 70% exactly is still in
+        self.assertEqual(ok["strong_no_comm"], "no_comm_gru")
+        for view, mlp, gru in (((1.0, 0.89), (0.5, 0.5), (0.5, 0.5)), ((1.0, 1.0), (1.0, 0.5), (0.5, 0.5))):
+            r = cset.choose_level(view, mlp, gru)
+            self.assertFalse(r["in_set"])
+            self.assertEqual(len(r["why_not"]), 1)
+        # nothing about a family with a channel can be passed to the rule
+        self.assertEqual(list(inspect.signature(cset.choose_level).parameters), ["view", "no_comm_mlp", "no_comm_gru", "budget_too_short"])
+        late = [cset.choose_level((0.95, 0.2), (0.1, 0.1), (0.1, 0.1), short) for short in (True, False)]
+        self.assertEqual([r["in_set"] for r in late], [False, False])
+        self.assertIn("时限不足", late[0]["why_not"][0])
+        self.assertNotIn("未解出", late[0]["why_not"][0])
+        self.assertIn("未解出", late[1]["why_not"][0])
+        self.assertTrue(cset.choose_level((0.95, 0.92), (0.5, 0.6), (0.7, 0.7), True)["in_set"])      # marked, not taken out
+        rows = [{"tau": t, "theta": h, "win": True, "active_win": t == 0} for t, h in ((0, "A"), (80, "B"))]
+        self.assertEqual(cset.branch_wins(rows, "mech1"), (1.0, 0.0))
+        self.assertEqual(cset.branch_wins(rows, "mech2"), (1.0, 1.0))
+
+    def test_seeds_of_the_choice_are_unused_elsewhere(self):
+        lo, hi = cset.SET_SEED0, cset.SET_SEED0 + cset.SET_PAIRS
+        self.assertGreater(lo, 2**30)
+        self.assertLess(hi, s5b.TEST_SEED0)
+
+    @staticmethod
+    def _git(root, *a):
+        subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+
+    def _frozen_repo(self, tmp):
+        """A repository with a complete, committed conflict_set.json; returns (root, file, content)."""
+        root, sums = Path(tmp), {}
+        for lv in dp.TRAIN_LEVELS:
+            for f in (s5.VIEW, *s5.FAMILIES):
+                w = root / "t" / f / f"level_{lv:02d}.pt"
+                w.parent.mkdir(parents=True, exist_ok=True)
+                w.write_bytes(f"{f}{lv}".encode())
+                sums[f"{f}/{w.name}"] = cset.sha256(w)
+        levels = {m: {str(lv): cset.choose_level((1.0, 0.95), (0.5, 0.5), (0.9, 0.9 if lv % 2 else 0.4)) for lv in cset.candidates(m)}
+                  for m in cset.CANDIDATES}
+        d = {"rule": cset.RULE, "view_min": 0.9, "no_comm_max": 0.7, "min_levels": 6, "seed0": cset.SET_SEED0, "pairs": cset.SET_PAIRS,
+             "complete": True, "chosen": {m: [int(lv) for lv, r in levels[m].items() if r["in_set"]] for m in levels}, "levels": levels,
+             "budgets": {lv: {"b_l": 200, "p90": 175.0} for lv in levels["mech1"]}, "channel_family": {m: {lv: {"family": "oracle_comm", "wins": {"oracle_comm": 0.9, "oracle_comm_gru": 0.8}} for lv in levels[m]}
+                                for m in levels}, "weights_sha256": sums}
+        f = root / "conflict_set.json"
+        f.write_text(json.dumps(d))
+        self._git(root, "init", "-q")
+        return root, f, d
+
+    def _commit(self, root):
+        self._git(root, "add", "-A")
+        self._git(root, "commit", "-q", "--no-gpg-sign", "-m", "x")
+
+    def test_test_seeds_stay_closed_without_the_committed_choice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, f, good = self._frozen_repo(tmp)
+            check = lambda: cset.check_frozen(f, root / "t", root=root)  # noqa: E731
+            with self.assertRaisesRegex(RuntimeError, "not committed"):
+                check()
+            self._commit(root)
+            self.assertEqual(check(), json.loads(json.dumps(good)))
+            w = root / "t" / "view" / "level_01.pt"
+            old = w.read_bytes()
+            w.write_bytes(b"other weights")
+            with self.assertRaisesRegex(RuntimeError, "weights differ"):
+                check()
+            w.write_bytes(old)
+            f.write_text(json.dumps(good) + " ")
+            with self.assertRaisesRegex(RuntimeError, "not committed"):   # changed after the commit
+                check()
+
+    def test_frozen_list_has_to_follow_from_its_own_numbers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, f, good = self._frozen_repo(tmp)
+            self._commit(root)
+
+            def broken(change, why):
+                d = json.loads(json.dumps(good))
+                change(d)
+                f.write_text(json.dumps(d))
+                self._commit(root)
+                with self.assertRaisesRegex(RuntimeError, why):
+                    cset.check_frozen(f, root / "t", root=root)
+
+            lv = str(good["chosen"]["mech1"][0])
+            broken(lambda d: d["chosen"]["mech1"].pop(), "the list of mech1")
+            broken(lambda d: d["chosen"]["mech2"].append(9), "the list of mech2")
+            broken(lambda d: d["levels"]["mech1"][lv].update(in_set=False), "does not follow from its win rates")
+            broken(lambda d: d["levels"]["mech1"][lv].update(view=[0.5, 1.0]), "does not follow from its win rates")
+            broken(lambda d: d["budgets"][lv].update(b_l=170), "does not follow from its win rates")
+            broken(lambda d: d["levels"]["mech1"].pop(lv), "exactly the candidate levels")
+            broken(lambda d: d["channel_family"]["mech1"][lv].update(family="oracle_comm_gru"), "another family")
+            broken(lambda d: d.update(no_comm_max=0.8), "thresholds")
+            broken(lambda d: d.update(min_levels=5), "thresholds")
+            broken(lambda d: d.update(complete=False), "registered rule")
+            broken(lambda d: d["weights_sha256"].pop("view/level_01.pt"), "weights of every run")
+
+    def test_final_test_seeds_open_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, f, _ = self._frozen_repo(tmp)
+            rec = root / "opened.json"
+            go = lambda resume=False: s5b.open_test_seeds(f, resume, record=rec, root=root)  # noqa: E731
+            self._commit(root)
+            (root / "code.py").write_text("1")
+            with self.assertRaisesRegex(RuntimeError, "uncommitted"):
+                go()
+            self._commit(root)
+            with self.assertRaisesRegex(RuntimeError, "nothing to resume"):
+                go(True)
+            first = go()
+            self.assertEqual((first["pairs"], first["conflict_set_sha256"], first["resumed"]), (128, cset.sha256(f), []))
+            with self.assertRaisesRegex(RuntimeError, "opened at"):
+                go()
+            self._commit(root)                             # the record itself may be committed and pushed meanwhile
+            self.assertEqual(len(go(True)["resumed"]), 1)
+            (root / "code.py").write_text("2")
+            with self.assertRaisesRegex(RuntimeError, "differ from commit"):
+                go(True)
+            (root / "code.py").write_text("1")
+            rec.write_text(json.dumps(dict(json.loads(rec.read_text()), finished="now")))
+            with self.assertRaisesRegex(RuntimeError, "finished"):
+                go(True)
+            self._commit(root)
+            rec.unlink()
+            with self.assertRaisesRegex(RuntimeError, "is gone"):
+                go()
+
+    def test_final_test_size_is_fixed(self):
+        self.assertEqual(s5b.TEST_PAIRS, 128)
+        for argv, why in ((["--pairs", "64"], "128 pairs"), (["--pairs", "256"], "128 pairs"), (["--levels", "1"], "all levels together"),
+                          (["--design", "x"], "budgets from the weights")):
+            with mock.patch.object(sys, "argv", ["stage05_bench.py", "--out", "/nonexistent", *argv]), \
+                    mock.patch.object(s5b, "run_all", side_effect=AssertionError("played")), \
+                    contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as e:
+                s5b.main()
+            self.assertEqual(e.exception.code, 2)
+            self.assertIn(why, err.getvalue())
+
+    def test_view_is_chosen_by_its_weakest_branch(self):
+        game = lambda steps, tau=0, theta="A", won=True: {"win": won, "outcome": "success" if won else "timeout", "steps": steps, "tau": tau, "theta": theta}  # noqa: E731
+        rows = {"none": [game(150)] * 4, "mech1": [game(170), game(180), game(250, 80), game(290, 80)],
+                "open": [game(200), game(200), game(200, theta="B"), game(200, theta="B", won=False)]}
+        got = s5.view_branches(rows, 1, 350, 227)          # its own P90 is 150, so 175 active steps count
+        self.assertEqual(got, {"none": 1.0, "mech1_0": 0.5, "mech1_80": 0.5, "open_A": 1.0, "open_B": 0.5})
+        self.assertEqual(set(s5.view_branches(rows, 9, 350, 227)), {"none", "open_A", "open_B"})       # no temporal conflict
+        self.assertEqual(set(s5.view_branches(rows, 3, 350, 227)), {"none"})
+        c = lambda steps, **k: {"steps": steps, "temp": 0.0, "confirm": k}  # noqa: E731
+        one_sided, even, later = c(1, none=1.0, open_A=1.0, open_B=0.1), c(2, none=0.8, open_A=0.7, open_B=0.7), c(3, none=0.9, open_A=0.7, open_B=0.7)
+        self.assertIs(s5.pick_view([one_sided, even]), even)
+        self.assertIs(s5.pick_view([later, even]), later)
+
+    def test_view_is_evaluated_without_masks(self):
+        seen = {}
+
+        class Env:
+            level, H = 1, 300
+            shape = type("S", (), {"sync": []})()
+
+            async def play(self, weights, cfgs, **kw):
+                seen["cfgs"] = cfgs
+                return [{"outcome": "success", "steps": 100, "states": np.zeros((1, 12)), "messages": [], "com": np.zeros((1, 2))} for _ in cfgs]
+
+        for clear in (True, False):
+            asyncio.run(s5.evaluate(Env(), s5.Learner("no_comm_mlp").actor, False, {"mech1": 2}, 0, 0.0, active_budget=200, t_nom=100.0, clear=clear))
+            self.assertEqual({c["conflict"]["mask_remote_partner_signals"] for c in seen["cfgs"]}, {not clear})
+
     def test_nominal_floor_selection_parity_both_sides(self):
         # family_selection_score enforces lexicographic nominal floor >= 0.90 identically for any family
         s_pass = s5.family_selection_score({"none": 0.94, "mech1": 0.50, "mech2": 0.50})
@@ -754,6 +1064,48 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         }
         self.assertEqual(s5b.better(lvl_both, s5.COMM), "oracle_comm_gru")
         self.assertEqual(s5b.better(lvl_both, s5b.NO_COMM), "no_comm_mlp")
+
+    def test_selection_counts_only_scenarios_that_apply(self):
+        by = {lv: s5.selection_scenarios(lv) for lv in dp.TRAIN_LEVELS}
+        self.assertEqual([lv for lv in by if by[lv] == ("none", "mech2")], [9, 16, 17, 28])
+        self.assertEqual([lv for lv in by if by[lv] == ("none", "mech1")], [5])
+        self.assertEqual([lv for lv in by if by[lv] == ("none",)], [3, 6, 12, 26])
+        self.assertEqual(sum(len(v) == 3 for v in by.values()), 15)
+        w = {"none": 1.0, "mech1": 0.0, "mech2": 0.8}
+        self.assertAlmostEqual(s5.family_selection_score(w, 9), 1.9)
+        self.assertAlmostEqual(s5.family_selection_score(w, 1), 1.6)
+        for h_lv in cs.HOLDOUT_LEVELS:
+            with self.assertRaises(ValueError):
+                s5.selection_scenarios(h_lv)
+        # the choice between the two families of a side follows the same rule
+        fam = lambda **k: {"selection": 0.0, "selection_win": k}  # noqa: E731
+        lvl = {"level": 9, "families": {"oracle_comm": fam(none=1.0, mech1=0.1, mech2=0.8),
+                                        "oracle_comm_gru": fam(none=1.0, mech1=1.0, mech2=0.6)}}
+        self.assertEqual(s5b.better(lvl, s5.COMM), "oracle_comm")
+
+    def test_finalists_and_winner(self):
+        c = lambda steps, temp, none, m2: {"steps": steps, "temp": temp, "win": {"none": none, "mech2": m2}}  # noqa: E731
+        cands = [c(4000 + k, t, 0.97, 0.5) for k in range(4) for t in (0.0, 0.5)]
+        end = c(800_000, 0.5, 0.75, 0.6)                   # unlucky on the small sample: below even the screening floor
+        cands += [c(800_000, 0.0, 0.5, 0.5), end]
+        fin = s5.pick_finalists(cands, 9, k=5)
+        self.assertEqual(len(fin), 6)
+        self.assertIs(fin[-1], end)                        # the last checkpoint always gets a second look
+        self.assertEqual((fin[0]["steps"], fin[0]["temp"]), (4003, 0.0))
+        for f in fin:
+            f["confirm"] = {"none": 0.97, "mech2": 0.5}
+        end["confirm"] = {"none": 0.98, "mech2": 0.94}
+        self.assertIs(s5.pick_winner(fin, 9), end)
+        end["confirm"] = {"none": 0.89, "mech2": 0.94}     # the floor holds on the large sample
+        self.assertIsNot(s5.pick_winner(fin, 9), end)
+        self.assertGreaterEqual(min(s5.CONFIRM_N.values()), 128)
+
+    def test_final_test_seeds_are_unused_elsewhere(self):
+        self.assertGreater(s5b.TEST_SEED0, 2**30)          # training samples actions with seeds below 2**30
+        self.assertLess(s5b.TEST_SEED0 + 10_000, 2**31)    # the page reads seeds as int32
+        used = [s5.EVAL_SEED0, s5.CONFIRM_SEED0, s5b.DEV_SEED0, s5.DESIGN_SEED0, s5a.WITNESS_SEED0]
+        self.assertTrue(all(abs(s5b.TEST_SEED0 - u) > 1_000_000 for u in used))
+        self.assertTrue(all(b - a >= 10_000 for a, b in zip(sorted(used), sorted(used)[1:])))
 
     def test_stage05_audit_structure_axioms_and_holdout_guard(self):
         # Holdout levels must be strictly refused
@@ -818,7 +1170,7 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         self.assertTrue(l24_ax["mech2"]["trigger_obs_identical"])
         self.assertFalse(l24_ax["mech2"]["spawn_obs_identical"])
         md = s5a.format_audit_markdown(ax)
-        self.assertIn("4-Axiom Audit", md)
+        self.assertIn("Structural assumptions, not measurements", md)
 
         # Deterministic SHA-256 helper
         arr = np.arange(20, dtype=np.float32).reshape(2, 10)

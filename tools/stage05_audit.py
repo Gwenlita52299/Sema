@@ -10,7 +10,9 @@ Capabilities:
      - Mech II fog-separated groups (`min_dist(trig, recv) > 192px` at `R = 6`) & selected single group `g*`.
   2. Box2D solvability witness search & independent forced replay verification (`weights = None`) with SHA-256
      state digests proving deterministic physical solvability under `theta = B`.
-  3. 4-Axiom Decision-Conflict Verification (`conflict_scenarios.check_decision_conflict_axioms`) across all
+  3. Structural assumptions about the conflict (`conflict_scenarios.check_decision_conflict_axioms`). Not a measurement of
+     conflict and not to be used to choose levels (tools/stage05_conflict_set.py does that): "axiom 3" is filled in from the
+     structural label of the level, not from observed optimal actions, and "axiom 4" is delta J itself. Across all
      24 training levels (offline `build_actor_obs` + optional live Box2D Axiom 1 checks + empirical `oracle_delta.json`
      Axiom 4 check).
 
@@ -82,7 +84,7 @@ def audit_level_structure(level: int, fog_radius_tiles: int = cs.MECH2_FOG_RADIU
         "groups": group_info,
         "ref_steps": ref_steps,
         "horizon": s5.horizon(level, refs),
-        "default_active_budget": int(math.ceil(ref_steps + s5.BUDGET_DELTA)),
+        "default_active_budget": s5.default_active_budget(level, refs=refs)[0],
     }
 
 
@@ -448,6 +450,10 @@ def audit_four_axioms_level(
     return out
 
 
+STRUCTURAL_NOTE = ("Structural assumptions, not measurements: 3 (optimal actions differ) follows from the structural label of the level; "
+                   "4 is delta J itself. Not a basis for choosing levels.")
+
+
 def audit_four_axioms_all(
     levels: Sequence[int] = dp.TRAIN_LEVELS,
     *,
@@ -465,6 +471,7 @@ def audit_four_axioms_all(
     m1_struct = [x for x in per_level if x["mech1"]["structural_conflict"]]
     m2_struct = [x for x in per_level if x["mech2"]["structural_conflict"]]
     return {
+        "note": STRUCTURAL_NOTE,
         "levels": per_level,
         "holdout_touched": [],
         "summary": {
@@ -485,12 +492,14 @@ def format_audit_markdown(report: dict[str, Any]) -> str:
     if "summary" in report and "levels" in report:
         s = report["summary"]
         lines = [
-            "# Stage 0.5 4-Axiom Audit (24 Train Levels, Zero Holdout Touch)",
+            "# Stage 0.5 Structural Assumptions (24 Train Levels, Zero Holdout Touch)",
             "",
-            f"- Mech I Structural Conflict Levels: `{s['mech1_structural_count']}` (Axioms 1-3 PASS: `{s['mech1_axioms_123_pass']}`, All 4 PASS: `{s['mech1_all_4_pass']}`)",
-            f"- Mech II Structural Conflict Levels: `{s['mech2_structural_count']}` (Axioms 1-3 PASS: `{s['mech2_axioms_123_pass']}`, All 4 PASS: `{s['mech2_all_4_pass']}`)",
+            STRUCTURAL_NOTE,
             "",
-            "| level | role/class | mech1 Ax1-3 | mech1 Ax4 | mech2 g* | mech2 Ax1-3 | mech2 Ax4 |",
+            f"- Mech I candidate levels: `{s['mech1_structural_count']}` (assumptions 1-3 hold: `{s['mech1_axioms_123_pass']}`, and delta J above the minimum: `{s['mech1_all_4_pass']}`)",
+            f"- Mech II candidate levels: `{s['mech2_structural_count']}` (assumptions 1-3 hold: `{s['mech2_axioms_123_pass']}`, and delta J above the minimum: `{s['mech2_all_4_pass']}`)",
+            "",
+            "| level | role/class | mech1 assumptions 1-3 | mech1 delta J | mech2 g* | mech2 assumptions 1-3 | mech2 delta J |",
             "|--:|---|--:|--:|---|--:|--:|",
         ]
         for x in report["levels"]:
