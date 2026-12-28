@@ -7,8 +7,12 @@ kernel, never the one that trains). For each group all hidden states are carried
 round the door is (fixed for a game) and every trigger; a trigger out of view may have changed at any step.
 
   one door state left      -> the memory must equal it                                       (sure, sure_wrong)
-  both left                -> the memory must stay as it was ...                             (kept)
-                              ... or turn over because the character saw the triggers turn   (turned; `other` = anything else)
+  both left                -> the memory stays as it was (kept) or turns over on the evidence (turned; `_true` = as in the game)
+
+No trigger is pressed when a level starts; that much every character knows (start_pressed counts the exceptions).
+Standard, fixed before the seeds of the final check were opened: sure_wrong = python_differs = start_pressed = rule_broken = 0; turned but
+not true <= 5 % over all and <= 5 % on every level with 20 or more such steps. Reported besides: the share of games in which a character
+remembers a door out of view the wrong way for 20 steps on end since its memory turned over (long_turned), or for any reason (long_any).
 Also: teacher_obs._saw_triggers(), given the sights and nothing else, must reproduce the memory (python_differs), so nothing out of
 view gets in. And the rule of the engine, door = any trigger pressed, turned round under theta = B (rule_broken).
 """
@@ -53,12 +57,13 @@ def check(env, g: dict, ep: dict, n: Counter) -> None:
                 n["rule_broken"] += any((any(dev[i] for i in tr) != (q in flips)) != bool(dev[r]) for r in rc)
         for i, v in by[t]:
             dev[i] = v
+    long = Counter()
     for role in (0, 1):
         log = ep["memory"][role]["log"]
         assert len(log) == g["steps"], (len(log), g["steps"])
         py, before = {"on": {}, "recv": {}}, {}
         worlds = {q: {(w, *s) for w in (0, 1) for s in itertools.product((0, 1), repeat=len(tr))} for q, (tr, rc) in groups.items() if tr and rc}
-        last_or: dict[int, int] = {}
+        run, begun = Counter(), {}                         # steps on end with a wrong memory; whether it began with a turn of the memory
         for t, (sight, after) in enumerate(log):
             seen = dict(zip(sight[::2], sight[1::2]))
             assert all(bool(truth[t][i]) == bool(v) for i, v in seen.items()), "the log is not what was there"
@@ -67,12 +72,13 @@ def check(env, g: dict, ep: dict, n: Counter) -> None:
             now = {q: int(any(seen.get(i) for i in tr)) for q, (tr, _) in groups.items() if any(i in seen for i in tr)
                    and (any(seen.get(i) for i in tr) or all(i in seen for i in tr))}
             py["recv"].update(doors)
-            to._saw_triggers(py, now, doors)
+            to._saw_triggers(py, now, doors, t == 0)
             n["python_differs"] += {q: int(v) for q, v in py["recv"].items()} != after
             for q, (tr, rc) in groups.items():
                 if q not in worlds:
                     continue
-                free = [[seen[i]] if i in seen else (0, 1) for i in tr]
+                free = [[0] if t == 0 else [seen[i]] if i in seen else (0, 1) for i in tr]
+                n["start_pressed"] += t == 0 and any(truth[0][i] for i in tr)
                 ways = {w[0] for w in worlds[q]} if all(i not in seen for i in rc) else None
                 worlds[q] = {(w, *s) for w in {x[0] for x in worlds[q]} for s in itertools.product(*free)
                              if ways is not None or (int(any(s)) ^ w) == doors[q]}
@@ -81,21 +87,27 @@ def check(env, g: dict, ep: dict, n: Counter) -> None:
                 if q in doors:
                     n["door in view"] += 1
                     n["in_view_wrong"] += after[q] != doors[q]
+                    run[q] = 0
                 elif q in after:
                     k, true = kind[q], int(bool(truth[t][rc[0]]))
                     if len(can) == 1:
                         n[k, "sure"] += 1
                         n[k, "sure_wrong"] += after[q] not in can
                     else:
-                        same = after[q] == before.get(q)
-                        turned = not same and q in now and q in last_or and last_or[q] != now[q]
-                        what = "kept" if same else "turned" if turned else "other"
+                        what = "kept" if after[q] == before.get(q) else "turned"
                         n[k, what] += 1
                         n[k, what + "_true"] += after[q] == true
-                        n[k, "stays wrong after a turn in view"] += bool(same and q in now and q in last_or and last_or[q] != now[q] and after[q] != true)
-                if q in now:
-                    last_or[q] = now[q]
+                    if after[q] == true:
+                        run[q] = 0
+                    else:
+                        if run[q] == 0:
+                            begun[q] = after[q] != before.get(q)
+                        run[q] += 1
+                        if run[q] >= 20:
+                            long["long_any"] = 1
+                            long["long_turned"] = max(long["long_turned"], int(begun[q]))
             before = after
+    n.update(long)
 
 
 async def main() -> None:

@@ -68,7 +68,7 @@ PROTOCOL_STRICT = sv.PROTOCOL                              # sv.OLD_PROTOCOL onl
 
 # How a character remembers doors out of its sight (`sawTriggers` in batch_rollout.js). Families trained before 2026-12-28 had waypoints that
 # pointed back to a lever just pulled and carry no such mark; they rely on them, so they are neither compared nor mixed with new ones.
-MEMORY_RULE = "own-sight-v2"
+MEMORY_RULE = "own-sight-v3"
 
 # Balanced scenario mixes:
 # - Families train on matched pairs of Mech I (tau=0, tau=80), matched pairs of Mech II (theta=A, theta=B), and nominal.
@@ -1023,7 +1023,8 @@ class LevelEnv:
         if conflict is not None:
             flip = {str(g) for g in conflict.flip_groups} if conflict.phase_theta == "B" else set()
             turned = lambda d: {g: 1 - v if g in flip else v for g, v in d.items()}  # noqa: E731
-            out["memory"] = [dict(m, recv=turned(m["recv"]), way=turned(m["way"])) for m in st["memory"]]
+            swapped = lambda d: {g: v[::-1] if g in flip else v for g, v in d.items()}  # noqa: E731
+            out["memory"] = [dict(m, recv=turned(m["recv"]), turns=swapped(m["turns"]), was=swapped(m["was"])) for m in st["memory"]]
         return out
 
     async def __aexit__(self, *exc) -> None:

@@ -24,6 +24,7 @@ ap.add_argument("--kernel", type=Path, required=True)
 ap.add_argument("--weights", type=Path)
 ap.add_argument("--levels", type=int, nargs="*")
 ap.add_argument("--out", type=Path, required=True)
+ap.add_argument("--seed0", type=int, default=SEED0, help="7_000_000: the final check of the third version")
 a = ap.parse_args()
 a.out = a.out.resolve()
 a.weights = a.weights and a.weights.resolve()
@@ -41,7 +42,7 @@ async def play(level: int) -> None:
         who = [f for f in FAMILIES if (a.weights / f / f"level_{level:02d}.done").exists()] or ["view"]
         for mech in (m for m in s5.selection_scenarios(level) if m != "none"):
             for name in ["reference", *who]:
-                sets = s5.eval_set(level, mech, N_REF if name == "reference" else N_GAMES, SEED0)
+                sets = s5.eval_set(level, mech, N_REF if name == "reference" else N_GAMES, a.seed0)
                 cfgs = [dict(e) for e, _ in sets]
                 if name == "reference":
                     for c in cfgs:

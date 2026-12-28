@@ -107,15 +107,15 @@ class Stage05Kernel(unittest.TestCase):
             rng = np.random.default_rng(1)
             for _ in range(20):
                 sights, py, want = [], {"on": {}, "recv": {}}, []
-                for _ in range(60):
+                for step in range(60):
                     now, doors = ({int(g): int(rng.integers(2)) for g in rng.permutation(3)[:rng.integers(3)]} for _ in range(2))
-                    sights.append([{str(g): v for g, v in d.items()} for d in (now, doors)])
+                    sights.append([*({str(g): v for g, v in d.items()} for d in (now, doors)), step == 0])
                     py["recv"].update(doors)
-                    to._saw_triggers(py, now, doors)
-                    want.append([{str(g): int(v) for g, v in py[k].items()} for k in ("recv", "trig", "way")])
-                got = await env.pool.pages[0].evaluate("""sights => { const m = {on: {}, recv: {}}; return sights.map(([now, doors]) => {
-                    Object.assign(m.recv, doors); window.__semaBatchRollout.sawTriggers(m, now, doors);
-                    return JSON.parse(JSON.stringify([m.recv, m.trig, m.way])); }); }""", sights)
+                    to._saw_triggers(py, now, doors, step == 0)
+                    want.append([{str(g): int(v) if k == "recv" else list(v) for g, v in py[k].items()} for k in ("recv", "turns", "was")])
+                got = await env.pool.pages[0].evaluate("""sights => { const m = {on: {}, recv: {}}; return sights.map(([now, doors, start]) => {
+                    Object.assign(m.recv, doors); window.__semaBatchRollout.sawTriggers(m, now, doors, start);
+                    return JSON.parse(JSON.stringify([m.recv, m.turns, m.was])); }); }""", sights)
                 self.assertEqual(got, want)
         self.run_env(3, fn)
 
@@ -328,10 +328,28 @@ class Stage05Kernel(unittest.TestCase):
         self.run_env(12, fn)
 
 
+@unittest.skipUnless(READY, "needs the browser kernel")
+class TestMemoryOnTheWay(unittest.TestCase):
+    def test_a_start_on_the_way_carries_the_memory(self):
+        async def run():
+            async with s5.LevelEnv(11) as env:
+                fog = s5.scenario(11, "fog", 0)[1]
+                acts, js, kw = env.ref["actions"], fog.to_js_config(), {"comm": False, "protocol": None}
+                whole = (await env.play(None, [{"seed": 0, "actions": acts, "conflict": js}], **kw))[0]["memory"]
+                part = lambda k: {"seed": 0, "from": env.starts[k]["key"], "t0": env.starts[k]["t0"], "conflict": js,  # noqa: E731
+                                  "actions": acts[env.starts[k]["t0"]:]}
+                ks = range(0, len(env.starts), 5)
+                for e in await env.play(None, [dict(part(k), known=env.known(k, fog)) for k in ks], **kw):
+                    self.assertEqual(e["memory"], whole)
+                with self.assertRaisesRegex(Exception, "known.memory"):     # not taken for the start of the level
+                    await env.play(None, [part(0)], **kw)
+        asyncio.run(run())
+
+
 class TestOldWaypointWeights(unittest.TestCase):
     def test_families_of_the_old_kernel_are_refused(self):
         for fam in s5.FAMILIES:
-            for meta in ({}, {"memory_rule": None}, {"memory_rule": "own-sight-v1"}):
+            for meta in ({}, {"memory_rule": None}, {"memory_rule": "own-sight-v1"}, {"memory_rule": "own-sight-v2"}):
                 with self.assertRaises(ValueError):
                     s5.require_current(meta, fam, 15)
             s5.require_current({"memory_rule": s5.MEMORY_RULE}, fam, 15)

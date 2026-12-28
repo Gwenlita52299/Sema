@@ -479,30 +479,32 @@ def _device_xy(dev: dict[str, Any], level: int | None = None) -> tuple[float, fl
     raise ValueError(f"no position for device {dev!r}")
 
 
-def _saw_triggers(memory: dict[str, dict], now: dict[int, bool], doors: dict[int, bool]) -> None:
+IMPOSSIBLE = 10**6
+
+
+def _saw_triggers(memory: dict[str, dict], now: dict[int, bool], doors: dict[int, bool], start: bool = False) -> None:
     """What a character learns about a door out of its sight from the triggers it does see: `sawTriggers` in batch_rollout.js.
 
     A door is open while any trigger of its group is pressed, or the other way round (Mech II, theta = B); that never changes during a
-    game. `memory["way"]`: which way round, once a door was seen together with its triggers; from then on the triggers tell. Before that a
-    turn of the triggers (`memory["trig"]`: as last seen) turns the remembered door over, unless the door was seen after them or they
-    were already pressed at first sight. In every other case the memory stays as it is.
+    game. All sights so far are explained in both ways, w = 0 and w = 1 (turned round): `memory["turns"][g][w]` = the fewest turns of the
+    triggers that this takes, `memory["was"][g][w]` = whether they are pressed after the last sight. A door out of view follows the
+    triggers in view by the way with fewer turns; if both take as many, the memory stays as it is. All it needs besides the sights is that
+    no trigger is pressed when a level starts.
     `now`: True = a trigger in view is pressed, False = all triggers of the group are in view and none is; other groups are left out.
-    `doors`: the doors in view.
+    `doors`: the doors in view (already in `memory["recv"]`). `start`: the first step of a level.
     """
-    trig, way, recv = memory.setdefault("trig", {}), memory.setdefault("way", {}), memory["recv"]
-    for g, is_open in doors.items():
-        if g in now:
-            way[g], trig[g] = is_open != now[g], now[g]
-        else:
-            trig.pop(g, None)
-    for g in now.keys() - doors.keys():
-        if g in way:
-            recv[g] = now[g] != way[g]
-        elif g in recv:
-            if g in trig and trig[g] != now[g]:
-                recv[g] = not recv[g]
-            if g in trig or not now[g]:
-                trig[g] = now[g]
+    turns, was, recv = memory.setdefault("turns", {}), memory.setdefault("was", {}), memory["recv"]
+    for g in {**now, **doors}:
+        n, last = turns.setdefault(g, [0, 0]), was.setdefault(g, [0, 0])
+        for w in (0, 1):
+            on = int(now[g]) if g in now else int(doors[g]) ^ w
+            if g in now and g in doors and int(now[g]) ^ w != int(doors[g]):
+                n[w] += IMPOSSIBLE
+            if last[w] != on:
+                n[w] += IMPOSSIBLE if start else 1
+                last[w] = on
+        if g not in doors and g in recv and n[0] != n[1]:
+            recv[g] = bool(int(now[g]) ^ int(n[0] > n[1]))
 
 
 def _visible_groups_from_mech(
@@ -511,12 +513,13 @@ def _visible_groups_from_mech(
     conflict_cfg: cs.ConflictConfig | None,
     memory: dict[str, dict[int, bool]] | None = None,
     level: int | None = None,
+    start: bool = False,
 ) -> frozenset[int]:
     """Return active mechanism group IDs that are observable from `own_pos` (respects Mech I & II remote masking).
 
     `memory` (start with `{}`; one per character and episode) keeps every group as this character last saw it. Without it a
     lever pulled a moment ago counts as not pulled as soon as the fog hides it. `observeV2` in the kernel does the same.
-    A door out of sight turns over in the memory when a trigger in sight has turned (`_saw_triggers`).
+    What the triggers in sight tell about a door out of sight: `_saw_triggers`. `start`: the first step of the level.
     """
     if conflict_cfg is None or not conflict_cfg.masks_remote_signals:
         raw_g = mech.get("groups") or {}
@@ -537,7 +540,7 @@ def _visible_groups_from_mech(
             else:
                 trig[int(dev["g"])] = trig.get(int(dev["g"]), False) or on
                 in_view[int(dev["g"])] += 1
-    _saw_triggers(memory, {g: on for g, on in trig.items() if on or in_view[g] >= total[g]}, doors)
+    _saw_triggers(memory, {g: on for g, on in trig.items() if on or in_view[g] >= total[g]}, doors, start)
     last_trig.update(trig)
     return frozenset(g for g, on in {**last_trig, **recv}.items() if on)
 
@@ -706,7 +709,7 @@ def build_actor_obs(
     x[358:374] = encode_task_queue(q_summary, (px, py), comm_enabled=comm_enabled)
 
     # 374..383: Current DAG stage waypoint & ego context (strictly partner-pos-free; NEVER overwritten by incoming task!)
-    vis_groups = _visible_groups_from_mech(mech, (px, py), conflict_cfg, group_memory, level)
+    vis_groups = _visible_groups_from_mech(mech, (px, py), conflict_cfg, group_memory, level, start=step == 0)
     pbrs = dag_pbrs_obj
     if pbrs is None and level in dp.TRAIN_LEVELS:
         pbrs = dp.get_dag_pbrs(level)
