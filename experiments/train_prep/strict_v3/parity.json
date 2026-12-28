@@ -1,0 +1,765 @@
+{
+ "ok": true,
+ "protocol": "strict-v3",
+ "replay_tolerance": 1e-05,
+ "live_tolerance": 0.001,
+ "observation_tolerance": 0.0001,
+ "episodes": [
+  {
+   "level": 1,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 80,
+   "temperature": 0.5,
+   "replay": {
+    "steps": 349,
+    "action": 1.893298326338666e-06,
+    "message": 5.779312139964077e-07
+   },
+   "live": {
+    "steps": 349,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 126,
+    "no_text_form": 0,
+    "would_be_suppressed": 97,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 350,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 1,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 0,
+   "temperature": 0.5,
+   "replay": {
+    "steps": 350,
+    "action": 2.1279021126252573e-06,
+    "message": 6.606582197421496e-07
+   },
+   "live": {
+    "steps": 350,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 130,
+    "no_text_form": 0,
+    "would_be_suppressed": 96,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 350,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 2,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 0,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 199,
+    "action": 1.702760017346927e-06,
+    "message": 5.256701636202621e-07
+   },
+   "live": {
+    "steps": 199,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 135,
+    "no_text_form": 0,
+    "would_be_suppressed": 120,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 350,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 1,
+   "mode": "oracle_comm",
+   "conflict": "mech2",
+   "private_delay": 0,
+   "temperature": 0.5,
+   "replay": {
+    "steps": 350,
+    "action": 2.8420198468492863e-06,
+    "message": 1.6489212724124513e-06
+   },
+   "live": {
+    "steps": 350,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 160,
+    "no_text_form": 0,
+    "would_be_suppressed": 115,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 350,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 2,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 80,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 262,
+    "action": 1.6327076505229243e-06,
+    "message": 8.19099755799968e-07
+   },
+   "live": {
+    "steps": 262,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 181,
+    "no_text_form": 0,
+    "would_be_suppressed": 146,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 350,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 2,
+   "mode": "oracle_comm",
+   "conflict": "mech2",
+   "private_delay": 0,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 171,
+    "action": 1.1840722297096207e-06,
+    "message": 9.479120006705699e-07
+   },
+   "live": {
+    "steps": 171,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 30,
+    "no_text_form": 0,
+    "would_be_suppressed": 18,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 350,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 4,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 0,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 242,
+    "action": 8.121594995968984e-07,
+    "message": 6.817097304434583e-07
+   },
+   "live": {
+    "steps": 242,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 91,
+    "no_text_form": 0,
+    "would_be_suppressed": 73,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 300,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 4,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 80,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 300,
+    "action": 8.126757608528656e-07,
+    "message": 4.480734575595946e-07
+   },
+   "live": {
+    "steps": 300,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 199,
+    "no_text_form": 0,
+    "would_be_suppressed": 171,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 300,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 4,
+   "mode": "oracle_comm",
+   "conflict": "mech2",
+   "private_delay": 0,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 168,
+    "action": 8.916406657455411e-07,
+    "message": 6.845743142358529e-07
+   },
+   "live": {
+    "steps": 168,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 21,
+    "no_text_form": 0,
+    "would_be_suppressed": 14,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 300,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 5,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 0,
+   "temperature": 0.5,
+   "replay": {
+    "steps": 177,
+    "action": 1.0778837554736853e-06,
+    "message": 8.459253663106736e-07
+   },
+   "live": {
+    "steps": 177,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 88,
+    "no_text_form": 0,
+    "would_be_suppressed": 75,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 169,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 5,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 80,
+   "temperature": 0.5,
+   "replay": {
+    "steps": 280,
+    "action": 8.03317927289271e-07,
+    "message": 8.896403643210427e-07
+   },
+   "live": {
+    "steps": 280,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 128,
+    "no_text_form": 0,
+    "would_be_suppressed": 105,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 232,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 5,
+   "mode": "oracle_comm",
+   "conflict": "mech2",
+   "private_delay": 0,
+   "temperature": 0.5,
+   "replay": {
+    "steps": 201,
+    "action": 8.610973362688235e-07,
+    "message": 2.9541619017692256e-07
+   },
+   "live": {
+    "steps": 201,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 16,
+    "no_text_form": 0,
+    "would_be_suppressed": 10,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 300,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 8,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 0,
+   "temperature": 0.5,
+   "replay": {
+    "steps": 450,
+    "action": 1.4563477287454774e-06,
+    "message": 9.22645372325448e-07
+   },
+   "live": {
+    "steps": 450,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 256,
+    "no_text_form": 0,
+    "would_be_suppressed": 174,
+    "greedy_action_not_safe": 0.0011
+   },
+   "greedy": {
+    "steps": 450,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 8,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 80,
+   "temperature": 0.5,
+   "replay": {
+    "steps": 450,
+    "action": 1.883354264431425e-06,
+    "message": 6.598411083080791e-07
+   },
+   "live": {
+    "steps": 450,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 195,
+    "no_text_form": 0,
+    "would_be_suppressed": 135,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 450,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 17,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 0,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 242,
+    "action": 1.3234636251913123e-06,
+    "message": 5.731941924436157e-07
+   },
+   "live": {
+    "steps": 242,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 37,
+    "no_text_form": 0,
+    "would_be_suppressed": 18,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 330,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 8,
+   "mode": "oracle_comm",
+   "conflict": "mech2",
+   "private_delay": 0,
+   "temperature": 0.5,
+   "replay": {
+    "steps": 440,
+    "action": 1.49668533300229e-06,
+    "message": 5.278971161870594e-07
+   },
+   "live": {
+    "steps": 440,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 24,
+    "no_text_form": 0,
+    "would_be_suppressed": 15,
+    "greedy_action_not_safe": 0.0011
+   },
+   "greedy": {
+    "steps": 450,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 17,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 80,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 275,
+    "action": 1.1047368648209321e-06,
+    "message": 4.457474502839176e-07
+   },
+   "live": {
+    "steps": 275,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 64,
+    "no_text_form": 0,
+    "would_be_suppressed": 36,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 314,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 20,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 0,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 135,
+    "action": 1.0997450867189507e-06,
+    "message": 4.1216740753746706e-07
+   },
+   "live": {
+    "steps": 135,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 71,
+    "no_text_form": 0,
+    "would_be_suppressed": 50,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 119,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 17,
+   "mode": "oracle_comm",
+   "conflict": "mech2",
+   "private_delay": 0,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 450,
+    "action": 1.2471767180666227e-06,
+    "message": 4.787217994794979e-07
+   },
+   "live": {
+    "steps": 450,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 116,
+    "no_text_form": 0,
+    "would_be_suppressed": 74,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 450,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 20,
+   "mode": "oracle_comm",
+   "conflict": "mech2",
+   "private_delay": 0,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 127,
+    "action": 9.307962690607852e-07,
+    "message": 3.6550671445034766e-07
+   },
+   "live": {
+    "steps": 127,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 56,
+    "no_text_form": 0,
+    "would_be_suppressed": 32,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 114,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 20,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 80,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 177,
+    "action": 1.2290525386871032e-06,
+    "message": 5.915752426810528e-07
+   },
+   "live": {
+    "steps": 177,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 170,
+    "no_text_form": 0,
+    "would_be_suppressed": 138,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 144,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 21,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 80,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 174,
+    "action": 1.490747216753574e-06,
+    "message": 6.776822837895047e-07
+   },
+   "live": {
+    "steps": 174,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 109,
+    "no_text_form": 0,
+    "would_be_suppressed": 85,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 164,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 21,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 0,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 300,
+    "action": 8.020274810949246e-07,
+    "message": 9.151021281850191e-07
+   },
+   "live": {
+    "steps": 300,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 149,
+    "no_text_form": 0,
+    "would_be_suppressed": 131,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 97,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 21,
+   "mode": "oracle_comm",
+   "conflict": "mech2",
+   "private_delay": 0,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 300,
+    "action": 1.1792279404065908e-06,
+    "message": 4.5393181635766666e-07
+   },
+   "live": {
+    "steps": 300,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 59,
+    "no_text_form": 0,
+    "would_be_suppressed": 38,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 300,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 24,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 0,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 400,
+    "action": 2.549285060937656e-06,
+    "message": 4.80061367214013e-07
+   },
+   "live": {
+    "steps": 400,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 353,
+    "no_text_form": 0,
+    "would_be_suppressed": 259,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 400,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 24,
+   "mode": "oracle_comm",
+   "conflict": "mech2",
+   "private_delay": 0,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 158,
+    "action": 9.327852001916881e-07,
+    "message": 2.1536299277258308e-07
+   },
+   "live": {
+    "steps": 158,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 10,
+    "no_text_form": 0,
+    "would_be_suppressed": 6,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 313,
+    "different_choices": 0
+   },
+   "ok": true
+  },
+  {
+   "level": 24,
+   "mode": "oracle_comm",
+   "conflict": "mech1",
+   "private_delay": 80,
+   "temperature": 1.0,
+   "replay": {
+    "steps": 400,
+    "action": 1.1872614356089883e-06,
+    "message": 8.94645382998327e-07
+   },
+   "live": {
+    "steps": 400,
+    "action": 0.0,
+    "message": 0.0,
+    "observation": 0.0,
+    "observation_outside_queue_and_dag": 0.0,
+    "messages_sent": 324,
+    "no_text_form": 0,
+    "would_be_suppressed": 236,
+    "greedy_action_not_safe": 0.0
+   },
+   "greedy": {
+    "steps": 400,
+    "different_choices": 0
+   },
+   "ok": true
+  }
+ ]
+}

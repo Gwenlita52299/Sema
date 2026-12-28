@@ -84,6 +84,8 @@ async def play(env: s5.LevelEnv, teachers: Path, family: str, mech: str, pairs: 
     """Branch win rates by the metric of the mechanism, and within the fixed horizon."""
     pol = tt.TeacherPolicy.from_checkpoint(weights_file(teachers, family, env.level), device="cpu")
     comm = family in s5.COMM
+    if comm and pol.metadata.get("protocol") != s5.PROTOCOL_STRICT:
+        raise ValueError(f"{family} of level {env.level} was trained with the messages of {pol.metadata.get('protocol')}, not of {s5.PROTOCOL_STRICT}")
     res = await s5.evaluate(env, pol.actor, comm, {mech: 2 * pairs}, SET_SEED0, float(pol.metadata.get("temperature", 0.0)),
                             protocol=s5.PROTOCOL_STRICT if comm else None, active_budget=budget, t_nom=t_nom, clear=family == s5.VIEW)
     return branch_wins(res[mech], mech), branch_wins([dict(r, active_win=r["win"]) for r in res[mech]], mech)

@@ -288,6 +288,7 @@ def audit_predictions_grounding(
                     steps,
                     sc,
                     task_info=rec.get("task_info"),
+                    conflict=rec.get("conflict"),
                 )
                 if vres.valid:
                     n_msgs_valid += 1

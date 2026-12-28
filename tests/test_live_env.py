@@ -19,6 +19,7 @@ import live_env as le  # noqa: E402
 import prompt_contract as pc  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
+import strict_v3 as sv  # noqa: E402
 
 try:
     import playwright  # noqa: F401
@@ -155,19 +156,22 @@ class SameAsTraining(unittest.TestCase):
             with self.subTest(**kw):
                 conflict = cs.build_conflict_scenario(lv, seed=3, **kw)
                 env = POOL.open(0, lv, 1000 + lv, conflict=conflict, jitter_px=jitter)
-                comm, q = gtd.TeacherComm(lv, se.load_sidecar(lv), conflict), sf.TaskQueue()
+                comm, q = gtd.TeacherComm(lv, se.load_sidecar(lv), conflict), sf.TaskQueue(level=lv)
+                comm.env = env
                 sent, seen, bodies = [[0, 0] for _ in range(n)], [], []
                 for t, a in enumerate(acts):
                     q.deliver(t)
                     rec = env.get_step_record()
                     seen.append([env.teacher_obs(r, t, comm.page_queue(q), dag) for r in le.ROLES])
                     # Every primitive with something to refer to: a request, its answers, its end; then the other way round.
-                    want = {3: ("fb", 2), 6: ("wg", 5), 12: ("wg", 3), 18: ("fb", 4), 24: ("wg", 1), 28: ("fb", 5), 33: ("wg", 4)}
+                    ask = 2 if kw["mechanism"] == "mech1" else 1       # a HOLD needs a button or a pulley, a NEED a gate in view
+                    want = {3: ("fb", ask), 6: ("wg", 5), 12: ("wg", 3), 18: ("fb", 4), 24: ("wg", ask), 28: ("fb", 5), 33: ("wg", 4)}         # (4 only if it has passed the gate)
                     if t in want:
                         role, cid = want[t]
-                        header, _info = comm.header(role, cid, rec, q)
+                        comm.step = t
+                        header, info = comm.header(role, cid, rec, q)
                         if header:
-                            q.send(role, header, t)
+                            q.send(role, header, t, about=info, at=env.bodies()["chars"][role])
                             sent[t][le.ROLES.index(role)] = cid
                     env.step(*a)
                     bodies.append(env._call(BODIES))
@@ -175,41 +179,16 @@ class SameAsTraining(unittest.TestCase):
                 env = POOL.open(0, lv, 1000 + lv)
                 ep = env._call("c => window.__semaBatchRollout(null, c)", {
                     "episodes": [{"seed": 0, "actions": acts, "commActions": sent, "jitter": jitter, "conflict": conflict.to_js_config()}],
-                    "maxSteps": 300, "obsVersion": 2, "comm": True, "obs": True, "dagNodes": dag})["episodes"][0]
+                    "maxSteps": 300, "obsVersion": 2, "comm": True, "obs": True, "dagNodes": dag, **sv.kernel_config(lv, sv.PROTOCOL)})["episodes"][0]
                 f32 = lambda b: np.frombuffer(base64.b64decode(b), "<f4").reshape(n, -1)  # noqa: E731
                 np.testing.assert_array_equal(np.float32(bodies), f32(ep["states"])[:, :8])
                 mine, theirs = np.float32(seen).reshape(2 * n, -1), f32(ep["obs"]).reshape(2 * n, -1)
                 np.testing.assert_array_equal(mine[:, :358], theirs[:, :358])
-                # Message targets come from mechanisms.js, which rounds to 0.1 px.
-                np.testing.assert_allclose(mine[:, 358:], theirs[:, 358:], atol=1e-4)
+                np.testing.assert_array_equal(mine[:, 358:], theirs[:, 358:])
 
-    def test_a_request_is_about_the_same_device_as_in_training(self):
-        """nearestGroupTarget(): group of every NEED sent along the reference, in the page and by TeacherComm."""
-        import batch_rollout as br
-        import gen_teacher_data as gtd
-
-        for lv in (5, 20):
-            for kw in ({"mechanism": "none"}, {"mechanism": "mech2", "theta": "A"}):
-                with self.subTest(level=lv, **kw):
-                    acts, conflict = REFS[str(lv)]["actions"][:100], cs.build_conflict_scenario(lv, seed=3, **kw)
-                    env, comm = POOL.open(0, lv, 1000 + lv, conflict=conflict), gtd.TeacherComm(lv, se.load_sidecar(lv), conflict)
-                    mine, sent = [], [[int(t % 12 == 0), int(t % 12 == 6)] for t in range(len(acts))]
-                    for t, a in enumerate(acts):
-                        for i, r in enumerate(le.ROLES):
-                            if sent[t][i]:
-                                near = comm._nearest_group(r, env.get_step_record())
-                                mine.append([t + 1, i, near[0] if near else -1])
-                        env.step(*a)
-                    env = POOL.open(0, lv, 1000 + lv)
-                    ep = env._call("c => window.__semaBatchRollout(null, c)", {
-                        "episodes": [{"seed": 0, "actions": acts, "commActions": sent, "conflict": conflict.to_js_config()}],
-                        "maxSteps": 300, "obsVersion": 2, "comm": True, "dagNodes": br.serialize_dag_nodes(lv)})["episodes"][0]
-                    theirs = [[t, who, g] for t, who, _cid, g in ep["messages"]]
-                    self.assertGreater(len(theirs), 8)
-                    self.assertEqual(theirs, [m for m in mine if m[0] < len(acts)][: len(theirs)])
-
-    def test_a_request_for_a_button_is_about_the_place_of_its_body(self):
-        """The recorder has no position for buttons. What the partner is told is the body's, as in training, not the map's."""
+    def test_a_request_tells_the_place_of_the_button_on_the_map(self):
+        """What the partner is told is the static place of the group's button, exactly as in the strict-v3 kernel, neither the
+        gate's nor the moving body's (that was the old protocol's). And the group is the one of the nearest gate."""
         import numpy as np
         import batch_rollout as br
         import gen_teacher_data as gtd
@@ -220,25 +199,26 @@ class SameAsTraining(unittest.TestCase):
             env, comm = POOL.open(0, lv, 1000 + lv, conflict=conflict), gtd.TeacherComm(lv, se.load_sidecar(lv), conflict)
             comm.env, acts, ask = env, REFS[str(lv)]["actions"][:120], None
             for t, a in enumerate(acts):
-                rec = env.get_step_record()
-                others = {(d["x"], d["y"]) for d in rec["mechanisms"]["devices"] if d.get("x") is not None}
-                ask = next(((t, i, near[1]) for i, r in enumerate(le.ROLES) if (near := comm._nearest_group(r, rec)) and near[1] not in others), None)
+                comm.step = t
+                ask = next(((t, i, may.need) for i, r in enumerate(le.ROLES)
+                            if (may := comm.legal(r, env.get_step_record(), sf.TaskQueue())).need), None)
                 if ask:
                     break
                 env.step(*a)
             if ask is None:
                 continue
             found += 1
-            t, who, place = ask
+            t, who, need = ask
             env = POOL.open(0, lv, 1000 + lv)
             ep = br.decode(env._call("c => window.__semaBatchRollout(null, c)", {
                 "episodes": [{"seed": 0, "actions": acts, "conflict": conflict.to_js_config(),
                               "commActions": [[int((k, i) == (t, who)) for i in range(2)] for k in range(len(acts))]}],
-                "maxSteps": 300, "obsVersion": 2, "comm": True, "obs": True, "dagNodes": br.serialize_dag_nodes(lv)})["episodes"][0], obs_dim=br.OBS_DIM_V2)
-            told = next(k for k in range(t, len(acts)) if ep["obs"][k][1 - who][365])
-            x, y = np.asarray(ep["states"])[told - 1, [4, 5] if who == 0 else [0, 1]]           # the partner, when it hears it
-            theirs = ep["obs"][told][1 - who][368] * 1248 + x, ep["obs"][told][1 - who][369] * 928 + y
-            np.testing.assert_allclose(place, theirs, atol=0.05)
+                "maxSteps": 300, "obsVersion": 2, "comm": True, "obs": True, **sv.kernel_config(lv, sv.PROTOCOL),
+                "dagNodes": br.serialize_dag_nodes(lv)})["episodes"][0], obs_dim=br.OBS_DIM_V2)
+            self.assertEqual(ep["messages"][0][:4], [t + 1, who, 1, need.group])
+            x, y = np.asarray(ep["states"])[t, [4, 5] if who == 0 else [0, 1]]                   # the partner, when it hears it
+            theirs = ep["obs"][t + 1][1 - who][368] * 1248 + x, ep["obs"][t + 1][1 - who][369] * 928 + y
+            np.testing.assert_allclose(comm.rules.trigger(need.group, (x, y)), theirs, atol=1e-3)
         self.assertGreater(found, 0)
 
     def test_restore_takes_back_what_the_fog_hid(self):
@@ -270,7 +250,7 @@ class SameAsTraining(unittest.TestCase):
         lv = 5
         torch.manual_seed(0)
         policy = tt.TeacherPolicy(tt.OracleCommGRUActor(), mode="oracle_comm_gru",
-                                  metadata={"horizon": 450})
+                                  metadata={"horizon": 450, "protocol": sv.PROTOCOL})
         with tempfile.TemporaryDirectory() as tmp:         # through the loader that DAgger, data generation and VoI use
             make = gtd.load_teacher(policy.save_checkpoint(Path(tmp) / "level_05.pt"), levels=(5,))
             policy.metadata["level"] = 5
@@ -298,7 +278,9 @@ class SameAsTraining(unittest.TestCase):
             _, comm, _ = policy.actor(obs)
         for t in range(10, 14):
             for i, r in enumerate(le.ROLES):
-                torch.testing.assert_close(torch.from_numpy(out[t, r].comm_logits), comm[i, t], atol=1e-5, rtol=0)
+                got = torch.from_numpy(out[t, r].comm_logits)
+                self.assertTrue(got[0] > -1e8)
+                torch.testing.assert_close(got[got > -1e8], comm[i, t][got > -1e8], atol=1e-5, rtol=0)      # the others are illegal
         end = env.carried
         self.assertTrue(env.restore_ring(3))               # to the state of step 10, before the teacher looked at it
         for t in range(10, 14):
@@ -391,7 +373,9 @@ class EntryPoints(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 ckpt = Path(tmp) / "teacher.pt"
-                tt.TeacherPolicy.from_v8_blob(br.random_weights_v2(0)).save_checkpoint(ckpt, export_blob=False)
+                policy = tt.TeacherPolicy.from_v8_blob(br.random_weights_v2(0))
+                policy.metadata["protocol"] = sv.PROTOCOL
+                policy.save_checkpoint(ckpt, export_blob=False)
                 out = Path(tmp) / "out"
                 args = ["--teacher-ckpt", str(ckpt), "--base-url", f"http://127.0.0.1:{srv.server_port}/v1", "--levels", "6",
                         "--pages", "1", "--max-episodes", "1", "--target-steps", "1", "--seed", "1", "--out", str(out)]

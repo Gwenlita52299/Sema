@@ -106,6 +106,7 @@ def apply_baseline_mode(sample: dict[str, Any], mode: str) -> dict[str, Any]:
     out["msg"] = None
     out["msg_tier"] = None
     out["comm_primitive"] = "NONE"
+    out["unlabelled_msg"] = out["unlabelled_reason"] = None  # without a channel, silence is right everywhere
     out["w_msg"] = float(out.get("w_action", 1.0))
     if "current" in out and isinstance(out["current"], dict):
         out["current"]["extra"] = ""
@@ -158,6 +159,8 @@ def _canonicalize_step(row: dict[str, Any], mode: str, require_ccg10: bool = Tru
         "is_counterfactual": bool(r.get("is_counterfactual", False)),
         "is_silent_negative": bool(r.get("is_silent_negative", False)),
         "negative_type": r.get("negative_type"),
+        "unlabelled_msg": r.get("unlabelled_msg"),
+        "unlabelled_reason": r.get("unlabelled_reason"),
         "repeat": int(r.get("repeat", 1)),
     }
 

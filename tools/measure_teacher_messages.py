@@ -1,8 +1,8 @@
 """Which messages do the Stage 0.5 teachers send, and do they survive on the way to Stage 1 and 2?
 
 Every oracle plays one greedy episode per level from the start, without conflict or jitter:
-  kernel      batch_rollout.js, where it was trained: messages by kind, and how many had no object. READY, ACK and RELEASE
-              refer to an open request; the kernel delivers them without one, the text protocol (sema_format) cannot say them.
+  kernel      batch_rollout.js under the old strict-v3, where it was trained: messages by kind, and how many had no object (READY, ACK
+              and RELEASE refer to an open request; under strict-v3 there must be none).
   silent      the same with the channel cut
   downstream  the game as gen_teacher_data, dagger_rewind and voi_offline play it (no safety mask, as in the kernel)
 
@@ -30,7 +30,9 @@ import conflict_scenarios as cs  # noqa: E402
 import gen_teacher_data as gtd  # noqa: E402
 import live_env as le  # noqa: E402
 import sema_format as sf  # noqa: E402
+import mech_validator as mv  # noqa: E402
 import sidecar_events as se  # noqa: E402
+import strict_v3 as sv  # noqa: E402
 import train_teacher as tt  # noqa: E402
 
 FAMILIES = ("oracle_comm", "oracle_comm_gru")
@@ -44,13 +46,13 @@ def git(*a: str) -> bytes:
 def kernel(env: le.LiveGameEnv, policy: tt.TeacherPolicy, limit: int, comm: bool) -> dict:
     w = base64.b64encode(np.asarray(policy.export_v8_weights(), "<f4").tobytes()).decode()
     ep = env._call("([w, c]) => window.__semaBatchRollout(w, c)", [w, {
-        "episodes": [{"seed": 0}], "maxSteps": limit, "greedy": True, "obsVersion": 2, "comm": comm, "obs": False,
+        "episodes": [{"seed": 0}], "maxSteps": limit, "greedy": True, "protocol": "strict-v3", "obsVersion": 2, "comm": comm, "obs": False,
         "dagNodes": br.serialize_dag_nodes(env.level)}])["episodes"][0]
     return {"outcome": ep["outcome"], "steps": ep["steps"], "messages": ep.get("messages") or []}
 
 
 def downstream(env: le.LiveGameEnv, policy: tt.TeacherPolicy, limit: int) -> dict:
-    conflict, q = cs.ConflictConfig(level=env.level), sf.TaskQueue()
+    conflict, q = cs.ConflictConfig(level=env.level), sf.TaskQueue(level=env.level, protocol=sv.OLD_PROTOCOL)
     comm = gtd.TeacherComm(env.level, se.load_sidecar(env.level), conflict)
     fn = gtd.make_teacher_policy_fn(policy, env.level, conflict_cfg=conflict, comm=comm, env=env, max_steps=limit, use_safety_mask=False)
     wanted = sent = 0
@@ -62,10 +64,10 @@ def downstream(env: le.LiveGameEnv, policy: tt.TeacherPolicy, limit: int) -> dic
             acts.append(out.action_id)
             if out.comm_id:
                 wanted += 1
-                header, _ = comm.header(r, out.comm_id, rec, q)
+                header, info = comm.header(r, out.comm_id, rec, q)
                 if header:
                     sent += 1
-                    q.send(r, header, t)
+                    q.send(r, header, t, about=info, at=mv._char_pos(rec, r))
         end = env.step(*acts)["mechanisms"]["terminal"]
         if end:
             break

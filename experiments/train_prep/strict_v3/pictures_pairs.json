@@ -1,0 +1,1014 @@
+{
+ "seed0": 6000000,
+ "failed": [],
+ "pictures": {
+  "1": [
+   {
+    "level": 1,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 10,
+    "where": []
+   },
+   {
+    "level": 1,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 10,
+    "where": []
+   },
+   {
+    "level": 1,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 10,
+    "where": []
+   },
+   {
+    "level": 1,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 10,
+    "where": []
+   }
+  ],
+  "2": [
+   {
+    "level": 2,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 8,
+    "where": []
+   },
+   {
+    "level": 2,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 8,
+    "where": []
+   },
+   {
+    "level": 2,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 11,
+    "picture_differs": 0,
+    "gems_differ": 9,
+    "where": []
+   },
+   {
+    "level": 2,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 11,
+    "picture_differs": 0,
+    "gems_differ": 9,
+    "where": []
+   }
+  ],
+  "4": [
+   {
+    "level": 4,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 3,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 4,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 3,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 4,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 3,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 4,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 3,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   }
+  ],
+  "3": [
+   {
+    "level": 3,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 11,
+    "where": []
+   },
+   {
+    "level": 3,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 11,
+    "where": []
+   },
+   {
+    "level": 3,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 11,
+    "where": []
+   },
+   {
+    "level": 3,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 11,
+    "where": []
+   }
+  ],
+  "5": [
+   {
+    "level": 5,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 5,
+    "picture_differs": 0,
+    "gems_differ": 2,
+    "where": []
+   },
+   {
+    "level": 5,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 5,
+    "picture_differs": 0,
+    "gems_differ": 2,
+    "where": []
+   },
+   {
+    "level": 5,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 2,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 5,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 2,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   }
+  ],
+  "6": [
+   {
+    "level": 6,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 10,
+    "where": []
+   },
+   {
+    "level": 6,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 10,
+    "where": []
+   },
+   {
+    "level": 6,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 10,
+    "where": []
+   },
+   {
+    "level": 6,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 10,
+    "where": []
+   }
+  ],
+  "7": [
+   {
+    "level": 7,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 7,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 7,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 7,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   }
+  ],
+  "8": [
+   {
+    "level": 8,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 8,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 8,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 2,
+    "where": []
+   },
+   {
+    "level": 8,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 2,
+    "where": []
+   }
+  ],
+  "9": [
+   {
+    "level": 9,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 9,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 9,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 11,
+    "where": []
+   },
+   {
+    "level": 9,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 11,
+    "where": []
+   }
+  ],
+  "11": [
+   {
+    "level": 11,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 11,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 11,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 11,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   }
+  ],
+  "12": [
+   {
+    "level": 12,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 8,
+    "same_observation": 8,
+    "picture_differs": 0,
+    "gems_differ": 7,
+    "where": []
+   },
+   {
+    "level": 12,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 8,
+    "same_observation": 8,
+    "picture_differs": 0,
+    "gems_differ": 7,
+    "where": []
+   },
+   {
+    "level": 12,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 8,
+    "same_observation": 8,
+    "picture_differs": 0,
+    "gems_differ": 7,
+    "where": []
+   },
+   {
+    "level": 12,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 8,
+    "same_observation": 8,
+    "picture_differs": 0,
+    "gems_differ": 7,
+    "where": []
+   }
+  ],
+  "15": [
+   {
+    "level": 15,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 11,
+    "picture_differs": 0,
+    "gems_differ": 3,
+    "where": []
+   },
+   {
+    "level": 15,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 11,
+    "picture_differs": 0,
+    "gems_differ": 3,
+    "where": []
+   },
+   {
+    "level": 15,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 4,
+    "picture_differs": 0,
+    "gems_differ": 2,
+    "where": []
+   },
+   {
+    "level": 15,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 4,
+    "picture_differs": 0,
+    "gems_differ": 2,
+    "where": []
+   }
+  ],
+  "16": [
+   {
+    "level": 16,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 8,
+    "where": []
+   },
+   {
+    "level": 16,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 8,
+    "where": []
+   },
+   {
+    "level": 16,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 11,
+    "picture_differs": 0,
+    "gems_differ": 8,
+    "where": []
+   },
+   {
+    "level": 16,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 11,
+    "picture_differs": 0,
+    "gems_differ": 8,
+    "where": []
+   }
+  ],
+  "17": [
+   {
+    "level": 17,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 10,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 17,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 10,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 17,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 17,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   }
+  ],
+  "19": [
+   {
+    "level": 19,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 8,
+    "where": []
+   },
+   {
+    "level": 19,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 8,
+    "where": []
+   },
+   {
+    "level": 19,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 8,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 19,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 8,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   }
+  ],
+  "20": [
+   {
+    "level": 20,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 4,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 20,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 4,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 20,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 5,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 20,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 5,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   }
+  ],
+  "21": [
+   {
+    "level": 21,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 4,
+    "picture_differs": 0,
+    "gems_differ": 1,
+    "where": []
+   },
+   {
+    "level": 21,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 4,
+    "picture_differs": 0,
+    "gems_differ": 1,
+    "where": []
+   },
+   {
+    "level": 21,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 9,
+    "picture_differs": 0,
+    "gems_differ": 7,
+    "where": []
+   },
+   {
+    "level": 21,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 9,
+    "picture_differs": 0,
+    "gems_differ": 7,
+    "where": []
+   }
+  ],
+  "23": [
+   {
+    "level": 23,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 23,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 23,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 23,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   }
+  ],
+  "24": [
+   {
+    "level": 24,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 24,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 24,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 11,
+    "where": []
+   },
+   {
+    "level": 24,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 11,
+    "where": []
+   }
+  ],
+  "26": [
+   {
+    "level": 26,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 11,
+    "where": []
+   },
+   {
+    "level": 26,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 11,
+    "where": []
+   },
+   {
+    "level": 26,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 11,
+    "where": []
+   },
+   {
+    "level": 26,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 11,
+    "where": []
+   }
+  ],
+  "27": [
+   {
+    "level": 27,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 6,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 27,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 6,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 27,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 27,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   }
+  ],
+  "28": [
+   {
+    "level": 28,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 11,
+    "where": []
+   },
+   {
+    "level": 28,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 11,
+    "where": []
+   },
+   {
+    "level": 28,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 9,
+    "where": []
+   },
+   {
+    "level": 28,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 9,
+    "where": []
+   }
+  ],
+  "30": [
+   {
+    "level": 30,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 9,
+    "picture_differs": 0,
+    "gems_differ": 8,
+    "where": []
+   },
+   {
+    "level": 30,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 9,
+    "picture_differs": 0,
+    "gems_differ": 8,
+    "where": []
+   },
+   {
+    "level": 30,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 11,
+    "where": []
+   },
+   {
+    "level": 30,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 11,
+    "where": []
+   }
+  ],
+  "31": [
+   {
+    "level": 31,
+    "ego": "fb",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 9,
+    "where": []
+   },
+   {
+    "level": 31,
+    "ego": "fb",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 9,
+    "where": []
+   },
+   {
+    "level": 31,
+    "ego": "wg",
+    "scenario": "mech1",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   },
+   {
+    "level": 31,
+    "ego": "wg",
+    "scenario": "mech2",
+    "looked": 12,
+    "same_observation": 12,
+    "picture_differs": 0,
+    "gems_differ": 0,
+    "where": []
+   }
+  ]
+ }
+}

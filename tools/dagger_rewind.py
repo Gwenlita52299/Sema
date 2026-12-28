@@ -503,7 +503,7 @@ class RecoverySegment:
     teacher_steps: int
     teacher_outcome: str       # "recovered" | "success" (both used) | "death" | "softlock" | "not_recovered"
     samples: list[dict[str, Any]]
-    invalid_msgs_suppressed: int
+    invalid_msgs_suppressed: int   # messages of the teacher that are no label, delivered or not
     # READY / RELEASE / ACK of the teacher that had no task to refer to and were not sent
     untasked_signals: int = 0
     reject_reasons: list[str] = field(default_factory=list)    # the first one is the one it is counted under
@@ -614,10 +614,8 @@ def run_teacher_takeover(
             if comm_prim != "NONE":
                 if comm_header_fn is not None:
                     raw_header, task_info = comm_header_fn(role, comm_id, rec, q, sidecar)
-                elif comm_prim in ("ACK", "READY", "RELEASE") and q.open:
-                    ref_id = q.task_to_ack(role) if comm_prim == "ACK" else max(q.open)
-                    raw_header = gtd.build_comm_header(comm_prim, task_ref=ref_id)
-                    task_info = {"open": True, "group": q.open[ref_id].get("group"), "from": q.open[ref_id]["from"]} if raw_header else None
+                elif comm_prim in ("ACK", "READY", "RELEASE"):
+                    raw_header, task_info = gtd.reference_header(q, role, comm_prim, sidecar)
 
             # Heard by the partner in training, but a text message has to name its task.
             untasked += int(comm_prim in ("READY", "RELEASE", "ACK") and not raw_header
@@ -629,24 +627,23 @@ def run_teacher_takeover(
                 tier = gtd.sample_msg_tier(rng)
                 proposed_msg = gtd.format_tiered_message(raw_header, tier, rng)
 
-            suppress, neg_type = gtd.should_suppress_message(
-                role, proposed_msg, rec,
-                open_tasks=q.open, sidecar=sidecar,
+            verdict = gtd.judge_message(
+                role, proposed_msg, rec, q,
+                conflict=conflict, sidecar=sidecar,
                 steps_so_far=steps_rec, emit_step=off, task_info=task_info,
             )
 
             final_msg: str | None = None
             final_tier: str | None = None
             final_prim = "NONE"
-            is_silent_neg = False
-            if suppress:
-                is_silent_neg = True
+            if verdict.msg:
+                q.send(role, verdict.msg, t_cur, about=task_info, at=pos)
+            if verdict.silent or verdict.unlabelled:
                 invalid_suppressed += 1
-            elif proposed_msg:
-                final_msg = proposed_msg
+            elif verdict.msg:
+                final_msg = verdict.msg
                 final_tier = tier
                 final_prim = comm_prim
-                q.send(role, final_msg, t_cur)
 
             extra = q.view(role, t_cur)
             sample = gtd.build_sft_sample(
@@ -669,8 +666,10 @@ def run_teacher_takeover(
                 conflict=conflict,
                 key=True,
                 response=bool(extra),
-                is_silent_negative=is_silent_neg,
-                negative_type=neg_type,
+                is_silent_negative=bool(verdict.silent),
+                negative_type=verdict.silent,
+                unlabelled_msg=verdict.msg if verdict.unlabelled else None,
+                unlabelled_reason=verdict.unlabelled,
                 mech_validated=True,
                 source=f"stage2_dagger_r{cfg.round_idx}",
                 extra_meta={
@@ -692,7 +691,7 @@ def run_teacher_takeover(
                 "extra": extra,
                 "action": sample["action"],
                 "ccg10_id": c_star,
-                "msg": final_msg,
+                "msg": verdict.msg,
                 "cot": cot,
             })
 
@@ -726,15 +725,12 @@ def run_teacher_takeover(
     for sample_idx, sender, msg_text, task_info, emit_off in pending_validations:
         vres = mv.validate_message(
             msg_text, sender, emit_off, steps_rec, sidecar,
-            task_info=task_info, horizon=len(steps_rec) - emit_off,
+            task_info=task_info, horizon=len(steps_rec) - emit_off, conflict=conflict,
         )
         if not vres.valid:
-            # Strip invalid message -> turn into verified silent negative
-            samples[sample_idx]["msg"] = None
-            samples[sample_idx]["msg_tier"] = None
-            samples[sample_idx]["comm_primitive"] = "NONE"
-            samples[sample_idx]["is_silent_negative"] = True
-            samples[sample_idx]["negative_type"] = f"mech_invalid:{vres.reason}"
+            # It was said and the partner heard it, so silence is no label here either.
+            samples[sample_idx].update(msg=None, msg_tier=None, comm_primitive="NONE", unlabelled_msg=msg_text,
+                                       unlabelled_reason=f"mech_invalid:{vres.reason}")
             invalid_suppressed += 1
 
     kept_samples = samples if teacher_outcome in USABLE_OUTCOMES else []
@@ -794,7 +790,7 @@ def run_dagger_episode(
         dag_dist_fn=dag_dist_fn, corridor_off=corridor_reference(env.level, conflict) is not None,
         private_delay={r: conflict.effective_private_delay(r) for r in ("fb", "wg")} if conflict is not None else None,
     )
-    q = sf.TaskQueue()
+    q = sf.TaskQueue(level=env.level)
     hist_by_role: dict[str, list[dict[str, Any]]] = {"fb": [], "wg": []}
     segments: list[RecoverySegment] = []
     outcome = "timeout"
@@ -824,7 +820,7 @@ def run_dagger_episode(
             actions[role] = int(aid)
             emitted[role] = msg
             if msg:
-                q.send(role, msg, t)
+                q.send(role, msg, t, at=mv._char_pos(rec, role))
             hist_by_role[role].append({
                 "t": t,
                 "global_image": g_path,

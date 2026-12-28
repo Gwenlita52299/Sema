@@ -45,6 +45,7 @@ import eval_sema as ev  # noqa: E402
 import prompt_contract as pc  # noqa: E402
 import rl_grpo as rg  # noqa: E402
 import sema_format as sf  # noqa: E402
+import mech_validator as mv  # noqa: E402
 import sidecar_events as se  # noqa: E402
 import voi_estimator as voi  # noqa: E402
 
@@ -1434,7 +1435,7 @@ def _critic_data_of_eval(ep: dict, oc: rg.EpisodeOutcome, sidecar: dict, state_e
     steps = ep.get("steps_log") or []
     start = next((i for i, x in enumerate(steps) if x.get("replay") is not True), len(steps))
     t_max = max(1, int(ep.get("cap") or sidecar.get("step_cap") or 300))
-    q, recent, states, actions = sf.TaskQueue(), {"fb": {}, "wg": {}}, [], []
+    q, recent, states, actions = sf.TaskQueue(level=int(ep["level"])), {"fb": {}, "wg": {}}, [], []
     for x in steps:
         t = int(x["t"])
         q.deliver(t)
@@ -1447,7 +1448,7 @@ def _critic_data_of_eval(ep: dict, oc: rg.EpisodeOutcome, sidecar: dict, state_e
             recent[r]["last_action_id"] = ccg10.parse_ccg10_id(rr.get("action") or "") or 0
             if rr.get("msg"):
                 recent[r]["last_msg"] = rr["msg"]
-                q.send(r, rr["msg"], t)
+                q.send(r, rr["msg"], t, at=mv._char_pos({"mechanisms": x.get("mech") or x.get("mechanisms")}, r) or mv._char_pos({"mechanisms": {"chars": x.get("pos")}}, r))
     if states:
         states.append(states[-1])                          # the state after the last step is not recorded
     rewards = [-0.01] * len(actions)

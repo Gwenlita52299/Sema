@@ -281,6 +281,8 @@ def chunk_windows(chunk: dict[str, Any], height: int = 0, crop: bool = False, du
     system = {"role": "system", "content": sf.system_prompt(chunk["role"], int(chunk["level"]), use_comm, style=style, equal_compute=use_eq)}
     turns = [*(chunk.get("prefix_steps") or []), *chunk["steps"]]
     texts = [sf.assistant_text(st["action"], st.get("msg"), st.get("cot")) for st in turns]
+    # As a turn of the past, a step shows what was really said there, also if that is no label.
+    past = [sf.assistant_text(st["action"], st.get("msg") or st.get("unlabelled_msg"), st.get("cot")) for st in turns]
     users = [{"role": "user", "content": _dual_user_content(st, height, use_mirror, crop, dual_scale=use_dual)} for st in turns]
     window, n_prefix = int(chunk.get("history_window", 1)), len(turns) - len(chunk["steps"])
 
@@ -288,7 +290,7 @@ def chunk_windows(chunk: dict[str, Any], height: int = 0, crop: bool = False, du
     for i in range(n_prefix, len(turns)):
         msgs = [system]
         for j in range(max(0, i - window), i + 1):
-            msgs += [users[j], {"role": "assistant", "content": texts[j]}]
+            msgs += [users[j], {"role": "assistant", "content": texts[j] if j == i else past[j]}]
         st = turns[i]
         out.append((msgs, {
             "target": texts[i],
@@ -299,6 +301,7 @@ def chunk_windows(chunk: dict[str, Any], height: int = 0, crop: bool = False, du
             "has_cot": bool(st.get("cot")),
             "key": bool(st.get("key", False)),
             "is_silent_negative": bool(st.get("is_silent_negative", False)),
+            "msg_unlabelled": bool(st.get("unlabelled_msg")),
             "ccg10_id": st.get("ccg10_id"),
         }))
     return out
@@ -398,8 +401,11 @@ class Labeller:
         msg_tier: str | None = None,
         has_msg: bool = False,
         is_silent_negative: bool = False,
+        msg_unlabelled: bool = False,
     ) -> dict[str, Any]:
-        """Compute per-token weights, action masks, and active decision positions for one assistant turn."""
+        """Compute per-token weights, action masks, and active decision positions for one assistant turn.
+
+        `msg_unlabelled`: whether to speak is no label here, so the tokens that end the reasoning without a <msg> weigh nothing."""
         pref = [len(self.tok.decode(tgt[:j], skip_special_tokens=False)) for j in range(len(tgt) + 1)]
         text = self.tok.decode(tgt, skip_special_tokens=False)
         if not text.startswith(target):
@@ -431,6 +437,14 @@ class Labeller:
                  else (max(w_cot, w_action) if (te >= 0 and pref[j + 1] > te) else w_cot))
                 for j in range(a)
             ] + [w_action] * (len(tgt) - a)
+
+        if msg_unlabelled:
+            if te < 0 or "<msg>" in text[:a_char]:
+                raise ValueError("an unlabelled message needs a turn with reasoning and without <msg>")
+            said = len(text[:te].rstrip())                 # the end of the CoT, or of <think>
+            for j in range(a):
+                if pref[j] >= said and pref[j] < te + len(THINK_END):
+                    weights[j] = 0.0
 
         semi = text.find(";", a_char, e_char)
         slots_start = (semi + 1) if semi >= 0 else (a_char + len(ACTION_START))
@@ -492,6 +506,7 @@ class Labeller:
         msg_tier: str | None = None,
         has_msg: bool = False,
         is_silent_negative: bool = False,
+        msg_unlabelled: bool = False,
     ) -> dict[str, Any]:
         start = find_last(ids, self.tag)
         if start < 0:
@@ -506,6 +521,7 @@ class Labeller:
             msg_tier=msg_tier,
             has_msg=has_msg,
             is_silent_negative=is_silent_negative,
+            msg_unlabelled=msg_unlabelled,
         )
         res["t0"] = t0
         return res
@@ -521,7 +537,8 @@ class Labeller:
         wc = (max(wa, 1.0 if spec.get("key") else 0.0) * float(cot_weight)) \
             if (cot_weight is not None and spec.get("has_cot")) else None
         span = self.label_span(ids[t0:t1], spec["target"], float(spec["w_msg"]), wa, w_cot=wc, msg_tier=spec.get("msg_tier"),
-                               has_msg=bool(spec.get("has_msg")), is_silent_negative=bool(spec.get("is_silent_negative")))
+                               has_msg=bool(spec.get("has_msg")), is_silent_negative=bool(spec.get("is_silent_negative")),
+                               msg_unlabelled=bool(spec.get("msg_unlabelled")))
         return {**span, "t0": t0, "t1": t1, "target_ids": ids[t0:t1]}
 
 
@@ -566,6 +583,7 @@ class SFTDataset:
             msg_tier=s.get("msg_tier"),
             has_msg=bool(s.get("msg")),
             is_silent_negative=bool(s.get("is_silent_negative")),
+            msg_unlabelled=bool(s.get("unlabelled_msg")),
         )
         n_t = len(ids) - lab["t0"]
         item = {k: v for k, v in enc.items()}
@@ -858,7 +876,8 @@ def audit_packed(ds: "PackedTrajectoryDataset", i: int) -> dict[str, int]:
     for k, r in enumerate(all_ids):                        # every window holds its own turns, and none from before them
         text = tok.decode(r, skip_special_tokens=False)
         said = [t.split("<|im_end|>")[0] for t in text.split(ASSISTANT_TAG)[1:]]
-        want = [sf.assistant_text(st["action"], st.get("msg"), st.get("cot")) for st in turns[n_prefix + k + 1 - seen[k]:n_prefix + k + 1]]
+        want = [sf.assistant_text(st["action"], st.get("msg") or (st.get("unlabelled_msg") if st is not ch["steps"][k] else None), st.get("cot"))
+                for st in turns[n_prefix + k + 1 - seen[k]:n_prefix + k + 1]]
         need(said == want, f"t={ch['steps'][k]['t']}: the window shows other turns")
 
     rows, pos, tgt, mask = (item[k].tolist() for k in ("packed_rows", "packed_positions", "target_ids", "mask_ids"))
@@ -878,6 +897,7 @@ def audit_packed(ds: "PackedTrajectoryDataset", i: int) -> dict[str, int]:
              f"t={st['t']}: action {text!r}")
         need((sf.extract_msg(text) or None) == (st.get("msg") or None), f"t={st['t']}: message")
         end = tgt[a:b].index(ds.lab.think_end_id) + 1
+        need(bool(item["target_w"][a + end - 1] == 0) or not st.get("unlabelled_msg"), f"t={st['t']}: silence is trained where the teacher spoke")
         masked = [bool(c) for c in cands[a:b]]
         need(not any(masked[:end]) and masked[end], f"t={st['t']}: mask does not start after </think>")
         n_choice = sum(len(c) > 1 for c in cands[a:b])

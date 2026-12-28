@@ -22,6 +22,7 @@ import live_env as le  # noqa: E402
 import route_plan as rp  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
+import strict_v3 as sv  # noqa: E402
 import train_teacher as tt  # noqa: E402
 import voi_estimator as ve  # noqa: E402
 
@@ -362,7 +363,7 @@ def teacher(mode, seed=0, **meta):
 
 def save(root, fam, level, best, *, seed=0, done=True, mode=None, **meta):
     p = root / fam / f"level_{level:02d}.pt"
-    teacher(mode or fam, seed, level=level, family=fam, horizon=300 + level, temperature=0.5, **{"comm": True, **meta}).save_checkpoint(p, export_blob=False)
+    teacher(mode or fam, seed, level=level, family=fam, horizon=300 + level, temperature=0.5, **{"comm": True, "protocol": sv.PROTOCOL, **meta}).save_checkpoint(p, export_blob=False)
     p.with_suffix(".json").write_text(json.dumps({"best": best}))
     if done:
         p.with_suffix(".done").write_text("{}")
@@ -423,6 +424,11 @@ class ObsEnv:
     def safety_mask(self, _role):
         return [True] * 10
 
+    def bodies(self):
+        level = sv.level_of(self.level)
+        gate = sv.gates_at(level)[0][1]
+        return {"chars": {"fb": gate, "wg": gate}, "devices": [xy for *_, xy in level.devices]}
+
     def obs(self, role, path):
         return np.random.default_rng([le.ROLES.index(role), *path, 77]).normal(size=br.OBS_DIM_V2).astype(np.float32)
 
@@ -448,7 +454,9 @@ def test_hidden_state_follows_rewinds_forks_and_repeated_questions():
         out = ask(role, env.rec, q, len(env.path))
         if out is not None:
             np.testing.assert_array_equal(out.action_logits, from_scratch(policy, env, role, env.path).action_logits)
-            np.testing.assert_array_equal(out.comm_logits, from_scratch(policy, env, role, env.path).comm_logits)
+            legal = out.comm_logits > -1e8                 # nobody has asked for anything: only NONE and NEED
+            assert legal.tolist() == [True, True, False, False, False, False]
+            np.testing.assert_array_equal(out.comm_logits[legal], from_scratch(policy, env, role, env.path).comm_logits[legal])
 
     for a in range(6):
         [check(r) for r in le.ROLES]
@@ -480,24 +488,27 @@ def test_hidden_state_follows_rewinds_forks_and_repeated_questions():
         gtd.make_teacher_policy_fn(policy, 5)
 
 
-def test_the_same_message_again_and_the_same_task_twice_are_as_in_the_kernel():
-    comm, q = gtd.TeacherComm(5, SIDE), sf.TaskQueue()
-    r = rec(fb=(430.0, 330.0))
-    r["mechanisms"]["devices"] = [{"g": d.get("group"), "x": d["x"], "y": d["y"], **({"trig": 1} if d["role"] == "trigger" else {})}
-                                  for d in SIDE["devices"]]
-    # Fireboy stands next to a lever of the same group; what is in the way is the gate.
-    group, xy = comm._nearest_group("fb", r)
-    assert xy in {(d["x"], d["y"]) for d in SIDE["devices"] if d["role"] == "receiver" and d["group"] == group}
+def test_one_request_at_a_time_and_ten_steps_between_two_about_the_same_thing():
+    """strict-v3. (Before, a teacher could ask again every 10 steps while its request was open, and the text queue filled up.)"""
+    comm, q = gtd.TeacherComm(5, SIDE), sf.TaskQueue(level=5)
+    r, beyond = rec(fb=(430.0, 330.0)), rec(fb=(640.0, 433.0))
     said = []
     for t in range(25):
         q.deliver(t)
         comm.step = t
-        h, _ = comm.header("fb", 1, r, q)
+        if t == 4:
+            assert comm.header("fb", 4, r, q) == (None, None)            # not yet past the gate, at (576, 433)
+            h, info = comm.header("fb", 4, beyond, q)
+            assert (h, info["group"], info["origin_pos"], info["from"]) == ("RELEASE #1", 0, (430.0, 330.0), "fb")
+            q.send("fb", h, t, about=info, at=(640.0, 433.0))
+            continue
+        h, info = comm.header("fb", 1, r, q)
         if h:
-            q.send("fb", h, t)
+            assert info["xy"] == comm.rules.trigger(info["group"])       # the lever, not the gate in the way
+            assert h.split()[2] != "lever"
+            q.send("fb", h, t, about=info, at=(430.0, 330.0))
             said.append(t)
-    assert said == [0, 10, 20]
-    assert len(q.open) == 3 and len(comm.page_queue(q)["open"]) == 1
+    assert said == [0, 10] and list(q.open) == [2] and len(comm.page_queue(q)["open"]) == 1
 
 
 @pytest.mark.skipif(NO_GAME is not None, reason=str(NO_GAME))
@@ -507,7 +518,7 @@ def test_production_path_is_the_training_kernel():
     with le.LivePool(1) as pool:
         for mode in ("oracle_comm", "oracle_comm_gru"):
             p = teacher(mode, seed=3, horizon=420, temperature=0.5)
-            res = cp.compare(pool, 0, p, 5, cp.scenarios(5)[mode == "oracle_comm_gru"], steps=60)
+            res = cp.compare(pool, 0, p, 5, cp.scenarios(5)[{"oracle_comm": 0, "oracle_comm_gru": 2}[mode]], steps=60)
             assert res["ok"], res
             assert res["live"]["messages_sent"] > 0
 

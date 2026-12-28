@@ -401,8 +401,8 @@ def mech_validator_audit(
                 msg_q = (raw_steps[t_enq].get(sender_q) or {}).get("msg")
             group = q.get("group")
             zone = q.get("zone")
-            origin_pos = None
-            if 0 <= t_enq < len(norm_steps) and sender_q in ROLES:
+            origin_pos = q.get("sent_from")
+            if origin_pos is None and 0 <= t_enq < len(norm_steps) and sender_q in ROLES:
                 origin_pos = mv._char_pos(norm_steps[t_enq], sender_q)
             task_contexts[n] = mv.task_context(msg_q, sc, origin_pos, group=group, zone=zone, asker=sender_q)
 
@@ -426,7 +426,7 @@ def mech_validator_audit(
             if parsed and "ref" in parsed:
                 tinfo = task_contexts.get(int(parsed["ref"]))
             res = mv.validate_message(
-                msg, r, idx, norm_steps, sc, task_info=tinfo, horizon=horizon,
+                msg, r, idx, norm_steps, sc, task_info=tinfo, horizon=horizon, conflict=ep.get("conflict"),
             )
             mtype = res.msg_type or "MALFORMED"
             per_type[mtype] += 1

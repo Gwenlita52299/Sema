@@ -1,0 +1,599 @@
+{
+ "oracle_comm": {
+  "1": {
+   "none": {
+    "games": 64,
+    "win": 0.9375,
+    "win_cut": 0.34375,
+    "requests": 277,
+    "released_of_requests": 0.982,
+    "expired": 2,
+    "expired_of_requests": 0.007,
+    "msgs_per_game": 11.91,
+    "repeat_rate": 0.56,
+    "kinds": {
+     "NEED": 277,
+     "READY": 69,
+     "RELEASE": 272,
+     "ACK": 144
+    },
+    "release_crossed": 1.0,
+    "release_by_request": {
+     "NEED": [
+      272,
+      272
+     ]
+    },
+    "reasons": {
+     "ok": 272
+    },
+    "open_to_release": {
+     "n": 272,
+     "p10": 2.0,
+     "median": 2.0,
+     "p90": 18.900000000000006,
+     "share_le_10": 0.849,
+     "share_le_20": 0.967
+    },
+    "release_to_same_request": {
+     "n": 162,
+     "p10": 2.1000000000000014,
+     "median": 8.0,
+     "p90": 14.0,
+     "share_le_10": 0.809,
+     "share_le_20": 0.969
+    },
+    "releases_followed_by_same_request": 0.596,
+    "open_at_the_end": 3
+   },
+   "mech1": {
+    "games": 128,
+    "win": 0.875,
+    "win_cut": 0.0859375,
+    "requests": 538,
+    "released_of_requests": 0.775,
+    "expired": 91,
+    "expired_of_requests": 0.169,
+    "msgs_per_game": 13.79,
+    "repeat_rate": 0.39,
+    "kinds": {
+     "HOLD": 382,
+     "ACK": 409,
+     "READY": 401,
+     "RELEASE": 417,
+     "NEED": 156
+    },
+    "release_crossed": 1.0,
+    "release_by_request": {
+     "HOLD": [
+      264,
+      264
+     ],
+     "NEED": [
+      153,
+      153
+     ]
+    },
+    "reasons": {
+     "ok": 417
+    },
+    "open_to_release": {
+     "n": 417,
+     "p10": 2.0,
+     "median": 46.0,
+     "p90": 95.0,
+     "share_le_10": 0.329,
+     "share_le_20": 0.379
+    },
+    "release_to_same_request": {
+     "n": 193,
+     "p10": 1.0,
+     "median": 4.0,
+     "p90": 14.0,
+     "share_le_10": 0.834,
+     "share_le_20": 0.984
+    },
+    "releases_followed_by_same_request": 0.463,
+    "open_at_the_end": 30
+   },
+   "mech2": {
+    "games": 128,
+    "win": 0.90625,
+    "win_cut": 0.28125,
+    "requests": 438,
+    "released_of_requests": 0.731,
+    "expired": 115,
+    "expired_of_requests": 0.263,
+    "msgs_per_game": 8.88,
+    "repeat_rate": 0.257,
+    "kinds": {
+     "NEED": 421,
+     "READY": 207,
+     "ACK": 172,
+     "RELEASE": 320,
+     "HOLD": 17
+    },
+    "release_crossed": 1.0,
+    "release_by_request": {
+     "NEED": [
+      303,
+      303
+     ],
+     "HOLD": [
+      17,
+      17
+     ]
+    },
+    "reasons": {
+     "ok": 320
+    },
+    "open_to_release": {
+     "n": 320,
+     "p10": 2.0,
+     "median": 3.0,
+     "p90": 28.100000000000023,
+     "share_le_10": 0.819,
+     "share_le_20": 0.875
+    },
+    "release_to_same_request": {
+     "n": 141,
+     "p10": 3.0,
+     "median": 7.0,
+     "p90": 13.0,
+     "share_le_10": 0.816,
+     "share_le_20": 1.0
+    },
+    "releases_followed_by_same_request": 0.441,
+    "open_at_the_end": 3
+   }
+  },
+  "4": {
+   "none": {
+    "games": 64,
+    "win": 0.953125,
+    "win_cut": 0.96875,
+    "requests": 189,
+    "released_of_requests": 0.984,
+    "expired": 2,
+    "expired_of_requests": 0.011,
+    "msgs_per_game": 11.67,
+    "repeat_rate": 0.578,
+    "kinds": {
+     "HOLD": 126,
+     "READY": 189,
+     "ACK": 183,
+     "RELEASE": 186,
+     "NEED": 63
+    },
+    "release_crossed": 1.0,
+    "release_by_request": {
+     "HOLD": [
+      126,
+      126
+     ],
+     "NEED": [
+      60,
+      60
+     ]
+    },
+    "reasons": {
+     "ok": 186
+    },
+    "open_to_release": {
+     "n": 186,
+     "p10": 4.0,
+     "median": 15.0,
+     "p90": 33.0,
+     "share_le_10": 0.435,
+     "share_le_20": 0.801
+    },
+    "release_to_same_request": {
+     "n": 123,
+     "p10": 1.0,
+     "median": 1.0,
+     "p90": 6.0,
+     "share_le_10": 1.0,
+     "share_le_20": 1.0
+    },
+    "releases_followed_by_same_request": 0.661,
+    "open_at_the_end": 1
+   },
+   "mech1": {
+    "games": 128,
+    "win": 0.84375,
+    "win_cut": 0.3515625,
+    "requests": 633,
+    "released_of_requests": 0.439,
+    "expired": 118,
+    "expired_of_requests": 0.186,
+    "msgs_per_game": 15.73,
+    "repeat_rate": 0.374,
+    "kinds": {
+     "HOLD": 577,
+     "ACK": 490,
+     "READY": 612,
+     "RELEASE": 278,
+     "NEED": 56
+    },
+    "release_crossed": 1.0,
+    "release_by_request": {
+     "HOLD": [
+      240,
+      240
+     ],
+     "NEED": [
+      38,
+      38
+     ]
+    },
+    "reasons": {
+     "ok": 278
+    },
+    "open_to_release": {
+     "n": 278,
+     "p10": 3.0,
+     "median": 19.5,
+     "p90": 45.0,
+     "share_le_10": 0.414,
+     "share_le_20": 0.507
+    },
+    "release_to_same_request": {
+     "n": 168,
+     "p10": 1.0,
+     "median": 1.0,
+     "p90": 2.0,
+     "share_le_10": 0.952,
+     "share_le_20": 0.964
+    },
+    "releases_followed_by_same_request": 0.604,
+    "open_at_the_end": 237
+   },
+   "mech2": {
+    "games": 128,
+    "win": 0.8515625,
+    "win_cut": 0.65625,
+    "requests": 450,
+    "released_of_requests": 0.913,
+    "expired": 2,
+    "expired_of_requests": 0.004,
+    "msgs_per_game": 12.5,
+    "repeat_rate": 0.403,
+    "kinds": {
+     "HOLD": 230,
+     "READY": 449,
+     "ACK": 290,
+     "RELEASE": 411,
+     "NEED": 220
+    },
+    "release_crossed": 1.0,
+    "release_by_request": {
+     "HOLD": [
+      230,
+      230
+     ],
+     "NEED": [
+      181,
+      181
+     ]
+    },
+    "reasons": {
+     "ok": 411
+    },
+    "open_to_release": {
+     "n": 411,
+     "p10": 3.0,
+     "median": 6.0,
+     "p90": 24.0,
+     "share_le_10": 0.557,
+     "share_le_20": 0.864
+    },
+    "release_to_same_request": {
+     "n": 206,
+     "p10": 1.0,
+     "median": 1.0,
+     "p90": 6.0,
+     "share_le_10": 0.947,
+     "share_le_20": 1.0
+    },
+    "releases_followed_by_same_request": 0.501,
+    "open_at_the_end": 37
+   }
+  }
+ },
+ "oracle_comm_gru": {
+  "1": {
+   "none": {
+    "games": 64,
+    "win": 0.953125,
+    "win_cut": 0.9375,
+    "requests": 199,
+    "released_of_requests": 0.327,
+    "expired": 120,
+    "expired_of_requests": 0.603,
+    "msgs_per_game": 9.8,
+    "repeat_rate": 0.108,
+    "kinds": {
+     "NEED": 197,
+     "ACK": 188,
+     "READY": 175,
+     "RELEASE": 65,
+     "HOLD": 2
+    },
+    "release_crossed": 1.0,
+    "release_by_request": {
+     "NEED": [
+      64,
+      64
+     ],
+     "HOLD": [
+      1,
+      1
+     ]
+    },
+    "reasons": {
+     "ok": 65
+    },
+    "open_to_release": {
+     "n": 65,
+     "p10": 4.0,
+     "median": 6.0,
+     "p90": 13.0,
+     "share_le_10": 0.785,
+     "share_le_20": 0.938
+    },
+    "release_to_same_request": {
+     "n": 33,
+     "p10": 1.0,
+     "median": 5.0,
+     "p90": 6.0,
+     "share_le_10": 1.0,
+     "share_le_20": 1.0
+    },
+    "releases_followed_by_same_request": 0.508,
+    "open_at_the_end": 14
+   },
+   "mech1": {
+    "games": 128,
+    "win": 0.9296875,
+    "win_cut": 0.8671875,
+    "requests": 729,
+    "released_of_requests": 0.575,
+    "expired": 253,
+    "expired_of_requests": 0.347,
+    "msgs_per_game": 19.51,
+    "repeat_rate": 0.498,
+    "kinds": {
+     "HOLD": 462,
+     "READY": 655,
+     "ACK": 694,
+     "RELEASE": 419,
+     "NEED": 267
+    },
+    "release_crossed": 1.0,
+    "release_by_request": {
+     "HOLD": [
+      354,
+      354
+     ],
+     "NEED": [
+      65,
+      65
+     ]
+    },
+    "reasons": {
+     "ok": 419
+    },
+    "open_to_release": {
+     "n": 419,
+     "p10": 8.0,
+     "median": 43.0,
+     "p90": 107.19999999999999,
+     "share_le_10": 0.117,
+     "share_le_20": 0.332
+    },
+    "release_to_same_request": {
+     "n": 381,
+     "p10": 1.0,
+     "median": 1.0,
+     "p90": 13.0,
+     "share_le_10": 0.892,
+     "share_le_20": 0.982
+    },
+    "releases_followed_by_same_request": 0.909,
+    "open_at_the_end": 57
+   },
+   "mech2": {
+    "games": 128,
+    "win": 0.953125,
+    "win_cut": 0.984375,
+    "requests": 352,
+    "released_of_requests": 0.239,
+    "expired": 253,
+    "expired_of_requests": 0.719,
+    "msgs_per_game": 8.58,
+    "repeat_rate": 0.08,
+    "kinds": {
+     "NEED": 350,
+     "READY": 313,
+     "ACK": 349,
+     "RELEASE": 84,
+     "HOLD": 2
+    },
+    "release_crossed": 1.0,
+    "release_by_request": {
+     "NEED": [
+      83,
+      83
+     ],
+     "HOLD": [
+      1,
+      1
+     ]
+    },
+    "reasons": {
+     "ok": 84
+    },
+    "open_to_release": {
+     "n": 84,
+     "p10": 4.0,
+     "median": 6.0,
+     "p90": 32.400000000000006,
+     "share_le_10": 0.643,
+     "share_le_20": 0.81
+    },
+    "release_to_same_request": {
+     "n": 40,
+     "p10": 1.0,
+     "median": 6.0,
+     "p90": 6.0,
+     "share_le_10": 1.0,
+     "share_le_20": 1.0
+    },
+    "releases_followed_by_same_request": 0.476,
+    "open_at_the_end": 15
+   }
+  },
+  "4": {
+   "none": {
+    "games": 64,
+    "win": 1.0,
+    "win_cut": 0.96875,
+    "requests": 195,
+    "released_of_requests": 0.677,
+    "expired": 0,
+    "expired_of_requests": 0.0,
+    "msgs_per_game": 8.45,
+    "repeat_rate": 0.392,
+    "kinds": {
+     "NEED": 195,
+     "READY": 130,
+     "ACK": 84,
+     "RELEASE": 132
+    },
+    "release_crossed": 1.0,
+    "release_by_request": {
+     "NEED": [
+      132,
+      132
+     ]
+    },
+    "reasons": {
+     "ok": 132
+    },
+    "open_to_release": {
+     "n": 132,
+     "p10": 3.1000000000000014,
+     "median": 19.5,
+     "p90": 31.0,
+     "share_le_10": 0.447,
+     "share_le_20": 0.508
+    },
+    "release_to_same_request": {
+     "n": 67,
+     "p10": 1.0,
+     "median": 2.0,
+     "p90": 2.0,
+     "share_le_10": 1.0,
+     "share_le_20": 1.0
+    },
+    "releases_followed_by_same_request": 0.508,
+    "open_at_the_end": 63
+   },
+   "mech1": {
+    "games": 128,
+    "win": 0.96875,
+    "win_cut": 0.5625,
+    "requests": 657,
+    "released_of_requests": 0.493,
+    "expired": 111,
+    "expired_of_requests": 0.169,
+    "msgs_per_game": 15.55,
+    "repeat_rate": 0.292,
+    "kinds": {
+     "HOLD": 464,
+     "READY": 568,
+     "ACK": 441,
+     "RELEASE": 324,
+     "NEED": 193
+    },
+    "release_crossed": 1.0,
+    "release_by_request": {
+     "HOLD": [
+      213,
+      213
+     ],
+     "NEED": [
+      111,
+      111
+     ]
+    },
+    "reasons": {
+     "ok": 324
+    },
+    "open_to_release": {
+     "n": 324,
+     "p10": 4.0,
+     "median": 36.0,
+     "p90": 60.0,
+     "share_le_10": 0.321,
+     "share_le_20": 0.404
+    },
+    "release_to_same_request": {
+     "n": 174,
+     "p10": 1.0,
+     "median": 2.0,
+     "p90": 3.0,
+     "share_le_10": 0.983,
+     "share_le_20": 0.994
+    },
+    "releases_followed_by_same_request": 0.537,
+    "open_at_the_end": 222
+   },
+   "mech2": {
+    "games": 128,
+    "win": 0.8984375,
+    "win_cut": 0.8828125,
+    "requests": 474,
+    "released_of_requests": 0.766,
+    "expired": 0,
+    "expired_of_requests": 0.0,
+    "msgs_per_game": 9.79,
+    "repeat_rate": 0.357,
+    "kinds": {
+     "NEED": 474,
+     "ACK": 152,
+     "READY": 264,
+     "RELEASE": 363
+    },
+    "release_crossed": 1.0,
+    "release_by_request": {
+     "NEED": [
+      363,
+      363
+     ]
+    },
+    "reasons": {
+     "ok": 363
+    },
+    "open_to_release": {
+     "n": 363,
+     "p10": 3.0,
+     "median": 7.0,
+     "p90": 24.0,
+     "share_le_10": 0.592,
+     "share_le_20": 0.664
+    },
+    "release_to_same_request": {
+     "n": 162,
+     "p10": 1.0,
+     "median": 2.0,
+     "p90": 5.0,
+     "share_le_10": 1.0,
+     "share_le_20": 1.0
+    },
+    "releases_followed_by_same_request": 0.446,
+    "open_at_the_end": 111
+   }
+  }
+ }
+}

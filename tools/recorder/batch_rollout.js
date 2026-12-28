@@ -49,6 +49,7 @@
   var MAP_W = 39, MAP_H = 29, TILE = 32, SLOTS = 6, FRAMES_PER_SLOT = 2;
   var STATE_FIELDS = ["fb_x", "fb_y", "fb_vx", "fb_vy", "wg_x", "wg_y", "wg_vx", "wg_vy", "door1_prog", "door2_prog"];
   var TYPE = { pusher: 1, lever: 2, platform: 3, box: 4, pulley: 5, hanging: 6, ball: 7, wind: 8, roman: 9 };
+  var PROTOCOLS = ["legacy", "strict-v3", "strict-v3.2"];
   var ONLY_SEEN = { pulley: 1, hanging: 1, cover: 1, window: 1 };       // their update() only draws ropes
 
   // CCG-10 (tools/ccg10.py CCG10_SLOTS) as key bits per slot: 1 up, 2 left, 4 right
@@ -536,6 +537,27 @@
     return { group: bestG, tx: bestX, ty: bestY };
   }
 
+  // Two versions of the grounded #n protocol. "strict-v3.2" (new training) has cfg.rules from tools/strict_v3.py (kernel_rules):
+  // {expiry, margin, gates: {group: [[x, y], ...]}, pulley: [[x, y], ...]}. There RELEASE needs a real passage, and an open task
+  // is dropped `expiry` steps after its delivery. "strict-v3" has no rules (q.rules null) and only replays the weights of before.
+  // zoneOf and crossedZone are strict_v3.zone_of and crossed: the speaker's own position now and at the request, and the map.
+  function zoneOf(rules, group, px, py) {
+    var gates = (group === null ? rules.pulley : rules.gates[group]) || [], best = null, bestD = Infinity;
+    for (var i = 0; i < gates.length; i++) {
+      var ex = gates[i][0] - px, ey = gates[i][1] - py, d = ex * ex + ey * ey;
+      if (d < bestD) { bestD = d; best = gates[i]; }
+    }
+    if (!best) return null;
+    var dx = px - best[0], dy = py - best[1];
+    return { x: best[0], y: best[1], side: Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? "left" : "right") : (dy < 0 ? "above" : "below") };
+  }
+
+  function crossedZone(rules, z, px, py) {
+    if (!z) return false;
+    return z.side === "left" ? px >= z.x + rules.margin : z.side === "right" ? px <= z.x - rules.margin
+      : z.side === "below" ? py <= z.y - rules.margin : py >= z.y + rules.margin;
+  }
+
   // strict-v3 grounded #n protocol: 0% orphan messages, masked categorical over legal primitives only
   function strictV3Legal(lv, role, x, q, conflict, dagNodes, step, commEnabled) {
     var mask = 1;                                            // bit 0 (NONE) always legal
@@ -608,9 +630,11 @@
         hold = { group: bestHoldG, tx: hxy[0], ty: hxy[1], coolKey: role + ":" + bestHoldG };
       }
       if (hold) mask |= (1 << 2);
+      if (q.rules && need) need.zone = zoneOf(q.rules, need.group, px, py);
+      if (q.rules && hold) hold.zone = zoneOf(q.rules, hold.group, px, py);
     }
     if (inc && !inc.ready) mask |= (1 << 3);
-    if (outT) mask |= (1 << 4);
+    if (outT && (!q.rules || crossedZone(q.rules, outT.zone, px, py))) mask |= (1 << 4);
     if (inc && !inc.acked) mask |= (1 << 5);
     return { mask: mask, need: need, hold: hold, inc: inc, outT: outT };
   }
@@ -619,10 +643,10 @@
     if (!cid || cid <= 0) return;
     if (cid === 1 && legal.need) {
       q.sent[legal.need.coolKey] = step;
-      if (!cut) q.pending.push({ deliverAt: step + 1, sender: role, commId: 1, group: legal.need.group, tx: legal.need.tx, ty: legal.need.ty, taskId: null });
+      if (!cut) q.pending.push({ deliverAt: step + 1, sender: role, commId: 1, group: legal.need.group, tx: legal.need.tx, ty: legal.need.ty, taskId: null, zone: legal.need.zone });
     } else if (cid === 2 && legal.hold) {
       q.sent[legal.hold.coolKey] = step;
-      if (!cut) q.pending.push({ deliverAt: step + 1, sender: role, commId: 2, group: legal.hold.group, tx: legal.hold.tx, ty: legal.hold.ty, taskId: null });
+      if (!cut) q.pending.push({ deliverAt: step + 1, sender: role, commId: 2, group: legal.hold.group, tx: legal.hold.tx, ty: legal.hold.ty, taskId: null, zone: legal.hold.zone });
     } else if ((cid === 3 || cid === 5) && legal.inc) {
       if (!cut) q.pending.push({ deliverAt: step + 1, sender: role, commId: cid, group: legal.inc.group, tx: legal.inc.tx, ty: legal.inc.ty, taskId: legal.inc.id });
     } else if (cid === 4 && legal.outT) {
@@ -630,7 +654,18 @@
     }
   }
 
-  function strictV3Deliver(q, step) {
+  function strictV3Deliver(q, step) {                        // the messages due now, then the tasks whose time is over
+    strictV3Receive(q, step);
+    if (!q.rules) return;
+    for (var i = 0; i < q.open.length;) {
+      var o = q.open[i];
+      if (step - o.opened < q.rules.expiry) { i++; continue; }
+      q.open.splice(i, 1);                                 // no message, and lastRecv stays: nobody is told
+      q.expired.push([step, o.sender, o.commId, o.group === null || o.group === undefined ? -1 : o.group, o.id]);
+    }
+  }
+
+  function strictV3Receive(q, step) {
     var keep = [], due = [], i, m;
     for (i = 0; i < q.pending.length; i++) {
       m = q.pending[i];
@@ -650,7 +685,7 @@
         for (var j = 0; j < q.open.length; j++) if (q.open[j].sender === m.sender) { hasOut = true; break; }
         if (hasOut || q.open.length >= 4) continue;
         var tid = q.nextId++;
-        q.open.push({ id: tid, sender: m.sender, commId: cid, group: m.group, tx: m.tx, ty: m.ty, acked: false, ready: false });
+        q.open.push({ id: tid, sender: m.sender, commId: cid, group: m.group, tx: m.tx, ty: m.ty, acked: false, ready: false, opened: step, zone: m.zone });
         q.lastRecv[recv] = { commId: cid, step: step, group: m.group, tx: m.tx, ty: m.ty };
         q.messages.push([step, m.sender, cid, gVal, tid]);
       } else if (cid === 3 || cid === 5) {
@@ -1539,7 +1574,7 @@
 
   // v2 / comm / Mech I & II rollout path: hoisted shortcuts/silence/frame, WASM batch=2 forward2, zero per-step allocs.
   function runV2(s, lv, snaps, start, n, cfg, eps, maxSteps, minSteps, obsVer, curObsDim, commMode, trackComm, dagNodes) {
-    var strictV3 = cfg.protocol === "strict-v3";
+    var strictV3 = cfg.protocol === "strict-v3" || cfg.protocol === "strict-v3.2";
     var cutComm = !!cfg.cut;
     var done = [], total = 0, frames = 0, pick = [0, 0], cPick = [0, 0], NS = STATE_FIELDS.length;
     var actions = new Uint8Array(maxSteps * 2), logp = new Float32Array(maxSteps * 2), states = new Float32Array(maxSteps * NS);
@@ -1569,6 +1604,7 @@
       if (conflict || ep.jitter) applyConflictStart(lv, conflict, ep.jitter);
       if (n && n.gru) { n.s0.fill(0); n.s1.fill(0); }
       var q = trackComm ? makeTaskQueue() : null;
+      if (q && strictV3) { q.rules = cfg.rules || null; q.expired = []; }
       var delayFb = conflict ? (conflict.private_delay_fb || 0) : 0;
       var delayWg = conflict ? (conflict.private_delay_wg || 0) : 0;
       var fogR = (conflict && (conflict.fog_enabled || conflict.mask_remote_partner_signals))
@@ -1702,6 +1738,7 @@
           rec.commLogp = base64(commLogp.subarray(0, T * 2));
           if (strictV3) rec.commMask = base64(commMask.subarray(0, T * 2));
           rec.messages = q.messages;
+          if (q.rules) rec.expired = q.expired;            // [step, who asked, comm id, group, task], not a message
         }
         if (obsVer === 2) rec.memory = [mem0, mem1];
         done.push(rec);
@@ -1714,6 +1751,8 @@
     var g = gameRef(), snaps = window.__semaSnapshot, s = g && g.state.getCurrentState();
     if (!s || !s.pers1 || !window.__semaClock) throw new Error("[SemaRollout] no level with a fixed clock");
     cfg = cfg || {};
+    if (cfg.protocol && PROTOCOLS.indexOf(cfg.protocol) < 0) throw new Error("[SemaRollout] unknown protocol " + cfg.protocol);
+    if ((cfg.protocol === "strict-v3.2") !== !!cfg.rules) throw new Error("[SemaRollout] strict-v3.2, and only it, needs cfg.rules (strict_v3.kernel_config)");
     var maxSteps = cfg.maxSteps || 300, eps = cfg.episodes || [{ seed: 0 }], minSteps = cfg.minSteps || 0;
     layOut(window.box2d);
     var n = weights ? loadNet(weights) : null, lv = prepare(g, s);
@@ -1750,7 +1789,7 @@
   window.__semaBatchRollout = rollout;
   window.__semaBatchRollout.spec = { obsVersion: OBS_VERSION, obsDim: OBS_DIM, obsDimV2: OBS_DIM_V2, hidden: HIDDEN, out: OUT,
                                      nActions: N_ACT, nComm: N_COMM, commPrimitives: COMM_PRIMITIVES,
-                                     protocols: ["legacy", "strict-v3"],
+                                     protocols: PROTOCOLS,
                                      weights: N_WEIGHTS, weightsV2: N_WEIGHTS_V2, weightsGru: N_WEIGHTS_GRU,
                                      stateFields: STATE_FIELDS, framesPerStep: SLOTS * FRAMES_PER_SLOT, actions: ACTIONS };
   window.__semaBatchRollout.bodyOf = bodyOf;

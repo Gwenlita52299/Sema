@@ -755,6 +755,7 @@ class OnlineVoIEstimator:
         sidecar: dict[str, Any],
         *,
         task_info: dict[str, Any] | None = None,
+        conflict: Any = None,
         queue_before: Sequence[Any] | None = None,
         queue_after: Sequence[Any] | None = None,
     ) -> tuple[bool, str]:
@@ -773,15 +774,9 @@ class OnlineVoIEstimator:
             hits = mv._match_device(sidecar, parsed["cell"], color=parsed["color"], obj_type=parsed["obj"])
             if not hits:
                 return False, "hallucinated_target"
-            if 0 <= emit_step < len(steps):
-                sender_p = mv._char_pos(steps[emit_step], sender)
-                if sender_p is not None and mtype != "DO":
-                    near = any(
-                        mv._dist(sender_p, (float(d["x"]), float(d["y"]))) <= mv.BLOCKED_DIST_PX
-                        for d in hits
-                    )
-                    if not near:
-                        return False, "sender_not_at_obstacle"
+            if 0 <= emit_step < len(steps) and not mv.request_sites(
+                    mtype, hits, mv._char_pos(steps[emit_step], sender), steps[emit_step], sidecar, conflict):
+                return False, "sender_not_at_obstacle"
         else:
             # Lifecycle message (ACK / READY / DONE / RELEASE): validate immediately via mech_validator
             vres = mv.validate_message(
@@ -827,6 +822,7 @@ class OnlineVoIEstimator:
         main_deliver_branch: BranchRollout,
         fork_drop_fn: Callable[[int, int], BranchRollout],
         task_info: dict[str, Any] | None = None,
+        conflict: Any = None,
         queue_before: Sequence[Any] | None = None,
         queue_after: Sequence[Any] | None = None,
         s_tilde_deliver: np.ndarray | torch.Tensor | None = None,
@@ -847,6 +843,7 @@ class OnlineVoIEstimator:
             steps,
             sidecar,
             task_info=task_info,
+            conflict=conflict,
             queue_before=queue_before,
             queue_after=queue_after,
         )
