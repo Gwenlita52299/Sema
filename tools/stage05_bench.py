@@ -181,6 +181,7 @@ async def run_level(
             if not path.exists():
                 continue
             pol = tt.TeacherPolicy.from_checkpoint(path, device="cpu")
+            s5.require_current(pol.metadata, fam, level)
             comm = fam in s5.COMM
             temp = float(pol.metadata.get("temperature", 0.0))
             sel = json.loads(path.with_suffix(".json").read_text()) if path.with_suffix(".json").exists() else {"best": 0.0, "history": []}

@@ -66,6 +66,10 @@ COMM = ("oracle_comm", "oracle_comm_gru")
 SKILL, FIRST_LEVEL = "skill", 6
 PROTOCOL_STRICT = sv.PROTOCOL                              # sv.OLD_PROTOCOL only replays weights that were trained with it
 
+# How a character remembers doors out of its sight (`sawTriggers` in batch_rollout.js). Families trained before 2026-12-28 had waypoints that
+# pointed back to a lever just pulled and carry no such mark; they rely on them, so they are neither compared nor mixed with new ones.
+MEMORY_RULE = "own-sight-v2"
+
 # Balanced scenario mixes:
 # - Families train on matched pairs of Mech I (tau=0, tau=80), matched pairs of Mech II (theta=A, theta=B), and nominal.
 MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))
@@ -105,6 +109,12 @@ CRITIC_TQ_SLICE = slice(54, 61)                            # 7 TaskQueue dims (5
 
 
 # ------------------------------------------------------------------ Sidecar structural helpers (kernel-aligned)
+
+def require_current(meta: dict[str, Any], family: str, level: int) -> None:
+    """Refuse a family that was trained in a kernel with the old waypoints. `view` and the skills saw no mask and are not concerned."""
+    if family in FAMILIES and meta.get("memory_rule") != MEMORY_RULE:
+        raise ValueError(f"{family} of level {level} was trained with the memory rule {meta.get('memory_rule')!r}, not {MEMORY_RULE!r}")
+
 
 def is_mech1_temporal_conflict(level: int, *, allow_holdout: bool = False) -> bool:
     """True iff `level` has a momentary `pusher` or `pulley` (16 train levels; False for latch-only & silent controls)."""
@@ -1952,6 +1962,7 @@ async def train(
                 "t_nom_view": float(t_nom_view),
                 "budget_delta": BUDGET_DELTA,
                 "protocol": protocol,
+                "memory_rule": MEMORY_RULE,
                 "msg_cost": float(msg_cost) if learner.comm else 0.0,
                 "beta_coma": float(beta_coma) if learner.comm else 0.0,
                 "alpha_sig": float(alpha_sig) if learner.comm else 0.0,
@@ -2213,6 +2224,7 @@ async def train(
                     "t_nom_view": float(t_nom_view),
                     "budget_delta": BUDGET_DELTA,
                     "protocol": protocol,
+                    "memory_rule": MEMORY_RULE,
                     "grad_steps": dict(learner.grad_steps),
                     "history": hist,
                 }, indent=1))

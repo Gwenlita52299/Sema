@@ -328,5 +328,16 @@ class Stage05Kernel(unittest.TestCase):
         self.run_env(12, fn)
 
 
+class TestOldWaypointWeights(unittest.TestCase):
+    def test_families_of_the_old_kernel_are_refused(self):
+        for fam in s5.FAMILIES:
+            for meta in ({}, {"memory_rule": None}, {"memory_rule": "own-sight-v1"}):
+                with self.assertRaises(ValueError):
+                    s5.require_current(meta, fam, 15)
+            s5.require_current({"memory_rule": s5.MEMORY_RULE}, fam, 15)
+        for fam in ("skill", s5.VIEW):                      # they saw no mask
+            s5.require_current({}, fam, 15)
+
+
 if __name__ == "__main__":
     unittest.main()
