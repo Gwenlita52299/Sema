@@ -71,8 +71,14 @@ MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))
 VIEW_MIX = (("none", 0.20), ("mech1", 0.15), ("open_A", 0.15), ("open_B", 0.50))
 
 TEMPERATURES = (0.0, 0.5, 1.0)
+# Model selection of the four families, fixed before any benchmark result (see family_selection_score / pick_finalists):
+SELECTION_RULE = "structural-confirm-v1"
+NOMINAL_FLOOR, SCREEN_FLOOR, N_FINALISTS = 0.90, 0.80, 5
+SCREEN_N: dict[str, int] = {"none": 32, "mech1": 32, "mech2": 32}
+CONFIRM_N: dict[str, int] = {"none": 128, "mech1": 128, "mech2": 128}
 JITTER_PX = 16
-EVAL_SEED0 = 1_000_000                                     # model selection; benchmark uses 2_000_000; design uses 3_000_000
+EVAL_SEED0 = 1_000_000                                     # screening; training seeds are taken modulo this number
+CONFIRM_SEED0 = 1_010_000                                  # confirmation of the finalists (also selection, never the benchmark)
 DESIGN_SEED0 = 3_000_000
 SHORT = 48
 QUANT = 8
@@ -1435,14 +1441,52 @@ async def calibrate_active_budget(
     }
 
 
-def family_selection_score(w_eval: dict[str, float], *, nominal_floor: float = 0.90) -> float:
-    """Lexicographic nominal-floor selection score applied identically to all 4 families (`oracle` & `no_comm`).
+def selection_scenarios(level: int) -> tuple[str, ...]:
+    """Scenarios that count for model selection on `level`, from the pure sidecar labels alone.
 
-    Any candidate meeting `win["none"] >= nominal_floor` scores in `[1.0, 2.0]` (`1.0 + mean(none, mech1, mech2)`),
-    strictly outranking candidates below `nominal_floor` (`mean` in `[0.0, 1.0)`).
+    `none` always; `mech1` only on the 16 temporal-conflict levels; `mech2` only on the 19 fog-separated levels.
+    So latch-only levels select on (none, mech2), L5 on (none, mech1), the four silent controls on (none,).
     """
-    mean_v = float(np.mean([w_eval["none"], w_eval["mech1"], w_eval["mech2"]]))
+    out = ["none"]
+    if is_mech1_temporal_conflict(level):
+        out.append("mech1")
+    if is_mech2_spatial_conflict(level):
+        out.append("mech2")
+    return tuple(out)
+
+
+def selection_mean(w_eval: dict[str, float], level: int | None = None) -> float:
+    """Mean win rate over the scenarios that apply to `level` (every scenario of `w_eval` when `level` is None)."""
+    keys = [k for k in ("none", "mech1", "mech2") if k in w_eval] if level is None else selection_scenarios(level)
+    return float(np.mean([float(w_eval[k]) for k in keys]))
+
+
+def family_selection_score(w_eval: dict[str, float], level: int | None = None, *, nominal_floor: float = NOMINAL_FLOOR) -> float:
+    """Lexicographic nominal-floor score, the same for all 4 families: `1 + mean` at or above the floor, `mean` below it.
+
+    The floor is meant for the large confirmation sample (`CONFIRM_N`), never for the small screening sample.
+    """
+    mean_v = selection_mean(w_eval, level)
     return (1.0 + mean_v) if float(w_eval["none"]) >= float(nominal_floor) else mean_v
+
+
+def pick_finalists(cands: list[dict[str, Any]], level: int, k: int = N_FINALISTS) -> list[dict[str, Any]]:
+    """The `k` best screened candidates plus, always, the last checkpoint at its best temperature.
+
+    `cands`: `{"steps", "temp", "win"}` in the order of training. Screening uses the lenient `SCREEN_FLOOR`; ties go to the
+    later checkpoint, then to the lower temperature.
+    """
+    key = lambda c: (family_selection_score(c["win"], level, nominal_floor=SCREEN_FLOOR), c["steps"], -c["temp"])  # noqa: E731
+    ranked = sorted(cands, key=key, reverse=True)
+    end = max(c["steps"] for c in cands)
+    last = next(c for c in ranked if c["steps"] == end)
+    out = ranked[:k]
+    return out if any(c is last for c in out) else [*out, last]
+
+
+def pick_winner(finalists: list[dict[str, Any]], level: int) -> dict[str, Any]:
+    """The finalist with the best score on the confirmation sample (`confirm`); same tie-breaks as the screening."""
+    return max(finalists, key=lambda c: (family_selection_score(c["confirm"], level), c["steps"], -c["temp"]))
 
 
 async def evaluate(
@@ -1656,7 +1700,7 @@ async def train(
     learner, t_start = Learner(family, seed, lr=3e-4 if tune else 5e-4), time.time()
     mix, n_eval = (
         (VIEW_MIX, {"none": 16, "mech1": 16, "open": 24}) if family == VIEW else
-        (MIX, {"none": 16, "mech1": 32, "mech2": 32}) if tune else
+        (MIX, {m: SCREEN_N[m] for m in selection_scenarios(level)}) if tune else
         ((("none", 0.75), ("fog", 0.25)), {"none": 16, "fog": 8})
     )
     init_meta: dict[str, Any] = {}
@@ -1703,6 +1747,7 @@ async def train(
         pace = np.zeros(len(starts))
         first, mean_len, steps, it, best, streak, hist = 0.5 if tune and init else 0.0, 150.0, 0, 0, -1.0, 0, []
         best_win: dict[str, float] = {}
+        cands: list[dict[str, Any]] = []                   # families: every checkpoint x temperature
         b_win_ema = 0.0
 
         if family in FAMILIES and init:
@@ -1710,6 +1755,33 @@ async def train(
 
         next_eval, eval_every, clock = (0 if family in FAMILIES and init else 200_000), 200_000, np.zeros(3)
         protocol = PROTOCOL_STRICT if learner.comm else None
+
+        def run_meta(w: dict[str, float], tp: float, at_steps: int) -> dict[str, Any]:
+            return {
+                "level": level,
+                "family": family,
+                "win": w,
+                "selection_win": w,
+                "temperature": tp,
+                "steps": at_steps,
+                "max_steps": int(max_steps),
+                "horizon": env.H,
+                "active_budget": int(active_budget),
+                "t_nom": float(t_nom),
+                "t_nom_view": float(t_nom_view),
+                "budget_delta": BUDGET_DELTA,
+                "protocol": protocol,
+                "msg_cost": float(msg_cost) if learner.comm else 0.0,
+                "beta_coma": float(beta_coma) if learner.comm else 0.0,
+                "alpha_sig": float(alpha_sig) if learner.comm else 0.0,
+                "seed": int(seed),
+                "backplay": bool(backplay),
+            }
+
+        def raw_state(st_: dict) -> dict:
+            return dict(st_, direct=direct, active_budget=int(active_budget), t_nom=float(t_nom), t_nom_view=float(t_nom_view))
+
+        kept: dict[int, tuple[tt.TeacherPolicy, dict]] = {}    # families: steps -> weights of that checkpoint
 
         while True:
             p_first = 1.0 if not starts else (0.35 + 0.55 * first if family == VIEW else 0.15 + 0.75 * first)
@@ -1903,7 +1975,9 @@ async def train(
                         if w_eval["none"] < 0.9:
                             sc -= 0.2 * (0.9 - w_eval["none"])
                     elif tune:
-                        sc = family_selection_score(w_eval)
+                        sc = family_selection_score(w_eval, level, nominal_floor=SCREEN_FLOOR)
+                        w_eval = {m: w_eval[m] for m in selection_scenarios(level)}
+                        cands.append({"steps": steps, "temp": tp, "win": w_eval})
                     else:
                         sc = w_eval["none"] + 0.1 * w_eval["fog"]
                     if sc > score:
@@ -1929,37 +2003,18 @@ async def train(
                 hist.append(row)
                 log(json.dumps(row))
                 torch.save(learner.state(), path.with_suffix(".last.pt"))
-                if score >= best:
+                if family in FAMILIES:                     # the choice is made after training, see below
+                    best, best_win = max(best, score), dict(win) if score >= best else best_win
+                    kept[steps] = (learner.policy(), copy.deepcopy(learner.state()))
+                elif score >= best:
                     best = score
                     best_win = dict(win)
-                    meta_save = {
-                        "level": level,
-                        "family": family,
-                        "win": win,
-                        "selection_win": win,
-                        "temperature": temp,
-                        "steps": steps,
-                        "max_steps": int(max_steps),
-                        "horizon": env.H,
-                        "active_budget": int(active_budget),
-                        "t_nom": float(t_nom),
-                        "t_nom_view": float(t_nom_view),
-                        "budget_delta": BUDGET_DELTA,
-                        "protocol": protocol,
-                        "msg_cost": float(msg_cost) if learner.comm else 0.0,
-                        "beta_coma": float(beta_coma) if learner.comm else 0.0,
-                        "alpha_sig": float(alpha_sig) if learner.comm else 0.0,
-                        "seed": int(seed),
-                        "backplay": bool(backplay),
-                    }
-                    learner.policy(**meta_save).save_checkpoint(path, export_blob=False)
-                    torch.save(
-                        dict(learner.state(), direct=direct, active_budget=int(active_budget), t_nom=float(t_nom), t_nom_view=float(t_nom_view)),
-                        path.with_suffix(".raw.pt"),
-                    )
+                    learner.policy(**run_meta(win, temp, steps)).save_checkpoint(path, export_blob=False)
+                    torch.save(raw_state(learner.state()), path.with_suffix(".raw.pt"))
 
-                check_keys = ("none", "open_A", "open_B") if family == VIEW else (("none", "mech1", "mech2") if tune else ("none",))
-                streak = streak + 1 if min(win[k] for k in check_keys) >= target else 0
+                check_keys = ("none", "open_A", "open_B") if family == VIEW else ("none",)
+                # The families never stop early: equal budgets mean equal steps.
+                streak = streak + 1 if family not in FAMILIES and min(win[k] for k in check_keys) >= target else 0
                 path.with_suffix(".json").write_text(json.dumps({
                     "best": best,
                     "selection_win": best_win,
@@ -1974,6 +2029,27 @@ async def train(
                 }, indent=1))
                 if streak >= 2 or steps >= max_steps * (2 if not tune and win["none"] < 0.5 else 1):
                     break
+
+        if family in FAMILIES:
+            finalists = pick_finalists(cands, level)
+            for c in finalists:
+                res = await evaluate(env, kept[c["steps"]][0].actor, learner.comm, {m: CONFIRM_N[m] for m in selection_scenarios(level)},
+                                     CONFIRM_SEED0, c["temp"], protocol=protocol, active_budget=active_budget, t_nom=t_nom)
+                c["confirm"] = {m: float(np.mean([e["active_win" if m == "mech1" else "win"] for e in r])) for m, r in res.items()}
+            won_by = pick_winner(finalists, level)
+            best, best_win = family_selection_score(won_by["confirm"], level), won_by["confirm"]
+            pol, st_best = kept[won_by["steps"]]
+            pol.metadata.update(run_meta(best_win, won_by["temp"], won_by["steps"]), selection_rule=SELECTION_RULE, trained_steps=steps)
+            pol.save_checkpoint(path, export_blob=False)
+            torch.save(raw_state(st_best), path.with_suffix(".raw.pt"))
+            js = json.loads(path.with_suffix(".json").read_text())
+            js.update(best=best, selection_win=best_win, selection={
+                "rule": SELECTION_RULE, "scenarios": list(selection_scenarios(level)), "screen_seed0": EVAL_SEED0, "screen_n": SCREEN_N,
+                "confirm_seed0": CONFIRM_SEED0, "confirm_n": CONFIRM_N, "nominal_floor": NOMINAL_FLOOR, "screen_floor": SCREEN_FLOOR,
+                "steps": won_by["steps"], "temperature": won_by["temp"], "candidates": cands,
+            })
+            path.with_suffix(".json").write_text(json.dumps(js, indent=1))
+            log(json.dumps({"level": level, "family": family, "chosen": {k: won_by[k] for k in ("steps", "temp", "win", "confirm")}}))
 
         # After view finishes, calibrate frozen active_budget B_L from best view checkpoint and persist into .pt, .raw.pt, AND .json!
         if family == VIEW and path.exists():

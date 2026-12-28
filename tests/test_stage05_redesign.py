@@ -755,6 +755,41 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         self.assertEqual(s5b.better(lvl_both, s5.COMM), "oracle_comm_gru")
         self.assertEqual(s5b.better(lvl_both, s5b.NO_COMM), "no_comm_mlp")
 
+    def test_selection_counts_only_scenarios_that_apply(self):
+        by = {lv: s5.selection_scenarios(lv) for lv in dp.TRAIN_LEVELS}
+        self.assertEqual([lv for lv in by if by[lv] == ("none", "mech2")], [9, 16, 17, 28])
+        self.assertEqual([lv for lv in by if by[lv] == ("none", "mech1")], [5])
+        self.assertEqual([lv for lv in by if by[lv] == ("none",)], [3, 6, 12, 26])
+        self.assertEqual(sum(len(v) == 3 for v in by.values()), 15)
+        w = {"none": 1.0, "mech1": 0.0, "mech2": 0.8}
+        self.assertAlmostEqual(s5.family_selection_score(w, 9), 1.9)
+        self.assertAlmostEqual(s5.family_selection_score(w, 1), 1.6)
+        for h_lv in cs.HOLDOUT_LEVELS:
+            with self.assertRaises(ValueError):
+                s5.selection_scenarios(h_lv)
+        # the choice between the two families of a side follows the same rule
+        fam = lambda **k: {"selection": 0.0, "selection_win": k}  # noqa: E731
+        lvl = {"level": 9, "families": {"oracle_comm": fam(none=1.0, mech1=0.1, mech2=0.8),
+                                        "oracle_comm_gru": fam(none=1.0, mech1=1.0, mech2=0.6)}}
+        self.assertEqual(s5b.better(lvl, s5.COMM), "oracle_comm")
+
+    def test_finalists_and_winner(self):
+        c = lambda steps, temp, none, m2: {"steps": steps, "temp": temp, "win": {"none": none, "mech2": m2}}  # noqa: E731
+        cands = [c(4000 + k, t, 0.97, 0.5) for k in range(4) for t in (0.0, 0.5)]
+        end = c(800_000, 0.5, 0.75, 0.6)                   # unlucky on the small sample: below even the screening floor
+        cands += [c(800_000, 0.0, 0.5, 0.5), end]
+        fin = s5.pick_finalists(cands, 9, k=5)
+        self.assertEqual(len(fin), 6)
+        self.assertIs(fin[-1], end)                        # the last checkpoint always gets a second look
+        self.assertEqual((fin[0]["steps"], fin[0]["temp"]), (4003, 0.0))
+        for f in fin:
+            f["confirm"] = {"none": 0.97, "mech2": 0.5}
+        end["confirm"] = {"none": 0.98, "mech2": 0.94}
+        self.assertIs(s5.pick_winner(fin, 9), end)
+        end["confirm"] = {"none": 0.89, "mech2": 0.94}     # the floor holds on the large sample
+        self.assertIsNot(s5.pick_winner(fin, 9), end)
+        self.assertGreaterEqual(min(s5.CONFIRM_N.values()), 128)
+
     def test_stage05_audit_structure_axioms_and_holdout_guard(self):
         # Holdout levels must be strictly refused
         for h_lv in cs.HOLDOUT_LEVELS:
