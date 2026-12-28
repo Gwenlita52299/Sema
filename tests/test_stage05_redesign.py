@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import contextlib
+import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import torch
@@ -867,34 +870,117 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         self.assertGreater(lo, 2**30)
         self.assertLess(hi, s5b.TEST_SEED0)
 
+    @staticmethod
+    def _git(root, *a):
+        subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+
+    def _frozen_repo(self, tmp):
+        """A repository with a complete, committed conflict_set.json; returns (root, file, content)."""
+        root, sums = Path(tmp), {}
+        for lv in dp.TRAIN_LEVELS:
+            for f in (s5.VIEW, *s5.FAMILIES):
+                w = root / "t" / f / f"level_{lv:02d}.pt"
+                w.parent.mkdir(parents=True, exist_ok=True)
+                w.write_bytes(f"{f}{lv}".encode())
+                sums[f"{f}/{w.name}"] = cset.sha256(w)
+        levels = {m: {str(lv): cset.choose_level((1.0, 0.95), (0.5, 0.5), (0.9, 0.9 if lv % 2 else 0.4)) for lv in cset.candidates(m)}
+                  for m in cset.CANDIDATES}
+        d = {"rule": cset.RULE, "view_min": 0.9, "no_comm_max": 0.7, "min_levels": 6, "seed0": cset.SET_SEED0, "pairs": cset.SET_PAIRS,
+             "complete": True, "chosen": {m: [int(lv) for lv, r in levels[m].items() if r["in_set"]] for m in levels}, "levels": levels,
+             "channel_family": {m: {lv: {"family": "oracle_comm", "wins": {"oracle_comm": 0.9, "oracle_comm_gru": 0.8}} for lv in levels[m]}
+                                for m in levels}, "weights_sha256": sums}
+        f = root / "conflict_set.json"
+        f.write_text(json.dumps(d))
+        self._git(root, "init", "-q")
+        return root, f, d
+
+    def _commit(self, root):
+        self._git(root, "add", "-A")
+        self._git(root, "commit", "-q", "--no-gpg-sign", "-m", "x")
+
     def test_test_seeds_stay_closed_without_the_committed_choice(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root, w = Path(tmp), Path(tmp) / "t" / "view" / "level_01.pt"
-            w.parent.mkdir(parents=True)
-            w.write_bytes(b"weights")
-            f = root / "conflict_set.json"
-            good = {"rule": cset.RULE, "seed0": cset.SET_SEED0, "pairs": cset.SET_PAIRS, "complete": True,
-                    "weights_sha256": {"view/level_01.pt": cset.sha256(w)}}
-            f.write_text(json.dumps(good))
-            git = lambda *a: subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)  # noqa: E731
-            git("init", "-q")
+            root, f, good = self._frozen_repo(tmp)
             check = lambda: cset.check_frozen(f, root / "t", root=root)  # noqa: E731
-            with self.assertRaises(RuntimeError):          # not committed
+            with self.assertRaisesRegex(RuntimeError, "not committed"):
                 check()
-            git("add", "conflict_set.json")
-            git("commit", "-q", "--no-gpg-sign", "-m", "x")
-            self.assertEqual(check(), good)
+            self._commit(root)
+            self.assertEqual(check(), json.loads(json.dumps(good)))
+            w = root / "t" / "view" / "level_01.pt"
+            old = w.read_bytes()
             w.write_bytes(b"other weights")
-            with self.assertRaises(RuntimeError):
+            with self.assertRaisesRegex(RuntimeError, "weights differ"):
                 check()
-            w.write_bytes(b"weights")
-            f.write_text(json.dumps(dict(good, chosen={})))
-            with self.assertRaises(RuntimeError):          # changed after the commit
+            w.write_bytes(old)
+            f.write_text(json.dumps(good) + " ")
+            with self.assertRaisesRegex(RuntimeError, "not committed"):   # changed after the commit
                 check()
-            f.write_text(json.dumps(dict(good, complete=False)))
-            git("commit", "-q", "--no-gpg-sign", "-am", "y")
-            with self.assertRaises(RuntimeError):          # a trial on some levels
-                check()
+
+    def test_frozen_list_has_to_follow_from_its_own_numbers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, f, good = self._frozen_repo(tmp)
+            self._commit(root)
+
+            def broken(change, why):
+                d = json.loads(json.dumps(good))
+                change(d)
+                f.write_text(json.dumps(d))
+                self._commit(root)
+                with self.assertRaisesRegex(RuntimeError, why):
+                    cset.check_frozen(f, root / "t", root=root)
+
+            lv = str(good["chosen"]["mech1"][0])
+            broken(lambda d: d["chosen"]["mech1"].pop(), "the list of mech1")
+            broken(lambda d: d["chosen"]["mech2"].append(9), "the list of mech2")
+            broken(lambda d: d["levels"]["mech1"][lv].update(in_set=False), "does not follow from its win rates")
+            broken(lambda d: d["levels"]["mech1"][lv].update(view=[0.5, 1.0]), "does not follow from its win rates")
+            broken(lambda d: d["levels"]["mech1"].pop(lv), "exactly the candidate levels")
+            broken(lambda d: d["channel_family"]["mech1"][lv].update(family="oracle_comm_gru"), "another family")
+            broken(lambda d: d.update(no_comm_max=0.8), "thresholds")
+            broken(lambda d: d.update(min_levels=5), "thresholds")
+            broken(lambda d: d.update(complete=False), "registered rule")
+            broken(lambda d: d["weights_sha256"].pop("view/level_01.pt"), "weights of every run")
+
+    def test_final_test_seeds_open_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, f, _ = self._frozen_repo(tmp)
+            rec = root / "opened.json"
+            go = lambda resume=False: s5b.open_test_seeds(f, resume, record=rec, root=root)  # noqa: E731
+            self._commit(root)
+            (root / "code.py").write_text("1")
+            with self.assertRaisesRegex(RuntimeError, "uncommitted"):
+                go()
+            self._commit(root)
+            with self.assertRaisesRegex(RuntimeError, "nothing to resume"):
+                go(True)
+            first = go()
+            self.assertEqual((first["pairs"], first["conflict_set_sha256"], first["resumed"]), (128, cset.sha256(f), []))
+            with self.assertRaisesRegex(RuntimeError, "opened at"):
+                go()
+            self._commit(root)                             # the record itself may be committed and pushed meanwhile
+            self.assertEqual(len(go(True)["resumed"]), 1)
+            (root / "code.py").write_text("2")
+            with self.assertRaisesRegex(RuntimeError, "differ from commit"):
+                go(True)
+            (root / "code.py").write_text("1")
+            rec.write_text(json.dumps(dict(json.loads(rec.read_text()), finished="now")))
+            with self.assertRaisesRegex(RuntimeError, "finished"):
+                go(True)
+            self._commit(root)
+            rec.unlink()
+            with self.assertRaisesRegex(RuntimeError, "is gone"):
+                go()
+
+    def test_final_test_size_is_fixed(self):
+        self.assertEqual(s5b.TEST_PAIRS, 128)
+        for argv, why in ((["--pairs", "64"], "128 pairs"), (["--pairs", "256"], "128 pairs"), (["--levels", "1"], "all levels together"),
+                          (["--design", "x"], "budgets from the weights")):
+            with mock.patch.object(sys, "argv", ["stage05_bench.py", "--out", "/nonexistent", *argv]), \
+                    mock.patch.object(s5b, "run_all", side_effect=AssertionError("played")), \
+                    contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as e:
+                s5b.main()
+            self.assertEqual(e.exception.code, 2)
+            self.assertIn(why, err.getvalue())
 
     def test_view_is_evaluated_without_masks(self):
         seen = {}

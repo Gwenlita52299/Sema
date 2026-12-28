@@ -57,7 +57,8 @@ def choose_level(view: tuple[float, float], no_comm_mlp: tuple[float, float], no
         reasons.append(f"view does not solve both branches ({view[0]:.3f} / {view[1]:.3f} < {VIEW_MIN})")
     if totals[strong] > NO_COMM_MAX:
         reasons.append(f"{strong} manages without a channel ({totals[strong]:.3f} > {NO_COMM_MAX})")
-    return {"view": list(view), "no_comm": totals, "strong_no_comm": strong, "in_set": not reasons, "why_not": reasons}
+    return {"view": list(view), "no_comm": totals,
+            "branches": {"no_comm_mlp": list(no_comm_mlp), "no_comm_gru": list(no_comm_gru)}, "strong_no_comm": strong, "in_set": not reasons, "why_not": reasons}
 
 
 def choose_channel_family(totals: dict[str, float]) -> str:
@@ -110,6 +111,21 @@ def check_frozen(path: Path, teachers: Path, root: Path = s5.ROOT) -> dict[str, 
     d = json.loads(path.read_text())
     if d["rule"] != RULE or d["seed0"] != SET_SEED0 or d["pairs"] != SET_PAIRS or not d["complete"]:
         raise RuntimeError(f"{rel} was not made by the registered rule on all levels")
+    if (d["view_min"], d["no_comm_max"], d["min_levels"]) != (VIEW_MIN, NO_COMM_MAX, MIN_LEVELS):
+        raise RuntimeError(f"{rel} has other thresholds than the registered ones")
+    for m in CANDIDATES:                                   # the list has to follow from the win rates next to it
+        if sorted(int(lv) for lv in d["levels"][m]) != sorted(candidates(m)) or set(d["channel_family"][m]) != set(d["levels"][m]):
+            raise RuntimeError(f"{rel}: {m} does not cover exactly the candidate levels")
+        for lv, r in d["levels"][m].items():
+            if choose_level(tuple(r["view"]), tuple(r["branches"]["no_comm_mlp"]), tuple(r["branches"]["no_comm_gru"])) != r:
+                raise RuntimeError(f"{rel}: level {lv}, {m} does not follow from its win rates")
+            if choose_channel_family(d["channel_family"][m][lv]["wins"]) != d["channel_family"][m][lv]["family"]:
+                raise RuntimeError(f"{rel}: level {lv}, {m} names another family for the channel than its win rates")
+        if [int(lv) for lv, r in d["levels"][m].items() if r["in_set"]] != d["chosen"][m]:
+            raise RuntimeError(f"{rel}: the list of {m} does not follow from its levels")
+    need = {f"{f}/level_{lv:02d}.pt" for lv in dp.TRAIN_LEVELS for f in (s5.VIEW, *s5.FAMILIES)}
+    if set(d["weights_sha256"]) != need:
+        raise RuntimeError(f"{rel} does not name the weights of every run")
     wrong = [f for f, h in d["weights_sha256"].items() if not (teachers / f).exists() or sha256(teachers / f) != h]
     if wrong:
         raise RuntimeError(f"weights differ from those the set was frozen with: {wrong[:5]}")

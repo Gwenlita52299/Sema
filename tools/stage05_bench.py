@@ -23,8 +23,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
+import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +44,8 @@ import train_teacher as tt  # noqa: E402
 # [0, 1M) training scenarios, 1M screening, 1.01M confirmation, 1.6M stage05_solvable, 2M pilots and history, 3M B_L design,
 # 4M/5M/8.3M solvability witnesses, [1, 2**30) action sampling in training. This is above all of them and below 2**31 (JS int32).
 TEST_SEED0 = 1_500_000_000
+TEST_PAIRS = 128                                           # of the final test: pairs per level and mechanism, and games without interference
+OPENED = s5.ROOT / "experiments" / "stage05" / "test_seeds_opened.json"
 DEV_SEED0 = 1_020_000                                      # --dev: trial runs on selection seeds, never reported as a result
 N_EPISODES: dict[str, int] = {"none": 32, "mech1": 64, "mech2": 64}   # 32 matched pairs for mech1 & mech2
 MECHS = tuple(N_EPISODES)
@@ -341,6 +346,39 @@ def verify_family_fairness(levels: list[dict[str, Any]]) -> dict[str, Any]:
     return {"fair": len(issues) == 0, "issues": issues, "ppo_grad_steps": grads}
 
 
+def open_test_seeds(conflict_set: Path, resume: bool = False, record: Path = OPENED, root: Path = s5.ROOT) -> dict[str, Any]:
+    """Write down that the final test seeds are opened, before the first game. They are opened once.
+
+    With a record there, only a run that was cut short may go on (`resume`): same commit (nothing but the record itself
+    differs from it), same frozen set and so the same weights. Games are seeded, so such a run repeats the same games.
+    """
+    def git(*a: str) -> str:
+        return subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, text=True).stdout.strip()
+
+    rel = str(record.resolve().relative_to(root.resolve()))
+    frozen, now = hashlib.sha256(conflict_set.read_bytes()).hexdigest(), datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if record.exists():
+        d = json.loads(record.read_text())
+        if not resume:
+            raise RuntimeError(f"they were opened at {d['opened']} ({rel}); --resume continues a run that was cut short")
+        if d.get("finished"):
+            raise RuntimeError(f"the run opened at {d['opened']} is finished")
+        if d["conflict_set_sha256"] != frozen or git("diff", "--name-only", d["commit"], "--", ".", f":(exclude){rel}"):
+            raise RuntimeError(f"code, weights or frozen set differ from commit {d['commit']}, with which they were opened")
+        d["resumed"].append(now)
+    else:
+        if resume:
+            raise RuntimeError("nothing to resume")
+        if git("log", "--oneline", "--", rel):
+            raise RuntimeError(f"{rel} was committed before and is gone")
+        if git("status", "--porcelain"):
+            raise RuntimeError("the repository has uncommitted changes")
+        d = {"opened": now, "commit": git("rev-parse", "HEAD"), "conflict_set_sha256": frozen, "seed0": TEST_SEED0,
+             "pairs": TEST_PAIRS, "resumed": [], "finished": None}
+    record.write_text(json.dumps(d, indent=1) + "\n")
+    return d
+
+
 def real_conflict_result(levels: list[dict[str, Any]], conflict_set: dict[str, Any], mech: str) -> dict[str, Any]:
     """Acceptance on the levels frozen in conflict_set.json, with the two families fixed there (tools/stage05_conflict_set.py).
 
@@ -571,6 +609,10 @@ def markdown(rep: dict[str, Any]) -> str:
     ]
     o += [f"| {k} | {'PASS' if v else 'FAIL'} |" for k, v in rep["gates"].items()]
 
+    if rep.get("opened"):
+        w = rep["opened"]
+        o += ["", f"Final test seeds opened once, {w['opened']}, commit `{w['commit'][:7]}`, {w['pairs']} pairs per level and mechanism; "
+              f"cut short and continued: {', '.join(w['resumed']) or 'no'}."]
     if rep.get("real_conflict"):
         o += ["", "Levels chosen beforehand as real conflicts (`conflict_set.json`; proposed after the pilots had been seen, before the "
               "final test seeds were opened):", "", "| mechanism | levels | delta J | 95% CI | delta J fixed H | result |", "|---|---|--:|---|--:|---|"]
@@ -673,11 +715,18 @@ def main() -> int:
     ap.add_argument("--design", type=Path, default=None, help="optional directory of per-level design/budget JSONs")
     ap.add_argument("--out", type=Path, default=s5.ROOT / "experiments" / "stage05")
     ap.add_argument("--levels", type=int, nargs="*", default=list(dp.TRAIN_LEVELS))
-    ap.add_argument("--pairs", type=int, default=32, help="matched pairs per level for mech1 and mech2 (minimum 32)")
+    ap.add_argument("--pairs", type=int, default=None,
+                    help=f"matched pairs per level for mech1 and mech2, and games without interference; fixed at {TEST_PAIRS} except with --dev (32)")
+    ap.add_argument("--resume", action="store_true", help="go on with a run on the final test seeds that was cut short")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--conflict-set", type=Path, default=s5.ROOT / "experiments" / "stage05" / "conflict_set.json")
     ap.add_argument("--dev", action="store_true", help="trial run on selection seeds instead of the final test seeds")
     a = ap.parse_args()
+    if not a.dev and a.pairs not in (None, TEST_PAIRS):
+        ap.error(f"the final test plays {TEST_PAIRS} pairs per level and mechanism")
+    if not a.dev and a.design is not None:
+        ap.error("the final test takes its budgets from the weights files")
+    a.pairs = (32 if a.dev else TEST_PAIRS) if a.pairs is None else a.pairs
     seed0, table = DEV_SEED0 if a.dev else TEST_SEED0, a.out / "oracle_delta.json"
     if not a.dev and table.exists() and json.loads(table.read_text()).get("seed0") == TEST_SEED0:
         ap.error(f"{table} already holds a run on the final test seeds; keep it and write a justified repeat to another --out")
@@ -692,7 +741,8 @@ def main() -> int:
             ap.error("the final test seeds are opened once, for all levels together")
         try:
             chosen = cset.check_frozen(a.conflict_set, a.teachers)
-        except (RuntimeError, OSError, ValueError, KeyError) as e:
+            opened = open_test_seeds(a.conflict_set, a.resume)
+        except (RuntimeError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
             ap.error(f"the final test seeds stay closed: {e}")
     n_eps = {"none": max(32, a.pairs), "mech1": 2 * a.pairs, "mech2": 2 * a.pairs}
     have = [lv for lv in a.levels if all((a.teachers / f / f"level_{lv:02d}.pt").exists() for f in s5.FAMILIES)]
@@ -704,10 +754,15 @@ def main() -> int:
         return 1
     levels = asyncio.run(run_all(have, a.teachers, a.jobs, n_episodes=n_eps, design_dir=a.design, seed0=seed0))
     rep = dict(summarise(levels, paired=True, conflict_set=chosen), seed0=seed0)
+    if not a.dev:
+        opened["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        rep["opened"] = opened
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "episodes.json").write_text(json.dumps(levels, separators=(",", ":")))
     (a.out / "oracle_delta.json").write_text(json.dumps(rep, indent=1))
     (a.out / "oracle_delta.md").write_text(markdown(rep))
+    if not a.dev:
+        OPENED.write_text(json.dumps(opened, indent=1) + "\n")
     print(markdown(rep))
     return 0
 
