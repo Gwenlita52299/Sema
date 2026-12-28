@@ -141,6 +141,20 @@ class TestMaskedCommAndCOMA(unittest.TestCase):
         self.assertAlmostEqual(s5.scheduled_msg_cost(0.95, c), c, places=7)
         self.assertEqual(s5.scheduled_msg_cost(0.95, 0.0), 0.0)
 
+    def test_signaling_window_covers_only_the_steps_after_the_first_difference(self):
+        a = torch.zeros(60, 2, s5.br.OBS_DIM_V2)
+        b = a.clone()
+        b[10:, 0, 50] = 1.0                  # Fireboy sees it from step 10 on, Watergirl never
+        b[5:, 1, 360] = 1.0                  # a message received is not an observation
+        w = s5.signaling_window(a, b)
+        self.assertEqual(torch.nonzero(w[:, 0]).flatten().tolist(), list(range(10, 10 + s5.SIG_WINDOW)))
+        self.assertFalse(bool(w[:, 1].any()))
+        la, lb = torch.zeros(60, 2, 6), torch.zeros(60, 2, 6)
+        lb[40:, 0, 1] = 20.0                 # differs only after the window: no reward
+        mask = torch.full((60, 2), 0b11, dtype=torch.long)
+        self.assertEqual(float(s5.paired_signaling_loss(la, lb, mask, mask, a, b, alpha_sig=0.15, window=w)), 0.0)
+        self.assertLess(float(s5.paired_signaling_loss(la, lb, mask, mask, a, b, alpha_sig=0.15)), -0.01)
+
     def test_paired_signaling_loss_and_annealing(self):
         self.assertAlmostEqual(s5.annealed_sig_alpha(0.0), 0.15, places=6)
         self.assertAlmostEqual(s5.annealed_sig_alpha(0.225), 0.075, places=6)
@@ -558,6 +572,55 @@ class TestShapingThetaBAndMech1Budget(unittest.TestCase):
         self.assertGreater(float(tr28["r"][:4].sum()) + 4 * sh28.C_STEP, 0.1)
         # Opening g=0 at step 4 (unblocking FB's door) gives a large net positive gain!
         self.assertGreater(float(tr28["r"][4].sum()) + sh28.C_STEP, 1.5)
+
+    def test_theta_b_errands_lead_to_the_other_gates_in_order(self):
+        """L28, theta=B (g0 starts open): the way is closed by g3 and g4, so nobody may be sent to the lever of g0."""
+        sh, sc = self._make_shaping(28)
+        flip = frozenset({0})
+        sh.route = np.tile(np.array([*sc["spawn"]["fb"], *sc["spawn"]["wg"]], np.float32), (200, 1))
+        sh.route[70, 2:4], sh.route[83, :2], sh.route[132, :2], sh.route[146, :2] = (1158, 700), (516, 348), (117, 476), (462, 820)
+        sh.sync = [(70, 4, None, False, 1), (83, 3, None, True, 0), (132, 0, None, True, 0), (146, 1, None, False, 0)]
+        todo = sh.b_errands(flip)
+        self.assertEqual([[e[:3] for e in t] for t in todo], [[(83, 3, True), (146, 1, False)], [(70, 4, False)]])
+        sync, sh.sync = sh.sync, [(60, 4, None, False, 1), (65, 4, None, True, 1), *sh.sync]
+        self.assertEqual(sh.b_errands(flip), todo)         # a group that changes several times is one errand
+        sh.sync = sync
+        cc = cs.build_conflict_scenario(28, "mech2", theta="B", flip_groups=(0,), seed=0)
+        g4 = next(i for i, d in enumerate(sh.devices) if d["g"] == 4 and not d["trig"])
+        dev0 = [int(d["g"] in (0, 1, 4) and not d["trig"]) for d in sh.devices]
+
+        def run(wg, events=()):
+            T = len(wg)
+            st = np.tile(np.array([*sc["spawn"]["fb"], 0, 0, 0, 0, 0, 0, 0, 0], np.float32), (T, 1))
+            st[:, 4:6] = wg
+            obs = np.zeros((T, 2, to.OBS_DIM_V2), np.float32)
+            obs[:, :, 4] = 1.0
+            ep = {"steps": T, "dev0": dev0, "events": list(events), "states": st, "obs": obs, "outcome": "timeout", "t0": 0,
+                  "travel": np.zeros((T, len(sh.devices)), np.float32)}
+            return sh.trace(ep, {"row": st[0], "t0": 0, "cleared": frozenset()}, cc)
+
+        gain = lambda tr, T: float(tr["r"].sum()) + T * sh.C_STEP  # noqa: E731
+        near, far = (1158.0, 700.0), (1072.0, 720.0)
+        self.assertGreater(gain(run([far, near, near]), 3), 0.1)                # towards its own errand, the lever of g4
+        self.assertAlmostEqual(gain(run([far, near, far, far]), 4), 0.0, places=4)   # there and back pays nothing
+        once = run([near, near, near], [(0, 0, g4, 0)])
+        self.assertAlmostEqual(gain(once, 3), sh.BETA * sh.ERRAND_BONUS, places=4)
+        again = run([near] * 5, [(0, 0, g4, 0), (1, 0, g4, 1), (2, 0, g4, 0)])
+        self.assertAlmostEqual(gain(again, 5), sh.BETA * sh.ERRAND_BONUS, places=4)   # an errand pays once
+        self.assertEqual((once["b_left"][0], once["b_left"][-1]), ((2, 1), (2, 0)))
+
+    def test_theta_b_blocked_partner_is_freed_by_the_lift_button(self):
+        """L19, theta=B: Fireboy waits above the lifts of g5; Watergirl is drawn to the button she can reach."""
+        sh, sc = self._make_shaping(19)
+        flip, on = frozenset({5}), frozenset({5})
+        fb, wg = sc["spawn"]["fb"], sc["spawn"]["wg"]
+        ball = (0, 2, True, (160.0, 380.0))                # Fireboy's errand: the ball that opens g2
+        row = lambda w: [*fb, 0, 0, *w, 0, 0, 0, 0]  # noqa: E731
+        far = sh.b_distances(row(wg), on, flip, [ball, None], frozenset(), [0, 0])
+        near = sh.b_distances(row((1140, 860)), on, flip, [ball, None], frozenset(), [0, 0])
+        self.assertEqual(far[0], near[0])
+        self.assertLess(near[1], far[1] - 50)
+        self.assertLess(far[1], sh.D_BLOCKED)
 
     def test_shaping_mech1_active_budget_bonus_and_zero_late_bonus(self):
         sh, sc = self._make_shaping(1)
