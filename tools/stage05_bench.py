@@ -197,6 +197,7 @@ async def run_level(
                 "selection": float(sel.get("best", 0.0)),
                 "selection_win": sel.get("selection_win", pol.metadata.get("selection_win", pol.metadata.get("win"))),
                 "steps": steps_trained,
+                "grad_steps": sel.get("grad_steps"),
                 "selection_rule": pol.metadata.get("selection_rule"),
                 "selected_steps": int(pol.metadata.get("steps", 0)),
                 "max_steps": int(sel.get("max_steps", pol.metadata.get("max_steps", 0))),
@@ -335,7 +336,9 @@ def verify_family_fairness(levels: list[dict[str, Any]]) -> dict[str, Any]:
             proto = fams[cf].get("protocol")
             if proto is not None and proto != s5.PROTOCOL_STRICT:
                 issues.append(f"L{lv}: {cf} protocol={proto!r} != {s5.PROTOCOL_STRICT!r}")
-    return {"fair": len(issues) == 0, "issues": issues}
+    # Not a condition: PPO stops the passes over a batch at KL > 0.03, one rule for all, so the counts are measured, not set
+    grads = {f: sum(((L["families"].get(f) or {}).get("grad_steps") or {}).get("ppo", 0) for L in levels) for f in s5.FAMILIES}
+    return {"fair": len(issues) == 0, "issues": issues, "ppo_grad_steps": grads}
 
 
 def summarise(levels: list[dict[str, Any]], solved_at: float = 0.9, *, paired: bool = True) -> dict[str, Any]:
@@ -513,6 +516,7 @@ def markdown(rep: dict[str, Any]) -> str:
         "",
         f"- **Protocol Orphan Audit**: `{oa['orphan_msgs']} / {oa['total_msgs']}` (`orphan_rate = {oa['orphan_rate']:.4%}`)",
         f"- **4-Family Fairness Audit**: `{'PASS' if fair['fair'] else 'FAIL'}`" + ("" if fair["fair"] else f" ({'; '.join(fair['issues'][:5])})"),
+        f"- **PPO gradient steps, all levels** (same env steps and KL stop rule; not forced equal): `{fair.get('ppo_grad_steps')}`",
         "",
         "## Tiered Summary (Paired Bootstrap 95% CIs)",
         "",

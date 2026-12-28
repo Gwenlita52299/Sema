@@ -1161,6 +1161,7 @@ class Learner:
         self.critic.net[-1] = nn.Linear(self.critic.hidden_dim, 2)
         self.V = self.critic.net
         self.k, self.c = input_scale()
+        self.grad_steps = {"distill": 0, "ppo": 0}
         self.opt = torch.optim.Adam([{"params": self.actor.parameters(), "lr": lr},
                                      {"params": self.critic.parameters(), "lr": 1e-3}], eps=1e-5)
         self.lr, self.mean, self.var, self.count = lr, 0.0, 1.0, 1e-4
@@ -1271,7 +1272,7 @@ class Learner:
         # Identify matched episode pairs `(ep_i, ep_j)` tagged with the same `pair_id` for positive-signaling loss L_sig
         ep_pairs: list[tuple[int, int]] = []
         pair_groups_ep: list[list[int]] = []
-        if self.comm and alpha_sig > 0.0:
+        if self.gru or (self.comm and alpha_sig > 0.0):      # GRU minibatches keep pairs together, with or without a channel
             by_pid: dict[Any, list[int]] = {}
             singles: list[int] = []
             for idx_e, e in enumerate(eps):
@@ -1430,6 +1431,7 @@ class Learner:
 
                 self.opt.zero_grad(set_to_none=True)
                 (loss + vl).backward()
+                self.grad_steps["ppo"] += 1
                 nn.utils.clip_grad_norm_(self.actor.parameters(), 0.5)
                 nn.utils.clip_grad_norm_(self.critic.parameters(), 0.5)
                 self.opt.step()
@@ -1767,6 +1769,7 @@ async def distill(
                         loss = loss + paired_signaling_loss(*args, alpha_sig=alpha_sig, window=win)
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
+                learner.grad_steps["distill"] += 1
                 nn.utils.clip_grad_norm_(learner.actor.parameters(), 0.5)
                 opt.step()
 
@@ -2125,6 +2128,7 @@ async def train(
                     "t_nom_view": float(t_nom_view),
                     "budget_delta": BUDGET_DELTA,
                     "protocol": protocol,
+                    "grad_steps": dict(learner.grad_steps),
                     "history": hist,
                 }, indent=1))
                 if streak >= 2 or steps >= max_steps * (2 if not tune and win["none"] < 0.5 else 1):
