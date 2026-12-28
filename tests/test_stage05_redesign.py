@@ -1027,6 +1027,19 @@ class TestStage05BenchAndAudit(unittest.TestCase):
             self.assertGreater(min(sum(t[0] > 0 for t in taus), sum(t[1] > 0 for t in taus)), 100)
             self.assertAlmostEqual(np.mean([max(t) == 80 for t in taus]), 0.5, delta=0.1)
 
+    def test_training_games_leave_time_to_wait_for_a_partner(self):
+        (_, c0), (_, c80) = s5.paired_scenario(4, "mech1", 0, delayed_role="fb")
+        self.assertEqual((s5.stall_steps(None), s5.stall_steps(c0), s5.stall_steps(c80)), (80, 80, 160))
+        for k in range(50):
+            ep = {}
+            s5.pause_for_partner(ep, c80, [(18, None, 5, True, None)], np.random.default_rng(k))
+            who, first, n = ep["pause"]
+            self.assertEqual(who, 1)                       # the one that is free to move
+            self.assertTrue(0 <= first <= 18 and n >= 85)
+        ep = {}
+        s5.pause_for_partner(ep, c0, [(18, None, 5, True, None)], np.random.default_rng(0))
+        self.assertEqual(ep, {})
+
     def test_view_is_evaluated_without_masks(self):
         seen = {}
 
