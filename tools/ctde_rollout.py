@@ -179,7 +179,7 @@ class Episode:
                 turns[r], hist[r] = self.turn(steps[r], text, gen)
         else:
             for r in ROLES:
-                a, _msg, cot = reference(r, rec, play.queue, t, self.seed)
+                a, _msg, cot, _ = reference(r, rec, play.queue, t, self.seed)
                 act = ccg10.ccg10_string(a)
                 turns[r] = Turn(a, None, {"action": act, "msg": None, "think_chars": 0, "err": None, "extra": "",
                                           "text": sf.assistant_text(act, None, cot=cot)})

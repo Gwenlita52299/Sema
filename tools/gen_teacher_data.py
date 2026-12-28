@@ -5,7 +5,7 @@ Runs a frozen native CCG-10 information-shielded privileged teacher with uniform
 
   1. Diverse main trajectories (scalable to 200k-300k steps):
      - Initial horizontal jitter (`±16 px`) via `snapshot.js` / Box2D body offset at playable frame 0.
-     - Sampled private start freeze delay `tau_priv in {0, 25, 50}` (Mech I) and fog-region initial
+     - Sampled private start freeze delay `tau_priv in {0, 80}` (Mech I) and fog-region initial
        phase flip `theta in {"A", "B"}` (Mech II).
      - Safe advantage-threshold exploration `{c : A_teacher(s_t, c) >= -delta_safe}` with temperature
        `T in [0.4, 0.7]` for state coverage, while SFT labels ALWAYS use greedy optimal
@@ -56,6 +56,7 @@ import dag_pbrs as dp  # noqa: E402
 import mech_validator as mv  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
+import strict_v3 as sv  # noqa: E402
 import teacher_obs as tobs  # noqa: E402
 
 # ------------------------------------------------------------------ constants & holdout guard
@@ -69,7 +70,7 @@ EGO_SIZE: tuple[int, int] = (256, 256)      # 64 visual tokens (1:1 native pixel
 STEP_FRAMES: int = 12                       # 6 slots * 2 frames = 200ms; render frame 12 only
 DEFAULT_MAX_STEPS: int = 300             # step cap where no teacher says what it was trained with
 DEFAULT_JITTER_PX: float = 16.0
-DEFAULT_TAU_CHOICES: tuple[int, ...] = cs.MECH1_DELAY_CHOICES
+DEFAULT_TAU_CHOICES: tuple[int, ...] = (0, 80)               # what the teachers are trained and measured with (stage05_train.MECH1_PAIR_DELAYS)
 DEFAULT_THETA_CHOICES: tuple[str, ...] = cs.MECH2_THETA_CHOICES
 DEFAULT_TEMP_RANGE: tuple[float, float] = (0.4, 0.7)
 DEFAULT_DELTA_SAFE: float = 0.25
@@ -306,88 +307,85 @@ def compute_teacher_safety_mask(level: int, role: str, step_rec: dict[str, Any])
 class TeacherComm:
     """Connects the teacher's discrete primitives to the text messages of `sema_format.TaskQueue`, both ways.
 
-    The teacher was trained on the queue inside batch_rollout.js, where a NEED/HOLD carries a mechanism group and its
-    exact position. A text header has only colour, object and a 128 px cell, so what the teacher meant is remembered
-    here per header; for messages it did not write itself (the VLM's, in DAgger) it is looked up in the sidecar.
-    One instance per episode. What was said when is read from the queue, so it goes back with a snapshot.
+    The teacher was trained on the queue inside batch_rollout.js, where a NEED/HOLD carries a mechanism group and the exact
+    place of its button or lever. A text header has only colour, object and a 128 px cell, so `header` returns the rest in its second value,
+    which goes with the message through the queue (`q.send(..., about=info)`); for messages the teacher did not write itself (the
+    VLM's, in DAgger) it is looked up in the sidecar. What may be said, about what, comes from `strict_v3`.
+    One instance per episode. It remembers nothing that matters: cooldowns and tasks are in the queue and go back with a snapshot.
     """
 
-    REPEAT_STEPS = 10                                      # as queueSend(): the same again within 10 steps is not a message
     COMM_ID = {"NEED": 1, "DO": 1, "HOLD": 2, "READY": 3, "RELEASE": 4, "DONE": 4, "ACK": 5}
+    HEARD = ("enqueued", "ack", "ready", "release", "done")
 
     def __init__(self, level: int, sidecar: dict[str, Any], conflict_cfg: cs.ConflictConfig | None = None):
+        import batch_rollout as br
+
         self.level = assert_train_level(level)
         self.sidecar = sidecar
         self.conflict_cfg = conflict_cfg
-        self._meant: dict[tuple[str, str], tuple[int, tuple[float, float]]] = {}
-        self.env: Any = None                               # the live game, if there is one: it knows where buttons are
+        self.rules = sv.level_of(self.level)
+        self.dag_groups = [n["group"] for n in br.serialize_dag_nodes(self.level)]
+        self.env: Any = None                               # the live game, if there is one: it knows the exact positions
         self.step: int | None = None                       # the step the teacher was last asked about
 
-    def _said_lately(self, role: str, prim: str, group: int | None, q: sf.TaskQueue) -> bool:
-        """Did `role` say this within the last REPEAT_STEPS steps? As in the kernel, READY/RELEASE/ACK count whatever they are about."""
-        if self.step is None:
-            return False
-        said = [(ev["t"] - q.delay, ev["from"], ev["msg"]) for ev in q.log] + [(at - q.delay, who, msg) for at, who, msg in q.pending]
-        for t, who, msg in said:
-            p = sf.parse_header(msg) if who == role and 0 <= self.step - t < self.REPEAT_STEPS else None
-            if p and self.COMM_ID.get(p["type"]) == self.COMM_ID[prim] and (
-                    group is None or self._target({**p, "from": who})[0] == group):
-                return True
-        return False
+    def cooldowns(self, q: sf.TaskQueue) -> dict[str, int]:
+        """`q.sent`, and the requests of somebody who does not know the group of what it asked for (the VLM)."""
+        sent = dict(q.sent)
+        said = [(ev["t"], ev["from"], ev["msg"]) for ev in q.log if "group" not in ev]
+        said += [(at, who, msg) for at, who, msg, about in q.pending if not (about and "group" in about)]
+        for at, who, msg in said:
+            p = sf.parse_header(msg)
+            if p and self.COMM_ID.get(p["type"]) in (sv.NEED, sv.HOLD):
+                group = self._target(p)[0]
+                key = f"{who}:{sv.PULLEY if group is None else group}"
+                sent[key] = max(sent.get(key, at - q.delay), at - q.delay)
+        return sent
+
+    def legal(self, role: str, rec: dict[str, Any], q: sf.TaskQueue) -> sv.Legal:
+        """What `role` may say now: strictV3Legal() of the kernel."""
+        step = q.now if self.step is None else self.step
+        if self.env is not None:
+            bodies = self.env.bodies()
+            pos, gates = bodies["chars"][role], sv.gates_at(self.rules, bodies["devices"])
+        else:                                              # recorder snapshots of tests: rounded, and the sprites'
+            pos, gates = mv._char_pos(rec, role) or self.sidecar["spawn"][role], sv.gates_seen(self.rules, rec.get("mechanisms") or {})
+        return sv.legal(self.rules, role, pos, gates, [(n, t["from"], t["acked"], t["ready"]) for n, t in sorted(q.open.items())],
+                        self.cooldowns(q), step, dag_groups=self.dag_groups, **sv.rules_for(self.conflict_cfg, role, step))
 
     def header(
         self, role: str, comm_id: int, rec: dict[str, Any], q: sf.TaskQueue, _sidecar: dict[str, Any] | None = None,
     ) -> tuple[str | None, dict[str, Any] | None]:
-        """`comm_header_fn` of the collectors: primitive -> `(header, task_info)`, `(None, None)` if it has no object.
+        """`comm_header_fn` of the collectors: primitive -> `(header, task_info)`, `(None, None)` if it may not be said now.
 
-        References are resolved as in batch_rollout.js: READY/ACK mean the partner's oldest open task, RELEASE the
-        sender's own oldest one.
+        `task_info` belongs into `q.send(..., about=task_info)`; for READY, ACK and RELEASE it is also what `mech_validator` needs.
         """
-        prim = COMM_PRIMITIVES[comm_id] if 0 <= comm_id < len(COMM_PRIMITIVES) else "NONE"
-        if prim in ("NEED", "HOLD"):
-            near = self._nearest_group(role, rec)
-            if near is None:
-                return None, None
-            group, xy = near
-            pos = mv._char_pos(rec, role) or xy
-            by_id = {d["id"]: d for d in self.sidecar.get("devices", ())}
-            info = (self.sidecar.get("groups") or {}).get(str(group)) or {}
-            # Ask for the thing that has to move, not for its button, even if the button is what is nearest.
-            objs = [by_id[k] for k in (info.get("receivers") or info.get("triggers") or ()) if k in by_id]
-            if not objs:
-                return None, None
-            dev = min(objs, key=lambda d: math.hypot(float(d["x"]) - pos[0], float(d["y"]) - pos[1]))
-            hdr = build_comm_header(prim, color=se.group_color(group), obj=str(dev["type"]),
-                                    cell=(int(float(dev["x"]) // 128), int(float(dev["y"]) // 128)))
-            if hdr is None or mv.parse_msg_header(hdr) is None or self._said_lately(role, prim, group, q):
-                return None, None
-            if not any(t["from"] == role and t["header"] == hdr for t in q.open.values()):
-                self._meant[(role, hdr)] = (group, xy)
-            return hdr, {"group": group}
-        if prim in ("READY", "ACK", "RELEASE"):
-            mine = prim == "RELEASE"
-            ref = next((n for n, t in sorted(q.open.items()) if (t["from"] == role) == mine), None)
-            if ref is None or self._said_lately(role, prim, None, q):
-                return None, None
-            return build_comm_header(prim, task_ref=ref), {"open": True, "group": self._target(q.open[ref])[0]}
-        return None, None
+        may = self.legal(role, rec, q)
+        if comm_id in (sv.READY, sv.RELEASE, sv.ACK) and may.allows(comm_id):
+            return reference_header(q, role, COMM_PRIMITIVES[comm_id], self.sidecar)
+        ask = may.request(comm_id)
+        if ask is None:
+            return None, None
+        pos = mv._char_pos(rec, role) or ask.xy
+        # Ask for the thing that has to move, not for its button.
+        dev = min((d for d in self.sidecar["devices"] if d.get("role") != "trigger" and d.get("group") == ask.group
+                   and (ask.group is not None or d["type"] == "pulley")),
+                  key=lambda d: math.hypot(float(d["x"]) - pos[0], float(d["y"]) - pos[1]))
+        hdr = build_comm_header(COMM_PRIMITIVES[comm_id], color=se.group_color(ask.group), obj=str(dev["type"]),
+                                cell=(int(float(dev["x"]) // 128), int(float(dev["y"]) // 128)))
+        return hdr, {"group": ask.group, "xy": ask.xy, "key": ask.key, "sent_from": pos}
 
     def queue(self, q: sf.TaskQueue) -> tobs.TeacherTaskQueue:
         """The queue as the teacher's observation encoder expects it."""
         tq = tobs.TeacherTaskQueue(capacity=q.capacity, delay=q.delay, next_id=q.next_id)
         for n, t in q.open.items():
             group, xy = self._target(t)
-            same = (t["from"], self.COMM_ID[t["kind"]], group)     # asking again for the same thing is one task in the kernel
-            if any((k.sender, k.comm_id, k.group) == same for k in tq.open_tasks.values()):
-                continue
             tq.open_tasks[n] = tobs.QueueTask(
                 task_id=n, sender=t["from"], comm_id=self.COMM_ID[t["kind"]], group=group, target_xy=xy,
                 created_step=t["step"], acked=bool(t.get("acked")), ready=bool(t.get("ready")))
         for ev in q.log:
-            parsed = sf.parse_header(ev["msg"])
-            cid = self.COMM_ID.get(parsed["type"]) if parsed else None
-            if cid is not None and ev["event"] != "rejected":
+            if ev["event"] in self.HEARD:
                 receiver = "wg" if ev["from"] == "fb" else "fb"
+                cid = self.COMM_ID[sf.parse_header(ev["msg"])["type"]]
                 tq.last_received[receiver] = {"step": ev["t"], "sender": ev["from"], "comm_id": cid}
         return tq
 
@@ -403,45 +401,46 @@ class TeacherComm:
             "lastRecv": [None if m is None else {"commId": m["comm_id"], "step": m["step"]} for m in last],
         }
 
-    def _nearest_group(self, role: str, rec: dict[str, Any]) -> tuple[int, tuple[float, float]] | None:
-        """nearestGroupTarget() of batch_rollout.js: the nearest device with a group that `role` can see; a gate, if there is
-        one, before the levers and buttons that move it."""
-        pos = mv._char_pos(rec, role)
-        if pos is None:
-            return None
-        fog = self.conflict_cfg.fog_radius_px if self.conflict_cfg is not None and self.conflict_cfg.fog_enabled else math.inf
-        best, best_d, gate, places = None, math.inf, False, None
-        for d in (rec.get("mechanisms") or {}).get("devices") or ():
-            at = (d.get("x"), d.get("y"))
-            if at[0] is None and d.get("g") is not None and self.env is not None:      # buttons and levers have no sprite position
-                places = places or self.env.device_places()
-                at = places[d["i"]] or at
-            if at[0] is None:                              # without the game: the place on the map, in the id
-                at = (str(d.get("id") or "").partition("@")[2].split(",") + [None])[:2]
-            if d.get("g") is None or not at[0] or at[1] is None:
-                continue
-            xy = (float(at[0]), float(at[1]))
-            m = re.match(r"\s*([+-]?\d+)", str(d["g"]))
-            dist = math.hypot(xy[0] - pos[0], xy[1] - pos[1])
-            is_gate = not d.get("trig")
-            if not m or dist > fog or (gate and not is_gate):
-                continue
-            if dist < best_d or (is_gate and not gate):
-                best, best_d, gate = (int(m.group(1)), xy), dist, is_gate
-        return best
-
     def _target(self, task: dict[str, Any]) -> tuple[int | None, tuple[float, float]]:
-        known = self._meant.get((task["from"], task["header"]))
-        if known is not None:
-            return known
+        """Group and place of the button of a task, or of a parsed header."""
+        if "xy" in task:
+            return task["group"], task["xy"]
         cell = task.get("cell") or (0, 0)
         centre = (cell[0] * 128.0 + 64.0, cell[1] * 128.0 + 64.0)
         hits = mv._match_device(self.sidecar, cell, color=task.get("color"), obj_type=task.get("obj"))
-        hits = [d for d in hits if d.get("group") is not None]
+        hits = [d for d in hits if d.get("group") is not None] or [d for d in hits if d["type"] == "pulley"]
         if not hits:
             return None, centre
         dev = min(hits, key=lambda d: math.hypot(float(d["x"]) - centre[0], float(d["y"]) - centre[1]))
-        return int(dev["group"]), (float(dev["x"]), float(dev["y"]))
+        at = (float(dev["x"]), float(dev["y"]))
+        return (None, at) if dev.get("group") is None else (int(dev["group"]), self.rules.trigger(int(dev["group"])) or at)
+
+
+def _side_of(gate: tuple[float, float], at: tuple[float, float]) -> dict[str, Any]:
+    """The `zone` of `mech_validator`: a gate, and the side on which `at` is."""
+    dx, dy = at[0] - gate[0], at[1] - gate[1]
+    side = ("left" if dx < 0 else "right") if abs(dx) >= abs(dy) else ("above" if dy < 0 else "below")
+    return {"x": float(gate[0]), "y": float(gate[1]), "side_before": side}
+
+
+def reference_header(q: sf.TaskQueue, role: str, prim: str, sidecar: dict[str, Any]) -> tuple[str | None, dict[str, Any] | None]:
+    """`(header, task_info)` of READY, ACK or RELEASE for the task `role` means by it; `(None, None)` if there is none.
+
+    `task_info` holds what `mech_validator` checks: the group for READY; for RELEASE what had to be crossed and where the asker
+    stood when it asked (known if the request was sent with `about`)."""
+    ref = q.task_for(role, prim)
+    if ref is None:
+        return None, None
+    task = q.open[ref]
+    at, group = task.get("sent_from"), task.get("group")
+    info = mv.task_context(task["msg"], sidecar, at, group=group, asker=task["from"])
+    gates = [xy for g, xy in sv.gates_at(sv.level_of(int(sidecar["level"]))) if g == group] if at and group is not None else []
+    if gates and info["zone"] and not str(task["msg"]).startswith("HOLD"):
+        # What has to be crossed is the gate the asker stood at. A cell of the message can hold several of one colour, and
+        # `task_context` takes the first.
+        x, y = min(gates, key=lambda xy: math.dist(xy, at))
+        info = mv.task_context(task["msg"], sidecar, at, group=group, asker=task["from"], zone=_side_of((x, y), at))
+    return build_comm_header(prim, task_ref=ref), info
 
 
 def teacher_horizon(teacher_policy: Any, default: int) -> int:
@@ -523,7 +522,7 @@ def make_teacher_policy_fn(
         def _live_fn(role: str, step_rec: dict[str, Any], q: sf.TaskQueue, t: int) -> Any:
             obs, before = _look(role, step_rec, q, t)
             out = teacher_policy.act(obs, greedy=True, safety_mask=env.safety_mask(role) if use_safety_mask else None,
-                                     hidden=before)
+                                     hidden=before, comm_mask=comm.legal(role, step_rec, q).mask if comm_enabled else None)
             if memory:
                 memory.store(role, t, before, out.hidden)
             return out
@@ -550,7 +549,8 @@ def make_teacher_policy_fn(
             dag_pbrs_obj=dag,
         )
         smask = compute_teacher_safety_mask(lv, role, step_rec) if use_safety_mask else None
-        return teacher_policy.act(obs_i, greedy=True, safety_mask=smask)
+        return teacher_policy.act(obs_i, greedy=True, safety_mask=smask,
+                                  comm_mask=comm.legal(role, step_rec, q).mask if comm_enabled else None)
 
     return _fn
 
@@ -1201,6 +1201,8 @@ def _task_queue_snapshot(q: sf.TaskQueue) -> dict[str, Any]:
         "pending": list(q.pending),
         "inbox": {k: list(v) for k, v in q.inbox.items()},
         "log": [dict(x) for x in q.log],
+        "sent": dict(q.sent),
+        "now": q.now,
     }
 
 
@@ -1211,6 +1213,7 @@ def _task_queue_restore(snap: dict[str, Any]) -> sf.TaskQueue:
     q.pending = list(snap["pending"])
     q.inbox = {k: list(v) for k, v in snap["inbox"].items()}
     q.log = [dict(x) for x in snap["log"]]
+    q.sent, q.now = dict(snap["sent"]), snap["now"]
     return q
 
 
@@ -1257,6 +1260,7 @@ def generate_counterfactual_twin(
     branch_b_label: str = "drop",
     task_info_a: dict[str, Any] | None = None,
     rng: random.Random | None = None,
+    comm_header_fn: Callable[..., tuple[str | None, dict[str, Any] | None]] | None = None,
 ) -> CounterfactualTwinPair | None:
     """Fork `deliver` vs `drop` (or `theta_1` vs `theta_2`) from exact `snap_t`.
 
@@ -1265,6 +1269,8 @@ def generate_counterfactual_twin(
       2. `deliver` branch is 100% physically verified via `tools/mech_validator.py`.
       3. Receiver's action sequence diverges between Branch A and Branch B.
     Returns `None` if physical verification or bit-identity fails.
+    The receiver speaks in both branches as in the episode (`comm_header_fn`, without it only READY, ACK and RELEASE). The
+    sender says nothing more, else it would ask again and `drop` would no longer mean that the request never arrives.
     """
     assert_train_level(env.level)
     receiver = "wg" if sender == "fb" else "fb"
@@ -1277,7 +1283,8 @@ def generate_counterfactual_twin(
         env.load_snapshot(snap_key)
         q = _task_queue_restore(q_snap)
         if inject_msg:
-            q.send(sender, inject_msg, trigger_step)
+            q.send(sender, inject_msg, trigger_step, about=task_info_a if inject_msg == msg_a else None)
+            q.pending.sort(key=lambda p: (p[0], p[1] != "fb"))       # in the order of the episode: Fireboy's first
         # Deliver messages due at trigger_step + delay (immediately visible on receiver's next turn).
         rec0 = env.get_step_record()
         glob0, ego0 = env.capture_dual_frames(receiver)
@@ -1313,12 +1320,13 @@ def generate_counterfactual_twin(
             comm_r = COMM_PRIMITIVES[out_r["comm_id"]] if 0 <= out_r["comm_id"] < len(COMM_PRIMITIVES) else "NONE"
             msg_r = None
             tier_r = None
-            if comm_r == "ACK":
-                hdr = build_comm_header("ACK", task_ref=q.task_to_ack(receiver))
-                if hdr:
+            if comm_r != "NONE":
+                hdr, info = (comm_header_fn(receiver, out_r["comm_id"], rec, q, sidecar) if comm_header_fn is not None
+                             else reference_header(q, receiver, comm_r, sidecar))
+                if hdr and not should_suppress_message(receiver, hdr, rec, open_tasks=q.open, sidecar=sidecar, task_info=info)[0]:
                     tier_r = sample_msg_tier(rng)
                     msg_r = format_tiered_message(hdr, tier_r, rng)
-                    q.send(receiver, msg_r, t_cur)
+                    q.send(receiver, msg_r, t_cur, about=info)
 
             extra_r = q.view(receiver, t_cur)
             sample = build_sft_sample(
@@ -1485,10 +1493,8 @@ def collect_episode_from_env(
             if comm_prim != "NONE":
                 if comm_header_fn is not None:
                     raw_header, task_info = comm_header_fn(role, comm_id, rec, q, sidecar)
-                elif comm_prim in ("ACK", "READY", "RELEASE") and q.open:
-                    ref_id = q.task_to_ack(role) if comm_prim == "ACK" else max(q.open)
-                    raw_header = build_comm_header(comm_prim, task_ref=ref_id)
-                    task_info = {"open": True, "group": q.open[ref_id].get("group"), "from": q.open[ref_id]["from"]} if raw_header else None
+                elif comm_prim in ("ACK", "READY", "RELEASE"):
+                    raw_header, task_info = reference_header(q, role, comm_prim, sidecar)
 
             tier: str | None = None
             proposed_msg: str | None = None
@@ -1518,7 +1524,7 @@ def collect_episode_from_env(
                 final_msg = proposed_msg
                 final_tier = tier
                 final_prim = comm_prim
-                q.send(role, final_msg, t)
+                q.send(role, final_msg, t, about=task_info)
                 if comm_prim in ("NEED", "HOLD") and collect_twins and len(twins) < max_twins_per_ep:
                     pending_triggers.append((role, final_msg, task_info))
             elif _is_at_exit_door(role, rec, sidecar):
@@ -1595,6 +1601,7 @@ def collect_episode_from_env(
                 conflict=conflict,
                 task_info_a=trig_task_info,
                 rng=rng,
+                comm_header_fn=comm_header_fn,
             )
             if twin is not None:
                 twins.append(twin)

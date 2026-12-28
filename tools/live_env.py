@@ -105,6 +105,7 @@ class LiveGameEnv:
         self.restores = 0                                  # bumped by every restore: what a policy remembers is then void
         self._rec: dict[str, Any] | None = None
         self._frames: dict[str, tuple[bytes, bytes]] | None = None
+        self._bodies: dict[str, Any] | None = None
         self._seen: dict[str, Any] = {}                    # role -> mechanism groups as it last saw them (fog)
         self.carried: dict[str, Any] = {}                  # what the policy remembers; replace it, never change it in place
         self._named: dict[str, tuple] = {}
@@ -129,7 +130,7 @@ class LiveGameEnv:
             bits.append(list(ACTION_BITS[0 if frozen else int(a)]))
         rec = self._call("([a, b]) => window.__semaLive.step(a, b)", bits)
         self.steps_done += 1
-        self._rec, self._frames = rec, None
+        self._rec, self._frames, self._bodies = rec, None, None
         return rec
 
     def get_step_record(self) -> dict[str, Any]:
@@ -173,7 +174,13 @@ class LiveGameEnv:
     def device_places(self) -> list[list[float] | None]:
         """Where the body of every device is now, in pixels and in the order of `mechanisms.devices`: as batch_rollout.js looks
         it up. The recorder has no position for buttons and levers, and the one on the map is some pixels off."""
-        return self._call(_PLACES_JS)
+        return self.bodies()["devices"]
+
+    def bodies(self) -> dict[str, Any]:
+        """`device_places()` and `chars`, the exact positions of both characters' bodies by role: the recorder rounds to 0.1 px."""
+        if self._bodies is None:
+            self._bodies = self._call(_PLACES_JS)
+        return self._bodies
 
     # ---------------------------------------------------------------- snapshots
 
@@ -182,6 +189,7 @@ class LiveGameEnv:
 
     def _recall(self, memo: tuple) -> None:
         self.steps_done, self._rec, self._frames, self._seen, self.carried = memo
+        self._bodies = None
         self.restores += 1
 
     def save_snapshot(self, key: str) -> Any:
@@ -406,8 +414,9 @@ _PLACES_JS = """() => { const g = window.__fbwg_game || Phaser.GAMES[0], s = g.s
     if (b && b.data) return b.data;
     if (!j || o.platform1) return null;
     return j.m_bodyB && j.m_bodyB.m_type !== 0 ? j.m_bodyB : j.m_bodyA && j.m_bodyA.m_type !== 0 ? j.m_bodyA : null; };
-  return s.objects.map(o => { if (!o || !o.options) return null; const b = bodyOf(o);
-    return b ? [-b.m_xf.p.x * 32, -b.m_xf.p.y * 32] : [o.options.x, o.options.y]; }); }"""
+  const at = b => [-b.m_xf.p.x * 32, -b.m_xf.p.y * 32];
+  return { chars: { fb: at(s.pers1.body.data), wg: at(s.pers2.body.data) },
+           devices: s.objects.map(o => { if (!o || !o.options) return null; const b = bodyOf(o); return b ? at(b) : [o.options.x, o.options.y]; }) }; }"""
 
 
 def ref_action_teacher(level: int) -> Callable[[str, dict[str, Any], sf.TaskQueue, int], dict[str, Any]]:

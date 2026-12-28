@@ -614,10 +614,8 @@ def run_teacher_takeover(
             if comm_prim != "NONE":
                 if comm_header_fn is not None:
                     raw_header, task_info = comm_header_fn(role, comm_id, rec, q, sidecar)
-                elif comm_prim in ("ACK", "READY", "RELEASE") and q.open:
-                    ref_id = q.task_to_ack(role) if comm_prim == "ACK" else max(q.open)
-                    raw_header = gtd.build_comm_header(comm_prim, task_ref=ref_id)
-                    task_info = {"open": True, "group": q.open[ref_id].get("group"), "from": q.open[ref_id]["from"]} if raw_header else None
+                elif comm_prim in ("ACK", "READY", "RELEASE"):
+                    raw_header, task_info = gtd.reference_header(q, role, comm_prim, sidecar)
 
             # Heard by the partner in training, but a text message has to name its task.
             untasked += int(comm_prim in ("READY", "RELEASE", "ACK") and not raw_header
@@ -646,7 +644,7 @@ def run_teacher_takeover(
                 final_msg = proposed_msg
                 final_tier = tier
                 final_prim = comm_prim
-                q.send(role, final_msg, t_cur)
+                q.send(role, final_msg, t_cur, about=task_info)
 
             extra = q.view(role, t_cur)
             sample = gtd.build_sft_sample(
@@ -824,7 +822,7 @@ def run_dagger_episode(
             actions[role] = int(aid)
             emitted[role] = msg
             if msg:
-                q.send(role, msg, t)
+                q.send(role, msg, t, about={"sent_from": mv._char_pos(rec, role)})       # for the RELEASE of a takeover
             hist_by_role[role].append({
                 "t": t,
                 "global_image": g_path,

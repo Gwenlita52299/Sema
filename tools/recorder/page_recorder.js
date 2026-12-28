@@ -31,6 +31,7 @@
   const VIEWPORT_REF_W = 1280;
   const VIEWPORT_REF_H = 720;
   const VIEWPORT_BOX_REF = [152, 0, 976, 720]; // [x, y, w, h] symmetric de-letterbox crop
+  const CAMERA_SCALE = 0.75;
   const DEFAULT_FOG_RADIUS_PX = 6 * 32;        // R = 6 tiles = 192 px
   const DEFAULT_FOG_TYPES = new Set([
     "platform", "bar", "door", "lever", "pusher", "button", "box", "ball", "pulley", "wind"
@@ -45,6 +46,7 @@
     private_delay_wg: 0,
     delayed_role: null,
     detour_variant: null,
+    mask_remote_partner_signals: false,
     fog_enabled: false,
     fog_radius_tiles: 6,
     fog_radius_px: DEFAULT_FOG_RADIUS_PX,
@@ -107,49 +109,63 @@
     }
   }
 
-  // Mech II: render-layer fog-of-war masking remote dynamic mechanism sprites beyond R = 6 tiles from ego.
-  // Zero pixel painting or ghost artifacts: strictly toggles sprite.visible and restores in finally.
+  // The body whose place counts for a device, as bodyOf() in batch_rollout.js.
+  function bodyOf(o) {
+    const b = o.body || (o.sprite && o.sprite.body) || (o.platform && o.platform.body) || null, j = o.joint;
+    if (b && b.data) return b.data;
+    if (!j || o.platform1) return null;
+    return j.m_bodyB && j.m_bodyB.m_type !== 0 ? j.m_bodyB : j.m_bodyA && j.m_bodyA.m_type !== 0 ? j.m_bodyA : null;
+  }
+
+  // Everything drawn for a device: its own display objects, its lights, and the sprites its joint moves (a roman has no other).
+  function drawnParts(o) {
+    const parts = new Set();
+    const add = function (v) {
+      if (v && typeof v === "object" && typeof v.visible === "boolean" && v.worldTransform && v.parent) parts.add(v);
+    };
+    Object.keys(o).forEach(function (k) { if (k !== "parent") add(o[k]); });       // o.parent is the world
+    (o.lights || []).forEach(add);
+    if (o.joint) [o.joint.m_bodyA, o.joint.m_bodyB].forEach(function (b) { if (b && b.m_type !== 0 && b.parent) add(b.parent.sprite); });
+    return parts;
+  }
+
+  // Mech I (mask_remote_partner_signals) and Mech II (fog_enabled): a character does not see mechanisms more than R from itself,
+  // nor how far its partner's door is open. The same devices disappear as in observeV2() in batch_rollout.js, by the same
+  // distances and the same list of types, so that picture, teacher observation and messages hide the same things.
+  // Zero pixel painting or ghost artifacts: strictly toggles visible (and the lamp in dark levels) and restores in finally.
   function withMechanismFog(s, egoRole, cfg, fn) {
-    if (!cfg || !cfg.fog_enabled || !s || !Array.isArray(s.objects)) return fn();
+    if (!cfg || !(cfg.fog_enabled || cfg.mask_remote_partner_signals) || !s || !Array.isArray(s.objects)) return fn();
     const ego = egoRole === "fb" ? s.pers1 : s.pers2;
-    const egoSp = ego && ego.sprite;
-    if (!egoSp || typeof egoSp.x !== "number" || typeof egoSp.y !== "number") return fn();
-    const ex = egoSp.x, ey = egoSp.y;
+    const eb = ego && ego.body && ego.body.data;
+    if (!eb) return fn();
+    const ex = -eb.m_xf.p.x * 32, ey = -eb.m_xf.p.y * 32;
     const radiusPx = typeof cfg.fog_radius_px === "number"
       ? cfg.fog_radius_px
       : (cfg.fog_radius_tiles || 6) * 32;
-    const r2 = radiusPx * radiusPx;
-    const allowedTypes = Array.isArray(cfg.fog_dynamic_types) && cfg.fog_dynamic_types.length
-      ? new Set(cfg.fog_dynamic_types.map(function (x) { return String(x).toLowerCase(); }))
-      : DEFAULT_FOG_TYPES;
+    const types = new Set(cfg.fog_dynamic_types || DEFAULT_FOG_TYPES);
+    const far = function (x, y) { return Math.hypot(x - ex, y - ey) > radiusPx; };
 
-    const saved = [];
-    function maybeHideSprite(sp) {
-      if (!sp || typeof sp.x !== "number" || typeof sp.y !== "number") return;
-      const dx = sp.x - ex, dy = sp.y - ey;
-      if (dx * dx + dy * dy > r2) {
-        saved.push([sp, sp.visible]);
-        sp.visible = false;
-      }
-    }
+    const hidden = [], lamps = [];
+    s.objects.forEach(function (o) {
+      if (!o || !o.options || !types.has(o.options.type)) return;
+      const b = bodyOf(o);
+      if (!(b ? far(-b.m_xf.p.x * 32, -b.m_xf.p.y * 32) : far(o.options.x, o.options.y))) return;
+      drawnParts(o).forEach(function (v) { hidden.push([v, v.visible]); });
+      if (typeof o.drawDarkMask === "function") lamps.push([o, o.drawDarkMask, Object.prototype.hasOwnProperty.call(o, "drawDarkMask")]);
+    });
+    const other = egoRole === "fb" ? s.door2 : s.door1;
+    if (other && other.sprite && far(other.sprite.x, other.sprite.y)) hidden.push([other.sprite, other.sprite.visible]);
 
-    for (let i = 0; i < s.objects.length; i++) {
-      const o = s.objects[i];
-      if (!o || !o.options) continue;
-      const t = String(o.options.type || "").toLowerCase();
-      const isDyn = allowedTypes.has(t) || o.signal != null || o.joint != null;
-      if (!isDyn) continue;
-      if (o.sprite) maybeHideSprite(o.sprite);
-      if (o.platform1) maybeHideSprite(o.platform1);
-      if (o.platform2) maybeHideSprite(o.platform2);
-      if (o.leverSprite) maybeHideSprite(o.leverSprite);
-      if (o.baseSprite) maybeHideSprite(o.baseSprite);
-    }
+    const dark = lamps.length && s.darknessBmd && typeof s.updateDarkness === "function";
+    hidden.forEach(function (h) { h[0].visible = false; });
+    if (dark) { lamps.forEach(function (l) { l[0].drawDarkMask = function () {}; }); s.updateDarkness(s.darknessBmd); }
     try {
       return fn();
     } finally {
-      for (let i = saved.length - 1; i >= 0; i--) {
-        saved[i][0].visible = saved[i][1];
+      for (let i = hidden.length - 1; i >= 0; i--) hidden[i][0].visible = hidden[i][1];
+      if (dark) {
+        lamps.forEach(function (l) { if (l[2]) l[0].drawDarkMask = l[1]; else delete l[0].drawDarkMask; });
+        s.updateDarkness(s.darknessBmd);
       }
     }
   }
@@ -204,6 +220,7 @@
         mechanism: "none",
         private_delay_fb: 0,
         private_delay_wg: 0,
+        mask_remote_partner_signals: false,
         fog_enabled: false,
         phase_theta: "A",
         flip_groups: [],
@@ -219,6 +236,7 @@
         private_delay_wg: Math.max(0, Number(cfg.private_delay_wg || 0)),
         delayed_role: cfg.delayed_role || null,
         detour_variant: cfg.detour_variant || null,
+        mask_remote_partner_signals: !!cfg.mask_remote_partner_signals,
         fog_enabled: !!cfg.fog_enabled,
         fog_radius_tiles: rTiles,
         fog_radius_px: cfg.fog_radius_px != null ? Number(cfg.fog_radius_px) : rTiles * 32,
@@ -414,7 +432,7 @@
     return { px: px.buffer, w: w, h: h };
   }
 
-  // Legacy capture3: snapshot full, hide_wg, hide_fb (respects Mech II fog if enabled on conflictCfg).
+  // Legacy capture3: snapshot full, hide_wg, hide_fb (respects the masking of Mech I and II set in conflictCfg).
   function capture3(quality, mode, size) {
     const g = game(), s = level();
     if (!g || !s || !s.pers1 || !s.pers2) return null;
@@ -475,6 +493,23 @@
     g.renderer.render(g.stage);
   }
 
+  // The game's camera zooms out by up to 6% when the two characters are far apart, so the framing alone tells where a hidden
+  // partner is. Draw with the framing the game has while they are close: the whole map, centred.
+  function withFixedCamera(g, s, on, fn) {
+    const r = s.root, size = s.size || { width: 1248, height: 928 };
+    if (!on || !r) return fn();
+    const was = [r.x, r.y, r.scale.x, r.scale.y];
+    r.scale.x = r.scale.y = CAMERA_SCALE;
+    r.x = -size.width / 2 * CAMERA_SCALE; r.y = -size.height / 2 * CAMERA_SCALE;
+    try {
+      g.stage.updateTransform();                           // bounds() reads the transforms
+      return fn();
+    } finally {
+      r.x = was[0]; r.y = was[1]; r.scale.x = was[2]; r.scale.y = was[3];
+      g.stage.updateTransform();
+    }
+  }
+
   // SEMA v3.1 uniform dual-scale capture:
   //   Global_t: de-letterboxed viewport resized to 448x320 (140 visual tokens)
   //   Ego_t:    256x256 1:1 native pixel crop centered on ego (64 visual tokens, zero rescaling)
@@ -497,22 +532,26 @@
     const egoSize = o.egoSize || EGO_SIZE;
 
     const vp = viewportRect(cw, ch);
-    const cropWg = egoCropRect(s, "wg", cw, ch, egoSize);
-    const cropFb = egoCropRect(s, "fb", cw, ch, egoSize);
+    let cropWg, cropFb, spriteBounds;
 
     const t0 = now();
     const snaps = {};
     const snap = function (k) { snaps[k] = pixels ? readPixels(g) : createImageBitmap(c); };
     syncTextures(g.stage);
-    if (includeFull) { cleanRender(g); snap("full"); }
+    withFixedCamera(g, s, occlude, function () {
+      cropWg = egoCropRect(s, "wg", cw, ch, egoSize);
+      cropFb = egoCropRect(s, "fb", cw, ch, egoSize);
+      spriteBounds = { fb: bounds(s.pers1.sprite), wg: bounds(s.pers2.sprite) };
+      if (includeFull) { cleanRender(g); snap("full"); }
 
-    // Watergirl view (hide Fireboy when occluded; apply Mech II fog around Watergirl)
-    withHidden(s, occlude ? "fb" : null, function () {
-      withMechanismFog(s, "wg", fogCfg, function () { cleanRender(g); snap("wg"); });
-    });
-    // Fireboy view (hide Watergirl when occluded; apply Mech II fog around Fireboy)
-    withHidden(s, occlude ? "wg" : null, function () {
-      withMechanismFog(s, "fb", fogCfg, function () { cleanRender(g); snap("fb"); });
+      // Watergirl view (hide Fireboy when occluded; mask what is far from Watergirl)
+      withHidden(s, occlude ? "fb" : null, function () {
+        withMechanismFog(s, "wg", fogCfg, function () { cleanRender(g); snap("wg"); });
+      });
+      // Fireboy view (hide Watergirl when occluded; mask what is far from Fireboy)
+      withHidden(s, occlude ? "wg" : null, function () {
+        withMechanismFog(s, "fb", fogCfg, function () { cleanRender(g); snap("fb"); });
+      });
     });
     cleanRender(g);
     const t1 = now();
@@ -556,7 +595,8 @@
       renderType: g.renderType,
       mode: pixels ? "pixels" : "bitmap",
       fog_enabled: !!fogCfg.fog_enabled,
-      sprite_bounds: { fb: bounds(s.pers1.sprite), wg: bounds(s.pers2.sprite) },
+      mask_remote_partner_signals: !!fogCfg.mask_remote_partner_signals,
+      sprite_bounds: spriteBounds,
       frames: frames,
     };
   }

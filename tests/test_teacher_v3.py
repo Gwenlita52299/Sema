@@ -754,7 +754,7 @@ class TestV8TeacherIntegration(unittest.TestCase):
                   const s = g.state.getCurrentState(), b1 = s.pers1.body.data;
                   // Use exact unrounded Box2D coords (mechanisms.js rounds display coords to 0.1px)
                   M.chars.fb.x = -b1.m_xf.p.x * 32; M.chars.fb.y = -b1.m_xf.p.y * 32;
-                  M.chars.fb.vx = -b1.m_linearVelocity.x; M.chars.fb.vy = -b1.m_linearVelocity.y;
+                  M.chars.fb.vx = b1.m_linearVelocity.x; M.chars.fb.vy = b1.m_linearVelocity.y;      // the recorder's sign
                   const a = B.observeV2(0, { step: 5, maxSteps: 300, conflict: conf, comm: true });
                   const q = {
                     open: [{ id: 1, sender: 1, commId: 1, group: 4, tx: 1100, ty: 100, acked: false, ready: false }],

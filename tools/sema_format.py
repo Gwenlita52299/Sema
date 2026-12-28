@@ -22,6 +22,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Sequence
 
+import strict_v3 as sv
+
 CELL = 128                                  # px per coarse cell (4 tiles of 32 px)
 GRID_COLS = 10                              # c in [0, 9]
 GRID_ROWS = 8                               # r in [0, 7]
@@ -858,46 +860,71 @@ def is_idle_action(action: str) -> bool:
 
 # ------------------------------------------------------------------ task queue
 
+_COMM_ID = {"NEED": sv.NEED, "DO": sv.NEED, "HOLD": sv.HOLD, "READY": sv.READY, "RELEASE": sv.RELEASE, "ACK": sv.ACK}
+
+
 @dataclass
 class TaskQueue:
-    """Numbered asynchronous task queue (Q41 + v3.1 NEED/HOLD/READY/RELEASE/ACK).
+    """Numbered asynchronous task queue (Q41 + v3.1 NEED/HOLD/READY/RELEASE/ACK), with the strict-v3 rules of `strict_v3`.
 
     send() at step t is processed at delivery (t + DELAY); what a role sees at step t is view(role, t).
+    A message that the rules refuse (a second request while the sender's first is open, an answer to a task that is not open)
+    changes nothing and the partner does not hear it, as in the kernel; the log keeps it with its reason. DO and DONE are the
+    old protocol's: DO is a request like any other, DONE closes the task it names, whoever asked.
     """
     capacity: int = MAX_OPEN
     delay: int = DELAY
-    open: dict[int, dict] = field(default_factory=dict)          # n -> {from, kind, header, msg, step, acked, ready}
+    # n -> {from, kind, header, msg, step, acked, ready, cell, color, obj} and what the sender said about it (`send`'s `about`)
+    open: dict[int, dict] = field(default_factory=dict)
     next_id: int = 1
-    pending: list[tuple[int, str, str]] = field(default_factory=list)   # (deliver_at, sender, msg)
+    pending: list[tuple[int, str, str, dict | None]] = field(default_factory=list)   # (deliver_at, sender, msg, about)
     inbox: dict[tuple[str, int], list[str]] = field(default_factory=dict)  # (role, step) -> lines
     log: list[dict] = field(default_factory=list)
+    sent: dict[str, int] = field(default_factory=dict)     # cooldown key -> the last step it was used
+    now: int = 0                                           # the last step of deliver()
 
     def active_task_ids(self) -> tuple[int, ...]:
         """Currently open task IDs `#n` (safe to pass to test-time SemaGrammar)."""
         return tuple(sorted(self.open.keys()))
 
-    def send(self, sender: str, msg: str, t: int) -> None:
-        self.pending.append((t + self.delay, sender, msg))
+    def send(self, sender: str, msg: str, t: int, about: dict[str, Any] | None = None) -> None:
+        """`about`: what the text cannot say exactly and the partner is not shown. `group` and `xy` of a request, `key` of its
+        cooldown, `sent_from`, the sender's position. The cooldown starts here, also if the message is then lost."""
+        if about and about.get("key"):
+            self.sent[about["key"]] = t
+        self.pending.append((t + self.delay, sender, msg, about))
 
     def deliver(self, t: int) -> None:
         """Process every message due at step t (call once per step, before view())."""
-        due = [p for p in self.pending if p[0] <= t]
+        self.now = t
+        due = [(p, parse_header(p[2])) for p in self.pending if p[0] <= t]
         self.pending = [p for p in self.pending if p[0] > t]
-        for _, sender, msg in due:
+        for (_, sender, msg, about), h in sv.in_order(due, lambda m: _COMM_ID.get(m[1]["type"]) if m[1] else None):
             other = "fb" if sender == "wg" else "wg"
-            h = parse_header(msg)
+            entry = {"t": t, "from": sender, "msg": msg}
+            if about and "group" in about:
+                entry["group"] = about["group"]
+            self.log.append(entry)
             if h is None:
-                self.log.append({"t": t, "from": sender, "msg": msg, "event": "bad_header"})
+                entry["event"] = "bad_header"
                 continue
-            htype = h["type"]
-            if htype in ("NEED", "HOLD", "DO"):
-                if len(self.open) >= self.capacity:
-                    self.inbox.setdefault((sender, t), []).append(f"Queue full, not added: {h['header']}")
-                    self.log.append({"t": t, "from": sender, "msg": msg, "event": "rejected"})
-                    continue
-                n = self.next_id
+            htype, cid, ref = h["type"], _COMM_ID.get(h["type"]), h.get("ref")
+            if htype == "DONE":
+                verdict = "ok" if ref in self.open else "unknown"
+            elif cid is None:                              # POS
+                verdict = "ok"
+            else:
+                verdict = sv.admit(cid, sender, ref, {n: task["from"] for n, task in self.open.items()}, self.capacity)
+            if verdict in ("has_open", "full"):
+                why = "Queue full" if verdict == "full" else "Your request is still open"
+                self.inbox.setdefault((sender, t), []).append(f"{why}, not added: {h['header']}")
+                entry.update(event="rejected", why=verdict)
+                continue
+            if cid in (sv.NEED, sv.HOLD):
+                ref = self.next_id
                 self.next_id += 1
-                self.open[n] = {
+                self.open[ref] = {
+                    **{k: v for k, v in (about or {}).items() if k in ("group", "xy", "sent_from")},
                     "from": sender,
                     "kind": htype,
                     "header": h["header"],
@@ -909,46 +936,20 @@ class TaskQueue:
                     "color": h.get("color"),
                     "obj": h.get("obj"),
                 }
-                self.inbox.setdefault((other, t), []).append(f"{NAME[sender]}: {msg}")
-                self.log.append({"t": t, "from": sender, "msg": msg, "event": "enqueued", "n": n, "kind": htype})
-            elif htype in ("RELEASE", "DONE"):
-                ref = h["ref"]
-                ok = ref in self.open
-                if ok:
-                    del self.open[ref]
-                self.inbox.setdefault((other, t), []).append(f"{NAME[sender]}: {msg}")
-                ev_name = "release" if htype == "RELEASE" else "done"
-                self.log.append({
-                    "t": t, "from": sender, "msg": msg,
-                    "event": ev_name if ok else f"{ev_name}_unknown",
-                    "n": ref,
-                })
-            elif htype == "READY":
-                ref = h["ref"]
-                ok = ref in self.open
-                if ok:
-                    self.open[ref]["ready"] = True
-                self.inbox.setdefault((other, t), []).append(f"{NAME[sender]}: {msg}")
-                self.log.append({
-                    "t": t, "from": sender, "msg": msg,
-                    "event": "ready" if ok else "ready_unknown",
-                    "n": ref,
-                })
-            elif htype == "ACK":
-                ref = h["ref"]
-                ok = ref in self.open
-                mine = ok and self.open[ref]["from"] == sender      # nobody answers their own request
-                if ok and not mine:
-                    self.open[ref]["acked"] = True
-                self.inbox.setdefault((other, t), []).append(f"{NAME[sender]}: {msg}")
-                self.log.append({
-                    "t": t, "from": sender, "msg": msg,
-                    "event": "ack_self" if mine else "ack" if ok else "ack_unknown",
-                    "n": ref,
-                })
+                entry.update(event="enqueued", n=ref, kind=htype)
             else:
-                self.inbox.setdefault((other, t), []).append(f"{NAME[sender]}: {msg}")
-                self.log.append({"t": t, "from": sender, "msg": msg, "event": htype.lower(), "n": h.get("ref")})
+                entry.update(event=htype.lower() + {"ok": "", "unknown": "_unknown", "foreign": "_self"}[verdict], n=ref)
+            if verdict != "ok":
+                continue
+            if htype in ("RELEASE", "DONE"):
+                del self.open[ref]
+            elif cid in (sv.READY, sv.ACK):
+                self.open[ref]["ready" if cid == sv.READY else "acked"] = True
+            self.inbox.setdefault((other, t), []).append(f"{NAME[sender]}: {msg}")
+
+    def task_for(self, role: str, prim: str) -> int | None:
+        """The task that `role` means by READY or ACK (the partner's oldest) or RELEASE (its own oldest)."""
+        return next((n for n, task in sorted(self.open.items()) if (task["from"] == role) == (prim == "RELEASE")), None)
 
     def task_to_ack(self, role: str) -> int | None:
         """The partner's newest open request; None if there is nothing for `role` to answer."""

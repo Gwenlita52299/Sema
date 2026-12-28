@@ -6,17 +6,18 @@ Implements `docs/ARCHITECTURE_V3.md` §4.1 & §7:
   - Computes normalized capture rate for any candidate policy `pi`:
         CCR(pi, L) = (J(pi, L) - J_strong_no_comm(L)) / Delta J_oracle(L)
   - Covers:
-      * Mechanism I  (`mech1`): partner occlusion + private start freeze delay `tau_priv in {0, 25, 50}`
+      * Mechanism I  (`mech1`): partner occlusion + private start freeze delay `tau_priv`
       * Mechanism II (`mech2`): fog-of-war radius `R = 6` tiles + fog-region phase flip `theta in {"A", "B"}`
       * Independent silent controls `(3, 6, 12, 26)`: negative controls where `Delta J_oracle ~ 0`
         auditing zero-chatter restraint (`msgs_per_ep`).
   - Outputs structured JSON + Markdown tables.
+
+Superseded by `tools/stage05_bench.py`. Only the arithmetic (`aggregate_oracle_delta`, the report) is still here; running this
+file, or `evaluate_oracle_v8_browser`, is refused, because it played the old message protocol.
 """
 
 from __future__ import annotations
 
-import argparse
-import asyncio
 import json
 import sys
 from dataclasses import asdict, dataclass, field
@@ -350,107 +351,19 @@ def evaluate_with_runner(
     return aggregate_oracle_delta(outcomes, metric=metric)
 
 
-async def evaluate_oracle_v8_browser(
-    pool: br.RolloutPool,
-    policy: tt.TeacherPolicy,
-    levels: Sequence[int],
-    mechanisms: Sequence[str] = ("mech1", "mech2"),
-    *,
-    seeds: Sequence[int] = (0, 1, 2),
-    max_steps: int = 300,
-    greedy: bool = True,
-    allow_holdout: bool = False,
-) -> list[EpisodeOutcome]:
-    """Fast in-page V8 evaluation of either teacher (`policy.mode`) across levels & conflict mechanisms."""
-    weights = policy.export_v8_weights()
-    obs_ver = 2 if policy.obs_dim == to.OBS_DIM_V2 else 1
-    outcomes: list[EpisodeOutcome] = []
-    for lv in levels:
-        cs.assert_not_holdout(lv, allow_holdout=allow_holdout)
-        await pool.load(0, lv, allow_holdout=allow_holdout)
-        dag_nodes = br.serialize_dag_nodes(lv) if lv in dp.TRAIN_LEVELS else None
-        for mech in mechanisms:
-            eps_cfg = []
-            cc_list: list[cs.ConflictConfig] = []
-            for s_idx, seed in enumerate(seeds):
-                if mech == "mech1":
-                    tau = cs.MECH1_DELAY_CHOICES[s_idx % len(cs.MECH1_DELAY_CHOICES)]
-                    cc = cs.build_conflict_scenario(lv, mechanism="mech1", tau_priv=tau, seed=seed, allow_holdout=allow_holdout)
-                elif mech == "mech2":
-                    th = cs.MECH2_THETA_CHOICES[s_idx % len(cs.MECH2_THETA_CHOICES)]
-                    cc = cs.build_conflict_scenario(lv, mechanism="mech2", theta=th, seed=seed, allow_holdout=allow_holdout)
-                else:
-                    cc = cs.build_conflict_scenario(lv, mechanism=mech, seed=seed, allow_holdout=allow_holdout)
-                cc_list.append(cc)
-                eps_cfg.append({"seed": int(seed), "conflict": cc.to_js_config()})
-            res = await pool.run_page(
-                0,
-                weights,
-                {
-                    "episodes": eps_cfg,
-                    "maxSteps": int(max_steps),
-                    "greedy": bool(greedy),
-                    "obs": False,
-                    "obsVersion": obs_ver,
-                    "comm": policy.comm_enabled,
-                    "dagNodes": dag_nodes,
-                },
-            )
-            for ep, cc, seed in zip(res["episodes"], cc_list, seeds):
-                outcomes.append(
-                    EpisodeOutcome(
-                        level=int(lv),
-                        mechanism=str(mech),
-                        policy_name=policy.mode,
-                        seed=int(seed),
-                        success=(ep["outcome"] == "success"),
-                        team_return=10.0 if ep["outcome"] == "success" else (-5.0 if ep["outcome"] == "death" else 0.0),
-                        steps=int(ep["steps"]),
-                        messages_sent=len(ep.get("messages") or ()),
-                        tau_priv=max(cc.private_delay_fb, cc.private_delay_wg),
-                        phase_theta=cc.phase_theta,
-                    )
-                )
-    return outcomes
+SUPERSEDED = (
+    "eval_oracle_delta.py no longer evaluates teachers: it played the loose message protocol of before v3.1 and the old private "
+    "delays, so its numbers are not comparable with strict-v3 ones. Use tools/stage05_bench.py (strict-v3, Mech I delay 0/80)."
+)
 
 
-# ------------------------------------------------------------------ CLI
+async def evaluate_oracle_v8_browser(*_args: Any, **_kwargs: Any) -> list[EpisodeOutcome]:
+    raise RuntimeError(SUPERSEDED)
 
-def main(argv: Sequence[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--oracle-ckpt", type=Path, required=True, help="Path to oracle_comm teacher checkpoint (.pt)")
-    ap.add_argument("--no-comm-ckpt", type=Path, required=True, help="Path to strong_no_comm teacher checkpoint (.pt)")
-    ap.add_argument("--levels", type=int, nargs="+", default=list(DEFAULT_CONFLICT_LEVELS) + list(DEFAULT_SILENT_CONTROLS))
-    ap.add_argument("--mechanisms", nargs="+", default=["mech1", "mech2"], choices=cs.MECHANISMS)
-    ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
-    ap.add_argument("--max-steps", type=int, default=300)
-    ap.add_argument("--metric", choices=("win_rate", "return"), default="win_rate")
-    ap.add_argument("--out-dir", type=Path, default=ROOT / "results" / "stage05")
-    ap.add_argument("--allow-holdout", action="store_true")
-    args = ap.parse_args(argv)
 
-    policies = [tt.TeacherPolicy.from_checkpoint(p, device="cpu") for p in (args.oracle_ckpt, args.no_comm_ckpt)]
-    if [p.mode for p in policies] != ["oracle_comm", "strong_no_comm"]:
-        ap.error(f"expected an oracle_comm and a strong_no_comm checkpoint, got {[p.mode for p in policies]}")
-
-    async def _run() -> list[EpisodeOutcome]:
-        async with br.RolloutPool(pages=1) as pool:
-            return [o for p in policies for o in await evaluate_oracle_v8_browser(
-                pool,
-                p,
-                args.levels,
-                args.mechanisms,
-                seeds=args.seeds,
-                max_steps=args.max_steps,
-                allow_holdout=args.allow_holdout,
-            )]
-
-    outcomes = asyncio.run(_run())
-    report = aggregate_oracle_delta(outcomes, metric=args.metric)
-    jp, mp = write_oracle_delta_report(report, args.out_dir)
-    print(f"Wrote {jp} and {mp}")
-    print(render_markdown_report(report))
-    return 0
+def main(_argv: Sequence[str] | None = None) -> int:
+    print(SUPERSEDED, file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

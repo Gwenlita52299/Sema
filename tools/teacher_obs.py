@@ -41,6 +41,7 @@ import conflict_scenarios as cs  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
 import sidecar_events as se  # noqa: E402
 import skill_metrics as sm  # noqa: E402
+import strict_v3 as sv  # noqa: E402
 
 # ------------------------------------------------------------------ Dimensions & Constants
 
@@ -132,8 +133,7 @@ class TeacherTaskQueue:
     """Asynchronous 1-step-delay TaskQueue over the 6 SEMA v3.1 comm primitives.
 
     Primitives: 0:NONE, 1:NEED, 2:HOLD, 3:READY, 4:RELEASE, 5:ACK.
-    Matches the in-page TaskQueue logic in `tools/recorder/batch_rollout.js` and
-    bridges cleanly to `sema_format.TaskQueue` / `mech_validator.py`.
+    The rules are those of `strict_v3`, as in the kernel (`tools/recorder/batch_rollout.js`) and `sema_format.TaskQueue`.
     """
 
     capacity: int = 4
@@ -157,6 +157,8 @@ class TeacherTaskQueue:
         cid = int(comm_id)
         if cid <= 0 or cid >= N_COMM:
             return
+        if cid > sv.HOLD and ref_id is None:               # what it refers to is settled when it is said, as in strictV3Send()
+            ref_id = next((n for n, tk in sorted(self.open_tasks.items()) if (tk.sender == sender) == (cid == sv.RELEASE)), None)
         self.pending.append(
             {
                 "deliver_at": int(step) + self.delay,
@@ -175,10 +177,10 @@ class TeacherTaskQueue:
         due = [m for m in self.pending if m["deliver_at"] <= t]
         self.pending = [m for m in self.pending if m["deliver_at"] > t]
         delivered: list[dict[str, Any]] = []
-        for m in due:
-            sender = m["sender"]
+        for m in sv.in_order(due, lambda m: m["comm_id"]):
+            sender, cid, ref = m["sender"], m["comm_id"], m["ref_id"]
             receiver = "wg" if sender == "fb" else "fb"
-            cid = m["comm_id"]
+            verdict = sv.admit(cid, sender, ref, {n: tk.sender for n, tk in self.open_tasks.items()}, self.capacity)
             rec = {
                 "step": t,
                 "sender": sender,
@@ -187,76 +189,38 @@ class TeacherTaskQueue:
                 "comm_name": COMM_PRIMITIVES[cid],
                 "group": m["group"],
                 "target_xy": m["target_xy"],
-                "ref_id": m["ref_id"],
+                "ref_id": ref,
             }
-            if cid in (1, 2):  # NEED / HOLD
-                # Deduplicate active task with same sender and group
-                dup = next(
-                    (
-                        tk
-                        for tk in self.open_tasks.values()
-                        if tk.sender == sender and tk.group == m["group"] and tk.comm_id == cid
-                    ),
-                    None,
-                )
-                if dup is None and len(self.open_tasks) < self.capacity:
-                    tid = self.next_id
+            if cid in (sv.NEED, sv.HOLD):
+                rec["event"] = {"ok": "enqueued"}.get(verdict, f"rejected_{verdict}")
+                if verdict == "ok":
+                    ref = self.next_id
                     self.next_id += 1
                     txy = m["target_xy"] if m["target_xy"] is not None else (0.0, 0.0)
-                    self.open_tasks[tid] = QueueTask(
-                        task_id=tid,
+                    self.open_tasks[ref] = QueueTask(
+                        task_id=ref,
                         sender=sender,
                         comm_id=cid,
                         group=m["group"],
                         target_xy=(float(txy[0]), float(txy[1])),
                         created_step=t,
                     )
-                    rec["task_id"] = tid
-                    rec["event"] = "enqueued"
-                else:
-                    rec["task_id"] = dup.task_id if dup is not None else None
-                    rec["event"] = "duplicate" if dup is not None else "rejected_full"
-            elif cid == 5:  # ACK
-                tk = self._resolve_task(m["ref_id"], for_sender=receiver)
-                if tk is not None and tk.sender == sender:  # nobody answers their own request
-                    rec["task_id"] = tk.task_id
-                    rec["event"] = "ack_self"
-                elif tk is not None:
-                    tk.acked = True
-                    rec["task_id"] = tk.task_id
-                    rec["event"] = "ack"
-                else:
-                    rec["event"] = "ack_no_task"
-            elif cid == 3:  # READY
-                tk = self._resolve_task(m["ref_id"], for_sender=receiver)
-                if tk is not None:
-                    tk.ready = True
-                    rec["task_id"] = tk.task_id
-                    rec["event"] = "ready"
-                else:
-                    rec["event"] = "ready_no_task"
-            elif cid == 4:  # RELEASE
-                tk = self._resolve_task(m["ref_id"], for_sender=sender) or self._resolve_task(m["ref_id"], for_sender=None)
-                if tk is not None:
-                    del self.open_tasks[tk.task_id]
-                    rec["task_id"] = tk.task_id
-                    rec["event"] = "released"
-                else:
-                    rec["event"] = "release_no_task"
-
-            self.last_received[receiver] = rec
+            else:
+                name = {sv.READY: "ready", sv.RELEASE: "released", sv.ACK: "ack"}[cid]
+                rec["event"] = name + {"ok": "", "unknown": "_no_task", "foreign": "_self"}[verdict]
+            if verdict in ("ok", "foreign"):
+                rec["task_id"] = ref
+            if verdict == "ok":
+                if cid == sv.RELEASE:
+                    del self.open_tasks[ref]
+                elif cid == sv.READY:
+                    self.open_tasks[ref].ready = True
+                elif cid == sv.ACK:
+                    self.open_tasks[ref].acked = True
+                self.last_received[receiver] = rec         # a message without effect is not heard
             self.log.append(rec)
             delivered.append(rec)
         return delivered
-
-    def _resolve_task(self, ref_id: int | None, for_sender: str | None) -> QueueTask | None:
-        if ref_id is not None and ref_id in self.open_tasks:
-            return self.open_tasks[ref_id]
-        candidates = [
-            tk for tk in sorted(self.open_tasks.values(), key=lambda z: z.task_id)
-            if for_sender is None or tk.sender == for_sender
-        ]
-        return candidates[0] if candidates else None
 
     def summary_for(self, role: str, step: int) -> dict[str, Any]:
         """Extract role-local TaskQueue view (never leaks uncommunicated partner coordinates)."""
@@ -369,21 +333,7 @@ def resolve_group_trigger_xy(
 
     Pure static sidecar lookup — NEVER reads partner coordinates.
     """
-    if group is None or int(group) < 0:
-        return None
-    sc = se.load_sidecar(level)
-    info = (sc.get("groups") or {}).get(str(int(group)))
-    if not info:
-        return None
-    by_id = {d["id"]: d for d in sc.get("devices", ()) if "id" in d}
-    trigs = [by_id[i] for i in (info.get("triggers") or ()) if i in by_id]
-    if not trigs:
-        return None
-    if len(trigs) == 1 or ego_xy is None:
-        return (float(trigs[0]["x"]), float(trigs[0]["y"]))
-    ex, ey = float(ego_xy[0]), float(ego_xy[1])
-    best = min(trigs, key=lambda t: math.hypot(float(t["x"]) - ex, float(t["y"]) - ey))
-    return (float(best["x"]), float(best["y"]))
+    return None if group is None else sv.level_of(level).trigger(int(group), ego_xy)
 
 
 def comm_mask_to_bool(mask_bits: int | np.ndarray) -> np.ndarray:
@@ -415,171 +365,24 @@ def compute_strict_v3_comm_mask(
     cooldown_sent: dict[str, int] | None = None,
     dag_nodes: Sequence[dict[str, Any]] | None = None,
 ) -> tuple[int, dict[str, Any]]:
-    """Pure-Python mirror of `strictV3Legal` in `tools/recorder/batch_rollout.js`.
+    """`strict_v3.legal` on a recorder snapshot: `(bitmask, details)`, where bit `c` is 1 iff primitive `c in 0..5` is legal.
 
-    Returns `(bitmask, details)` where bit `c` (`1 << c`) is 1 iff primitive `c in 0..5` is legal:
-      - 0 NONE:    always legal (bit 0 = 1).
-      - 1 NEED:    no open outgoing task, queue < 4, not frozen, controllable receiver within `fog_radius_px`
-                   (regardless of receiver state 0 or 1), cooldown (10 steps) elapsed.
-      - 2 HOLD:    no open outgoing task, queue < 4, and either (a) not frozen & pusher-group receiver within
-                   `fog_radius_px` off cooldown, or (b) Mech I active & level/DAG has a pusher group (or pulley)
-                   off cooldown (allowed even while frozen so a delayed requester can open `#n` early).
-      - 3 READY:   open incoming task `#n` with `!ready`.
-      - 4 RELEASE: open outgoing task `#n`.
-      - 5 ACK:     open incoming task `#n` with `!acked`.
-
-    STRICT SHIELDING: NEVER reads partner coordinates or partner freeze delay.
+    For tests and offline use. The recorder rounds positions to 0.1 px and gives the sprite's, not the body's; in the game
+    `gen_teacher_data.TeacherComm.legal` uses the exact ones. NEVER reads partner coordinates or partner freeze delay.
     """
     if role not in ("fb", "wg"):
         raise ValueError(f"role must be 'fb' or 'wg', got {role!r}")
-    mask = 1  # NONE always legal
     if not comm_enabled or task_queue is None:
-        return mask, {"need": None, "hold": None, "inc": None, "out": None}
-
-    open_sorted = sorted(task_queue.open_tasks.values(), key=lambda z: z.task_id)
-    inc = next((tk for tk in open_sorted if tk.sender != role), None)
-    out_t = next((tk for tk in open_sorted if tk.sender == role), None)
-
-    sc = se.load_sidecar(level)
+        return 1, {"need": None, "hold": None, "inc": None, "out": None}
+    lv = sv.level_of(level)
     own = (mech.get("chars") or {}).get(role) or {}
-    spawn = sc["spawn"][role]
-    px = float(own["x"]) if own.get("x") is not None else float(spawn[0])
-    py = float(own["y"]) if own.get("y") is not None else float(spawn[1])
-    frozen = bool(conflict_cfg is not None and conflict_cfg.is_role_frozen(role, step))
-    local_r = float(conflict_cfg.fog_radius_px) if conflict_cfg is not None else float(cs.MECH2_FOG_RADIUS_TILES * TILE_PX)
-    sent = cooldown_sent or {}
-
-    by_id = {d["id"]: d for d in sc.get("devices", ()) if "id" in d}
-    groups_meta = sc.get("groups") or {}
-    controllable: dict[int, dict[str, Any]] = {}
-    for gs, info in groups_meta.items():
-        trigs = [by_id[i] for i in (info.get("triggers") or ()) if i in by_id]
-        recvs = [by_id[i] for i in (info.get("receivers") or ()) if i in by_id]
-        if trigs and recvs:
-            g_int = int(gs)
-            controllable[g_int] = {
-                "triggers": trigs,
-                "receivers": recvs,
-                "has_pusher": any(str(t.get("type") or "") == "pusher" for t in trigs),
-            }
-    pulleys = [d for d in sc.get("devices", ()) if str(d.get("type") or "") == "pulley"]
-
-    live_devs = list(mech.get("devices") or ())
-    if not live_devs:
-        live_devs = [
-            {
-                "id": d["id"],
-                "type": d.get("type"),
-                "x": d.get("x"),
-                "y": d.get("y"),
-                "g": d.get("group"),
-                "trig": d.get("type") in ("lever", "pusher", "button"),
-                "state": 0,
-            }
-            for d in sc.get("devices", ())
-        ]
-
-    def _cooldown_ok(key: str) -> bool:
-        last = sent.get(key)
-        return last is None or (int(step) - int(last)) >= 10
-
-    need_info: dict[str, Any] | None = None
-    hold_info: dict[str, Any] | None = None
-
-    if out_t is None and len(task_queue.open_tasks) < task_queue.capacity:
-        # 1. NEED: nearest controllable receiver within local_r (state 0 OR 1), not frozen
-        if not frozen:
-            best_need_g: int | None = None
-            best_need_d = float("inf")
-            for dv in live_devs:
-                g_val = dv.get("g", dv.get("group"))
-                if g_val is None:
-                    continue
-                g_int = int(g_val)
-                if g_int not in controllable:
-                    continue
-                is_trig = bool(dv.get("trig")) or str(dv.get("type") or "") in ("lever", "pusher", "button")
-                if is_trig:
-                    continue
-                dx, dy = dv.get("x"), dv.get("y")
-                if dx is None or dy is None:
-                    continue
-                dist = math.hypot(float(dx) - px, float(dy) - py)
-                if dist <= local_r and _cooldown_ok(f"{role}:{g_int}") and dist < best_need_d:
-                    best_need_d = dist
-                    best_need_g = g_int
-            if best_need_g is not None:
-                txy = resolve_group_trigger_xy(level, best_need_g)
-                assert txy is not None
-                need_info = {"group": best_need_g, "target_xy": txy, "cooldown_key": f"{role}:{best_need_g}"}
-                mask |= 1 << 1
-
-        # 2. HOLD: (a) local pusher-group receiver within local_r, OR (b) Mech I proactive pusher/pulley
-        best_hold_g: int | None = None
-        best_hold_d = float("inf")
-        if not frozen:
-            for dv in live_devs:
-                g_val = dv.get("g", dv.get("group"))
-                if g_val is None:
-                    continue
-                g_int = int(g_val)
-                if g_int not in controllable or not controllable[g_int]["has_pusher"]:
-                    continue
-                is_trig = bool(dv.get("trig")) or str(dv.get("type") or "") in ("lever", "pusher", "button")
-                if is_trig:
-                    continue
-                dx, dy = dv.get("x"), dv.get("y")
-                if dx is None or dy is None:
-                    continue
-                dist = math.hypot(float(dx) - px, float(dy) - py)
-                if dist <= local_r and _cooldown_ok(f"{role}:{g_int}") and dist < best_hold_d:
-                    best_hold_d = dist
-                    best_hold_g = g_int
-
-        is_mech1 = bool(
-            conflict_cfg is not None
-            and (
-                conflict_cfg.effective_private_delay(role) > 0
-                or conflict_cfg.mechanism in ("mech1", "both")
-            )
-        )
-        if best_hold_g is None and is_mech1:
-            ordered_groups: list[int] = []
-            if dag_nodes:
-                for nd in dag_nodes:
-                    ng = nd.get("group")
-                    if ng is not None and int(ng) not in ordered_groups:
-                        ordered_groups.append(int(ng))
-            for g_int in sorted(controllable):
-                if g_int not in ordered_groups:
-                    ordered_groups.append(g_int)
-            for g_int in ordered_groups:
-                if g_int in controllable and controllable[g_int]["has_pusher"] and _cooldown_ok(f"{role}:{g_int}"):
-                    best_hold_g = g_int
-                    break
-            if best_hold_g is None and pulleys and _cooldown_ok(f"{role}:pulley"):
-                p0 = pulleys[0]
-                hold_info = {
-                    "group": None,
-                    "target_xy": (float(p0["x"]), float(p0["y"])),
-                    "cooldown_key": f"{role}:pulley",
-                }
-
-        if best_hold_g is not None:
-            txy = resolve_group_trigger_xy(level, best_hold_g)
-            assert txy is not None
-            hold_info = {"group": best_hold_g, "target_xy": txy, "cooldown_key": f"{role}:{best_hold_g}"}
-        if hold_info is not None:
-            mask |= 1 << 2
-
-    if inc is not None and not inc.ready:
-        mask |= 1 << 3
-    if out_t is not None:
-        mask |= 1 << 4
-    if inc is not None and not inc.acked:
-        mask |= 1 << 5
-
-    return mask, {"need": need_info, "hold": hold_info, "inc": inc, "out": out_t}
+    pos = (own["x"], own["y"]) if own.get("x") is not None else se.load_sidecar(level)["spawn"][role]
+    tasks = task_queue.open_tasks
+    r = sv.legal(lv, role, (float(pos[0]), float(pos[1])), sv.gates_seen(lv, mech),
+                 [(n, tk.sender, tk.acked, tk.ready) for n, tk in sorted(tasks.items())], cooldown_sent or {}, int(step),
+                 dag_groups=[nd.get("group") for nd in dag_nodes or ()], **sv.rules_for(conflict_cfg, role, int(step)))
+    need, hold = ({"group": q.group, "target_xy": q.xy, "cooldown_key": q.key} if q else None for q in (r.need, r.hold))
+    return r.mask, {"need": need, "hold": hold, "inc": tasks.get(r.incoming), "out": tasks.get(r.outgoing)}
 
 
 def audit_messages_orphan_rate(messages: Sequence[Sequence[int]]) -> dict[str, Any]:
@@ -643,11 +446,30 @@ def audit_messages_orphan_rate(messages: Sequence[Sequence[int]]) -> dict[str, A
     }
 
 
+def _velocity(char: dict[str, Any]) -> tuple[float, float]:
+    """In map directions (right, down), as in the kernel: `__semaMechanisms` gives Box2D's, which point the other way."""
+    return -float(char.get("vx") or 0.0), -float(char.get("vy") or 0.0)
+
+
+def _device_xy(dev: dict[str, Any], level: int | None = None) -> tuple[float, float]:
+    """Where a device of a recorder snapshot is. Levers, buttons and other devices without a sprite have no `x`, `y` there:
+    then their place on the map, from the id "<type>@<x>,<y>" or by index from the sidecar. The kernel uses the body, a few px off."""
+    if dev.get("x") is not None and dev.get("y") is not None:
+        return float(dev["x"]), float(dev["y"])
+    if "@" in str(dev.get("id") or ""):
+        x, _, y = str(dev["id"]).partition("@")[2].partition(",")
+        return float(x), float(y)
+    if level is not None and dev.get("i") is not None:
+        return sv.level_of(level).devices[int(dev["i"])][2]
+    raise ValueError(f"no position for device {dev!r}")
+
+
 def _visible_groups_from_mech(
     mech: dict[str, Any],
     own_pos: tuple[float, float],
     conflict_cfg: cs.ConflictConfig | None,
     memory: dict[str, dict[int, bool]] | None = None,
+    level: int | None = None,
 ) -> frozenset[int]:
     """Return active mechanism group IDs that are observable from `own_pos` (respects Mech I & II remote masking).
 
@@ -663,10 +485,7 @@ def _visible_groups_from_mech(
     for dev in mech.get("devices") or ():
         if dev.get("g") is None:
             continue
-        dx, dy = dev.get("x"), dev.get("y")
-        if dx is None or dy is None:
-            continue
-        if conflict_cfg.is_device_visible(own_pos, (float(dx), float(dy))):
+        if conflict_cfg.is_device_visible(own_pos, _device_xy(dev, level)):
             on = int(dev.get("state", 0)) != 0
             if not dev.get("trig") and "state" in dev:
                 recv[int(dev["g"])] = on
@@ -726,8 +545,7 @@ def build_actor_obs(
     spawn = sc["spawn"][role]
     px = float(own["x"]) if own.get("x") is not None else float(spawn[0])
     py = float(own["y"]) if own.get("y") is not None else float(spawn[1])
-    vx = float(own.get("vx") or 0.0)
-    vy = float(own.get("vy") or 0.0)
+    vx, vy = _velocity(own)
 
     facing_raw = own.get("facing")
     if facing_raw == "left" or facing_raw == -1:
@@ -803,8 +621,7 @@ def build_actor_obs(
     idx = 218
     for dev in live_devs:
         dtype = str(dev.get("type") or "")
-        dx = float(dev["x"]) if dev.get("x") is not None else 0.0
-        dy = float(dev["y"]) if dev.get("y") is not None else 0.0
+        dx, dy = _device_xy(dev, level)
         if mask_remote and (not fog_types or dtype in fog_types) and not conflict_cfg.is_device_visible((px, py), (dx, dy)):
             # Occluded by Mech I remote masking or Mech II fog-of-war -> zero out all 7 fields
             idx += 7
@@ -814,11 +631,12 @@ def build_actor_obs(
         x[idx + 2] = (dy - py) / MAP_PX_H
         x[idx + 3] = float(dev.get("state") or 0.0)
         if "p1" in dev and "p2" in dev and dev["p1"] and dev["p2"]:
-            travel = (float(dev["p2"][1]) - float(dev["p1"][1])) / MAP_PX_H
+            travel = (float(dev["p1"][1]) - float(dev["p2"][1])) / MAP_PX_H        # Box2D's y points the other way
         else:
             travel = float(dev.get("tr") or 0.0)
         x[idx + 4] = travel
-        angle_rad = float(dev.get("ja") or (math.radians(float(dev["a"])) if dev.get("a") is not None else 0.0))
+        # The kernel has the body's angle. A sprite turns with it; the angle of a lever's joint has the other sign.
+        angle_rad = math.radians(float(dev["a"])) if dev.get("a") is not None else -float(dev.get("ja") or 0.0)
         x[idx + 5] = angle_rad / math.pi
         grp = dev.get("g", dev.get("group"))
         x[idx + 6] = (float(grp) / 8.0) if grp is not None else 0.0
@@ -841,7 +659,7 @@ def build_actor_obs(
     x[358:374] = encode_task_queue(q_summary, (px, py), comm_enabled=comm_enabled)
 
     # 374..383: Current DAG stage waypoint & ego context (strictly partner-pos-free; NEVER overwritten by incoming task!)
-    vis_groups = _visible_groups_from_mech(mech, (px, py), conflict_cfg, group_memory)
+    vis_groups = _visible_groups_from_mech(mech, (px, py), conflict_cfg, group_memory, level)
     pbrs = dag_pbrs_obj
     if pbrs is None and level in dp.TRAIN_LEVELS:
         pbrs = dp.get_dag_pbrs(level)
@@ -926,8 +744,7 @@ def build_critic_state(
         px = float(c["x"]) if c.get("x") is not None else float(sp[0])
         py = float(c["y"]) if c.get("y") is not None else float(sp[1])
         positions[role] = (px, py)
-        vx = float(c.get("vx") or 0.0)
-        vy = float(c.get("vy") or 0.0)
+        vx, vy = _velocity(c)
         facing_raw = c.get("facing")
         facing = -1.0 if facing_raw in ("left", -1) else (1.0 if facing_raw in ("right", 1) else 0.0)
         rem_freeze = 0.0
@@ -968,7 +785,7 @@ def build_critic_state(
     devs = list(mech.get("devices") or ())[:8]
     for i, dev in enumerate(devs):
         if "p1" in dev and "p2" in dev and dev["p1"] and dev["p2"]:
-            val = (float(dev["p2"][1]) - float(dev["p1"][1])) / MAP_PX_H
+            val = (float(dev["p1"][1]) - float(dev["p2"][1])) / MAP_PX_H
         elif dev.get("tr") is not None:
             val = float(dev["tr"]) / 5.0
         else:

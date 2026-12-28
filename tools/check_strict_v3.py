@@ -12,7 +12,11 @@ leak     Pairs of episodes with the same forced actions and messages of one char
          same. Differences of the observation are attributed to what the character can see.
 obs      observeV2 (page) against build_actor_obs (Python) on the same states, field by field, bit by bit.
 text     The primitives the kernel chose go through the production path (TeacherComm.header -> sema_format.TaskQueue) in a live
-         game that repeats the same actions; the two message logs are compared.
+         game that repeats the same actions. Message logs, legal messages and observations must be identical, else exit 1.
+pictures Two episodes that differ only in what the partner does: as long as the teacher's observation is the same, so must be the
+         student's picture, in Mech I and II.
+drawn    Every device and the partner's door, taken out of the scene by hand: no picture may change for one that the teacher's
+         observation leaves out.
 """
 from __future__ import annotations
 
@@ -20,17 +24,21 @@ import argparse
 import base64
 import collections
 import copy
+import io
 import json
 import math
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+import action_grammar as ag  # noqa: E402
 import batch_rollout as br  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import gen_teacher_data as gtd  # noqa: E402
@@ -38,6 +46,7 @@ import live_env as le  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
 import stage05_train as s5  # noqa: E402
+import strict_v3 as sv  # noqa: E402
 import teacher_obs as to  # noqa: E402
 import train_teacher as tt  # noqa: E402
 
@@ -68,8 +77,9 @@ def b64(w: np.ndarray) -> str:
     return base64.b64encode(np.asarray(w).astype("<f4").tobytes()).decode()
 
 
-def kernel(env: le.LiveGameEnv, weights: str | None, eps: list[dict], *, obs: bool = True, comm: bool = True, cut: bool = False) -> list[dict]:
-    cfg = {"episodes": eps, "maxSteps": s5.horizon(env.level), "greedy": False, "obs": obs, "obsVersion": 2, "comm": comm,
+def kernel(env: le.LiveGameEnv, weights: str | None, eps: list[dict], *, obs: bool = True, comm: bool = True, cut: bool = False,
+           horizon: int | None = None) -> list[dict]:
+    cfg = {"episodes": eps, "maxSteps": horizon or s5.horizon(env.level), "greedy": False, "obs": obs, "obsVersion": 2, "comm": comm,
            "protocol": "strict-v3", "cut": cut, "dagNodes": br.serialize_dag_nodes(env.level)}
     return [br.decode(e, obs_dim=br.OBS_DIM_V2) for e in env._call("([w, c]) => window.__semaBatchRollout(w, c)", [weights, cfg])["episodes"]]
 
@@ -236,7 +246,7 @@ def check_obs(pool: le.LivePool, page: int, level: int, limit: int = 100) -> dic
     out: dict[str, Any] = {}
     nodes, H = br.serialize_dag_nodes(level), s5.horizon(level)
     for label, conf in (("none", cs.build_conflict_scenario(level, "none", seed=1)),
-                        ("mech1", cs.build_conflict_scenario(level, "mech1", tau_priv=40, seed=1)),
+                        ("mech1", cs.build_conflict_scenario(level, "mech1", tau_priv=80, seed=1)),
                         ("mech2_B", cs.build_conflict_scenario(level, "mech2", theta="B", seed=1))):
         env = pool.open(page, level, br.level_seed(level), conflict=conf, jitter_px=(0, 0))
         mem: dict[str, dict] = {"fb": {}, "wg": {}}
@@ -248,12 +258,12 @@ def check_obs(pool: le.LivePool, page: int, level: int, limit: int = 100) -> dic
             rec, places = env.get_step_record(), env.device_places()
             if rec["mechanisms"]["terminal"]:
                 break
-            exact = copy.deepcopy(rec["mechanisms"])       # what the recorder leaves out or gives with the other sign
+            exact = copy.deepcopy(rec["mechanisms"])       # what the recorder leaves out or rounds
             for d, at in zip(exact["devices"], (places[d["i"]] for d in exact["devices"])):
                 if at is not None:
                     d["x"], d["y"] = at
-            for ch in exact["chars"].values():
-                ch["vx"], ch["vy"] = -(ch["vx"] or 0), -(ch["vy"] or 0)
+            for role, ch in exact["chars"].items():
+                ch["x"], ch["y"] = env.bodies()["chars"][role]
             for role in le.ROLES:
                 js = np.float32(env.teacher_obs(role, t, None, nodes, H))
                 py = to.build_actor_obs(level, role, rec["mechanisms"], step=t, max_steps=H, conflict_cfg=conf, group_memory=mem[role])
@@ -285,118 +295,279 @@ def check_obs(pool: le.LivePool, page: int, level: int, limit: int = 100) -> dic
 
 # ------------------------------------------------------------------ text
 
-def check_text(pool: le.LivePool, page: int, level: int, teachers: Path, extra: Path | None) -> dict[str, Any]:
-    """The kernel's strict-v3 log against the log of the text queue when the same primitives are said in the same states."""
-    sidecar, out = se.load_sidecar(level), {}
-    H = s5.horizon(level)
-    players: list[tuple[str, Any, float, bool]] = []
-    for label, root in (("archived", teachers), ("trained_here", extra)):
-        for fam in ("oracle_comm", "oracle_comm_gru") if root else ():
-            got = actor_blob(root, level, fam)
-            if got:
-                players.append((f"{label}/{fam}", got[0], got[1], False))
-    if players:
-        players.append(("random_messages", players[0][1], players[0][2], True))
-    for name, pol, temp, forced in players:
-        for label, conf in (("mech1", cs.build_conflict_scenario(level, "mech1", tau_priv=80, seed=3)),
-                            ("mech2_B", cs.build_conflict_scenario(level, "mech2", theta="B", seed=3))):
-            env = pool.open(page, level, br.level_seed(level))
-            ep: dict[str, Any] = {"seed": 5, "conflict": conf.to_js_config(), "jitter": [0, 0]}
-            if forced:
-                ep["commActions"] = np.random.default_rng(level).integers(0, 6, (H, 2)).tolist()
-            d = kernel(env, b64(s5.at_temperature(pol.actor, temp)), [ep])[0]
-            c = collections.Counter(steps=d["steps"], kernel_messages=len(d["messages"]))
-            # What the production path would say itself: the most likely primitive, without the kernel's mask.
-            hid: dict[int, Any] = {0: None, 1: None}
-            for t in range(d["steps"]):
-                for s in (0, 1):
-                    _, logits, hid[s] = pol._eval_logits(d["obs"][t, s], hid[s])
-                    legal = to.comm_mask_to_bool(int(d["commMask"][t, s]))
-                    free, held = int(np.argmax(logits)), int(np.argmax(np.where(legal, logits, -1e9)))
-                    c["greedy_choice_illegal"] += int(not legal[free])
-                    c["greedy_choice_differs"] += int(free != held)
-            env = pool.open(page, level, br.level_seed(level), conflict=conf, jitter_px=(0, 0))
-            for with_filter in (False, True):
-                if with_filter:
-                    env = pool.open(page, level, br.level_seed(level), conflict=conf, jitter_px=(0, 0))
-                comm, q = gtd.TeacherComm(level, sidecar, conf), sf.TaskQueue()
-                comm.env = env
-                lost = collections.Counter()
-                for t in range(d["steps"]):
-                    q.deliver(t)
-                    rec, said = env.get_step_record(), []
-                    comm.step = t
-                    for s, role in enumerate(le.ROLES):
-                        cid = int(d["commActions"][t, s])
-                        if not cid:
-                            continue
-                        header, info = comm.header(role, cid, rec, q)
-                        if header and with_filter and gtd.should_suppress_message(role, header, rec, open_tasks=q.open, sidecar=sidecar,
-                                                                                    steps_so_far=[rec], emit_step=0, task_info=info)[0]:
-                            lost["filtered_" + NAMES[cid]] += 1
-                        elif header:
-                            said.append((role, header))
-                        else:
-                            lost["no_text_" + NAMES[cid]] += 1
-                    for role, header in said:
-                        q.send(role, header, t)
-                    env.step(*(int(a) for a in d["actions"][t]))
-                text, group_of = [], {}
-                for e in q.log:
-                    p = sf.parse_header(e["msg"])
-                    cid = comm.COMM_ID[p["type"]]
-                    if e["event"] == "enqueued":
-                        group_of[e["n"]] = comm._target({**p, "from": e["from"]})[0]
-                    text.append((e["t"], le.ROLES.index(e["from"]), cid, group_of.get(e.get("n")), e.get("n"), e["event"]))
-                key = "after_filter" if with_filter else "text"
-                kern = [(m[0], m[1], m[2], None if m[3] < 0 else m[3], m[4]) for m in d["messages"]]
-                have = {(x[0], x[1], x[2]): x for x in text}
-                c[key + "_messages"] = len(text)
-                c[key + "_same_time_and_kind"] = sum(k[:3] in have for k in kern)
-                c[key + "_same_group_too"] = sum(k[:3] in have and have[k[:3]][3] == k[3] for k in kern)
-                c[key + "_identical"] = sum(k[:3] in have and have[k[:3]][3:5] == k[3:] for k in kern)
-                c[key + "_reference_unknown"] = sum(x[5].endswith("_unknown") for x in text)
-                c[key + "_rejected_full"] = sum(x[5] == "rejected" for x in text)
-                for k, v in lost.items():
-                    c[key + "_" + k] = v
-            r = out.setdefault(name, {})
-            r[label] = dict(c)
+def by_text(env: le.LiveGameEnv, conf: cs.ConflictConfig, d: dict[str, Any], H: int) -> tuple[dict[str, int], list[Any]]:
+    """The actions and primitives of the kernel's episode `d`, once more through the production path in the game `env`:
+    TeacherComm.header -> text -> sema_format.TaskQueue. Counts what is the same; also the first differences."""
+    lv, nodes = env.level, br.serialize_dag_nodes(env.level)
+    comm, q = gtd.TeacherComm(lv, se.load_sidecar(lv), conf), sf.TaskQueue()
+    comm.env = env
+    env._call("() => { const c = window.__semaClock; c.step = c.stepNoRender; }")     # no pictures needed; the game is the same
+    c: dict[str, int] = collections.Counter()
+    diff: list[Any] = []
+    kern = [(m[0], m[1], m[2], None if m[3] < 0 else m[3], m[4]) for m in d["messages"]]
+    text, task = [], {}
+    for t in range(d["steps"]):
+        q.deliver(t)
+        for n, k in q.open.items():
+            task.setdefault(n, k)
+        comm.step, rec, said = t, env.get_step_record(), []
+        for s, role in enumerate(le.ROLES):
+            seen = np.float32(env.teacher_obs(role, t, comm.page_queue(q), nodes, H))
+            want = d["obs"][t, s]
+            for name, part in (("observations", slice(0, 384)), ("queue_as_observed", slice(358, 374))):
+                c[name] += 1
+                if not np.array_equal(seen[part], want[part]):
+                    diff.append((name, t, role, np.flatnonzero(seen != want)[:8].tolist()))
+            c["masks"] += 1
+            mask, cid = comm.legal(role, rec, q).mask, int(d["commActions"][t, s])
+            if mask != d["commMask"][t, s]:
+                diff.append(("mask", t, role, mask, int(d["commMask"][t, s])))
+            header, info = comm.header(role, cid, rec, q) if cid else (None, None)
+            if header:
+                said.append((role, header, info))
+                c["text_not_in_grammar"] += not ag.is_valid_sema_msg(header, active_task_ids=q.active_task_ids())
+            elif cid:
+                diff.append(("no text", t, role, NAMES[cid]))
+        for role, header, info in said:
+            q.send(role, header, t, about=info)
+        env.step(*(int(a) for a in d["actions"][t]))
+    for e in q.log:
+        group = task[e["n"]]["group"] if e.get("n") in task else None
+        text.append((e["t"], le.ROLES.index(e["from"]), comm.COMM_ID[sf.parse_header(e["msg"])["type"]], group, e.get("n")))
+        if e["event"] not in comm.HEARD:
+            diff.append(("no effect", e))
+    # The kernel's log has no coordinates; those of a request are what the partner sees of it in the step it arrives.
+    for t, s, cid, group, n in kern:
+        if cid in (sv.NEED, sv.HOLD) and n in task:
+            x = d["obs"][t, 1 - s]
+            pos = env_pos = d["states"][t - 1, [4, 5] if s == 0 else [0, 1]] if t else None
+            c["request_places"] += 1
+            at = comm.rules.trigger(task[n]["group"], tuple(map(float, env_pos))) or task[n]["xy"]
+            if pos is None or max(abs(x[368] * 1248 + pos[0] - at[0]), abs(x[369] * 928 + pos[1] - at[1])) > 1e-3:
+                diff.append(("place", t, s, group, at))
+    if text != kern:
+        diff.append(("log", [x for x in zip(kern, text) if x[0] != x[1]][:3], len(kern), len(text)))
+    c.update(steps=d["steps"], kernel_messages=len(kern), text_messages=len(text), identical=sum(a == b for a, b in zip(kern, text)))
+    return dict(c), diff
+
+
+def compare_text(pool: le.LivePool, page: int, level: int, scenarios: list[tuple[str, cs.ConflictConfig]], *, seed: int,
+                 weights: str | None = None, random_messages: bool = True, limit: int | None = None) -> list[dict[str, Any]]:
+    """One episode of each scenario in the kernel (messages: random among all six, of which it drops the illegal ones; or the
+    teacher's own), then as text. `limit`: shorter episodes, whose clock runs out then."""
+    H, jitter, eps, out = min(s5.horizon(level), limit or 10**9), s5._jitter_for(level, SEED0 + seed), [], []
+    for _, conf in scenarios:
+        rng = np.random.default_rng([SEED0, level, seed])
+        ep: dict[str, Any] = {"seed": SEED0 + seed, "conflict": conf.to_js_config(), "jitter": jitter}
+        if random_messages:
+            ep["commActions"] = rng.integers(0, 6, (H, 2)).tolist()
+        if weights is None:
+            ep["actions"] = np.stack([wander(level, i, H, rng) for i in (0, 1)], 1).tolist()
+        eps.append(ep)
+    for (label, conf), d in zip(scenarios, kernel(pool.open(page, level, br.level_seed(level)), weights, eps, horizon=H)):
+        c, diff = by_text(pool.open(page, level, br.level_seed(level), conflict=conf, jitter_px=jitter), conf, d, H)
+        out.append({"level": level, "scenario": label, **c, "different": len(diff), "first": diff[:5]})
+    return out
+
+
+TEXT_SCENARIOS = ("none", "mech1", "mech2")
+
+
+def text_scenarios(level: int, seed: int) -> list[tuple[str, cs.ConflictConfig]]:
+    """One of each kind; the delayed role and theta change with level and seed."""
+    k = level + seed
+    return [("none", cs.build_conflict_scenario(level, "none", seed=k)),
+            ("mech1", cs.build_conflict_scenario(level, "mech1", tau_priv=(80, 80, 0)[k % 3], delayed_role=le.ROLES[k % 2], seed=k)),
+            ("mech2", cs.build_conflict_scenario(level, "mech2", theta="BA"[k // 2 % 2], seed=k))]
+
+
+def check_text(pool: le.LivePool, page: int, level: int, teachers: Path | None, seed: int = 0) -> list[dict[str, Any]]:
+    """Random messages, and what the strict teachers say, in all three scenarios."""
+    cases = text_scenarios(level, seed)
+    out = [{"player": "random_messages", **r} for r in compare_text(pool, page, level, cases, seed=seed)]
+    for fam in s5.COMM if teachers else ():
+        got = actor_blob(teachers, level, fam)
+        if got:
+            w = b64(s5.at_temperature(got[0].actor, got[1]))
+            out += [{"player": fam, **r} for r in compare_text(pool, page, level, cases, seed=seed, weights=w, random_messages=False)]
+    return out
+
+
+# ------------------------------------------------------------------ pictures
+
+def picture_boxes(a: bytes, b: bytes) -> list[int]:
+    """Where two pictures of the whole screen (448x320) differ, as a box in game pixels."""
+    x, y = (np.asarray(Image.open(io.BytesIO(p)).convert("RGB"), int) for p in (a, b))
+    rows, cols = np.nonzero(np.abs(x - y).max(2) > 24)
+    if not len(rows):
+        return []
+    return [int(v) for v in (cols.min() * 1248 / 448, rows.min() * 928 / 320, cols.max() * 1248 / 448, rows.max() * 928 / 320)]
+
+
+# Gems and the hints of level 1 are in no observation, in no scenario, and nothing masks them.
+NO_GEMS_JS = """(hide) => { const s = (window.__fbwg_game || Phaser.GAMES[0]).state.getCurrentState();
+  const gem = (o) => (o.children || []).some(c => String(c._frame && c._frame.name).startsWith("diamond") || gem(c));
+  for (const layer of s.root.children) for (const o of layer.name === "tutorial" ? [layer] : layer.name === "underGround" ? layer.children : [])
+    if (hide ? layer.name === "tutorial" || gem(o) : "__shown" in o) {
+      if (hide) { o.__shown = o.visible; o.visible = false; } else { o.visible = o.__shown; delete o.__shown; } } }"""
+
+
+# Take device n (or with -1, -2 the door of fb, wg) out of the scene by hand, and put it back.
+TAKE_OUT_JS = """([n, out]) => { const s = (window.__fbwg_game || Phaser.GAMES[0]).state.getCurrentState();
+  if (!out) { (window.__out || []).forEach(([v, was]) => { v.visible = was; }); window.__out = null; return; }
+  const parts = new Set(), add = (v) => { if (v && typeof v === "object" && typeof v.visible === "boolean" && v.worldTransform && v.parent) parts.add(v); };
+  if (n < 0) add((n === -1 ? s.door1 : s.door2).sprite);
+  else {
+    const o = s.objects[n];
+    for (const k of Object.keys(o)) if (k !== "parent") add(o[k]);
+    if (o.joint) for (const b of [o.joint.m_bodyA, o.joint.m_bodyB]) if (b && b.m_type !== 0 && b.parent) add(b.parent.sprite);
+  }
+  window.__out = [...parts].map(v => [v, v.visible]); parts.forEach(v => { v.visible = false; }); }"""
+
+
+def check_drawn(pool: le.LivePool, page: int, level: int, at: tuple[int, ...] = (0, 60)) -> list[dict[str, Any]]:
+    """In one state: does taking a device (or the partner's door) out of the scene change the picture? It must not for one
+    the kernel blanks in the observation. For the others it should: `not_in_picture` counts those that make no difference."""
+    nodes, H, out = br.serialize_dag_nodes(level), s5.horizon(level), []
+    for label, conf in (("mech1", cs.build_conflict_scenario(level, "mech1", tau_priv=0, seed=1)),
+                        ("mech2", cs.build_conflict_scenario(level, "mech2", theta="A", seed=1))):
+        env = pool.open(page, level, br.level_seed(level), conflict=conf)
+        r: dict[str, Any] = {"level": level, "scenario": label, "hidden": 0, "shown": 0, "hidden_but_drawn": [], "not_in_picture": []}
+        for t in range(max(at) + 1):
+            if env.get_step_record()["mechanisms"]["terminal"]:
+                break
+            if t in at:
+                names = [d["type"] for d in env.get_step_record()["mechanisms"]["devices"]]
+                told, plain, before = {}, {}, {}
+                doors = env._call("""() => { const s = (window.__fbwg_game || Phaser.GAMES[0]).state.getCurrentState();
+                  return [s.door1, s.door2].map(d => [d.sprite.x, d.sprite.y]); }""")
+                for role in le.ROLES:
+                    told[role] = env.teacher_obs(role, t, None, nodes, H)
+                    env.conflict, keep = None, env.conflict
+                    plain[role] = env.teacher_obs(role, t, None, nodes, H)
+                    env.conflict = keep
+                    before[role] = env.capture_dual_frames(role)
+                for n in range(-2, len(names)):
+                    env._call(TAKE_OUT_JS, [n, True])
+                    env._frames = None
+                    after = {role: env.capture_dual_frames(role) for role in le.ROLES}
+                    env._call(TAKE_OUT_JS, [n, False])
+                    env._frames = None
+                    for i, role in enumerate(le.ROLES):
+                        if n == -1 - i:
+                            continue                        # its own door is never hidden
+                        a, b = (17, 20) if n < 0 else (218 + 7 * n, 225 + 7 * n)
+                        gone = any(plain[role][a:b]) and not any(told[role][a:b])
+                        if n < 0:                           # a closed door is all zeros in the observation, seen or not
+                            gone = math.dist(doors[-1 - n], env.bodies()["chars"][role]) > 192
+                        drawn, what = before[role] != after[role], [t, role, "door" if n < 0 else names[n], n]
+                        r["hidden" if gone else "shown"] += 1
+                        if gone and drawn:
+                            r["hidden_but_drawn"].append(what)
+                        if not gone and not drawn:
+                            r["not_in_picture"].append(what)
+                r["restored"] = all(before[role] == env.capture_dual_frames(role) for role in le.ROLES)
+            env.step(*(REFS[str(level)]["actions"][t] if t < len(REFS[str(level)]["actions"]) else (0, 0)))
+        out.append(r)
+    return out
+
+
+def check_pictures(pool: le.LivePool, page: int, level: int, steps: int = 72, every: int = 6) -> list[dict[str, Any]]:
+    """What a student sees against what the teacher is told. One character plays the same actions twice; its partner plays the
+    reference in one episode and stands still in the other. While both observations are bit-identical, so must be both pictures
+    (without gems and hints: `gems_differ` counts the pairs in which these alone tell the episodes apart)."""
+    nodes, H, out = br.serialize_dag_nodes(level), s5.horizon(level), []
+    ref = REFS[str(level)]["actions"]
+    for i, ego in enumerate(le.ROLES):
+        for label, conf in (("mech1", cs.build_conflict_scenario(level, "mech1", tau_priv=0, seed=1)),
+                            ("mech2", cs.build_conflict_scenario(level, "mech2", theta="A", seed=1))):
+            env = pool.open(page, level, br.level_seed(level), conflict=conf)
+            # Both episodes start from one snapshot: after a new load, water and gems are in another phase of their animation.
+            env.save_snapshot("pictures")
+            looks: list[dict[int, tuple]] = []
+            for idle in (False, True):
+                env.load_snapshot("pictures")
+                look: dict[int, tuple] = {}
+                for t in range(min(steps, len(ref))):
+                    if env.get_step_record()["mechanisms"]["terminal"]:
+                        break
+                    obs = np.float32(env.teacher_obs(ego, t, None, nodes, H))
+                    if t % every == 0 and (not idle or t in looks[0] and np.array_equal(obs, looks[0][t][0])):
+                        all_ = env.capture_dual_frames(ego)
+                        env._call(NO_GEMS_JS, True)
+                        env._frames = None                 # else the same pictures again
+                        look[t] = obs, env.capture_dual_frames(ego), all_
+                        env._call(NO_GEMS_JS, False)
+                        env._frames = None
+                    a = list(ref[t])
+                    a[1 - i] = 0 if idle else a[1 - i]
+                    env.step(*a)
+                looks.append(look)
+            first, second = looks
+            bad = [[t, *picture_boxes(first[t][1][0], second[t][1][0])] for t in second if first[t][1] != second[t][1]]
+            out.append({"level": level, "ego": ego, "scenario": label, "looked": len(first), "same_observation": len(second),
+                        "picture_differs": len(bad), "gems_differ": sum(first[t][2] != second[t][2] for t in second) - len(bad),
+                        "where": bad[:4]})
     return out
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--only", nargs="+", choices=["orphans", "leak", "obs", "text"], default=["orphans", "leak", "obs", "text"])
+    ap.add_argument("--only", nargs="+", choices=["orphans", "leak", "obs", "text", "pictures", "drawn"], default=["orphans", "leak", "obs", "text"])
     ap.add_argument("--levels", type=int, nargs="+", default=list(se.TRAIN_LEVELS))
     ap.add_argument("--teachers", type=Path, default=ROOT / "experiments" / "stage05" / "teachers_loose")
-    ap.add_argument("--extra-teachers", type=Path, help="a second directory of teachers, for `text`")
+    ap.add_argument("--strict-teachers", type=Path, help="teachers trained under strict-v3, for `text` (without: random messages only)")
     ap.add_argument("--pages", type=int, default=4)
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args()
     for lv in a.levels:
         cs.assert_not_holdout(lv)
     res: dict[str, Any] = {k: {} for k in a.only}
+    t0 = time.time()
 
     def one(i: int, job: tuple[str, int]) -> dict:
         kind, lv = job
         if kind == "obs":
             return check_obs(pool, i, lv)
+        if kind == "pictures":
+            return check_pictures(pool, i, lv)
+        if kind == "drawn":
+            return check_drawn(pool, i, lv)
         if kind == "text":
-            return check_text(pool, i, lv, a.teachers, a.extra_teachers)
+            return check_text(pool, i, lv, a.strict_teachers)
         env = pool.open(i, lv, br.level_seed(lv))
         return check_orphans(env, a.teachers) if kind == "orphans" else check_leak(env)
 
     def done(job: tuple[str, int], row: dict) -> bool:
         res[job[0]][job[1]] = row
-        print(job, "done", flush=True)
+        print(job, "done", f"{time.time() - t0:.0f} s", flush=True)
         return False
 
     with le.LivePool(a.pages) as pool:
         failed = pool.run([(k, lv) for k in a.only for lv in a.levels], one, done)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps({"seed0": SEED0, "failed": [str(f) for f in failed or ()], **res}, indent=1))
+    rows = [r for level in res.get("text", {}).values() for r in level]
+    for player in dict.fromkeys(r["player"] for r in rows):
+        for label in TEXT_SCENARIOS:
+            mine = [r for r in rows if (r["player"], r["scenario"]) == (player, label)]
+            print(player, label, {k: sum(r[k] for r in mine) for k in ("steps", "kernel_messages", "text_messages", "identical", "different")})
+    bad = 0
+    rows_p = [r for level in res.get("pictures", {}).values() for r in level]
+    for label in ("mech1", "mech2") if rows_p else ():
+        total = collections.Counter()
+        for r in rows_p:
+            if r["scenario"] == label:
+                total.update({k: r[k] for k in ("looked", "same_observation", "picture_differs", "gems_differ")})
+        bad += total["picture_differs"]
+        print("pictures", label, dict(total))
+    for label in ("mech1", "mech2") if "drawn" in res else ():
+        rs = [r for level in res["drawn"].values() for r in level if r["scenario"] == label]
+        print("drawn", label, {k: sum(r[k] for r in rs) for k in ("hidden", "shown")},
+              {k: sum(len(r[k]) for r in rs) for k in ("hidden_but_drawn", "not_in_picture")})
+        bad += sum(len(r["hidden_but_drawn"]) + (not r["restored"]) for r in rs)
     print("failed:", failed)
-    return int(bool(failed))
+    return int(bool(failed or bad) or any(r["different"] for r in rows))
 
 
 if __name__ == "__main__":

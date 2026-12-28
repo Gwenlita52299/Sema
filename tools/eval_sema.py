@@ -316,7 +316,8 @@ def frozen_rule_message(
     pos = (mech or {}).get("chars", {}).get(role) or {}
     if level is None or pos.get("x") is None or len(q.open) >= q.capacity:
         return None
-    asked = {task["header"] for task in q.open.values()} | {(sf.parse_header(m) or {}).get("header") for _, _, m in q.pending}
+    if any(task["from"] == role for task in q.open.values()) or any(p[1] == role and sf.parse_header(p[2]).get("cell") for p in q.pending):
+        return None                                        # one request at a time (strict_v3)
     near = []
     for d in se.load_sidecar(level).get("devices", ()):
         if d.get("role") != "receiver" or d.get("group") is None or int((mech.get("groups") or {}).get(str(d["group"]), 0)):
@@ -325,7 +326,7 @@ def frozen_rule_message(
         if dist <= RULE_NEED_DIST_PX:
             near.append((dist, f"NEED {se.group_color(d['group'])} {d['type']} @{int(d['x'] // 128)},{int(d['y'] // 128)}"))
     header = min(near)[1] if near else None
-    return None if header is None or header in asked else header
+    return header
 
 
 def request_body(
@@ -1007,7 +1008,7 @@ def parse_args(argv=None):
                    help="legacy: single frame; dual: uniform [Global_t 448x320, Ego_t 256x256]; concat_704x320: §4.2 probe")
     p.add_argument("--mechanism", choices=list(cs.MECHANISMS), default="none",
                    help="conflict scenario mechanism: none | mech1 | mech2 | both")
-    p.add_argument("--tau-priv", type=int, default=None, help="Mech I private start freeze delay in steps (0|25|50)")
+    p.add_argument("--tau-priv", type=int, default=None, help="Mech I private start freeze delay in steps (training: 0 or 80)")
     p.add_argument("--delayed-role", choices=["fb", "wg"], default=None, help="Mech I privately delayed role")
     p.add_argument("--theta", choices=list(cs.MECH2_THETA_CHOICES), default=None, help="Mech II fog-region initial phase (A|B)")
     p.add_argument("--fog-radius-tiles", type=int, default=cs.MECH2_FOG_RADIUS_TILES, help="Mech II fog radius in tiles (default 6)")

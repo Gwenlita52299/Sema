@@ -41,8 +41,8 @@ import sidecar_events as se  # noqa: E402
 import voi_estimator as ve  # noqa: E402
 
 ROLES = ("fb", "wg")
-# decide(role, record, queue, t, xi) -> (action id, message or None, CoT or None)
-Decide = Callable[[str, dict[str, Any], sf.TaskQueue, int, int], tuple[int, str | None, str | None]]
+# decide(role, record, queue, t, xi) -> (action id, message or None, CoT or None, `about` of TaskQueue.send or None)
+Decide = Callable[[str, dict[str, Any], sf.TaskQueue, int, int], tuple[int, str | None, str | None, dict[str, Any] | None]]
 
 
 def teacher_decider(env: Any, teacher_fn: Callable[..., Any], header_fn: Callable[..., tuple] | None, noise: float) -> Decide:
@@ -59,10 +59,10 @@ def teacher_decider(env: Any, teacher_fn: Callable[..., Any], header_fn: Callabl
         cot = gtd.build_aligned_cot(env.level, role, mv._char_pos(rec, role) or (0.0, 0.0), a, target_pos=wp)
         header, info = header_fn(role, out["comm_id"], rec, q, sidecar) if header_fn and out["comm_id"] else (None, None)
         if not header:
-            return a, None, cot
+            return a, None, cot, None
         msg = gtd.format_tiered_message(header, gtd.sample_msg_tier(rng), rng)
         hide, _ = gtd.should_suppress_message(role, msg, rec, open_tasks=q.open, sidecar=sidecar, task_info=info)
-        return a, None if hide else msg, cot
+        return a, None if hide else msg, cot, info
 
     return decide
 
@@ -76,7 +76,7 @@ def vlm_decider(env: Any, policy: Callable[..., tuple], prompt_style: str) -> De
     def decide(role: str, rec: dict[str, Any], q: sf.TaskQueue, t: int, xi: int):
         vlm.seed = xi
         a, msg = vlm(role, rec, q, t)
-        return a, msg, vlm.last_cot.get(role)
+        return a, msg, vlm.last_cot.get(role), None
 
     return decide
 
@@ -135,11 +135,11 @@ def play_branch(env: Any, decide: Decide, track: Track, q: sf.TaskQueue, t0: int
     for t in range(t0, max_steps):
         acts = {}
         for role in ROLES:
-            a, msg, cot = decide(role, rec, q, t, xi)
+            a, msg, cot, about = decide(role, rec, q, t, xi)
             acts[role] = a
             track.acted(role, t, a, msg, cot)
             if msg:
-                q.send(role, msg, t)
+                q.send(role, msg, t, about=about)
         rec = env.step(acts["fb"], acts["wg"])
         term = rec["mechanisms"].get("terminal")
         rewards.append(track.moved(rec))
@@ -165,6 +165,8 @@ def linked_group(level: int, msg: str, q: sf.TaskQueue) -> str | None:
     p = mv.parse_msg_header(msg)
     if p and "ref" in p:
         task = q.open.get(p["ref"])
+        if task and task.get("group") is not None:
+            return str(task["group"])
         p = mv.parse_msg_header(task["header"]) if task else None
     if not p or "cell" not in p:
         return None
@@ -183,11 +185,11 @@ def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: i
         log.append({"t": t, "mech": rec["mechanisms"],
                     "pos": {r: dict(zip("xy", mv._char_pos(rec, r) or (None, None))) for r in ROLES}})
         for role in ROLES:
-            a, msg, cot = decide(role, rec, q, t, seed)
+            a, msg, cot, about = decide(role, rec, q, t, seed)
             acts[role] = a
             track.acted(role, t, a, msg, cot)
             if msg:
-                q.send(role, msg, t)
+                q.send(role, msg, t, about=about)
                 sent.append((role, msg))
             log[-1][role] = {"action": ccg10.ccg10_string(a), "msg": msg}
         rec = env.step(acts["fb"], acts["wg"])

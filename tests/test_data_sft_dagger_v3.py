@@ -842,7 +842,7 @@ def test_teacher_messages_reach_the_teachers_queue():
     q = sf.TaskQueue()
     header, info = comm.header("fb", 1, rec, q)
     assert header.startswith("NEED ") and header.endswith("platform @4,3")
-    assert info == {"group": lever["group"]}
+    assert (info["group"], info["xy"]) == (lever["group"], (lever["x"], lever["y"]))
     assert comm.header("fb", 5, rec, q) == (None, None)               # nothing of the partner's to acknowledge
     q.send("fb", header + ": please", 3)
     q.deliver(4)

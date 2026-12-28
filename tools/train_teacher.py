@@ -475,9 +475,14 @@ class TeacherPolicy:
         hidden: torch.Tensor | None = None,
         rng: np.random.Generator | None = None,
         comm_enabled: bool | None = None,
+        comm_mask: int | None = None,
     ) -> TeacherDecision:
-        """Select a native `CCG-10` action and comm primitive from information-shielded `s_t^i`."""
+        """Select a native `CCG-10` action and comm primitive from information-shielded `s_t^i`.
+
+        `comm_mask` (bit c: primitive c is legal, `strict_v3.Legal.mask`) is applied before the choice, as in the training kernel."""
         act_logits, comm_logits, next_h = self._eval_logits(obs_i, hidden)
+        if comm_mask is not None:
+            comm_logits = to.apply_comm_mask_logits(comm_logits, comm_mask)
         masked_act = to.apply_safety_mask_logits(act_logits, safety_mask)
 
         temp = max(1e-4, float(temperature))
@@ -1058,7 +1063,7 @@ def collect_synthetic_rollout_batch(
 
     for e in range(num_episodes):
         cc = cs.build_conflict_scenario(level, mechanism=mechanism, seed=seed + e)
-        tq = to.TeacherTaskQueue()
+        tq, said = to.TeacherTaskQueue(), {}
         pos = {"fb": [float(sc["spawn"]["fb"][0]), float(sc["spawn"]["fb"][1])],
                "wg": [float(sc["spawn"]["wg"][0]), float(sc["spawn"]["wg"][1])]}
         hidden = {"fb": pol.init_hidden(1), "wg": pol.init_hidden(1)}
@@ -1101,14 +1106,19 @@ def collect_synthetic_rollout_batch(
                     version=2 if trainer.cfg.obs_dim == to.OBS_DIM_V2 else 1,
                 )
                 ep_obs[t, ri] = o
+                may, about = to.compute_strict_v3_comm_mask(level, role, mech, step=t, task_queue=tq, conflict_cfg=cc, cooldown_sent=said)
                 dec = pol.act(o, greedy=False, hidden=hidden[role], rng=rng)
                 hidden[role] = dec.hidden
                 ep_act[t, ri] = dec.action_id
                 ep_comm[t, ri] = dec.comm_id
                 ep_lpa[t, ri] = dec.logp_action
                 ep_lpc[t, ri] = dec.logp_comm
-                if trainer.cfg.mode == "oracle_comm" and dec.comm_id > 0:
-                    tq.send_primitive(role, dec.comm_id, t, group=None, target_xy=(pos[role][0], pos[role][1]))
+                # Illegal choices are not sent, as commActions in the kernel; the choice itself stays unmasked, like the update.
+                if trainer.cfg.mode == "oracle_comm" and dec.comm_id > 0 and may >> dec.comm_id & 1:
+                    ask = about.get({1: "need", 2: "hold"}.get(dec.comm_id)) or {"group": None, "target_xy": None}
+                    if "cooldown_key" in ask:
+                        said[ask["cooldown_key"]] = t
+                    tq.send_primitive(role, dec.comm_id, t, group=ask["group"], target_xy=ask["target_xy"])
                 if not cc.is_role_frozen(role, t):
                     dx = -24.0 if dec.action_id in (1, 3, 6, 8) else (24.0 if dec.action_id in (2, 4, 7, 9) else 0.0)
                     pos[role][0] = max(32.0, min(1216.0, pos[role][0] + dx))
