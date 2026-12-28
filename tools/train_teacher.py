@@ -1115,10 +1115,10 @@ def collect_synthetic_rollout_batch(
                 ep_lpc[t, ri] = dec.logp_comm
                 # Illegal choices are not sent, as commActions in the kernel; the choice itself stays unmasked, like the update.
                 if trainer.cfg.mode == "oracle_comm" and dec.comm_id > 0 and may >> dec.comm_id & 1:
-                    ask = about.get({1: "need", 2: "hold"}.get(dec.comm_id)) or {"group": None, "target_xy": None}
+                    ask = about.get({1: "need", 2: "hold"}.get(dec.comm_id)) or {"group": None, "target_xy": None, "zone": None}
                     if "cooldown_key" in ask:
                         said[ask["cooldown_key"]] = t
-                    tq.send_primitive(role, dec.comm_id, t, group=ask["group"], target_xy=ask["target_xy"])
+                    tq.send_primitive(role, dec.comm_id, t, group=ask["group"], target_xy=ask["target_xy"], zone=ask["zone"])
                 if not cc.is_role_frozen(role, t):
                     dx = -24.0 if dec.action_id in (1, 3, 6, 8) else (24.0 if dec.action_id in (2, 4, 7, 9) else 0.0)
                     pos[role][0] = max(32.0, min(1216.0, pos[role][0] + dx))

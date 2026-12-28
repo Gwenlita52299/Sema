@@ -47,7 +47,7 @@ def test_every_message_of_the_kernel_is_the_same_in_the_text_queue():
     rows = []
 
     def one(page, level):
-        return ck.compare_text(pool, page, level, ck.text_scenarios(level, 1), seed=1, limit=50)
+        return ck.compare_text(pool, page, level, ck.text_scenarios(level, 1), seed=1, limit=180)
 
     with le.LivePool(4) as pool:
         failed = pool.run(list(dp.TRAIN_LEVELS), one, lambda _j, r: rows.extend(r) and False)
@@ -57,6 +57,8 @@ def test_every_message_of_the_kernel_is_the_same_in_the_text_queue():
         said = [r for r in rows if r["scenario"] == label]
         kernel, same = (sum(r[k] for r in said) for k in ("kernel_messages", "identical"))
         assert kernel == same == sum(r["text_messages"] for r in said) and kernel > 100
+        assert sum(r["expired"] for r in said) > 0 and sum(r["released"] for r in said) > 0 and \
+            not any(r.get("text_not_in_grammar") for r in said)
 
 
 @game
@@ -104,7 +106,7 @@ def test_release_passes_after_a_traversal_and_only_then():
         for group, (x, y) in sv.gates_at(sv.level_of(level)):
             for dx, dy in ((-100.0, 0.0), (100.0, 0.0)):
                 before = (x + dx, y + dy)
-                comm, q = gtd.TeacherComm(level, side, conf), sf.TaskQueue()
+                comm, q = gtd.TeacherComm(level, side, conf), sf.TaskQueue(level=level)
                 comm.step = 0
                 q.deliver(0)
                 ask, about = comm.header("fb", sv.NEED, rec(before, before), q)
@@ -115,14 +117,15 @@ def test_release_passes_after_a_traversal_and_only_then():
                 far = 100 / np.hypot(before[0] - x1, before[1] - y1)
                 after = (x1 - far * (before[0] - x1), y1 - far * (before[1] - y1))       # 100 px beyond the gate asked for, the nearest
                 gates += 1
-                q.send("fb", ask, 0, about=about)
+                q.send("fb", ask, 0, about=about, at=before)
                 q.deliver(1)
                 comm.step = 1
                 for place, ok in ((before, False), (after, True)):
                     r = rec(place, before)
                     text, info = comm.header("fb", sv.RELEASE, r, q)
-                    assert text == "RELEASE #1"
-                    got = mv.validate_message(text, "fb", 0, [r], side, task_info=info)
+                    assert text == ("RELEASE #1" if ok else None)    # the protocol itself refuses it, and for the same reason
+                    info = info or mv.info_of_task(q.open[1], side)
+                    got = mv.validate_message("RELEASE #1", "fb", 0, [r], side, task_info=info)
                     assert got.reason != "insufficient_traversal_evidence"
                     if ok:
                         passed += got.valid

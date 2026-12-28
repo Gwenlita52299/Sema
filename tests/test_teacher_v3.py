@@ -38,6 +38,7 @@ import dag_pbrs as dp  # noqa: E402
 import eval_oracle_delta as eod  # noqa: E402
 import mech_validator as mv  # noqa: E402
 import sidecar_events as se  # noqa: E402
+import strict_v3 as sv  # noqa: E402
 import teacher_obs as to  # noqa: E402
 import train_teacher as tt  # noqa: E402
 
@@ -386,8 +387,13 @@ class TestTeacherObs(unittest.TestCase):
 
         # Task lifecycle bits: ACK/READY for receiver, RELEASE for sender
         tq_life = to.TeacherTaskQueue()
-        tq_life.send_primitive("fb", 2, step=1, group=5, target_xy=(352.0, 480.0))
+        gone = _make_sample_mech(devices=[])
+        at = gone["chars"]["fb"]
+        zone = {"x": at["x"] - 32.0, "y": at["y"], "side_before": "left"}                  # it stands just beyond this gate
+        tq_life.send_primitive("fb", 2, step=1, group=5, target_xy=(352.0, 480.0), zone=zone)
         tq_life.deliver(2)
+        early, _ = to.compute_strict_v3_comm_mask(1, "fb", {"chars": {**gone["chars"], "fb": {**at, "x": at["x"] - 1.0}}}, step=2, task_queue=tq_life)
+        self.assertFalse(bool(to.comm_mask_to_bool(early)[4]))     # no RELEASE before it has passed
         m_sender, _ = to.compute_strict_v3_comm_mask(1, "fb", _make_sample_mech(devices=[]), step=2, task_queue=tq_life)
         m_helper, _ = to.compute_strict_v3_comm_mask(1, "wg", _make_sample_mech(devices=[]), step=2, task_queue=tq_life)
         self.assertTrue(bool(to.comm_mask_to_bool(m_sender)[4]))   # RELEASE legal for owner
@@ -800,7 +806,7 @@ class TestV8TeacherIntegration(unittest.TestCase):
             "obs": True,
             "obsVersion": 2,
             "comm": True,
-            "protocol": "strict-v3",
+            **sv.kernel_config(1, sv.PROTOCOL),
             "dagNodes": br.serialize_dag_nodes(1),
         }
         res_s = self.go(self.pool.run_page(0, w, cfg_strict))
@@ -843,7 +849,7 @@ class TestV8TeacherIntegration(unittest.TestCase):
         res_leak = self.go(self.pool.run_page(0, w, {
             "episodes": [{"seed": 21, "conflict": cc_n0}, {"seed": 21, "conflict": cc_np80}],
             "maxSteps": 3, "greedy": True, "obs": False, "obsVersion": 2, "comm": True,
-            "protocol": "strict-v3", "dagNodes": br.serialize_dag_nodes(1),
+            **sv.kernel_config(1, sv.PROTOCOL), "dagNodes": br.serialize_dag_nodes(1),
         }))
         m_a = br.decode(res_leak["episodes"][0])["commMask"][0, 0]
         m_b = br.decode(res_leak["episodes"][1])["commMask"][0, 0]

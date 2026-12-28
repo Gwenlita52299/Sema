@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 try:
     import torch
     import batch_rollout as br
+    import strict_v3 as sv
     import conflict_scenarios as cs
     import stage05_train as s5
     import teacher_obs as to
@@ -89,7 +90,7 @@ class Stage05Kernel(unittest.TestCase):
             res = await env.pool.run_page(0, learner.weights(), {
                 "episodes": [{"seed": 0, "conflict": cc.to_js_config(), "maxLen": 90}],
                 "maxSteps": env.H, "obsVersion": 2, "obs": True, "comm": True,
-                "protocol": "strict-v3", "dagNodes": br.serialize_dag_nodes(4),
+                **sv.kernel_config(4, sv.PROTOCOL), "dagNodes": br.serialize_dag_nodes(4),
             })
             ep = br.decode(res["episodes"][0], obs_dim=br.OBS_DIM_V2)
             self.assertTrue(((ep["commMask"][:80, 0] & (1 << 1)) == 0).all())   # NEED illegal while frozen
@@ -103,7 +104,7 @@ class Stage05Kernel(unittest.TestCase):
             res = await env.pool.run_page(0, learner.weights(), {
                 "episodes": [{"seed": 0, "conflict": cc.to_js_config(), "maxLen": 60}],
                 "maxSteps": env.H, "obsVersion": 2, "obs": True, "comm": True,
-                "protocol": "strict-v3", "dagNodes": br.serialize_dag_nodes(3),
+                **sv.kernel_config(3, sv.PROTOCOL), "dagNodes": br.serialize_dag_nodes(3),
             })
             ep = br.decode(res["episodes"][0], obs_dim=br.OBS_DIM_V2)
             self.assertTrue((ep["commMask"] == 1).all())
@@ -159,7 +160,7 @@ class Stage05Kernel(unittest.TestCase):
             res = await env.pool.run_page(0, learner.weights(), {
                 "episodes": [{"seed": 3, "conflict": cc.to_js_config(), "maxLen": 60}],
                 "maxSteps": env.H, "obsVersion": 2, "obs": True, "comm": True,
-                "protocol": "strict-v3", "dagNodes": br.serialize_dag_nodes(1),
+                **sv.kernel_config(1, sv.PROTOCOL), "dagNodes": br.serialize_dag_nodes(1),
             })
             ep = br.decode(res["episodes"][0], obs_dim=br.OBS_DIM_V2)
             actor = s5.merged(learner.actor, learner.k, learner.c)

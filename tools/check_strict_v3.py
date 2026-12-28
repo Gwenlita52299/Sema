@@ -1,4 +1,4 @@
-"""Independent check of the `strict-v3` protocol on the real game. Training levels only; reads the kernel, changes nothing.
+"""Independent check of the `strict-v3.2` protocol on the real game. Training levels only; reads the kernel, changes nothing.
 
     python tools/check_strict_v3.py --only orphans leak obs text --out <file.json> [--teachers DIR] [--levels ...] [--pages 4]
 
@@ -6,13 +6,16 @@ orphans  The message log is rebuilt here from the primitives the policies CHOSE 
          written for this check, and compared entry by entry with the kernel's own log. Counted: chosen messages that refer to
          no open task when they are sent, and chosen messages that never reach the partner. (The audit in stage05_bench.py reads
          only the log of DELIVERED messages, so it cannot see the second kind.) The group of every NEED must be a gate in the
-         sender's own observation.
+         sender's own observation. The model has its own idea of who has passed what, and of which tasks run out.
 leak     Pairs of episodes with the same forced actions and messages of one character; the partner differs (frozen or not,
          other actions, theta, undelivered messages). As long as that character has observed the same, commMask must be the
          same. Differences of the observation are attributed to what the character can see.
 obs      observeV2 (page) against build_actor_obs (Python) on the same states, field by field, bit by bit.
 text     The primitives the kernel chose go through the production path (TeacherComm.header -> sema_format.TaskQueue) in a live
-         game that repeats the same actions. Message logs, legal messages and observations must be identical, else exit 1.
+         game that repeats the same actions. Message logs, legal messages, expired tasks and observations must be identical, and
+         mech_validator must accept every RELEASE of the kernel, else exit 1.
+unchanged  Episodes of players without messages (view, no-comm families), and those of the old `strict-v3`, in the kernel of the
+         commit --against and in the present one: must be the same to the last bit, else exit 1.
 pictures Two episodes that differ only in what the partner does: as long as the teacher's observation is the same, so must be the
          student's picture, in Mech I and II.
 drawn    Every device and the partner's door, taken out of the scene by hand: no picture may change for one that the teacher's
@@ -24,9 +27,11 @@ import argparse
 import base64
 import collections
 import copy
+import hashlib
 import io
 import json
 import math
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -43,6 +48,7 @@ import batch_rollout as br  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import gen_teacher_data as gtd  # noqa: E402
 import live_env as le  # noqa: E402
+import mech_validator as mv  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
 import stage05_train as s5  # noqa: E402
@@ -80,43 +86,64 @@ def b64(w: np.ndarray) -> str:
 def kernel(env: le.LiveGameEnv, weights: str | None, eps: list[dict], *, obs: bool = True, comm: bool = True, cut: bool = False,
            horizon: int | None = None) -> list[dict]:
     cfg = {"episodes": eps, "maxSteps": horizon or s5.horizon(env.level), "greedy": False, "obs": obs, "obsVersion": 2, "comm": comm,
-           "protocol": "strict-v3", "cut": cut, "dagNodes": br.serialize_dag_nodes(env.level)}
+           **sv.kernel_config(env.level, sv.PROTOCOL), "cut": cut, "dagNodes": br.serialize_dag_nodes(env.level)}
     return [br.decode(e, obs_dim=br.OBS_DIM_V2) for e in env._call("([w, c]) => window.__semaBatchRollout(w, c)", [weights, cfg])["episodes"]]
 
 
 # ------------------------------------------------------------------ orphans
 
-def expected_log(chosen: np.ndarray) -> tuple[list[tuple], dict[str, int]]:
-    """The protocol of ARCHITECTURE 5.2, from the chosen primitives alone: one step of delay; one open request per sender;
-    READY/ACK answer the partner's request, RELEASE closes the own one; answers arrive before releases before requests."""
+def expected_log(d: dict[str, Any], sidecar: dict[str, Any]) -> tuple[list[tuple], list[tuple], np.ndarray, dict[str, int]]:
+    """The protocol of ARCHITECTURE 5.2, from the chosen primitives and the speakers' own positions: one step of delay; one open
+    request per sender; READY/ACK answer the partner's request, RELEASE closes the own one, once the speaker is 32 px beyond
+    the gate it stood nearest to when it asked; answers arrive before releases before requests; 120 steps after its delivery
+    a task is gone. Returns the messages, the expired tasks, who might release when, and what went wrong."""
     order = {3: 0, 5: 0, 4: 1, 1: 2, 2: 2}
-    tasks: dict[int, int] = {}                              # open task -> who asked
-    n, log, flying, bad = 0, [], [], collections.Counter()
+    group = {m[4]: (None if m[3] < 0 else m[3]) for m in d["messages"] if m[2] in (1, 2)}      # which group: see the other checks
+    chosen, places = d["commActions"], d["obs"][:, :, :2].astype(float) * (1248, 928)
+    tasks: dict[int, tuple[int, int, np.ndarray]] = {}      # open task -> who asked, since when, from where
+    may = np.zeros((len(chosen), 2), bool)
+    n, log, over, flying, bad = 0, [], [], [], collections.Counter()
+
+    def passed(task: int, now: np.ndarray) -> bool:
+        gates = np.array([(x["x"], x["y"]) for x in sidecar["devices"] if (x["type"] == "pulley" if group[task] is None else
+                                                                           x.get("group") == group[task] and x["role"] != "trigger")], float)
+        asked = tasks[task][2]
+        gate = gates[np.argmin(((gates - asked) ** 2).sum(1))]
+        axis = int(abs(asked[0] - gate[0]) < abs(asked[1] - gate[1]))
+        way = 1 if asked[axis] < gate[axis] else -1         # which way leads through
+        return (now[axis] - gate[axis]) * way >= 32
+
     for t, row in enumerate(chosen):
-        for s, c, ref in sorted(flying, key=lambda m: order[m[1]]):
+        for s, c, ref, at in sorted(flying, key=lambda m: order[m[1]]):
             if c in (1, 2):
-                if s in tasks.values():
+                if any(who == s for who, *_ in tasks.values()):
                     bad["request_lost"] += 1
                     continue
                 n += 1
-                tasks[n], ref = s, n
-            elif tasks.get(ref) is None:
+                tasks[n], ref = (s, t, at), n
+            elif ref not in tasks:
                 bad["reference_closed_on_arrival"] += 1
                 continue
             elif c == 4:
                 del tasks[ref]
             log.append((t, s, c, ref))
+        for k in [k for k, (_, since, _) in tasks.items() if t - since == 120]:
+            over.append((t, tasks.pop(k)[0], k))
         flying = []
         for s in (0, 1):
+            own = next((k for k, (who, *_) in tasks.items() if who == s), None)
+            may[t, s] = own is not None and passed(own, places[t, s])
             c = int(row[s])
             if not c:
                 continue
-            ref = None if c in (1, 2) else next((k for k, who in tasks.items() if (who == s) == (c == 4)), 0)
-            if ref == 0:
+            ref = None if c in (1, 2) else own if c == 4 else next((k for k, (who, *_) in tasks.items() if who != s), None)
+            if c > 2 and ref is None:
                 bad["orphan_when_sent"] += 1
-            flying.append((s, c, ref))
+            if c == 4 and not may[t, s]:
+                bad["release_without_passage"] += 1
+            flying.append((s, c, ref, places[t, s]))
     bad["sent_in_last_step"] = len(flying)
-    return log, dict(bad)
+    return log, over, may, dict(bad)
 
 
 def check_orphans(env: le.LiveGameEnv, teachers: Path) -> dict[str, Any]:
@@ -141,12 +168,15 @@ def check_orphans(env: le.LiveGameEnv, teachers: Path) -> dict[str, Any]:
             eps.append(e)
         for (label, c), d in zip(cases, kernel(env, w, eps)):
             r = out.setdefault(name, {}).setdefault(label.split("_")[0], collections.Counter())
-            log, bad = expected_log(d["commActions"])
+            log, over, may, bad = expected_log(d, se.load_sidecar(lv))
             r["episodes"] += 1
             r["steps"] += d["steps"]
             r["chosen"] += int((d["commActions"] > 0).sum())
             r["delivered"] += len(d["messages"])
             r["log_differs"] += int([(m[0], m[1], m[2], m[4]) for m in d["messages"]] != log)
+            r["expired"] += len(d["expired"])
+            r["expired_differs"] += int([(x[0], x[1], x[4]) for x in d["expired"]] != over)
+            r["release_mask_differs"] += int((((d["commMask"] >> 4) & 1).astype(bool) != may).sum())
             for key, v in bad.items():
                 r[key] += v
             r["bench_orphans"] += to.audit_messages_orphan_rate(d["messages"])["orphans"]
@@ -299,7 +329,7 @@ def by_text(env: le.LiveGameEnv, conf: cs.ConflictConfig, d: dict[str, Any], H: 
     """The actions and primitives of the kernel's episode `d`, once more through the production path in the game `env`:
     TeacherComm.header -> text -> sema_format.TaskQueue. Counts what is the same; also the first differences."""
     lv, nodes = env.level, br.serialize_dag_nodes(env.level)
-    comm, q = gtd.TeacherComm(lv, se.load_sidecar(lv), conf), sf.TaskQueue()
+    comm, q = gtd.TeacherComm(lv, se.load_sidecar(lv), conf), sf.TaskQueue(level=lv)
     comm.env = env
     env._call("() => { const c = window.__semaClock; c.step = c.stepNoRender; }")     # no pictures needed; the game is the same
     c: dict[str, int] = collections.Counter()
@@ -323,13 +353,21 @@ def by_text(env: le.LiveGameEnv, conf: cs.ConflictConfig, d: dict[str, Any], H: 
             if mask != d["commMask"][t, s]:
                 diff.append(("mask", t, role, mask, int(d["commMask"][t, s])))
             header, info = comm.header(role, cid, rec, q) if cid else (None, None)
+            if (n := q.task_for(role, "RELEASE")) is not None:     # the validator, asked at every step of an open request
+                ok = mv.validate_message(f"RELEASE #{n}", role, 0, [rec], comm.sidecar, task_info=mv.info_of_task(q.open[n], comm.sidecar)).valid
+                c["release_judged"] += 1
+                c["release_possible"] += mask >> sv.RELEASE & 1
+                if ok != bool(mask >> sv.RELEASE & 1):      # it sees positions to 0.1 px: may only be the more generous one
+                    c["release_by_rounding"] += 1
+                    if not ok:
+                        diff.append(("validator refuses RELEASE", t, role))
             if header:
                 said.append((role, header, info))
                 c["text_not_in_grammar"] += not ag.is_valid_sema_msg(header, active_task_ids=q.active_task_ids())
             elif cid:
                 diff.append(("no text", t, role, NAMES[cid]))
         for role, header, info in said:
-            q.send(role, header, t, about=info)
+            q.send(role, header, t, about=info, at=env.bodies()["chars"][role])
         env.step(*(int(a) for a in d["actions"][t]))
     for e in q.log:
         group = task[e["n"]]["group"] if e.get("n") in task else None
@@ -345,6 +383,11 @@ def by_text(env: le.LiveGameEnv, conf: cs.ConflictConfig, d: dict[str, Any], H: 
             at = comm.rules.trigger(task[n]["group"], tuple(map(float, env_pos))) or task[n]["xy"]
             if pos is None or max(abs(x[368] * 1248 + pos[0] - at[0]), abs(x[369] * 928 + pos[1] - at[1])) > 1e-3:
                 diff.append(("place", t, s, group, at))
+    gone = [(x["t"], le.ROLES.index(x["from"]), comm.COMM_ID[x["kind"]], x["group"], x["n"]) for x in q.expired]
+    want_gone = [(x[0], x[1], x[2], None if x[3] < 0 else x[3], x[4]) for x in d["expired"]]
+    c["expired"], c["released"] = len(gone), sum(m[2] == sv.RELEASE for m in kern)
+    if gone != want_gone:
+        diff.append(("expired", want_gone[:4], gone[:4]))
     if text != kern:
         diff.append(("log", [x for x in zip(kern, text) if x[0] != x[1]][:3], len(kern), len(text)))
     c.update(steps=d["steps"], kernel_messages=len(kern), text_messages=len(text), identical=sum(a == b for a, b in zip(kern, text)))
@@ -391,6 +434,33 @@ def check_text(pool: le.LivePool, page: int, level: int, teachers: Path | None, 
             w = b64(s5.at_temperature(got[0].actor, got[1]))
             out += [{"player": fam, **r} for r in compare_text(pool, page, level, cases, seed=seed, weights=w, random_messages=False)]
     return out
+
+
+# ------------------------------------------------------------------ unchanged
+
+def digest(eps: list[dict]) -> list[str]:
+    return [hashlib.sha256(json.dumps(e, sort_keys=True).encode()).hexdigest()[:16] for e in eps]
+
+
+def silent_and_old(env: le.LiveGameEnv, seeds: int = 2) -> dict[str, list[str]]:
+    """Digests of whole kernel results (actions, probabilities, states, events, observations) of everything the new rules must not touch."""
+    lv, H, w = env.level, s5.horizon(env.level), b64(br.random_weights_v2(env.level))
+    eps, noise = [], np.random.default_rng([SEED0, lv])
+    for k in range(seeds):
+        for _, c in scenarios(lv, k):
+            eps.append({"seed": SEED0 + k, "conflict": c.to_js_config(), "jitter": s5._jitter_for(lv, SEED0 + k),
+                        "commActions": noise.integers(0, 6, (H, 2)).tolist()})
+    cfg = {"episodes": eps, "maxSteps": H, "greedy": False, "obs": True, "obsVersion": 2, "travel": True, "dagNodes": br.serialize_dag_nodes(lv)}
+    run = lambda **k: digest(env._call("([w, c]) => window.__semaBatchRollout(w, c)", [w, {**cfg, **k}])["episodes"])  # noqa: E731
+    return {"view and no_comm in training": run(comm=False), "no_comm with the old protocol": run(comm=False, protocol=sv.OLD_PROTOCOL),
+            "messages of the old protocol": run(comm=True, protocol=sv.OLD_PROTOCOL)}
+
+
+def check_unchanged(env: le.LiveGameEnv, old_kernel: str) -> dict[str, Any]:
+    now = silent_and_old(env)
+    env._call("(src) => { (0, eval)(src); }", old_kernel)
+    before = silent_and_old(env)
+    return {k: {"episodes": len(v), "identical": sum(a == b for a, b in zip(v, before[k])), "digests": before[k]} for k, v in now.items()}
 
 
 # ------------------------------------------------------------------ pictures
@@ -513,10 +583,11 @@ def check_pictures(pool: le.LivePool, page: int, level: int, steps: int = 72, ev
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--only", nargs="+", choices=["orphans", "leak", "obs", "text", "pictures", "drawn"], default=["orphans", "leak", "obs", "text"])
+    ap.add_argument("--only", nargs="+", choices=["orphans", "leak", "obs", "text", "unchanged", "pictures", "drawn"], default=["orphans", "leak", "obs", "text"])
     ap.add_argument("--levels", type=int, nargs="+", default=list(se.TRAIN_LEVELS))
     ap.add_argument("--teachers", type=Path, default=ROOT / "experiments" / "stage05" / "teachers_loose")
     ap.add_argument("--strict-teachers", type=Path, help="teachers trained under strict-v3, for `text` (without: random messages only)")
+    ap.add_argument("--against", default="3e417d1", help="commit of the kernel for `unchanged`")
     ap.add_argument("--pages", type=int, default=4)
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args()
@@ -524,6 +595,8 @@ def main() -> int:
         cs.assert_not_holdout(lv)
     res: dict[str, Any] = {k: {} for k in a.only}
     t0 = time.time()
+    old_kernel = subprocess.run(["git", "-C", str(ROOT), "show", f"{a.against}:tools/recorder/batch_rollout.js"], check=True,
+                                capture_output=True, text=True).stdout if "unchanged" in a.only else ""
 
     def one(i: int, job: tuple[str, int]) -> dict:
         kind, lv = job
@@ -536,6 +609,8 @@ def main() -> int:
         if kind == "text":
             return check_text(pool, i, lv, a.strict_teachers)
         env = pool.open(i, lv, br.level_seed(lv))
+        if kind == "unchanged":
+            return check_unchanged(env, old_kernel)
         return check_orphans(env, a.teachers) if kind == "orphans" else check_leak(env)
 
     def done(job: tuple[str, int], row: dict) -> bool:
@@ -551,8 +626,11 @@ def main() -> int:
     for player in dict.fromkeys(r["player"] for r in rows):
         for label in TEXT_SCENARIOS:
             mine = [r for r in rows if (r["player"], r["scenario"]) == (player, label)]
-            print(player, label, {k: sum(r[k] for r in mine) for k in ("steps", "kernel_messages", "text_messages", "identical", "different")})
-    bad = 0
+            print(player, label, {k: sum(r.get(k, 0) for r in mine) for k in ("steps", "kernel_messages", "text_messages", "identical", "different", "released", "expired",
+                                                         "release_judged", "release_possible", "release_by_rounding")})
+    bad = sum(v["identical"] != v["episodes"] for level in res.get("unchanged", {}).values() for v in level.values())
+    for level in res.get("orphans", {}).values():
+        bad += sum(r.get(k, 0) for by in level.values() for r in by.values() for k in ("log_differs", "expired_differs", "release_mask_differs", "bench_orphans"))
     rows_p = [r for level in res.get("pictures", {}).values() for r in level]
     for label in ("mech1", "mech2") if rows_p else ():
         total = collections.Counter()

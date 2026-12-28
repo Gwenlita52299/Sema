@@ -21,11 +21,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import sidecar_events as se
+import strict_v3 as sv
 
 CELL_PX = 128.0
 TRIGGER_RADIUS_PX = 96.0
 BLOCKED_DIST_PX = 192.0
-CROSS_MARGIN_PX = 32.0
 
 MSG_HEADER_V3_RE = re.compile(
     r"^(?:"
@@ -114,6 +114,40 @@ def _char_pos(step_rec: dict[str, Any], role: str) -> tuple[float, float] | None
     return None
 
 
+def asks_ahead(conflict: Any) -> bool:
+    """Is this Mechanism I (also `both`)? Then one may ask for a HOLD ahead of time, from any distance. `conflict`: a
+    `ConflictConfig`, its dict, or None."""
+    return (conflict.get("mechanism") if isinstance(conflict, dict) else getattr(conflict, "mechanism", None)) in ("mech1", "both")
+
+
+def pulley_moved(step_rec: dict[str, Any], dev: dict[str, Any]) -> bool:
+    """Is somebody or something on this pulley? A pulley has no group and no state: it counts as in use while one of its platforms
+    is PULLEY_USED_PX from its place on the map, the measure of the milestone `pulley_used`. (It returns when the weight goes.)"""
+    from dag_pbrs import PULLEY_USED_PX
+
+    now = next((d for d in (step_rec.get("mechanisms") or {}).get("devices") or () if d.get("id") == dev["id"]), None)
+    return now is not None and any(abs(now[p][1] - end[1]) >= PULLEY_USED_PX for p, end in zip(("p1", "p2"), dev["ends"]) if p in now)
+
+
+def request_sites(mtype: str, hits: list[dict[str, Any]], sender_p: tuple[float, float] | None, step_rec: dict[str, Any],
+                  sidecar: dict[str, Any], conflict: Any = None) -> list[dict[str, Any]]:
+    """Which of `hits`, the devices a request names, the sender may ask for from where it stands: those within BLOCKED_DIST_PX.
+
+    In Mechanism I (`asks_ahead`) also a HOLD from any distance, as in the HOLD clause of strictV3Legal: somebody who is held up
+    knows from the map that a button has to be held. It must be a group with a button that works only while pressed, or a pulley,
+    and not be in use now. The last is the true state, which the sender may not see: it decides only what becomes a label, and
+    no text shown to a student says it. The one rule for data, DAgger, VoI, CTDE and `validate_message`.
+    """
+    if sender_p is None or mtype == "DO":
+        return list(hits)
+    near = [d for d in hits if _dist(sender_p, (float(d["x"]), float(d["y"]))) <= BLOCKED_DIST_PX]
+    if near or mtype != "HOLD" or not asks_ahead(conflict):
+        return near
+    held = {d.get("group") for d in sidecar.get("devices", ()) if d.get("type") == "pusher" and d.get("group") is not None}
+    return [d for d in hits if (d.get("group") in held and _group_state(step_rec, d["group"]) == 0)
+            or (d.get("group") is None and d.get("type") == "pulley" and not pulley_moved(step_rec, d))]
+
+
 def _group_state(step_rec: dict[str, Any], group: Any) -> int:
     mech = step_rec.get("mechanisms") or {}
     groups = mech.get("groups") or {}
@@ -133,18 +167,25 @@ def task_context(msg: str | None, sidecar: dict[str, Any], sent_from: tuple[floa
                  group: Any = None, zone: dict[str, Any] | None = None, asker: str | None = None) -> dict[str, Any]:
     """`task_info` of `validate_message` for a task opened with `msg` by `asker`, who stood at `sent_from`.
 
-    The zone to cross is the device; the side to come from is where the sender stood when it asked.
+    The zone to pass is that of the protocol (`strict_v3.zone_of`): of all gates of the group the one nearest to where the sender
+    stood when it asked, or the pulley. For anything else a student may ask for, such as a box, it is that device. What the
+    text means is the matching device nearest to the cell it names.
     """
     parsed = parse_msg_header(msg) if msg else None
     hits = _match_device(sidecar, parsed["cell"], color=parsed.get("color"), obj_type=parsed.get("obj")) if parsed and "cell" in parsed else []
     if hits:
-        group = hits[0].get("group") if group is None else group
+        cx, cy = ((k + 0.5) * CELL_PX for k in parsed["cell"])
+        dev = min(hits, key=lambda d: (d.get("group") is None, _dist((float(d["x"]), float(d["y"])), (cx, cy))))
+        group = dev.get("group") if group is None else group
         if zone is None and sent_from is not None:
-            x, y = float(hits[0]["x"]), float(hits[0]["y"])
-            dx, dy = sent_from[0] - x, sent_from[1] - y
-            side = ("left" if dx < 0 else "right") if abs(dx) >= abs(dy) else ("above" if dy < 0 else "below")
-            zone = {"x": x, "y": y, "side_before": side}
+            zone = (sv.zone_of(sv.passages_of(sidecar), group, sent_from) if group is not None or dev.get("type") == "pulley" else None) \
+                or sv.side_of((float(dev["x"]), float(dev["y"])), sent_from)
     return {"open": True, "group": group, "zone": zone, "origin_pos": sent_from, "from": asker}
+
+
+def info_of_task(task: dict[str, Any], sidecar: dict[str, Any]) -> dict[str, Any]:
+    """`task_context` of an open task of `sema_format.TaskQueue`."""
+    return task_context(task["msg"], sidecar, task.get("sent_from"), group=task.get("group"), zone=task.get("zone"), asker=task["from"])
 
 
 def validate_message(
@@ -156,11 +197,11 @@ def validate_message(
     *,
     task_info: dict[str, Any] | None = None,
     horizon: int = 80,
-    remote_hold: bool = False,
+    conflict: Any = None,
 ) -> ValidationResult:
     """Validate a single message emitted by `sender` at `emit_step` against `steps`.
 
-    `remote_hold`: a HOLD may be asked for from any distance (`gen_teacher_data.MessageRules`; for measurements)."""
+    `conflict`: the scenario of the episode, which decides from where a HOLD may be asked for (`request_sites`)."""
     parsed = parse_msg_header(msg_text)
     if parsed is None:
         return ValidationResult(False, None, "malformed_header", {})
@@ -182,17 +223,8 @@ def validate_message(
                 {"target_exists_and_blocked": False},
             )
         sender_p = _char_pos(s0, sender)
-        # Sender must be within a reasonable proximity of the target device / zone
-        stage1 = False
-        matched_dev = hits[0]
-        if sender_p is not None:
-            for d in hits:
-                if _dist(sender_p, (float(d["x"]), float(d["y"]))) <= BLOCKED_DIST_PX or mtype == "DO" or (remote_hold and mtype == "HOLD"):
-                    stage1 = True
-                    matched_dev = d
-                    break
-        else:
-            stage1 = True
+        sites = request_sites(mtype, hits, sender_p, s0, sidecar, conflict)
+        stage1, matched_dev = bool(sites), (sites or hits)[0]
         group = matched_dev.get("group")
         g_str = str(group) if group is not None else None
 
@@ -265,28 +297,10 @@ def validate_message(
     zone = task_info.get("zone")  # optional {"x": float, "y": float, "side_before": "left"|"right"|"below"|"above"}
     sender_p = _char_pos(s0, sender)
     if zone is not None and sender_p is not None:
-        zx, zy = float(zone["x"]), float(zone["y"])
-        side = zone.get("side_before", "left")
-        if side == "left":
-            crossed = sender_p[0] >= zx + CROSS_MARGIN_PX
-        elif side == "right":
-            crossed = sender_p[0] <= zx - CROSS_MARGIN_PX
-        elif side == "below":
-            crossed = sender_p[1] <= zy - CROSS_MARGIN_PX
-        else:
-            crossed = sender_p[1] >= zy + CROSS_MARGIN_PX
+        crossed = sv.crossed(zone, sender_p)
         return ValidationResult(
             crossed, mtype, "ok" if crossed else "false_release_not_crossed",
             {"actual_traversal": crossed}, g_str,
-        )
-
-    # Fallback: check significant displacement of sender between task creation and RELEASE
-    origin = task_info.get("origin_pos")
-    if origin is not None and sender_p is not None:
-        moved = _dist(sender_p, (float(origin[0]), float(origin[1]))) >= CROSS_MARGIN_PX * 2
-        return ValidationResult(
-            moved, mtype, "ok" if moved else "false_release_no_displacement",
-            {"actual_traversal": moved}, g_str,
         )
 
     return ValidationResult(False, mtype, "insufficient_traversal_evidence", {"actual_traversal": False}, g_str)

@@ -5,16 +5,16 @@
   .venv/bin/python tools/stage05_train.py --level 9 --family oracle_comm --out checkpoints/stage05_v3 --init checkpoints/stage05_v3/view/level_09.raw.pt
 
 Architecture & fairness (strict parity across all four families):
-  - `oracle_comm`      3-layer MLP (384 -> 240 -> 240 -> 16), `strict-v3` grounded `#n` protocol
+  - `oracle_comm`      3-layer MLP (384 -> 240 -> 240 -> 16), `strict-v3.2` grounded `#n` protocol
   - `no_comm_mlp`      identical 3-layer MLP with channel disabled (separates channel from capacity)
-  - `oracle_comm_gru`  GRU actor (385 -> 240 -> 128 -> GRU(128) -> 16), `strict-v3` grounded `#n` protocol
+  - `oracle_comm_gru`  GRU actor (385 -> 240 -> 128 -> GRU(128) -> 16), `strict-v3.2` grounded `#n` protocol
   - `no_comm_gru`      identical GRU actor with TaskQueue zeroed and comm disabled ("strong no-comm")
 
 Key v3.1 redesign components:
   1. `Shaping.trace()` on `theta = B`: no `theta = A` `todo` freeze and no `stray` penalty from `theta = A`'s route;
      uses true tile-graph `to_door(role, x, y, on)` + DAG-PBRS milestone/door progress + win/death/step reward.
   2. Self-generated `theta = B` backplay pool (never applies `theta = B` gate inversion onto `theta = A` ref snapshots).
-  3. End-to-end RL communication under `protocol="strict-v3"` (zero rule-supervised comm clamping):
+  3. End-to-end RL communication under `protocol="strict-v3.2"` (zero rule-supervised comm clamping):
      - Masked categorical distribution over the 6 primitives using `commMask` (`-1e9` on illegal primitives).
      - Vectorized COMA counterfactual critic credit assignment `Delta V_comm = V_team(s_{t+1}) - V_team(s_{t+1}^{drop})`
        reverting TaskQueue critic dims `54:61` to `s_t[54:61]` in one batched critic pass.
@@ -53,6 +53,7 @@ import batch_rollout as br  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
 import route_plan as rp  # noqa: E402
+import strict_v3 as sv  # noqa: E402
 import teacher_obs as to  # noqa: E402
 import train_teacher as tt  # noqa: E402
 
@@ -63,7 +64,7 @@ FAMILIES = ("oracle_comm", "no_comm_gru", "oracle_comm_gru", "no_comm_mlp")
 VIEW = "view"
 COMM = ("oracle_comm", "oracle_comm_gru")
 SKILL, FIRST_LEVEL = "skill", 6
-PROTOCOL_STRICT = "strict-v3"
+PROTOCOL_STRICT = sv.PROTOCOL                              # sv.OLD_PROTOCOL only replays weights that were trained with it
 
 # Balanced scenario mixes:
 # - Families train on matched pairs of Mech I (tau=0, tau=80), matched pairs of Mech II (theta=A, theta=B), and nominal.
@@ -1038,8 +1039,7 @@ class LevelEnv:
             "dagNodes": self.dag,
             "travel": True,
         }
-        if protocol is not None:
-            cfg["protocol"] = protocol
+        cfg.update(sv.kernel_config(self.level, protocol))
         if cut:
             cfg["cut"] = True
         res = await self.pool.run_page(0, weights, cfg)
@@ -1884,6 +1884,8 @@ async def train(
     init_meta: dict[str, Any] = {}
     if init:
         init_meta = torch.load(init, map_location="cpu", weights_only=False)
+        if init_meta.get("protocol") not in (None, PROTOCOL_STRICT):
+            raise ValueError(f"{init} was trained with the messages of {init_meta['protocol']}, not of {PROTOCOL_STRICT}")
         learner.load(init)
     path = out / family / f"level_{level:02d}.pt"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1957,7 +1959,8 @@ async def train(
             }
 
         def raw_state(st_: dict) -> dict:
-            return dict(st_, direct=direct, active_budget=int(active_budget), t_nom=float(t_nom), t_nom_view=float(t_nom_view))
+            return dict(st_, direct=direct, active_budget=int(active_budget), t_nom=float(t_nom), t_nom_view=float(t_nom_view),
+                        **({"protocol": protocol} if protocol else {}))
 
         kept: dict[int, tuple[tt.TeacherPolicy, dict]] = {}    # families: steps -> weights of that checkpoint
 

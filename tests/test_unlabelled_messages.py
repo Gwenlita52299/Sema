@@ -18,25 +18,26 @@ import train_sft as ts  # noqa: E402
 import voi_offline as vo  # noqa: E402
 from test_data_sft_dagger_v3 import FakeProcessor, MockSnapshotEnv, _make_level5_sidecar  # noqa: E402
 
-ASK, ZONE = "NEED green platform @5,4", {"x": 700.0, "y": 624.0, "side_before": "left"}
+ASK = "NEED green platform @5,4"
+SCRIPT = {0: sv.NEED, 2: sv.READY}                         # Watergirl asks at step 0 as well; nobody pulls a lever: a false READY
 
 
 def _env() -> MockSnapshotEnv:
     env = MockSnapshotEnv(5)
-    env.fb_pos, env.wg_pos = [640.0, 624.0], [820.0, 860.0]
+    env.fb_pos, env.wg_pos = [640.0, 624.0], [740.0, 700.0]
     return env
 
 
 def _teacher(script: dict[int, int]):
-    """Fireboy says script[t] at step t; nobody moves."""
-    return lambda role, rec, q, t: {"action_probs": [0.91] + [0.01] * 9, "comm_id": script.get(t, 0) if role == "fb" else 0}
+    """Fireboy says script[t] at step t, Watergirl only the request at step 0; nobody moves."""
+    return lambda role, rec, q, t: {"action_probs": [0.91] + [0.01] * 9, "comm_id": script.get(t, 0) if role == "fb" or t == 0 else 0}
 
 
 def _header(role, comm_id, rec, q, _sidecar):
     if comm_id == sv.NEED:
         return ASK, {"group": 2, "key": f"{role}:2"}
     n = q.task_for(role, gtd.COMM_PRIMITIVES[comm_id])
-    return (None, None) if n is None else (f"{gtd.COMM_PRIMITIVES[comm_id]} #{n}", {"group": 2, "zone": ZONE, "key": f"{role}:release"})
+    return (None, None) if n is None else (f"{gtd.COMM_PRIMITIVES[comm_id]} #{n}", {"group": 2})
 
 
 def _episode(tmp_path, script, steps=6, **rules):
@@ -47,30 +48,30 @@ def _episode(tmp_path, script, steps=6, **rules):
 
 
 def test_the_partner_hears_what_is_no_label(tmp_path):
-    res = _episode(tmp_path, {0: sv.NEED, 2: sv.RELEASE})  # it did not move: a false RELEASE
+    res = _episode(tmp_path, SCRIPT)
     by = {(s["role"], s["t"]): s for s in res["samples"]}
     s = by["fb", 2]
-    assert s["unlabelled_msg"].startswith("RELEASE #1") and s["unlabelled_reason"] == "false_release_suppressed"
+    assert s["unlabelled_msg"].startswith("READY #2") and s["unlabelled_reason"] == "false_done_suppressed"
     assert s["msg"] is None and s["comm_primitive"] == "NONE" and not s["is_silent_negative"] and s["negative_type"] is None
     heard = by["wg", 2 + sf.DELAY]["current"]["extra"]
-    assert "RELEASE #1" in heard and "Open tasks" not in heard  # the task is over
+    assert "READY #2" in heard and "[ready]" in heard
     assert by["fb", 3]["history"][-1]["msg"] == s["unlabelled_msg"]
     assert (res["unlabelled_messages"], res["silent_negatives"]) == (1, 0)
     assert by["fb", 0]["msg"] and by["fb", 0]["unlabelled_msg"] is None
 
 
 def test_the_old_way_is_still_there_to_measure(tmp_path):
-    res = _episode(tmp_path, {0: sv.NEED, 2: sv.RELEASE}, deliver_refused=False)
+    res = _episode(tmp_path, SCRIPT, deliver_refused=False)
     by = {(s["role"], s["t"]): s for s in res["samples"]}
     assert by["fb", 2]["is_silent_negative"] and by["fb", 2]["unlabelled_msg"] is None
-    assert "Open tasks" in by["wg", 4]["current"]["extra"]
+    assert "[ready]" not in by["wg", 4]["current"]["extra"] and "Open tasks" in by["wg", 4]["current"]["extra"]
 
 
 def test_what_the_protocol_refuses_stays_unsaid():
-    q, rec = sf.TaskQueue(), _env().get_step_record()
-    q.send("fb", ASK, 0)
+    q, rec = sf.TaskQueue(level=5), _env().get_step_record()
+    q.send("fb", ASK, 0, at=(640.0, 624.0))
     q.deliver(sf.DELAY)
-    for msg in (ASK, "ACK #1", "RELEASE #7", "nonsense"):
+    for msg in (ASK, "ACK #1", "RELEASE #7", "RELEASE #1", "nonsense"):         # #1: it has not moved
         v = gtd.judge_message("fb", msg, rec, q, sidecar=_make_level5_sidecar(), task_info={"group": 2, "from": "fb"})
         assert v.msg is None and v.silent and v.unlabelled is None, msg
 
@@ -93,21 +94,6 @@ def test_a_step_cannot_be_both(tmp_path):
             gtd.build_sft_sample(**kw, **more)
 
 
-def test_a_remote_hold_is_a_label_only_with_the_switch():
-    env, sc = _env(), _make_level5_sidecar()
-    env.fb_pos = [100.0, 850.0]
-    rec, q, far = env.get_step_record(), sf.TaskQueue(), "HOLD green platform @5,4"
-    judge = lambda msg, mech, **r: gtd.judge_message("fb", msg, rec, q, rules=gtd.MessageRules(**r), conflict={"mechanism": mech}, sidecar=sc)  # noqa: E731
-    assert not gtd.MessageRules().remote_hold and gtd.MessageRules().deliver_refused
-    assert judge(far, "mech1").unlabelled == "unblocked"
-    assert judge(far, "mech1", remote_hold=True) == gtd.Verdict(far)
-    assert judge(far, "mech2", remote_hold=True).unlabelled == "unblocked"
-    assert judge(ASK, "mech1", remote_hold=True).unlabelled == "unblocked"  # NEED still means: I am blocked here
-    env.groups["2"] = 1
-    rec = env.get_step_record()
-    assert judge(far, "mech1", remote_hold=True).unlabelled == "unblocked"  # on already
-
-
 def _weights(rows, mode="sema"):
     """Per step: [(token, weight)] of the supervised turn, and what the model is shown before it."""
     proc = FakeProcessor()
@@ -123,7 +109,7 @@ def _weights(rows, mode="sema"):
 
 @pytest.mark.parametrize("cot", [True, False])
 def test_training_learns_neither_the_message_nor_silence(tmp_path, cot):
-    rows = [dict(s, cot=s["cot"] if cot else None) for s in _episode(tmp_path, {0: sv.NEED, 2: sv.RELEASE})["samples"] if s["role"] == "fb"]
+    rows = [dict(s, cot=s["cot"] if cot else None) for s in _episode(tmp_path, SCRIPT)["samples"] if s["role"] == "fb"]
     turns = _weights(rows)
     ends = {t: [w for tok, w in toks if tok == ts.THINK_END] for t, (toks, _) in turns.items()}
     assert ends[2] == [0.0] and all(ends[t][0] > 0 for t in ends if t != 2)
@@ -133,10 +119,10 @@ def test_training_learns_neither_the_message_nor_silence(tmp_path, cot):
     assert all(w > 0 for w in after)                       # the action is learned as anywhere else
     if cot:
         assert all(w > 0 for tok, w in toks[1:len(rows[2]["cot"])])  # and so is the reasoning
-    assert "RELEASE #1" in turns[3][1][-3]["content"]      # as the past of the next step it is shown
+    assert "READY #2" in turns[3][1][-3]["content"]      # as the past of the next step it is shown
     # Without a channel there is nothing to say anywhere, and silence is learned as in every other step.
     toks, msgs = _weights(rows, "no_comm")[2]
-    assert all(w > 0 for _, w in toks) and "RELEASE" not in str(msgs)
+    assert all(w > 0 for _, w in toks) and "READY" not in str(msgs)
 
 
 def test_dagger_marks_them_too(tmp_path, monkeypatch):
@@ -151,7 +137,8 @@ def test_dagger_marks_them_too(tmp_path, monkeypatch):
             env.groups["3"] = 1
         probs = [0.01] * 10
         probs[1 if role == "fb" and not lever else 0] = 0.91
-        return {"action_probs": probs, "comm_id": 0 if role == "wg" else sv.RELEASE if any(k["from"] == "fb" for k in q.open.values()) else sv.NEED}
+        asked = {k["from"] for k in q.open.values()}
+        return {"action_probs": probs, "comm_id": sv.NEED if role not in asked else sv.READY if role == "fb" and "wg" in asked else 0}
 
     env.fb_pos, env.death_at_x_lt = [600.0, 660.0], 120.0
     cfg = dr.DaggerConfig(round_idx=1, levels=(5,), rewind_steps=12, recovery_steps=28, max_vlm_steps=40, max_rewinds_per_ep=1)
@@ -161,7 +148,7 @@ def test_dagger_marks_them_too(tmp_path, monkeypatch):
     wg = {s["t"]: s for s in res["recovery_samples"] if s["role"] == "wg"}
     said = {t: s for t, s in fb.items() if s["unlabelled_msg"]}
     assert said and not any(s["is_silent_negative"] or s["msg"] for s in said.values())
-    assert any(s["unlabelled_reason"] == "false_release_suppressed" for s in said.values())
+    assert any(s["unlabelled_reason"] == "false_done_suppressed" for s in said.values())
     # Also a request found wrong only afterwards (nobody ever switched group 2 on) was heard: not a silent step either.
     assert any(s["unlabelled_reason"].startswith("mech_invalid:") for s in said.values())
     assert all(s["unlabelled_msg"] in wg[t + sf.DELAY]["current"]["extra"] for t, s in said.items() if t + sf.DELAY in wg)
@@ -170,8 +157,8 @@ def test_dagger_marks_them_too(tmp_path, monkeypatch):
 def test_voi_delivers_them_and_measures_only_labels():
     env = _env()
     env.activate_group2_when_wg_moves_left = False
-    decide = vo.teacher_decider(env, _teacher({0: sv.NEED, 2: sv.RELEASE}), _header, 0.0)
+    decide = vo.teacher_decider(env, _teacher(SCRIPT), _header, 0.0)
     events, info = vo.play_episode(env, decide, episode="e", k=1, max_steps=6, seed=0, max_events=4)
-    assert [e.msg_text.split(":")[0] for e in events] == [ASK]
+    assert [e.msg_text.split(":")[0] for e in events] == [ASK, ASK]
     assert info["unlabelled_messages"] == 1
-    assert [e.get("event") for e in info["queue_log"]] == ["enqueued", "release"]
+    assert [e.get("event") for e in info["queue_log"]] == ["enqueued", "enqueued", "ready"]

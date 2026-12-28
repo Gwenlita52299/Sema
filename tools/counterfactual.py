@@ -296,6 +296,7 @@ def evaluate_twin_pairs(
                 item["steps"],
                 sc,
                 task_info=item.get("task_info"),
+                conflict=item.get("conflict"),
             )
             n_grounding_checked += 1
             if vres.valid:

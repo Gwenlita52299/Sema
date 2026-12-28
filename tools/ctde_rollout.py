@@ -100,7 +100,7 @@ class Turn:
 class Play:
     """The state of an episode outside the game. `fork()` copies it."""
     track: vo.Track
-    queue: sf.TaskQueue = field(default_factory=sf.TaskQueue)
+    queue: sf.TaskQueue
     history: dict[str, list[dict[str, Any]]] = field(default_factory=lambda: {r: [] for r in ROLES})
 
     def fork(self) -> "Play":
@@ -188,7 +188,7 @@ class Episode:
             play.track.acted(r, t, turns[r].action_id, turns[r].msg, hist[r]["cot"])
             play.history[r].append(hist[r])
             if turns[r].msg:
-                play.queue.send(r, turns[r].msg, t)
+                play.queue.send(r, turns[r].msg, t, at=mv._char_pos(rec, r))
         return turns, frames
 
     # ------------------------------------------------------------ the episode
@@ -203,7 +203,7 @@ class Episode:
                 raise ValueError(f"level {level}: the reference episode has no request to start from")
             start = plan[0]["ask"]
             reference = vo.teacher_decider(env, *live_env.ref_comm_teacher(env), 0.0)
-        play = Play(vo.Track(env, start + self.cap, cfg.terminal_potential))
+        play = Play(vo.Track(env, start + self.cap, cfg.terminal_potential), sf.TaskQueue(level=level))
         self.shown = []                                    # the pictures of every step, to compare forks with
         recs: list[dict[str, Any]] = []
         log: list[dict[str, Any]] = []
@@ -239,8 +239,7 @@ class Episode:
             for r in ROLES:
                 if turns[r].msg:
                     task = play.queue.open.get((sf.parse_header(turns[r].msg) or {}).get("ref"))
-                    info = mv.task_context(task["msg"], sidecar, mv._char_pos(recs[task["step"] - play.queue.delay], task["from"]),
-                                           asker=task["from"]) if task else None
+                    info = mv.info_of_task(task, sidecar) if task else None
                     now.append(Sent(t, r, turns[r].msg, f"voi_{t}_{r}", before[r], info,
                                     vo.linked_group(level, turns[r].msg, play.queue)))
             rec = env.step(turns["fb"].action_id, turns["wg"].action_id)
@@ -373,7 +372,7 @@ class Episode:
 
         res = voi.estimate_online_voi(
             msg_text=s.msg, msg_tokens=0,                  # the update subtracts lambda_tok * tokens, it has the tokens
-            sender=s.role, emit_step=s.t, steps=recs, sidecar=sidecar, main_deliver_branch=main, fork_drop_fn=drop, task_info=s.task_info, queue_before=tasks[0], queue_after=tasks[1], s_tilde_deliver=states[i],
+            sender=s.role, emit_step=s.t, steps=recs, sidecar=sidecar, main_deliver_branch=main, fork_drop_fn=drop, task_info=s.task_info, conflict=self.env.conflict, queue_before=tasks[0], queue_after=tasks[1], s_tilde_deliver=states[i],
             s_tilde_drop=gone.track.encode(recs[s.t + 1], gone.queue, s.t + 1))
         out = {"t": s.t, "role": s.role, "msg": s.msg, "group": s.group, "voi": res.voi, "raw_voi": res.raw_voi,
                "delta_v": res.delta_v_cv, "invalid": res.invalid, "reason": res.reason, "forked": res.fork_executed,

@@ -637,7 +637,7 @@ def run_teacher_takeover(
             final_tier: str | None = None
             final_prim = "NONE"
             if verdict.msg:
-                q.send(role, verdict.msg, t_cur, about=task_info)
+                q.send(role, verdict.msg, t_cur, about=task_info, at=pos)
             if verdict.silent or verdict.unlabelled:
                 invalid_suppressed += 1
             elif verdict.msg:
@@ -725,7 +725,7 @@ def run_teacher_takeover(
     for sample_idx, sender, msg_text, task_info, emit_off in pending_validations:
         vres = mv.validate_message(
             msg_text, sender, emit_off, steps_rec, sidecar,
-            task_info=task_info, horizon=len(steps_rec) - emit_off,
+            task_info=task_info, horizon=len(steps_rec) - emit_off, conflict=conflict,
         )
         if not vres.valid:
             # It was said and the partner heard it, so silence is no label here either.
@@ -790,7 +790,7 @@ def run_dagger_episode(
         dag_dist_fn=dag_dist_fn, corridor_off=corridor_reference(env.level, conflict) is not None,
         private_delay={r: conflict.effective_private_delay(r) for r in ("fb", "wg")} if conflict is not None else None,
     )
-    q = sf.TaskQueue()
+    q = sf.TaskQueue(level=env.level)
     hist_by_role: dict[str, list[dict[str, Any]]] = {"fb": [], "wg": []}
     segments: list[RecoverySegment] = []
     outcome = "timeout"
@@ -820,7 +820,7 @@ def run_dagger_episode(
             actions[role] = int(aid)
             emitted[role] = msg
             if msg:
-                q.send(role, msg, t, about={"sent_from": mv._char_pos(rec, role)})       # for the RELEASE of a takeover
+                q.send(role, msg, t, at=mv._char_pos(rec, role))
             hist_by_role[role].append({
                 "t": t,
                 "global_image": g_path,

@@ -43,6 +43,7 @@ import prompt_contract as pc  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import sema_format as sf  # noqa: E402
 import softlock as sl  # noqa: E402
+import mech_validator as mv  # noqa: E402
 import sidecar_events as se  # noqa: E402
 from sidecar_events import load_sidecar  # noqa: E402
 
@@ -301,19 +302,20 @@ def frozen_rule_message(
       - Sends NEED when it stands near a closed door or platform of a mechanism group and has not asked for it yet.
         Without that nobody ever asks, there is nothing to answer, and the baseline is no_comm by another name.
       - ACKs any unacknowledged task from partner.
-      - Emits RELEASE #n if own open request has been marked READY for >= 8 steps.
+      - Emits RELEASE #n if own open request has been marked READY for >= 8 steps and it has passed what it asked for.
       - Emits READY #n if an acked partner task has been open for >= 12 steps.
     """
     if q is None:
         return None
+    pos = (mech or {}).get("chars", {}).get(role) or {}
+    here = (float(pos["x"]), float(pos["y"])) if pos.get("x") is not None else None
     for n, task in sorted(q.open.items()):
         if task["from"] != role and not task.get("acked"):
             return f"ACK #{n}"
         if task["from"] != role and task.get("acked") and not task.get("ready") and (t - task["step"]) >= 12:
             return f"READY #{n}"
-        if task["from"] == role and task.get("ready") and (t - task["step"]) >= 8:
+        if task["from"] == role and task.get("ready") and (t - task["step"]) >= 8 and q.may_release(role, n, here):
             return f"RELEASE #{n}"
-    pos = (mech or {}).get("chars", {}).get(role) or {}
     if level is None or pos.get("x") is None or len(q.open) >= q.capacity:
         return None
     if any(task["from"] == role for task in q.open.values()) or any(p[1] == role and sf.parse_header(p[2]).get("cell") for p in q.pending):
@@ -611,7 +613,7 @@ async def run_episode(
     cap = int(load_sidecar(level)["step_cap"])
     if getattr(args, "cap", None):
         cap = min(cap, int(args.cap))
-    q = sf.TaskQueue() if cond_cfg["comm_channel"] else None
+    q = sf.TaskQueue(level=level) if cond_cfg["comm_channel"] else None
     hist_len = int(getattr(args, "history", sf.DUAL_HISTORY_DEFAULT if vision_mode != "legacy" else HISTORY))
     img_h = int(getattr(args, "image_height", sf.IMAGE_HEIGHT))
     crop = bool(getattr(args, "crop_viewport", False))
@@ -774,7 +776,7 @@ async def run_episode(
                 msg = msg[:MSG_MAX_CHARS]
                 errors["msg_cut"] += 1
             if msg and q:
-                q.send(role, msg, t)
+                q.send(role, msg, t, at=mv._char_pos({"mechanisms": mech, "state": {"game_state": state}}, role))
             acts[role] = act
             hist[role].append({"url": reqs[role][0], "extra": reqs[role][1], "action": act.history_text, "msg": msg,
                                "cot": sf.extract_cot(text) if vision_mode != "legacy" else None})
@@ -849,6 +851,7 @@ async def run_episode(
         "seed": seed,
         "clock": clock_info,
         "queue_log": q.log if q else [],
+        "queue_expired": q.expired if q else [],
         "steps_log": log,
     }
 

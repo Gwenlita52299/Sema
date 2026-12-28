@@ -350,8 +350,8 @@ class TeacherComm:
             pos, gates = bodies["chars"][role], sv.gates_at(self.rules, bodies["devices"])
         else:                                              # recorder snapshots of tests: rounded, and the sprites'
             pos, gates = mv._char_pos(rec, role) or self.sidecar["spawn"][role], sv.gates_seen(self.rules, rec.get("mechanisms") or {})
-        return sv.legal(self.rules, role, pos, gates, [(n, t["from"], t["acked"], t["ready"]) for n, t in sorted(q.open.items())],
-                        self.cooldowns(q), step, dag_groups=self.dag_groups, **sv.rules_for(self.conflict_cfg, role, step))
+        return sv.legal(self.rules, role, pos, gates, [(n, t["from"], t["acked"], t["ready"], t.get("zone")) for n, t in sorted(q.open.items())],
+                        self.cooldowns(q), step, dag_groups=self.dag_groups, protocol=q.protocol, **sv.rules_for(self.conflict_cfg, role, step))
 
     def header(
         self, role: str, comm_id: int, rec: dict[str, Any], q: sf.TaskQueue, _sidecar: dict[str, Any] | None = None,
@@ -373,16 +373,16 @@ class TeacherComm:
                   key=lambda d: math.hypot(float(d["x"]) - pos[0], float(d["y"]) - pos[1]))
         hdr = build_comm_header(COMM_PRIMITIVES[comm_id], color=se.group_color(ask.group), obj=str(dev["type"]),
                                 cell=(int(float(dev["x"]) // 128), int(float(dev["y"]) // 128)))
-        return hdr, {"group": ask.group, "xy": ask.xy, "key": ask.key, "sent_from": pos}
+        return hdr, {"group": ask.group, "xy": ask.xy, "key": ask.key, "sent_from": pos, "zone": ask.zone}
 
     def queue(self, q: sf.TaskQueue) -> tobs.TeacherTaskQueue:
         """The queue as the teacher's observation encoder expects it."""
-        tq = tobs.TeacherTaskQueue(capacity=q.capacity, delay=q.delay, next_id=q.next_id)
+        tq = tobs.TeacherTaskQueue(capacity=q.capacity, delay=q.delay, next_id=q.next_id, protocol=q.protocol)
         for n, t in q.open.items():
             group, xy = self._target(t)
             tq.open_tasks[n] = tobs.QueueTask(
                 task_id=n, sender=t["from"], comm_id=self.COMM_ID[t["kind"]], group=group, target_xy=xy,
-                created_step=t["step"], acked=bool(t.get("acked")), ready=bool(t.get("ready")))
+                created_step=t["step"], acked=bool(t.get("acked")), ready=bool(t.get("ready")), zone=t.get("zone"))
         for ev in q.log:
             if ev["event"] in self.HEARD:
                 receiver = "wg" if ev["from"] == "fb" else "fb"
@@ -417,31 +417,15 @@ class TeacherComm:
         return (None, at) if dev.get("group") is None else (int(dev["group"]), self.rules.trigger(int(dev["group"])) or at)
 
 
-def _side_of(gate: tuple[float, float], at: tuple[float, float]) -> dict[str, Any]:
-    """The `zone` of `mech_validator`: a gate, and the side on which `at` is."""
-    dx, dy = at[0] - gate[0], at[1] - gate[1]
-    side = ("left" if dx < 0 else "right") if abs(dx) >= abs(dy) else ("above" if dy < 0 else "below")
-    return {"x": float(gate[0]), "y": float(gate[1]), "side_before": side}
-
-
 def reference_header(q: sf.TaskQueue, role: str, prim: str, sidecar: dict[str, Any]) -> tuple[str | None, dict[str, Any] | None]:
     """`(header, task_info)` of READY, ACK or RELEASE for the task `role` means by it; `(None, None)` if there is none.
 
-    `task_info` holds what `mech_validator` checks: the group for READY; for RELEASE what had to be crossed and where the asker
-    stood when it asked (known if the request was sent with `about`)."""
+    `task_info` holds what `mech_validator` checks: the group for READY, and for RELEASE what the asker had to pass, as it was
+    settled when the request was sent (`strict_v3.zone_of`)."""
     ref = q.task_for(role, prim)
     if ref is None:
         return None, None
-    task = q.open[ref]
-    at, group = task.get("sent_from"), task.get("group")
-    info = mv.task_context(task["msg"], sidecar, at, group=group, asker=task["from"])
-    gates = [xy for g, xy in sv.gates_at(sv.level_of(int(sidecar["level"]))) if g == group] if at and group is not None else []
-    if gates and info["zone"] and not str(task["msg"]).startswith("HOLD"):
-        # What has to be crossed is the gate the asker stood at. A cell of the message can hold several of one colour, and
-        # `task_context` takes the first.
-        x, y = min(gates, key=lambda xy: math.dist(xy, at))
-        info = mv.task_context(task["msg"], sidecar, at, group=group, asker=task["from"], zone=_side_of((x, y), at))
-    return build_comm_header(prim, task_ref=ref), info
+    return build_comm_header(prim, task_ref=ref), mv.info_of_task(q.open[ref], sidecar)
 
 
 def teacher_horizon(teacher_policy: Any, default: int) -> int:
@@ -941,9 +925,9 @@ def _has_duplicate_active_task(
 
 @dataclass(frozen=True)
 class MessageRules:
-    """What becomes of a teacher's message that `should_suppress_message` refuses. Both switches are for measurements only."""
+    """How the messages of a teacher are judged. The defaults are the rule; the other values are for measurements only."""
     deliver_refused: bool = True                           # False: as before, the partner does not hear it either
-    remote_hold: bool = False                              # True: Mechanism I may ask for a HOLD from any distance
+    remote_hold: bool = True                               # Mechanism I may ask for a HOLD from any distance (mech_validator.request_sites)
 
 
 @dataclass(frozen=True)
@@ -969,13 +953,12 @@ def judge_message(
     delivered, with its task and its cooldown, and the step is marked: neither the message nor silence is a label there. Only
     what the protocol itself refuses is not said. `context`: the other arguments of `should_suppress_message`.
     """
-    mech = conflict.get("mechanism") if isinstance(conflict, dict) else getattr(conflict, "mechanism", None)
-    refused, why = should_suppress_message(sender, msg, step_rec, open_tasks=q.open,
-                                           remote_hold=rules.remote_hold and mech in ("mech1", "both"), **context)
+    refused, why = should_suppress_message(sender, msg, step_rec, open_tasks=q.open, conflict=conflict if rules.remote_hold else None,
+                                           **context)
     if not msg or not refused:
         return Verdict(msg or None)
     head = sf.parse_header(msg)
-    if not rules.deliver_refused or head is None or q.refuses(sender, head):
+    if not rules.deliver_refused or head is None or q.refuses(sender, head, mv._char_pos(step_rec, sender)):
         return Verdict(silent=why)
     return Verdict(msg, unlabelled=why)
 
@@ -990,11 +973,11 @@ def should_suppress_message(
     steps_so_far: list[dict[str, Any]] | None = None,
     emit_step: int = 0,
     task_info: dict[str, Any] | None = None,
-    remote_hold: bool = False,
+    conflict: Any = None,
 ) -> tuple[bool, str | None]:
     """Which messages of a teacher are no label for a student (`judge_message` says what happens to them).
 
-    `remote_hold`: a HOLD may be about a group that is out of reach.
+    `conflict`: the scenario, which decides from where a HOLD may be asked for (`mech_validator.request_sites`).
 
     Returns `(suppress: bool, negative_type: str | None)`:
       - `("at_exit")` when sender is already at exit door.
@@ -1029,11 +1012,7 @@ def should_suppress_message(
             return True, "unblocked"
         sender_p = mv._char_pos(step_rec, sender)
         if sender_p is not None:
-            near = [
-                d for d in hits
-                if math.hypot(sender_p[0] - float(d["x"]), sender_p[1] - float(d["y"])) <= mv.BLOCKED_DIST_PX
-                or (remote_hold and mtype == "HOLD")
-            ]
+            near = mv.request_sites(mtype, hits, sender_p, step_rec, sidecar, conflict)
             if not near:
                 return True, "unblocked"
             # If the linked group is already active, sender is not blocked by it.
@@ -1256,6 +1235,9 @@ def _task_queue_snapshot(q: sf.TaskQueue) -> dict[str, Any]:
         "log": [dict(x) for x in q.log],
         "sent": dict(q.sent),
         "now": q.now,
+        "level": q.level,
+        "protocol": q.protocol,
+        "expired": [dict(x) for x in q.expired],
     }
 
 
@@ -1266,7 +1248,8 @@ def _task_queue_restore(snap: dict[str, Any]) -> sf.TaskQueue:
     q.pending = list(snap["pending"])
     q.inbox = {k: list(v) for k, v in snap["inbox"].items()}
     q.log = [dict(x) for x in snap["log"]]
-    q.sent, q.now = dict(snap["sent"]), snap["now"]
+    q.sent, q.now, q.level, q.protocol = dict(snap["sent"]), snap["now"], snap["level"], snap["protocol"]
+    q.expired = [dict(x) for x in snap["expired"]]
     return q
 
 
@@ -1337,7 +1320,8 @@ def generate_counterfactual_twin(
         env.load_snapshot(snap_key)
         q = _task_queue_restore(q_snap)
         if inject_msg:
-            q.send(sender, inject_msg, trigger_step, about=task_info_a if inject_msg == msg_a else None)
+            q.send(sender, inject_msg, trigger_step, about=task_info_a if inject_msg == msg_a else None,
+                   at=mv._char_pos(env.get_step_record(), sender))
             q.pending.sort(key=lambda p: (p[0], p[1] != "fb"))       # in the order of the episode: Fireboy's first
         # Deliver messages due at trigger_step + delay (immediately visible on receiver's next turn).
         rec0 = env.get_step_record()
@@ -1381,7 +1365,7 @@ def generate_counterfactual_twin(
                     verdict = judge_message(receiver, format_tiered_message(hdr, tier_r, rng), rec, q, rules=rules,
                                             conflict=conflict, sidecar=sidecar, task_info=info)
                 if verdict.msg:
-                    q.send(receiver, verdict.msg, t_cur, about=info)
+                    q.send(receiver, verdict.msg, t_cur, about=info, at=pos_r)
             msg_r = None if verdict.unlabelled else verdict.msg
 
             extra_r = q.view(receiver, t_cur)
@@ -1453,7 +1437,7 @@ def generate_counterfactual_twin(
         sidecar,
         task_info=task_info_a,
         horizon=len(steps_a),
-        remote_hold=rules.remote_hold and (conflict or {}).get("mechanism") in ("mech1", "both"),
+        conflict=conflict if rules.remote_hold else None,
     )
     if not val_a.valid:
         return None
@@ -1510,7 +1494,7 @@ def collect_episode_from_env(
     assert_train_level(env.level)
     rng = random.Random(seed)
     temp = rng.uniform(cfg.temp_min, cfg.temp_max)
-    q = sf.TaskQueue()
+    q = sf.TaskQueue(level=env.level)
 
     samples: list[dict[str, Any]] = []
     twins: list[CounterfactualTwinPair] = []
@@ -1580,7 +1564,7 @@ def collect_episode_from_env(
             final_prim = "NONE"
             is_silent_neg, neg_type = False, verdict.silent
             if verdict.msg:
-                q.send(role, verdict.msg, t, about=task_info)
+                q.send(role, verdict.msg, t, about=task_info, at=pos)
             if verdict.silent:
                 is_silent_neg = True
                 silent_neg_count += 1
@@ -1806,12 +1790,15 @@ def load_teacher(ckpt: str | Path, *, device: str = "cpu", max_steps: int = 300,
             raise SystemExit(f"{path} is a teacher without messages ({meta.get('family', policy.mode)}); use oracle_comm or oracle_comm_gru")
         if policy.obs_dim != tobs.OBS_DIM_V2:
             raise SystemExit(f"{path} takes {policy.obs_dim} inputs, not the {tobs.OBS_DIM_V2} of the Stage 0.5 observation")
+        if meta.get("protocol") != sv.PROTOCOL:
+            raise SystemExit(f"{path} was trained with the messages of {meta.get('protocol')}, not of {sv.PROTOCOL}: such weights are only "
+                             "for replays in the kernel with that protocol, not for data")
         if level is not None and int(meta.get("level", level)) != level:
             raise SystemExit(f"{path} was trained on level {meta['level']}, not on level {level}")
         policies[level] = policy
         manifest["all" if level is None else str(level)] = {
             "path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()[:16], "mode": policy.mode,
-            "selection": scores, "temperature": meta.get("temperature"), "horizon": teacher_horizon(policy, max_steps)}
+            "selection": scores, "temperature": meta.get("temperature"), "protocol": meta["protocol"], "horizon": teacher_horizon(policy, max_steps)}
 
     if root.is_dir():
         if not levels:

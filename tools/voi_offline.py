@@ -62,7 +62,7 @@ def teacher_decider(env: Any, teacher_fn: Callable[..., Any], header_fn: Callabl
         if not header:
             return a, None, cot, None
         msg = gtd.format_tiered_message(header, gtd.sample_msg_tier(rng), rng)
-        verdict = gtd.judge_message(role, msg, rec, q, sidecar=sidecar, task_info=info)
+        verdict = gtd.judge_message(role, msg, rec, q, conflict=env.conflict, sidecar=sidecar, task_info=info)
         return a, verdict.msg, cot, {**(info or {}), "unlabelled": verdict.unlabelled} if verdict.unlabelled else info
 
     return decide
@@ -140,7 +140,7 @@ def play_branch(env: Any, decide: Decide, track: Track, q: sf.TaskQueue, t0: int
             acts[role] = a
             track.acted(role, t, a, msg, cot)
             if msg:
-                q.send(role, msg, t, about=about)
+                q.send(role, msg, t, about=about, at=mv._char_pos(rec, role))
         rec = env.step(acts["fb"], acts["wg"])
         term = rec["mechanisms"].get("terminal")
         rewards.append(track.moved(rec))
@@ -177,7 +177,7 @@ def linked_group(level: int, msg: str, q: sf.TaskQueue) -> str | None:
 
 def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: int, seed: int,
                  max_events: int, terminal_potential: str = dp.DAGPBRSConfig.terminal_potential) -> tuple[list[ve.CalibrationEvent], dict[str, Any]]:
-    q, track, events = sf.TaskQueue(), Track(env, max_steps, terminal_potential), []
+    q, track, events = sf.TaskQueue(level=env.level), Track(env, max_steps, terminal_potential), []
     ret, log = 0.0, []
     outcome, steps, fork_steps, t, unlabelled = "timeout", 0, 0, 0, 0
     for t in range(max_steps):
@@ -190,7 +190,7 @@ def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: i
             acts[role] = a
             track.acted(role, t, a, msg, cot)
             if msg:
-                q.send(role, msg, t, about=about)
+                q.send(role, msg, t, about=about, at=mv._char_pos(rec, role))
                 if (about or {}).get("unlabelled"):
                     unlabelled += 1
                 else:

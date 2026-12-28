@@ -177,7 +177,9 @@ V3_COMMUNICATION = (
     "Teammate messages arrive next turn; open tasks and new messages follow the views. "
     "Send at most one <msg>HEADER[: note]</msg> only when coordination is needed (stay silent when independent). "
     "Primitives (c in 0..9, r in 0..7, #n = open task id): "
-    "NEED <color> <obj> @c,r | HOLD <color> <obj> @c,r | READY #n | RELEASE #n | ACK #n."
+    "NEED <color> <obj> @c,r | HOLD <color> <obj> @c,r | READY #n | RELEASE #n | ACK #n. "
+    "RELEASE #n closes your own task, only after you have passed what you asked for. "
+    "A task without RELEASE is dropped 120 turns after it opened, without a message."
 )
 V3_EQUAL_COMPUTE_NOTE = (
     "Communication is disabled. Use your <think> block for the same single-line spatial anchor "
@@ -871,6 +873,10 @@ class TaskQueue:
     A message that the rules refuse (a second request while the sender's first is open, an answer to a task that is not open)
     changes nothing and the partner does not hear it, as in the kernel; the log keeps it with its reason. DO and DONE are the
     old protocol's: DO is a request like any other, DONE closes the task it names, whoever asked.
+
+    With a `level` the queue also refuses a RELEASE by somebody who has not passed what it asked for, whoever writes it: teacher
+    or student, in data and in evaluation. Then `send` needs to know where the sender stands (`at`). A queue without a level
+    only keeps the books. After the messages of a step, tasks older than `strict_v3.EXPIRY` leave `open` for `expired`; nobody is told.
     """
     capacity: int = MAX_OPEN
     delay: int = DELAY
@@ -882,21 +888,47 @@ class TaskQueue:
     log: list[dict] = field(default_factory=list)
     sent: dict[str, int] = field(default_factory=dict)     # cooldown key -> the last step it was used
     now: int = 0                                           # the last step of deliver()
+    level: int | None = None
+    protocol: str = sv.PROTOCOL
+    expired: list[dict] = field(default_factory=list)      # {t, n, from, kind, group}: tasks that ended without a RELEASE
 
     def active_task_ids(self) -> tuple[int, ...]:
         """Currently open task IDs `#n` (safe to pass to test-time SemaGrammar)."""
         return tuple(sorted(self.open.keys()))
 
-    def send(self, sender: str, msg: str, t: int, about: dict[str, Any] | None = None) -> None:
+    def send(self, sender: str, msg: str, t: int, about: dict[str, Any] | None = None, *, at: tuple[float, float] | None = None) -> None:
         """`about`: what the text cannot say exactly and the partner is not shown. `group` and `xy` of a request, `key` of its
-        cooldown, `sent_from`, the sender's position. The cooldown starts here, also if the message is then lost."""
+        cooldown, `sent_from`, the sender's position, and `zone`, what it has to pass; the last two are worked out here from
+        `at`, where the sender stands now, if they are missing. The cooldown starts here, also if the message is then lost."""
+        h = parse_header(msg) if self.level is not None else None
+        if h and h["type"] in ("NEED", "HOLD", "DO", "RELEASE"):
+            if at is None:
+                raise ValueError(f"{msg!r}: the queue of level {self.level} has to know where {sender} stands")
+            if h["type"] == "RELEASE":
+                about = {**(about or {}), "crossed": self.may_release(sender, h.get("ref"), at)}
+            elif not (about and about.get("zone")):
+                import mech_validator as mv
+                import sidecar_events as se
+
+                info = mv.task_context(h["header"], se.load_sidecar(self.level), at, group=(about or {}).get("group"))
+                about = {"group": info["group"], **(about or {}), "sent_from": at, "zone": info["zone"]}
+                if info["group"] is not None or h.get("obj") == sv.PULLEY:
+                    about.setdefault("key", f"{sender}:{sv.PULLEY if info['group'] is None else info['group']}")
         if about and about.get("key"):
             self.sent[about["key"]] = t
         self.pending.append((t + self.delay, sender, msg, about))
 
-    def refuses(self, sender: str, h: dict[str, Any]) -> bool:
-        """Would the rules refuse the message with this header now (`parse_header`)?"""
+    def may_release(self, sender: str, ref: int | None, at: tuple[float, float] | None) -> bool:
+        """Has `sender`, at `at`, passed what its open task #ref asked for? True also where that is not the question."""
+        task = self.open.get(ref)
+        return (self.protocol == sv.OLD_PROTOCOL or self.level is None or task is None or task["from"] != sender
+                or sv.crossed(task.get("zone"), at))
+
+    def refuses(self, sender: str, h: dict[str, Any], at: tuple[float, float] | None = None) -> bool:
+        """Would the rules refuse the message with this header now (`parse_header`)? `at`: where the sender stands."""
         cid = _COMM_ID.get(h["type"])
+        if cid == sv.RELEASE and not self.may_release(sender, h.get("ref"), at):
+            return True
         return cid is not None and sv.admit(cid, sender, h.get("ref"), {n: k["from"] for n, k in self.open.items()}, self.capacity) != "ok"
 
     def deliver(self, t: int) -> None:
@@ -920,16 +952,19 @@ class TaskQueue:
                 verdict = "ok"
             else:
                 verdict = sv.admit(cid, sender, ref, {n: task["from"] for n, task in self.open.items()}, self.capacity)
-            if verdict in ("has_open", "full"):
-                why = "Queue full" if verdict == "full" else "Your request is still open"
-                self.inbox.setdefault((sender, t), []).append(f"{why}, not added: {h['header']}")
+            if verdict == "ok" and cid == sv.RELEASE and about and about.get("crossed") is False:
+                verdict = "not_passed"
+            if verdict in ("has_open", "full", "not_passed"):
+                why = {"full": "Queue full, not added", "has_open": "Your request is still open, not added",
+                       "not_passed": "You have not passed it yet, not released"}[verdict]
+                self.inbox.setdefault((sender, t), []).append(f"{why}: {h['header']}")
                 entry.update(event="rejected", why=verdict)
                 continue
             if cid in (sv.NEED, sv.HOLD):
                 ref = self.next_id
                 self.next_id += 1
                 self.open[ref] = {
-                    **{k: v for k, v in (about or {}).items() if k in ("group", "xy", "sent_from")},
+                    **{k: v for k, v in (about or {}).items() if k in ("group", "xy", "sent_from", "zone")},
                     "from": sender,
                     "kind": htype,
                     "header": h["header"],
@@ -942,6 +977,7 @@ class TaskQueue:
                     "obj": h.get("obj"),
                 }
                 entry.update(event="enqueued", n=ref, kind=htype)
+                entry.update({k: about[k] for k in ("sent_from", "zone") if about and about.get(k)})
             else:
                 entry.update(event=htype.lower() + {"ok": "", "unknown": "_unknown", "foreign": "_self"}[verdict], n=ref)
             if verdict != "ok":
@@ -951,6 +987,9 @@ class TaskQueue:
             elif cid in (sv.READY, sv.ACK):
                 self.open[ref]["ready" if cid == sv.READY else "acked"] = True
             self.inbox.setdefault((other, t), []).append(f"{NAME[sender]}: {msg}")
+        for n in sv.expired({n: task["step"] for n, task in self.open.items()}, t, self.protocol):
+            task = self.open.pop(n)
+            self.expired.append({"t": t, "n": n, "from": task["from"], "kind": task["kind"], "group": task.get("group")})
 
     def task_for(self, role: str, prim: str) -> int | None:
         """The task that `role` means by READY or ACK (the partner's oldest) or RELEASE (its own oldest)."""

@@ -42,6 +42,7 @@ import gen_teacher_data as gtd  # noqa: E402
 import live_env as le  # noqa: E402
 import mech_validator as mv  # noqa: E402
 import sidecar_events as se  # noqa: E402
+import strict_v3 as sv  # noqa: E402
 from stage05_train import at_temperature  # noqa: E402
 
 KINDS = gtd.COMM_PRIMITIVES
@@ -69,7 +70,7 @@ def play(pool: le.LivePool, page: int, make: Any, cfg: gtd.DataGenConfig, level:
     w = base64.b64encode(at_temperature(policy.actor, float(policy.metadata.get("temperature") or 1.0)).astype("<f4").tobytes()).decode()
     ep = pool.open(page, level, br.level_seed(level))._call("([w, c]) => window.__semaBatchRollout(w, c)", [w, {
         "episodes": [{"seed": n, "conflict": conflict.to_js_config(), "jitter": list(jitter)}], "maxSteps": cap, "greedy": False,
-        "obs": False, "obsVersion": 2, "comm": True, "protocol": "strict-v3", "dagNodes": br.serialize_dag_nodes(level)}])["episodes"][0]
+        "obs": False, "obsVersion": 2, "comm": True, **sv.kernel_config(level, sv.PROTOCOL), "dagNodes": br.serialize_dag_nodes(level)}])["episodes"][0]
     for m in ep["messages"]:
         c[f"kernel {KINDS[m[2]]}"] += 1
     c["kernel"] = len(ep["messages"])
@@ -181,12 +182,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--episodes", type=int, default=4, help="per level, Mechanism I and II in turn")
     ap.add_argument("--forks", type=int, default=2, help="twins tried per episode (2 in the data generation)")
     ap.add_argument("--drop-refused", action="store_true")
-    ap.add_argument("--remote-hold", action="store_true")
+    ap.add_argument("--no-remote-hold", action="store_true")
     ap.add_argument("--pages", type=int, default=4)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
-    rules = gtd.MessageRules(deliver_refused=not a.drop_refused, remote_hold=a.remote_hold)
+    rules = gtd.MessageRules(deliver_refused=not a.drop_refused, remote_hold=not a.no_remote_hold)
     make = gtd.load_teacher(a.teacher_ckpt, levels=a.levels, allow_partial=a.partial_teachers)
     cfg, rows, t0 = gtd.DataGenConfig(levels=tuple(a.levels), seed=a.seed), [], time.time()
 

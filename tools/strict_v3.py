@@ -1,4 +1,4 @@
-"""The rules of the `strict-v3` message protocol, once, for everything in Python that sends, checks or delivers messages.
+"""The rules of the message protocol, once, for everything in Python that sends, checks or delivers messages.
 
 They are those of `strictV3Legal`, `strictV3Send` and `strictV3Deliver` in tools/recorder/batch_rollout.js, where the Stage 0.5
 teachers are trained; that code decides if the two differ (tests/test_strict_v3.py compares the logs in the game on all
@@ -8,6 +8,15 @@ training levels). Used by `sema_format.TaskQueue` (text), `teacher_obs.TeacherTa
   legal     Which of the 6 primitives a character may say now, and what each would be about.
   admit     What a message does when it arrives: a request opens a task, an answer or a release finds its task, or nothing.
   in_order  The messages of one step in the order of arrival: ACK and READY, then RELEASE, then NEED and HOLD.
+
+Two versions. `strict-v3.2` (PROTOCOL, since 2026-12-28) is that of all new training, data and evaluation. `strict-v3` (OLD_PROTOCOL)
+only replays weights that were trained with it: there a RELEASE was legal anywhere and a task stayed open until its RELEASE. New:
+
+  RELEASE   Only for one's own open task, once one has passed what the task asked for (`crossed`): one now is more than
+            CROSS_MARGIN_PX beyond it, seen from where one stood when one asked. That is the gate of the group nearest to that
+            place, on the map (`zone_of`); the kernel gets the gates from here (`kernel_rules`) and `mech_validator` calls `crossed`.
+  expiry    A task that is still open EXPIRY steps after its delivery is dropped, acknowledged or not, after the messages of
+            that step. Nobody is told: it only leaves the list of open tasks.
 
 A request is delivered with the place of the button or lever that has to be used: the group's first one on the map. Whoever hears it
 sees the one nearest to itself (`Level.trigger`).
@@ -22,6 +31,9 @@ from typing import Any, Callable, Iterable, Mapping, Sequence, TypeVar
 
 NONE, NEED, HOLD, READY, RELEASE, ACK = range(6)
 CAPACITY = 4                                               # open tasks of both together
+PROTOCOL, OLD_PROTOCOL = "strict-v3.2", "strict-v3"
+EXPIRY = 120                                               # steps a task stays open without a RELEASE; not to be tuned
+CROSS_MARGIN_PX = 32.0
 COOLDOWN = 10                                              # steps before a character may ask about the same group again
 RADIUS_PX = 192.0                                          # how far a character sees gates, unless the scenario says otherwise
 MAP_PX = (1248.0, 928.0)
@@ -44,6 +56,7 @@ class Level:
     groups: Mapping[int, Group]
     pulleys: tuple[XY, ...]
     devices: tuple[tuple[int | None, bool, XY], ...]       # (group, is a trigger, place on the map), in the order of the level
+    passages: Mapping[int | None, tuple[XY, ...]]          # `passages_of`
 
     def trigger(self, group: int | None, near: XY | None = None) -> XY | None:
         """resolveTriggerCoords(): the group's first trigger, or the one nearest to `near`."""
@@ -75,7 +88,56 @@ def level_of(level: int) -> Level:
             g["has_pusher"] |= d["type"] == "pusher"
         else:
             g["gates"] += 1
-    return Level({k: Group(tuple(g["triggers"]), g["gates"], g["has_pusher"]) for k, g in groups.items()}, tuple(pulleys), tuple(devices))
+    return Level({k: Group(tuple(g["triggers"]), g["gates"], g["has_pusher"]) for k, g in groups.items()}, tuple(pulleys), tuple(devices),
+                 passages_of(se.load_sidecar(level)))
+
+
+# ------------------------------------------------------------------ passing what one asked for
+
+def passages_of(sidecar: Mapping[str, Any]) -> dict[int | None, tuple[XY, ...]]:
+    """What the asker of a task may have to pass: of a group its gates; of a pulley (None: it has no group) the pulley, at its
+    place on the map, as `mech_validator` has always taken it."""
+    out: dict[int | None, list[XY]] = {}
+    for d in sidecar.get("devices", ()):
+        if (d.get("group") is not None and d.get("role") != "trigger") or (d.get("group") is None and d.get("type") == "pulley"):
+            out.setdefault(None if d.get("group") is None else int(d["group"]), []).append((float(d["x"]), float(d["y"])))
+    return {g: tuple(xy) for g, xy in out.items()}
+
+
+def side_of(gate: XY, at: XY) -> dict[str, Any]:
+    """The `zone` of a task: a gate, and the side of it on which `at` is."""
+    dx, dy = at[0] - gate[0], at[1] - gate[1]
+    side = ("left" if dx < 0 else "right") if abs(dx) >= abs(dy) else ("above" if dy < 0 else "below")
+    return {"x": float(gate[0]), "y": float(gate[1]), "side_before": side}
+
+
+def zone_of(passages: Mapping[int | None, Sequence[XY]], group: int | None, at: XY) -> dict[str, Any] | None:
+    """What somebody who asks for `group` at `at` has to pass: the nearest gate (the first of equals)."""
+    gates = passages.get(group)
+    return side_of(min(gates, key=lambda g: (g[0] - at[0]) * (g[0] - at[0]) + (g[1] - at[1]) * (g[1] - at[1])), at) if gates else None
+
+
+def crossed(zone: Mapping[str, Any] | None, at: XY | None) -> bool:
+    """Is the asker, now at `at`, beyond what it asked for? The only judgement of a RELEASE; the kernel's is `crossedZone`."""
+    if zone is None or at is None:
+        return False
+    x, y, side = float(zone["x"]), float(zone["y"]), zone.get("side_before", "left")
+    return (at[0] >= x + CROSS_MARGIN_PX if side == "left" else at[0] <= x - CROSS_MARGIN_PX if side == "right"
+            else at[1] <= y - CROSS_MARGIN_PX if side == "below" else at[1] >= y + CROSS_MARGIN_PX)
+
+
+def kernel_rules(level: int) -> dict[str, Any]:
+    """`cfg.rules` of batch_rollout.js, which it needs for PROTOCOL: the numbers and the gates, so that both use the same."""
+    passages = level_of(level).passages
+    return {"expiry": EXPIRY, "margin": CROSS_MARGIN_PX, "pulley": passages.get(None, ()),
+            "gates": {str(g): xy for g, xy in passages.items() if g is not None}}
+
+
+def kernel_config(level: int, protocol: str | None) -> dict[str, Any]:
+    """The entries of a kernel configuration that choose the protocol; none for the loose one of before (None)."""
+    if protocol not in (PROTOCOL, OLD_PROTOCOL, None):
+        raise ValueError(f"unknown message protocol {protocol!r}")
+    return {} if protocol is None else {"protocol": protocol, **({"rules": kernel_rules(level)} if protocol == PROTOCOL else {})}
 
 
 def gates_at(level: Level, places: Sequence[Sequence[float] | None] | None = None) -> list[tuple[int, XY]]:
@@ -105,6 +167,7 @@ class Request:
     group: int | None
     xy: XY
     key: str                                               # of the cooldown
+    zone: Mapping[str, Any] | None = None                  # what has to be passed before the RELEASE
 
 
 @dataclass(frozen=True)
@@ -134,7 +197,7 @@ def legal(
     role: str,
     pos: XY,
     gates: Iterable[tuple[int, XY]],
-    open_tasks: Iterable[tuple[int, str, bool, bool]],
+    open_tasks: Iterable[tuple[int, str, bool, bool, Mapping[str, Any] | None]],
     sent: Mapping[str, int],
     step: int,
     *,
@@ -142,20 +205,22 @@ def legal(
     radius: float = RADIUS_PX,
     mech1: bool = False,
     dag_groups: Iterable[int | None] = (),
+    protocol: str = PROTOCOL,
 ) -> Legal:
     """strictV3Legal(). Nothing here depends on the partner except its open task.
 
-    `open_tasks`: `(number, who asked, acked, ready)`, oldest first. `sent`: when each cooldown key was last used.
+    `open_tasks`: `(number, who asked, acked, ready, zone)`, oldest first; the zone is that of the request (`Request.zone`). `sent`: when each cooldown key was last used.
     `mech1`: private delays are in play for `role`, so it may ask for a HOLD ahead of time, even while frozen itself.
     """
     tasks = list(open_tasks)
     inc = next((t for t in tasks if t[1] != role), None)
     out = next((t for t in tasks if t[1] == role), None)
     rested = lambda what: step - sent.get(f"{role}:{what}", -COOLDOWN) >= COOLDOWN  # noqa: E731
+    # The kernel takes the position back from the observation, which holds it as a float32 share of the map.
+    px, py = (_f32(p / size) * size for p, size in zip(pos, MAP_PX))
+    ask = lambda group, xy, what: Request(group, xy, f"{role}:{what}", zone_of(level.passages, group, (px, py)))  # noqa: E731
     need = hold = None
     if out is None and len(tasks) < CAPACITY:
-        # The kernel takes the position back from the observation, which holds it as a float32 share of the map.
-        px, py = (_f32(p / size) * size for p, size in zip(pos, MAP_PX))
         near_need, near_hold = (math.inf, None), (math.inf, None)
         for group, xy in () if frozen else gates:
             g = level.groups.get(group)
@@ -171,12 +236,14 @@ def legal(
             order = dict.fromkeys([*(g for g in dag_groups if g is not None), *sorted(level.groups)])
             asked = next((g for g in order if g in level.groups and level.groups[g].has_pusher and level.groups[g].gates and rested(g)), None)
             if asked is None and level.pulleys and rested(PULLEY):
-                hold = Request(None, level.pulleys[0], f"{role}:{PULLEY}")
+                hold = ask(None, level.pulleys[0], PULLEY)
         if asked is not None:
-            hold = Request(asked, level.trigger(asked), f"{role}:{asked}")
+            hold = ask(asked, level.trigger(asked), asked)
         if near_need[1] is not None:
-            need = Request(near_need[1], level.trigger(near_need[1]), f"{role}:{near_need[1]}")
-    mask = 1 | (need is not None) << NEED | (hold is not None) << HOLD | (out is not None) << RELEASE
+            need = ask(near_need[1], level.trigger(near_need[1]), near_need[1])
+    mask = 1 | (need is not None) << NEED | (hold is not None) << HOLD 
+    if out is not None:
+        mask |= (protocol == OLD_PROTOCOL or crossed(out[4], (px, py))) << RELEASE
     if inc is not None:
         mask |= (not inc[3]) << READY | (not inc[2]) << ACK
     return Legal(mask, need, hold, inc and inc[0], out and out[0])
@@ -211,3 +278,8 @@ def admit(comm_id: int, sender: str, ref: int | None, open_tasks: Mapping[int, s
     if ref not in open_tasks:
         return "unknown"
     return "ok" if (open_tasks[ref] == sender) == (comm_id == RELEASE) else "foreign"
+
+
+def expired(opened: Mapping[int, int], step: int, protocol: str = PROTOCOL) -> list[int]:
+    """Which open tasks (number -> step of delivery) end now without a RELEASE; to be asked after the messages of `step`."""
+    return [] if protocol == OLD_PROTOCOL else sorted(n for n, at in opened.items() if step - at >= EXPIRY)

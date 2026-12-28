@@ -81,6 +81,7 @@ class MockSnapshotEnv:
 
     def __init__(self, level: int = 5):
         self.level = level
+        self.conflict = None
         self.t = 0
         self.fb_pos = [420.0, 660.0]   # near group 3 trigger / platform
         self.wg_pos = [820.0, 860.0]   # near group 3 / group 2 side
@@ -839,17 +840,20 @@ def test_teacher_messages_reach_the_teachers_queue():
     lever = next(d for d in sc["devices"] if d["id"] == "lever@424,320")
     rec = {"mechanisms": {"chars": {"fb": {"x": 430.0, "y": 330.0}, "wg": {"x": 900.0, "y": 800.0}},
                           "devices": [{"g": d.get("group"), "x": d["x"], "y": d["y"]} for d in sc["devices"]]}}
-    q = sf.TaskQueue()
+    q = sf.TaskQueue(level=5)
     header, info = comm.header("fb", 1, rec, q)
     assert header.startswith("NEED ") and header.endswith("platform @4,3")
     assert (info["group"], info["xy"]) == (lever["group"], (lever["x"], lever["y"]))
     assert comm.header("fb", 5, rec, q) == (None, None)               # nothing of the partner's to acknowledge
-    q.send("fb", header + ": please", 3)
+    q.send("fb", header + ": please", 3, at=(430.0, 330.0))
     q.deliver(4)
     got = comm.queue(q).summary_for("wg", 6)
     assert (got["last_comm_id"], got["last_age"], got["incoming_group"]) == (1, 2, lever["group"])
     assert got["incoming_target_xy"] == (lever["x"], lever["y"])
-    assert comm.header("wg", 5, rec, q)[0] == "ACK #1" and comm.header("fb", 4, rec, q)[0] == "RELEASE #1"
+    assert comm.header("wg", 5, rec, q)[0] == "ACK #1"
+    assert comm.header("fb", 4, rec, q) == (None, None)               # RELEASE: only once it is past the gate, at (576, 433)
+    rec["mechanisms"]["chars"]["fb"] = {"x": 640.0, "y": 433.0}
+    assert comm.header("fb", 4, rec, q)[0] == "RELEASE #1"
     # A message it did not write (the VLM's): looked up in the sidecar.
     other = gtd.TeacherComm(5, sc).queue(q).summary_for("wg", 6)
     assert other["incoming_group"] == lever["group"]

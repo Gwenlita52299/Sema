@@ -123,9 +123,10 @@ class QueueTask:
     comm_id: int  # 1 (NEED) or 2 (HOLD)
     group: int | None
     target_xy: tuple[float, float]
-    created_step: int
+    created_step: int                                      # when it was delivered
     acked: bool = False
     ready: bool = False
+    zone: dict[str, Any] | None = None                     # what the sender has to pass before its RELEASE
 
 
 @dataclass
@@ -143,6 +144,8 @@ class TeacherTaskQueue:
     pending: list[dict[str, Any]] = field(default_factory=list)
     last_received: dict[str, dict[str, Any] | None] = field(default_factory=lambda: {"fb": None, "wg": None})
     log: list[dict[str, Any]] = field(default_factory=list)
+    protocol: str = sv.PROTOCOL
+    expired: list[dict[str, Any]] = field(default_factory=list)      # tasks that ended without a RELEASE; not messages
 
     def send_primitive(
         self,
@@ -153,7 +156,9 @@ class TeacherTaskQueue:
         group: int | None = None,
         target_xy: tuple[float, float] | None = None,
         ref_id: int | None = None,
+        zone: dict[str, Any] | None = None,
     ) -> None:
+        """`zone`: that of the request (`strict_v3.Request.zone`). Whether a RELEASE may be said is up to the caller's mask."""
         cid = int(comm_id)
         if cid <= 0 or cid >= N_COMM:
             return
@@ -168,6 +173,7 @@ class TeacherTaskQueue:
                 "target_xy": target_xy,
                 "ref_id": ref_id,
                 "sent_step": int(step),
+                "zone": zone,
             }
         )
 
@@ -204,6 +210,7 @@ class TeacherTaskQueue:
                         group=m["group"],
                         target_xy=(float(txy[0]), float(txy[1])),
                         created_step=t,
+                        zone=m["zone"],
                     )
             else:
                 name = {sv.READY: "ready", sv.RELEASE: "released", sv.ACK: "ack"}[cid]
@@ -220,6 +227,9 @@ class TeacherTaskQueue:
                 self.last_received[receiver] = rec         # a message without effect is not heard
             self.log.append(rec)
             delivered.append(rec)
+        for n in sv.expired({n: tk.created_step for n, tk in self.open_tasks.items()}, t, self.protocol):
+            tk = self.open_tasks.pop(n)
+            self.expired.append({"step": t, "task_id": n, "sender": tk.sender, "comm_id": tk.comm_id, "group": tk.group})
         return delivered
 
     def summary_for(self, role: str, step: int) -> dict[str, Any]:
@@ -379,14 +389,18 @@ def compute_strict_v3_comm_mask(
     pos = (own["x"], own["y"]) if own.get("x") is not None else se.load_sidecar(level)["spawn"][role]
     tasks = task_queue.open_tasks
     r = sv.legal(lv, role, (float(pos[0]), float(pos[1])), sv.gates_seen(lv, mech),
-                 [(n, tk.sender, tk.acked, tk.ready) for n, tk in sorted(tasks.items())], cooldown_sent or {}, int(step),
+                 [(n, tk.sender, tk.acked, tk.ready, tk.zone) for n, tk in sorted(tasks.items())], cooldown_sent or {}, int(step),
+                 protocol=task_queue.protocol,
                  dag_groups=[nd.get("group") for nd in dag_nodes or ()], **sv.rules_for(conflict_cfg, role, int(step)))
-    need, hold = ({"group": q.group, "target_xy": q.xy, "cooldown_key": q.key} if q else None for q in (r.need, r.hold))
+    need, hold = ({"group": q.group, "target_xy": q.xy, "cooldown_key": q.key, "zone": q.zone} if q else None for q in (r.need, r.hold))
     return r.mask, {"need": need, "hold": hold, "inc": tasks.get(r.incoming), "out": tasks.get(r.outgoing)}
 
 
 def audit_messages_orphan_rate(messages: Sequence[Sequence[int]]) -> dict[str, Any]:
-    """Audit a `strict-v3` message log `[[step, sender, cid, group, taskId], ...]` for orphan/protocol errors."""
+    """Audit a `strict-v3` message log `[[step, sender, cid, group, taskId], ...]` for orphan/protocol errors.
+
+    An expired task is not in the log, so it stays open here (`open_remaining`); that no message refers to one is checked by
+    check_strict_v3.py, which has the kernel's list of them."""
     open_tasks: dict[int, dict[str, Any]] = {}
     errors: list[str] = []
     orphans = 0

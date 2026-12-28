@@ -363,7 +363,7 @@ def teacher(mode, seed=0, **meta):
 
 def save(root, fam, level, best, *, seed=0, done=True, mode=None, **meta):
     p = root / fam / f"level_{level:02d}.pt"
-    teacher(mode or fam, seed, level=level, family=fam, horizon=300 + level, temperature=0.5, **{"comm": True, **meta}).save_checkpoint(p, export_blob=False)
+    teacher(mode or fam, seed, level=level, family=fam, horizon=300 + level, temperature=0.5, **{"comm": True, "protocol": sv.PROTOCOL, **meta}).save_checkpoint(p, export_blob=False)
     p.with_suffix(".json").write_text(json.dumps({"best": best}))
     if done:
         p.with_suffix(".done").write_text("{}")
@@ -490,22 +490,23 @@ def test_hidden_state_follows_rewinds_forks_and_repeated_questions():
 
 def test_one_request_at_a_time_and_ten_steps_between_two_about_the_same_thing():
     """strict-v3. (Before, a teacher could ask again every 10 steps while its request was open, and the text queue filled up.)"""
-    comm, q = gtd.TeacherComm(5, SIDE), sf.TaskQueue()
-    r = rec(fb=(430.0, 330.0))
+    comm, q = gtd.TeacherComm(5, SIDE), sf.TaskQueue(level=5)
+    r, beyond = rec(fb=(430.0, 330.0)), rec(fb=(640.0, 433.0))
     said = []
     for t in range(25):
         q.deliver(t)
         comm.step = t
         if t == 4:
-            h, info = comm.header("fb", 4, r, q)
+            assert comm.header("fb", 4, r, q) == (None, None)            # not yet past the gate, at (576, 433)
+            h, info = comm.header("fb", 4, beyond, q)
             assert (h, info["group"], info["origin_pos"], info["from"]) == ("RELEASE #1", 0, (430.0, 330.0), "fb")
-            q.send("fb", h, t, about=info)
+            q.send("fb", h, t, about=info, at=(640.0, 433.0))
             continue
         h, info = comm.header("fb", 1, r, q)
         if h:
             assert info["xy"] == comm.rules.trigger(info["group"])       # the lever, not the gate in the way
             assert h.split()[2] != "lever"
-            q.send("fb", h, t, about=info)
+            q.send("fb", h, t, about=info, at=(430.0, 330.0))
             said.append(t)
     assert said == [0, 10] and list(q.open) == [2] and len(comm.page_queue(q)["open"]) == 1
 

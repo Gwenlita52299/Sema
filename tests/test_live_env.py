@@ -19,6 +19,7 @@ import live_env as le  # noqa: E402
 import prompt_contract as pc  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
+import strict_v3 as sv  # noqa: E402
 
 try:
     import playwright  # noqa: F401
@@ -155,7 +156,7 @@ class SameAsTraining(unittest.TestCase):
             with self.subTest(**kw):
                 conflict = cs.build_conflict_scenario(lv, seed=3, **kw)
                 env = POOL.open(0, lv, 1000 + lv, conflict=conflict, jitter_px=jitter)
-                comm, q = gtd.TeacherComm(lv, se.load_sidecar(lv), conflict), sf.TaskQueue()
+                comm, q = gtd.TeacherComm(lv, se.load_sidecar(lv), conflict), sf.TaskQueue(level=lv)
                 comm.env = env
                 sent, seen, bodies = [[0, 0] for _ in range(n)], [], []
                 for t, a in enumerate(acts):
@@ -164,13 +165,13 @@ class SameAsTraining(unittest.TestCase):
                     seen.append([env.teacher_obs(r, t, comm.page_queue(q), dag) for r in le.ROLES])
                     # Every primitive with something to refer to: a request, its answers, its end; then the other way round.
                     ask = 2 if kw["mechanism"] == "mech1" else 1       # a HOLD needs a button or a pulley, a NEED a gate in view
-                    want = {3: ("fb", ask), 6: ("wg", 5), 12: ("wg", 3), 18: ("fb", 4), 24: ("wg", ask), 28: ("fb", 5), 33: ("wg", 4)}
+                    want = {3: ("fb", ask), 6: ("wg", 5), 12: ("wg", 3), 18: ("fb", 4), 24: ("wg", ask), 28: ("fb", 5), 33: ("wg", 4)}         # (4 only if it has passed the gate)
                     if t in want:
                         role, cid = want[t]
                         comm.step = t
                         header, info = comm.header(role, cid, rec, q)
                         if header:
-                            q.send(role, header, t, about=info)
+                            q.send(role, header, t, about=info, at=env.bodies()["chars"][role])
                             sent[t][le.ROLES.index(role)] = cid
                     env.step(*a)
                     bodies.append(env._call(BODIES))
@@ -178,7 +179,7 @@ class SameAsTraining(unittest.TestCase):
                 env = POOL.open(0, lv, 1000 + lv)
                 ep = env._call("c => window.__semaBatchRollout(null, c)", {
                     "episodes": [{"seed": 0, "actions": acts, "commActions": sent, "jitter": jitter, "conflict": conflict.to_js_config()}],
-                    "maxSteps": 300, "obsVersion": 2, "comm": True, "obs": True, "dagNodes": dag, "protocol": "strict-v3"})["episodes"][0]
+                    "maxSteps": 300, "obsVersion": 2, "comm": True, "obs": True, "dagNodes": dag, **sv.kernel_config(lv, sv.PROTOCOL)})["episodes"][0]
                 f32 = lambda b: np.frombuffer(base64.b64decode(b), "<f4").reshape(n, -1)  # noqa: E731
                 np.testing.assert_array_equal(np.float32(bodies), f32(ep["states"])[:, :8])
                 mine, theirs = np.float32(seen).reshape(2 * n, -1), f32(ep["obs"]).reshape(2 * n, -1)
@@ -212,7 +213,7 @@ class SameAsTraining(unittest.TestCase):
             ep = br.decode(env._call("c => window.__semaBatchRollout(null, c)", {
                 "episodes": [{"seed": 0, "actions": acts, "conflict": conflict.to_js_config(),
                               "commActions": [[int((k, i) == (t, who)) for i in range(2)] for k in range(len(acts))]}],
-                "maxSteps": 300, "obsVersion": 2, "comm": True, "obs": True, "protocol": "strict-v3",
+                "maxSteps": 300, "obsVersion": 2, "comm": True, "obs": True, **sv.kernel_config(lv, sv.PROTOCOL),
                 "dagNodes": br.serialize_dag_nodes(lv)})["episodes"][0], obs_dim=br.OBS_DIM_V2)
             self.assertEqual(ep["messages"][0][:4], [t + 1, who, 1, need.group])
             x, y = np.asarray(ep["states"])[t, [4, 5] if who == 0 else [0, 1]]                   # the partner, when it hears it
@@ -249,7 +250,7 @@ class SameAsTraining(unittest.TestCase):
         lv = 5
         torch.manual_seed(0)
         policy = tt.TeacherPolicy(tt.OracleCommGRUActor(), mode="oracle_comm_gru",
-                                  metadata={"horizon": 450})
+                                  metadata={"horizon": 450, "protocol": sv.PROTOCOL})
         with tempfile.TemporaryDirectory() as tmp:         # through the loader that DAgger, data generation and VoI use
             make = gtd.load_teacher(policy.save_checkpoint(Path(tmp) / "level_05.pt"), levels=(5,))
             policy.metadata["level"] = 5
@@ -372,7 +373,9 @@ class EntryPoints(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 ckpt = Path(tmp) / "teacher.pt"
-                tt.TeacherPolicy.from_v8_blob(br.random_weights_v2(0)).save_checkpoint(ckpt, export_blob=False)
+                policy = tt.TeacherPolicy.from_v8_blob(br.random_weights_v2(0))
+                policy.metadata["protocol"] = sv.PROTOCOL
+                policy.save_checkpoint(ckpt, export_blob=False)
                 out = Path(tmp) / "out"
                 args = ["--teacher-ckpt", str(ckpt), "--base-url", f"http://127.0.0.1:{srv.server_port}/v1", "--levels", "6",
                         "--pages", "1", "--max-episodes", "1", "--target-steps", "1", "--seed", "1", "--out", str(out)]

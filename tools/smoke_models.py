@@ -18,11 +18,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 def random_teacher(out: Path, seed: int) -> None:
     import torch
+    import strict_v3 as sv
     import train_teacher as tt
 
     torch.manual_seed(seed)
     policy = tt.TeacherPolicy(tt.OracleCommMLPActor(), None, mode="oracle_comm", device="cpu",
-                              metadata={"not_for_training": True, "weights": f"random, seed {seed}"})
+                              metadata={"not_for_training": True, "protocol": sv.PROTOCOL, "weights": f"random, seed {seed}"})
     policy.save_checkpoint(out, export_blob=False)
     print(f"random teacher -> {out}")
 

@@ -1,0 +1,4690 @@
+[
+ {
+  "level": 1,
+  "role": "fb",
+  "group": 4,
+  "gates": [
+   [
+    96.0,
+    496.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 15,
+  "route_releases": 3,
+  "start": true
+ },
+ {
+  "level": 1,
+  "role": "wg",
+  "group": 4,
+  "gates": [
+   [
+    96.0,
+    496.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 11,
+  "route_releases": 11,
+  "start": true
+ },
+ {
+  "level": 1,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    1152.0,
+    400.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 19,
+  "route_releases": 13,
+  "start": true
+ },
+ {
+  "level": 1,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    1152.0,
+    400.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 17,
+  "route_releases": 14,
+  "start": true
+ },
+ {
+  "level": 1,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    1152.0,
+    400.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 228,
+  "route_releases": 165,
+  "start": true
+ },
+ {
+  "level": 1,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    1152.0,
+    400.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 228,
+  "route_releases": 142,
+  "start": true
+ },
+ {
+  "level": 1,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    1152.0,
+    400.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 19,
+  "route_releases": 13,
+  "start": true
+ },
+ {
+  "level": 1,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    1152.0,
+    400.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 17,
+  "route_releases": 14,
+  "start": true
+ },
+ {
+  "level": 2,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    640.0,
+    576.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 13,
+  "route_releases": 8,
+  "start": true
+ },
+ {
+  "level": 2,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    640.0,
+    576.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 12,
+  "route_releases": 7,
+  "start": true
+ },
+ {
+  "level": 2,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    640.0,
+    576.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 234,
+  "route_releases": 163,
+  "start": true
+ },
+ {
+  "level": 2,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    640.0,
+    576.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 234,
+  "route_releases": 148,
+  "start": true
+ },
+ {
+  "level": 2,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    640.0,
+    576.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 13,
+  "route_releases": 8,
+  "start": true
+ },
+ {
+  "level": 2,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    640.0,
+    576.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 12,
+  "route_releases": 7,
+  "start": true
+ },
+ {
+  "level": 2,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    784.0,
+    176.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 12,
+  "route_releases": 7,
+  "start": true
+ },
+ {
+  "level": 2,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    784.0,
+    176.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 51,
+  "route_releases": 37,
+  "start": true
+ },
+ {
+  "level": 2,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    784.0,
+    176.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 234,
+  "route_releases": 196,
+  "start": true
+ },
+ {
+  "level": 2,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    784.0,
+    176.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 234,
+  "route_releases": 200,
+  "start": true
+ },
+ {
+  "level": 2,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    784.0,
+    176.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 12,
+  "route_releases": 7,
+  "start": true
+ },
+ {
+  "level": 2,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    784.0,
+    176.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 51,
+  "route_releases": 37,
+  "start": true
+ },
+ {
+  "level": 4,
+  "role": "fb",
+  "group": 4,
+  "gates": [
+   [
+    368.0,
+    736.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 12,
+  "route_releases": 3,
+  "start": true
+ },
+ {
+  "level": 4,
+  "role": "wg",
+  "group": 4,
+  "gates": [
+   [
+    368.0,
+    736.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 34,
+  "route_releases": 3,
+  "start": true
+ },
+ {
+  "level": 4,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    240.0,
+    132.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 41,
+  "route_releases": 41,
+  "start": true
+ },
+ {
+  "level": 4,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    240.0,
+    132.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 4,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    240.0,
+    132.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 159,
+  "route_releases": 135,
+  "start": true
+ },
+ {
+  "level": 4,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    240.0,
+    132.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 159,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 4,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    240.0,
+    132.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 41,
+  "route_releases": 41,
+  "start": true
+ },
+ {
+  "level": 4,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    240.0,
+    132.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 4,
+  "role": "fb",
+  "group": "pulley",
+  "gates": [
+   [
+    80.0,
+    890.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 0.579,
+  "route_asks": 159,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 4,
+  "role": "wg",
+  "group": "pulley",
+  "gates": [
+   [
+    80.0,
+    890.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 0.579,
+  "route_asks": 159,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 5,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    576.0,
+    433.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 15,
+  "route_releases": 15,
+  "start": true
+ },
+ {
+  "level": 5,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    576.0,
+    433.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 9,
+  "route_releases": 9,
+  "start": true
+ },
+ {
+  "level": 5,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    672.0,
+    624.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 5,
+  "route_releases": 5,
+  "start": true
+ },
+ {
+  "level": 5,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    672.0,
+    624.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 15,
+  "route_releases": 15,
+  "start": true
+ },
+ {
+  "level": 5,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    572.0,
+    818.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 6,
+  "route_releases": 4,
+  "start": true
+ },
+ {
+  "level": 5,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    572.0,
+    818.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 4,
+  "route_releases": 3,
+  "start": true
+ },
+ {
+  "level": 5,
+  "role": "fb",
+  "group": "pulley",
+  "gates": [
+   [
+    144.0,
+    832.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 117,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 5,
+  "role": "wg",
+  "group": "pulley",
+  "gates": [
+   [
+    144.0,
+    832.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 117,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    1072.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    1072.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 141,
+  "route_releases": 36,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    656.0,
+    624.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    656.0,
+    624.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 6,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    656.0,
+    624.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 282,
+  "route_releases": 271,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    656.0,
+    624.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 282,
+  "route_releases": 110,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    656.0,
+    624.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    656.0,
+    624.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 6,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    304.0,
+    752.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 7,
+  "route_releases": 1,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    304.0,
+    752.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 7,
+  "route_releases": 6,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    304.0,
+    752.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 282,
+  "route_releases": 266,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    304.0,
+    752.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 282,
+  "route_releases": 110,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    304.0,
+    752.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 7,
+  "route_releases": 1,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    304.0,
+    752.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 7,
+  "route_releases": 6,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    1072.0,
+    688.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    1072.0,
+    688.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 23,
+  "route_releases": 18,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    1072.0,
+    688.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 282,
+  "route_releases": 233,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    1072.0,
+    688.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 282,
+  "route_releases": 172,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    1072.0,
+    688.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    1072.0,
+    688.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 23,
+  "route_releases": 18,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    592.0,
+    784.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 6,
+  "route_releases": 2,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    592.0,
+    784.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 16,
+  "route_releases": 12,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    592.0,
+    784.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 282,
+  "route_releases": 273,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    592.0,
+    784.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 282,
+  "route_releases": 122,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    592.0,
+    784.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 6,
+  "route_releases": 2,
+  "start": true
+ },
+ {
+  "level": 7,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    592.0,
+    784.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 16,
+  "route_releases": 12,
+  "start": true
+ },
+ {
+  "level": 8,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    624.0,
+    432.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 51,
+  "route_releases": 29,
+  "start": true
+ },
+ {
+  "level": 8,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    624.0,
+    432.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 62,
+  "route_releases": 46,
+  "start": true
+ },
+ {
+  "level": 8,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    624.0,
+    432.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 293,
+  "route_releases": 264,
+  "start": true
+ },
+ {
+  "level": 8,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    624.0,
+    432.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 293,
+  "route_releases": 277,
+  "start": true
+ },
+ {
+  "level": 8,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    624.0,
+    432.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 51,
+  "route_releases": 29,
+  "start": true
+ },
+ {
+  "level": 8,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    624.0,
+    432.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 62,
+  "route_releases": 46,
+  "start": true
+ },
+ {
+  "level": 8,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    624.0,
+    305.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 54,
+  "route_releases": 42,
+  "start": true
+ },
+ {
+  "level": 8,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    624.0,
+    305.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 57,
+  "route_releases": 12,
+  "start": true
+ },
+ {
+  "level": 8,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    496.0,
+    304.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 55,
+  "route_releases": 40,
+  "start": true
+ },
+ {
+  "level": 8,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    496.0,
+    304.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 49,
+  "route_releases": 8,
+  "start": true
+ },
+ {
+  "level": 8,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    1168.0,
+    720.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 8,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    1168.0,
+    720.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 8,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    1168.0,
+    720.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 293,
+  "route_releases": 83,
+  "start": true
+ },
+ {
+  "level": 8,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    1168.0,
+    720.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 293,
+  "route_releases": 10,
+  "start": true
+ },
+ {
+  "level": 8,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    1168.0,
+    720.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 8,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    1168.0,
+    720.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 9,
+  "role": "fb",
+  "group": 4,
+  "gates": [
+   [
+    898.0,
+    531.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 5,
+  "route_releases": 1,
+  "start": true
+ },
+ {
+  "level": 9,
+  "role": "wg",
+  "group": 4,
+  "gates": [
+   [
+    898.0,
+    531.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 5,
+  "route_releases": 4,
+  "start": true
+ },
+ {
+  "level": 11,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    144.0,
+    528.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 11,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    144.0,
+    528.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 10,
+  "route_releases": 10,
+  "start": true
+ },
+ {
+  "level": 11,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    880.0,
+    784.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 101,
+  "route_releases": 92,
+  "start": true
+ },
+ {
+  "level": 11,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    880.0,
+    784.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 12,
+  "route_releases": 2,
+  "start": true
+ },
+ {
+  "level": 11,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    944.0,
+    496.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 39,
+  "route_releases": 39,
+  "start": true
+ },
+ {
+  "level": 11,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    944.0,
+    496.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 17,
+  "route_releases": 11,
+  "start": true
+ },
+ {
+  "level": 11,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    944.0,
+    496.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 282,
+  "route_releases": 251,
+  "start": true
+ },
+ {
+  "level": 11,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    944.0,
+    496.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 282,
+  "route_releases": 240,
+  "start": true
+ },
+ {
+  "level": 11,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    944.0,
+    496.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 39,
+  "route_releases": 39,
+  "start": true
+ },
+ {
+  "level": 11,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    944.0,
+    496.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 17,
+  "route_releases": 11,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    1104.0,
+    656.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 31,
+  "route_releases": 23,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    1104.0,
+    656.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 9,
+  "route_releases": 9,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    144.0,
+    528.0
+   ],
+   [
+    544.0,
+    400.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 64,
+  "route_releases": 45,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    144.0,
+    528.0
+   ],
+   [
+    544.0,
+    400.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 61,
+  "route_releases": 55,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    144.0,
+    528.0
+   ],
+   [
+    544.0,
+    400.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 439,
+  "route_releases": 282,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    144.0,
+    528.0
+   ],
+   [
+    544.0,
+    400.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 439,
+  "route_releases": 310,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    144.0,
+    528.0
+   ],
+   [
+    544.0,
+    400.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 64,
+  "route_releases": 45,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    144.0,
+    528.0
+   ],
+   [
+    544.0,
+    400.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 61,
+  "route_releases": 55,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    624.0,
+    592.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 29,
+  "route_releases": 27,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    624.0,
+    592.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 36,
+  "route_releases": 17,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    624.0,
+    464.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 28,
+  "route_releases": 28,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    624.0,
+    464.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 32,
+  "route_releases": 32,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    624.0,
+    464.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 439,
+  "route_releases": 258,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    624.0,
+    464.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 439,
+  "route_releases": 308,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    624.0,
+    464.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 28,
+  "route_releases": 28,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    624.0,
+    464.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 32,
+  "route_releases": 32,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "fb",
+  "group": 4,
+  "gates": [
+   [
+    704.0,
+    143.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 18,
+  "route_releases": 13,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "wg",
+  "group": 4,
+  "gates": [
+   [
+    704.0,
+    143.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 97,
+  "route_releases": 89,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    1104.0,
+    272.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 4,
+  "route_releases": 4,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    1104.0,
+    272.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 18,
+  "route_releases": 13,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    1104.0,
+    272.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 439,
+  "route_releases": 202,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    1104.0,
+    272.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 439,
+  "route_releases": 348,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    1104.0,
+    272.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 4,
+  "route_releases": 4,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    1104.0,
+    272.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 18,
+  "route_releases": 13,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "fb",
+  "group": 51,
+  "gates": [
+   [
+    624.0,
+    848.0
+   ],
+   [
+    496.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 14,
+  "route_releases": 14,
+  "start": true
+ },
+ {
+  "level": 15,
+  "role": "wg",
+  "group": 51,
+  "gates": [
+   [
+    624.0,
+    848.0
+   ],
+   [
+    496.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 79,
+  "route_releases": 50,
+  "start": true
+ },
+ {
+  "level": 16,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    400.0,
+    592.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 149,
+  "route_releases": 144,
+  "start": true
+ },
+ {
+  "level": 16,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    400.0,
+    592.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 33,
+  "route_releases": 31,
+  "start": true
+ },
+ {
+  "level": 16,
+  "role": "fb",
+  "group": 4,
+  "gates": [
+   [
+    400.0,
+    752.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 29,
+  "route_releases": 22,
+  "start": true
+ },
+ {
+  "level": 16,
+  "role": "wg",
+  "group": 4,
+  "gates": [
+   [
+    400.0,
+    752.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 21,
+  "route_releases": 16,
+  "start": true
+ },
+ {
+  "level": 17,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    432.0,
+    400.0
+   ],
+   [
+    432.0,
+    528.0
+   ],
+   [
+    752.0,
+    656.0
+   ],
+   [
+    880.0,
+    400.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 128,
+  "route_releases": 126,
+  "start": true
+ },
+ {
+  "level": 17,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    432.0,
+    400.0
+   ],
+   [
+    432.0,
+    528.0
+   ],
+   [
+    752.0,
+    656.0
+   ],
+   [
+    880.0,
+    400.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 17,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    1168.0,
+    272.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 23,
+  "route_releases": 16,
+  "start": true
+ },
+ {
+  "level": 17,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    1168.0,
+    272.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 17,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    1008.0,
+    656.0
+   ],
+   [
+    176.0,
+    272.0
+   ],
+   [
+    496.0,
+    592.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 132,
+  "route_releases": 121,
+  "start": true
+ },
+ {
+  "level": 17,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    1008.0,
+    656.0
+   ],
+   [
+    176.0,
+    272.0
+   ],
+   [
+    496.0,
+    592.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 6,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 17,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    496.0,
+    80.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 11,
+  "route_releases": 4,
+  "start": true
+ },
+ {
+  "level": 17,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    496.0,
+    80.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 8,
+  "route_releases": 4,
+  "start": true
+ },
+ {
+  "level": 17,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    944.0,
+    464.0
+   ],
+   [
+    208.0,
+    784.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 38,
+  "route_releases": 28,
+  "start": true
+ },
+ {
+  "level": 17,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    944.0,
+    464.0
+   ],
+   [
+    208.0,
+    784.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 19,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    64.0,
+    784.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 0.463,
+  "route_asks": 20,
+  "route_releases": 3,
+  "start": false
+ },
+ {
+  "level": 19,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    64.0,
+    784.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 0.463,
+  "route_asks": 7,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 19,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    64.0,
+    784.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 0.306,
+  "route_asks": 312,
+  "route_releases": 181,
+  "start": false
+ },
+ {
+  "level": 19,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    64.0,
+    784.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 0.306,
+  "route_asks": 312,
+  "route_releases": 28,
+  "start": true
+ },
+ {
+  "level": 19,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    64.0,
+    784.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 0.463,
+  "route_asks": 20,
+  "route_releases": 3,
+  "start": false
+ },
+ {
+  "level": 19,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    64.0,
+    784.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 0.463,
+  "route_asks": 7,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 19,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    528.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 11,
+  "route_releases": 4,
+  "start": true
+ },
+ {
+  "level": 19,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    528.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 51,
+  "route_releases": 39,
+  "start": true
+ },
+ {
+  "level": 19,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    528.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 312,
+  "route_releases": 305,
+  "start": true
+ },
+ {
+  "level": 19,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    528.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 312,
+  "route_releases": 280,
+  "start": true
+ },
+ {
+  "level": 19,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    528.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 11,
+  "route_releases": 4,
+  "start": true
+ },
+ {
+  "level": 19,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    528.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 51,
+  "route_releases": 39,
+  "start": true
+ },
+ {
+  "level": 19,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    272.0,
+    336.0
+   ],
+   [
+    272.0,
+    464.0
+   ],
+   [
+    1168.0,
+    336.0
+   ],
+   [
+    1168.0,
+    464.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 143,
+  "route_releases": 108,
+  "start": true
+ },
+ {
+  "level": 19,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    272.0,
+    336.0
+   ],
+   [
+    272.0,
+    464.0
+   ],
+   [
+    1168.0,
+    336.0
+   ],
+   [
+    1168.0,
+    464.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 31,
+  "route_releases": 25,
+  "start": true
+ },
+ {
+  "level": 19,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    272.0,
+    336.0
+   ],
+   [
+    272.0,
+    464.0
+   ],
+   [
+    1168.0,
+    336.0
+   ],
+   [
+    1168.0,
+    464.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 312,
+  "route_releases": 224,
+  "start": true
+ },
+ {
+  "level": 19,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    272.0,
+    336.0
+   ],
+   [
+    272.0,
+    464.0
+   ],
+   [
+    1168.0,
+    336.0
+   ],
+   [
+    1168.0,
+    464.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 312,
+  "route_releases": 79,
+  "start": true
+ },
+ {
+  "level": 19,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    272.0,
+    336.0
+   ],
+   [
+    272.0,
+    464.0
+   ],
+   [
+    1168.0,
+    336.0
+   ],
+   [
+    1168.0,
+    464.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 143,
+  "route_releases": 108,
+  "start": true
+ },
+ {
+  "level": 19,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    272.0,
+    336.0
+   ],
+   [
+    272.0,
+    464.0
+   ],
+   [
+    1168.0,
+    336.0
+   ],
+   [
+    1168.0,
+    464.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 31,
+  "route_releases": 25,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    784.0,
+    560.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 37,
+  "route_releases": 28,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    784.0,
+    560.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 35,
+  "route_releases": 29,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    272.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    272.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    272.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 139,
+  "route_releases": 47,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    272.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 139,
+  "route_releases": 50,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    272.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    272.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    1168.0,
+    656.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 13,
+  "route_releases": 8,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    1168.0,
+    656.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 8,
+  "route_releases": 7,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    1168.0,
+    656.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 139,
+  "route_releases": 29,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    1168.0,
+    656.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 139,
+  "route_releases": 115,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    1168.0,
+    656.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 13,
+  "route_releases": 8,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    1168.0,
+    656.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 8,
+  "route_releases": 7,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 21,
+  "gates": [
+   [
+    655.6,
+    512.6
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 30,
+  "route_releases": 19,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 21,
+  "gates": [
+   [
+    655.6,
+    512.6
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 23,
+  "route_releases": 12,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    112.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    112.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    112.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 139,
+  "route_releases": 68,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    112.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 139,
+  "route_releases": 70,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    112.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    112.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 31,
+  "gates": [
+   [
+    272.0,
+    432.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 14,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 31,
+  "gates": [
+   [
+    272.0,
+    432.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 12,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 31,
+  "gates": [
+   [
+    272.0,
+    432.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 139,
+  "route_releases": 58,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 31,
+  "gates": [
+   [
+    272.0,
+    432.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 139,
+  "route_releases": 60,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 31,
+  "gates": [
+   [
+    272.0,
+    432.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 14,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 31,
+  "gates": [
+   [
+    272.0,
+    432.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 12,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 4,
+  "gates": [
+   [
+    592.0,
+    368.0
+   ],
+   [
+    720.0,
+    368.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 15,
+  "route_releases": 1,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 4,
+  "gates": [
+   [
+    592.0,
+    368.0
+   ],
+   [
+    720.0,
+    368.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 14,
+  "route_releases": 8,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 4,
+  "gates": [
+   [
+    592.0,
+    368.0
+   ],
+   [
+    720.0,
+    368.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 139,
+  "route_releases": 52,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 4,
+  "gates": [
+   [
+    592.0,
+    368.0
+   ],
+   [
+    720.0,
+    368.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 139,
+  "route_releases": 61,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 4,
+  "gates": [
+   [
+    592.0,
+    368.0
+   ],
+   [
+    720.0,
+    368.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 15,
+  "route_releases": 1,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 4,
+  "gates": [
+   [
+    592.0,
+    368.0
+   ],
+   [
+    720.0,
+    368.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 14,
+  "route_releases": 8,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    400.0,
+    496.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 37,
+  "route_releases": 9,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    400.0,
+    496.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 30,
+  "route_releases": 3,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    400.0,
+    496.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 139,
+  "route_releases": 71,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    400.0,
+    496.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 139,
+  "route_releases": 72,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    400.0,
+    496.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 37,
+  "route_releases": 9,
+  "start": true
+ },
+ {
+  "level": 20,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    400.0,
+    496.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 30,
+  "route_releases": 3,
+  "start": true
+ },
+ {
+  "level": 21,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    208.3,
+    495.6
+   ]
+  ],
+  "kind": "NEED",
+  "possible": false,
+  "share": 0.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": false
+ },
+ {
+  "level": 21,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    208.3,
+    495.6
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 37,
+  "route_releases": 37,
+  "start": true
+ },
+ {
+  "level": 21,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    952.0,
+    304.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 14,
+  "route_releases": 4,
+  "start": true
+ },
+ {
+  "level": 21,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    952.0,
+    304.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": false,
+  "share": 0.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": false
+ },
+ {
+  "level": 21,
+  "role": "fb",
+  "group": 4,
+  "gates": [
+   [
+    1168.0,
+    592.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 15,
+  "route_releases": 15,
+  "start": true
+ },
+ {
+  "level": 21,
+  "role": "wg",
+  "group": 4,
+  "gates": [
+   [
+    1168.0,
+    592.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": false,
+  "share": 0.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": false
+ },
+ {
+  "level": 21,
+  "role": "fb",
+  "group": "pulley",
+  "gates": [
+   [
+    592.0,
+    480.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 130,
+  "route_releases": 112,
+  "start": true
+ },
+ {
+  "level": 21,
+  "role": "wg",
+  "group": "pulley",
+  "gates": [
+   [
+    592.0,
+    480.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 130,
+  "route_releases": 18,
+  "start": true
+ },
+ {
+  "level": 23,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    1104.0,
+    720.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 42,
+  "route_releases": 37,
+  "start": true
+ },
+ {
+  "level": 23,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    1104.0,
+    720.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 50,
+  "route_releases": 19,
+  "start": true
+ },
+ {
+  "level": 23,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    624.0,
+    528.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 38,
+  "route_releases": 38,
+  "start": true
+ },
+ {
+  "level": 23,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    624.0,
+    528.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 48,
+  "route_releases": 46,
+  "start": true
+ },
+ {
+  "level": 23,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    624.0,
+    528.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 415,
+  "route_releases": 364,
+  "start": true
+ },
+ {
+  "level": 23,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    624.0,
+    528.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 415,
+  "route_releases": 344,
+  "start": true
+ },
+ {
+  "level": 23,
+  "role": "fb",
+  "group": 2,
+  "gates": [
+   [
+    624.0,
+    528.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 38,
+  "route_releases": 38,
+  "start": true
+ },
+ {
+  "level": 23,
+  "role": "wg",
+  "group": 2,
+  "gates": [
+   [
+    624.0,
+    528.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 48,
+  "route_releases": 46,
+  "start": true
+ },
+ {
+  "level": 23,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    560.0,
+    816.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 254,
+  "route_releases": 244,
+  "start": true
+ },
+ {
+  "level": 23,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    560.0,
+    816.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 27,
+  "route_releases": 14,
+  "start": true
+ },
+ {
+  "level": 23,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    560.0,
+    816.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 415,
+  "route_releases": 352,
+  "start": true
+ },
+ {
+  "level": 23,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    560.0,
+    816.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 415,
+  "route_releases": 349,
+  "start": true
+ },
+ {
+  "level": 23,
+  "role": "fb",
+  "group": 5,
+  "gates": [
+   [
+    560.0,
+    816.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 254,
+  "route_releases": 244,
+  "start": true
+ },
+ {
+  "level": 23,
+  "role": "wg",
+  "group": 5,
+  "gates": [
+   [
+    560.0,
+    816.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 27,
+  "route_releases": 14,
+  "start": true
+ },
+ {
+  "level": 24,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    112.0,
+    528.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 12,
+  "route_releases": 10,
+  "start": true
+ },
+ {
+  "level": 24,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    112.0,
+    528.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 75,
+  "route_releases": 73,
+  "start": true
+ },
+ {
+  "level": 24,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    112.0,
+    528.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 248,
+  "route_releases": 144,
+  "start": true
+ },
+ {
+  "level": 24,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    112.0,
+    528.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 248,
+  "route_releases": 144,
+  "start": true
+ },
+ {
+  "level": 24,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    112.0,
+    528.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 12,
+  "route_releases": 10,
+  "start": true
+ },
+ {
+  "level": 24,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    112.0,
+    528.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 75,
+  "route_releases": 73,
+  "start": true
+ },
+ {
+  "level": 24,
+  "role": "fb",
+  "group": "pulley",
+  "gates": [
+   [
+    400.0,
+    672.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 248,
+  "route_releases": 188,
+  "start": true
+ },
+ {
+  "level": 24,
+  "role": "wg",
+  "group": "pulley",
+  "gates": [
+   [
+    400.0,
+    672.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 248,
+  "route_releases": 190,
+  "start": true
+ },
+ {
+  "level": 27,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    1008.0,
+    848.0
+   ],
+   [
+    690.0,
+    849.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 0.862,
+  "route_asks": 105,
+  "route_releases": 97,
+  "start": false
+ },
+ {
+  "level": 27,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    1008.0,
+    848.0
+   ],
+   [
+    690.0,
+    849.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 0.862,
+  "route_asks": 37,
+  "route_releases": 6,
+  "start": false
+ },
+ {
+  "level": 27,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    400.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 48,
+  "route_releases": 43,
+  "start": true
+ },
+ {
+  "level": 27,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    400.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 27,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    400.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 238,
+  "route_releases": 223,
+  "start": true
+ },
+ {
+  "level": 27,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    400.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 238,
+  "route_releases": 63,
+  "start": true
+ },
+ {
+  "level": 27,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    400.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 48,
+  "route_releases": 43,
+  "start": true
+ },
+ {
+  "level": 27,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    400.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 27,
+  "role": "fb",
+  "group": 4,
+  "gates": [
+   [
+    80.0,
+    752.0
+   ],
+   [
+    80.0,
+    432.0
+   ],
+   [
+    208.0,
+    560.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 50,
+  "route_releases": 35,
+  "start": true
+ },
+ {
+  "level": 27,
+  "role": "wg",
+  "group": 4,
+  "gates": [
+   [
+    80.0,
+    752.0
+   ],
+   [
+    80.0,
+    432.0
+   ],
+   [
+    208.0,
+    560.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 0,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 28,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    1072.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 56,
+  "route_releases": 3,
+  "start": true
+ },
+ {
+  "level": 28,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    1072.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 106,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 28,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    64.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 0.429,
+  "route_asks": 4,
+  "route_releases": 2,
+  "start": true
+ },
+ {
+  "level": 28,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    64.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 0.429,
+  "route_asks": 7,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 28,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    464.0,
+    592.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 13,
+  "route_releases": 11,
+  "start": true
+ },
+ {
+  "level": 28,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    464.0,
+    592.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 18,
+  "route_releases": 11,
+  "start": true
+ },
+ {
+  "level": 28,
+  "role": "fb",
+  "group": 4,
+  "gates": [
+   [
+    384.0,
+    336.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 19,
+  "route_releases": 16,
+  "start": true
+ },
+ {
+  "level": 28,
+  "role": "wg",
+  "group": 4,
+  "gates": [
+   [
+    384.0,
+    336.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 3,
+  "route_releases": 3,
+  "start": true
+ },
+ {
+  "level": 30,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    1040.0,
+    536.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 26,
+  "route_releases": 18,
+  "start": true
+ },
+ {
+  "level": 30,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    1040.0,
+    536.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 9,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 30,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    1040.0,
+    536.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 208,
+  "route_releases": 71,
+  "start": true
+ },
+ {
+  "level": 30,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    1040.0,
+    536.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 208,
+  "route_releases": 152,
+  "start": true
+ },
+ {
+  "level": 30,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    1040.0,
+    536.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 26,
+  "route_releases": 18,
+  "start": true
+ },
+ {
+  "level": 30,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    1040.0,
+    536.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 9,
+  "route_releases": 0,
+  "start": true
+ },
+ {
+  "level": 30,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    1040.0,
+    672.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 10,
+  "route_releases": 10,
+  "start": true
+ },
+ {
+  "level": 30,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    1040.0,
+    672.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 21,
+  "route_releases": 18,
+  "start": true
+ },
+ {
+  "level": 30,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    1040.0,
+    672.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 208,
+  "route_releases": 77,
+  "start": true
+ },
+ {
+  "level": 30,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    1040.0,
+    672.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 208,
+  "route_releases": 170,
+  "start": true
+ },
+ {
+  "level": 30,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    1040.0,
+    672.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 10,
+  "route_releases": 10,
+  "start": true
+ },
+ {
+  "level": 30,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    1040.0,
+    672.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 21,
+  "route_releases": 18,
+  "start": true
+ },
+ {
+  "level": 30,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    368.0,
+    832.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 19,
+  "route_releases": 7,
+  "start": true
+ },
+ {
+  "level": 30,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    368.0,
+    832.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 10,
+  "route_releases": 5,
+  "start": true
+ },
+ {
+  "level": 30,
+  "role": "fb",
+  "group": "pulley",
+  "gates": [
+   [
+    336.0,
+    568.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 208,
+  "route_releases": 129,
+  "start": true
+ },
+ {
+  "level": 30,
+  "role": "wg",
+  "group": "pulley",
+  "gates": [
+   [
+    336.0,
+    568.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 208,
+  "route_releases": 178,
+  "start": true
+ },
+ {
+  "level": 31,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    848.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 32,
+  "route_releases": 21,
+  "start": true
+ },
+ {
+  "level": 31,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    848.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 27,
+  "route_releases": 23,
+  "start": true
+ },
+ {
+  "level": 31,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    848.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 251,
+  "route_releases": 240,
+  "start": true
+ },
+ {
+  "level": 31,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    848.0,
+    848.0
+   ]
+  ],
+  "kind": "HOLD in Mechanism I",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 251,
+  "route_releases": 227,
+  "start": true
+ },
+ {
+  "level": 31,
+  "role": "fb",
+  "group": 0,
+  "gates": [
+   [
+    848.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 32,
+  "route_releases": 21,
+  "start": true
+ },
+ {
+  "level": 31,
+  "role": "wg",
+  "group": 0,
+  "gates": [
+   [
+    848.0,
+    848.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 27,
+  "route_releases": 23,
+  "start": true
+ },
+ {
+  "level": 31,
+  "role": "fb",
+  "group": 1,
+  "gates": [
+   [
+    718.5,
+    720.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 42,
+  "route_releases": 13,
+  "start": true
+ },
+ {
+  "level": 31,
+  "role": "wg",
+  "group": 1,
+  "gates": [
+   [
+    718.5,
+    720.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 81,
+  "route_releases": 64,
+  "start": true
+ },
+ {
+  "level": 31,
+  "role": "fb",
+  "group": 3,
+  "gates": [
+   [
+    592.0,
+    560.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 20,
+  "route_releases": 15,
+  "start": true
+ },
+ {
+  "level": 31,
+  "role": "wg",
+  "group": 3,
+  "gates": [
+   [
+    592.0,
+    560.0
+   ]
+  ],
+  "kind": "NEED",
+  "possible": true,
+  "share": 1.0,
+  "route_asks": 97,
+  "route_releases": 47,
+  "start": true
+ }
+]

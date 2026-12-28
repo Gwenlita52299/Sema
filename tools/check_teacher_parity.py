@@ -44,7 +44,7 @@ import strict_v3 as sv  # noqa: E402
 REPLAY_TOL = 1e-5                           # largest difference of a probability on identical observations (float32, JS and torch)
 OBS_TOL = 1e-4                              # of the observation from the queue on (358..383); before that nothing may differ
 LIVE_TOL = 1e-3                             # what that may do to a probability
-PROTOCOL = "strict-v3"
+PROTOCOL = sv.PROTOCOL
 JITTER = (7, -11)
 
 
@@ -89,7 +89,7 @@ def play_kernel(env: le.LiveGameEnv, policy: Any, conflict: cs.ConflictConfig, *
     blob = base64.b64encode(weights_at(policy.actor, temperature).astype("<f4").tobytes()).decode()
     ep = env._call("([w, c]) => window.__semaBatchRollout(w, c)", [blob, {
         "episodes": [{"seed": seed, "conflict": conflict.to_js_config(), "jitter": list(JITTER)}], "maxSteps": horizon,
-        "greedy": not temperature, "protocol": PROTOCOL, "obs": True, "obsVersion": 2, "comm": True, "dagNodes": br.serialize_dag_nodes(env.level)}])["episodes"][0]
+        "greedy": not temperature, **sv.kernel_config(env.level, PROTOCOL), "obs": True, "obsVersion": 2, "comm": True, "dagNodes": br.serialize_dag_nodes(env.level)}])["episodes"][0]
     d = br.decode(ep, obs_dim=br.OBS_DIM_V2)
     d["n"] = min(d["steps"], steps or d["steps"])
     return d
@@ -122,7 +122,7 @@ def compare(pool: le.LivePool, page: int, policy: Any, level: int, conflict: cs.
     res["replay"] = {"steps": n, "action": float(max(x for x, _ in d)), "message": float(max(x for _, x in d))}
 
     env = pool.open(page, level, br.level_seed(level), conflict=conflict, jitter_px=JITTER)
-    comm, q = gtd.TeacherComm(level, se.load_sidecar(level), conflict), sf.TaskQueue()
+    comm, q = gtd.TeacherComm(level, se.load_sidecar(level), conflict), sf.TaskQueue(level=level)
     looks, look = [], env.teacher_obs
 
     def teacher_obs(*args: Any) -> list[float]:
@@ -144,19 +144,19 @@ def compare(pool: le.LivePool, page: int, policy: Any, level: int, conflict: cs.
             cid = int(sampled["commActions"][t, i])
             header, info = comm.header(r, cid, rec, q)
             if header:
-                hidden += int(gtd.should_suppress_message(r, header, rec, open_tasks=q.open, sidecar=sidecar, task_info=info)[0])
+                hidden += int(gtd.should_suppress_message(r, header, rec, open_tasks=q.open, sidecar=sidecar, task_info=info, conflict=conflict)[0])
                 said.append((r, header, info))
                 sent[t, i] = cid
             elif cid:
                 mute += 1
         for r, header, info in said:
-            q.send(r, header, t, about=info)
+            q.send(r, header, t, about=info, at=env.bodies()["chars"][r])
         env.step(*(int(a) for a in sampled["actions"][t]))
     env = pool.open(page, level, br.level_seed(level))
     same = br.decode(env._call("c => window.__semaBatchRollout(null, c)", {
         "episodes": [{"seed": seed, "actions": sampled["actions"][:n].tolist(), "commActions": sent.tolist(),
                       "conflict": conflict.to_js_config(), "jitter": list(JITTER)}], "maxSteps": horizon, "obs": True, "obsVersion": 2,
-        "comm": True, "protocol": PROTOCOL, "dagNodes": br.serialize_dag_nodes(level)})["episodes"][0], obs_dim=br.OBS_DIM_V2)
+        "comm": True, **sv.kernel_config(level, PROTOCOL), "dagNodes": br.serialize_dag_nodes(level)})["episodes"][0], obs_dim=br.OBS_DIM_V2)
     rec_env = Recorded(level, same["obs"])
     fn = fn_for(rec_env, RecordedComm(level, se.load_sidecar(level), conflict, same["commMask"]))
     want = [np.concatenate(at_temperature(fn(r, rec_env.get_step_record(), q0, t), temp)) for t in range(n) for r in le.ROLES]
