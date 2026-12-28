@@ -35,6 +35,38 @@ def standing(obs: Sequence[float]) -> bool:
     return obs[4] > 0 and abs(obs[2]) < STILL
 
 
+# Buttons that only a ball or a box presses: level -> {button: what presses it}, by their ids on the map. The goal in the observation is the
+# button, but the character has to get to the object: there the way of the aim ends. From played episodes (experiments/stage05/waypoints on
+# claude/stage05-memory-fix) and of the teachers. Not here: level 24 group 3, level 27 group 3 and level 30 group 0, on which a character steps as well; level 7,
+# where the balls take each other's place: teachers press groups 1 and 2 with other balls than the reference, and group 5 never.
+# With several objects for a button, the way ends at the one nearest to the character.
+PRESSED_BY: dict[int, dict[str, tuple[str, ...]]] = {
+    8: {"pusher@1184,896": ("ball@992,352",), "pusher@1088,896": ("ball@1088,160",)},
+    19: {"pusher@64,896": ("ball@160,416",)},
+    20: {"pusher@352,896": ("ball@384,672",), "pusher@768,896": ("ball@96,608",), "pusher@192,896": ("ball@480,672",)},
+    30: {"pusher@592,480": ("box@336,544",)},
+}
+_SLOTS, _SLOT, _TYPE = 218, 7, {"box": 4, "ball": 7}       # devices in the observation, in the order of the map: type, dx, dy, ...
+
+
+def _place(device: str) -> tuple[float, float]:
+    x, _, y = device.partition("@")[2].partition(",")
+    return float(x), float(y)
+
+
+def end_of_way(level: int, obs: Sequence[float]) -> tuple[float, float]:
+    """The goal in the observation, or the ball or box that has to press it: where it is now if the character sees it (the observation
+    leaves out what is out of its sight), otherwise where the map has it at the start. Never where it really is unseen."""
+    goal = goal_seen(obs)
+    things = next((t for button, t in PRESSED_BY.get(level, {}).items() if math.dist(_place(button), goal) < 1), ())
+    ids, places = [d["id"] for d in se.load_sidecar(level)["devices"]], []
+    for thing in things:
+        i = _SLOTS + _SLOT * ids.index(thing)
+        seen = round(obs[i]) == _TYPE[thing.partition("@")[0]]
+        places.append(((obs[0] + obs[i + 1]) * MAP_W, (obs[1] + obs[i + 2]) * MAP_H) if seen else _place(thing))
+    return min(places, key=lambda p: math.dist(p, (obs[0] * MAP_W, obs[1] * MAP_H)), default=goal)
+
+
 @lru_cache(maxsize=None)
 def _next(level: int, role: str, goal: tuple[int, int]) -> dict[tuple[int, int], tuple[int, int]]:
     """Of every place from which there is a way to `goal`: the next place on it.
@@ -97,7 +129,7 @@ def next_place(level: int, role: str, obs: Sequence[float]) -> tuple[float, floa
     n = L.node_of(*at)
     if n is None:
         return None
-    for goal in (goal_seen(obs), se.load_sidecar(level)["exits"][role]):
+    for goal in (end_of_way(level, obs), se.load_sidecar(level)["exits"][role]):
         g = L.near(int(goal[0] // rp.TILE), int(goal[1] // rp.TILE), rad=3)
         way = _next(level, role, g) if g is not None else {}
         if g is None or (n != g and n not in way):

@@ -104,3 +104,43 @@ def test_every_text_passes_the_check():
             for at in ((100.0, 850.0), (640.0, 300.0), (1200.0, 100.0)):
                 cot = gtd.build_aligned_cot(level, "fb", at, a, target_pos=ca.next_place(level, "fb", seen(at, (77.0, 770.0))))
                 assert "?" not in cot and gtd.verify_cot_ccg10_alignment(cot, a, ccg10.ccg10_string(a)) == (True, "ok")
+
+
+def test_a_button_that_a_ball_presses_leads_to_the_ball(monkeypatch):
+    button, ball, at = (1184.0, 896.0), (992.0, 352.0), (800.0, 380.0)
+    devices = [d["id"] for d in se.load_sidecar(8)["devices"]]
+    obs = seen(at, button)
+    assert ca.goal_seen(obs) == button and ca.end_of_way(8, obs) == ball                       # out of sight: as on the map
+    i = 218 + 7 * devices.index("ball@992,352")
+    obs[i:i + 3] = 7.0, (1040.0 - at[0]) / ca.MAP_W, (400.0 - at[1]) / ca.MAP_H                # in sight: where it is now
+    assert ca.end_of_way(8, obs) == pytest.approx((1040.0, 400.0), abs=0.01)
+    other = seen(at, button)
+    j = 218 + 7 * devices.index("ball@1088,160")
+    other[j:j + 3] = 7.0, 0.1, 0.1                         # another ball in sight says nothing about this one
+    assert ca.end_of_way(8, other) == ball
+    assert ca.end_of_way(8, seen(at, (448.0, 896.0))) == (448.0, 896.0)                        # a lever stays the goal
+    assert ca.end_of_way(1, seen(at, (992.0, 352.0))) == (992.0, 352.0)
+    monkeypatch.setitem(ca.PRESSED_BY, 8, {})
+    assert ca.end_of_way(8, obs) == button
+
+
+def test_a_box_counts_like_a_ball_and_the_nearest_of_several_is_taken(monkeypatch):
+    obs = seen((400.0, 480.0), (592.0, 480.0))
+    assert ca.end_of_way(30, obs) == (336.0, 544.0)
+    i = 218 + 7 * [d["id"] for d in se.load_sidecar(30)["devices"]].index("box@336,544")
+    obs[i:i + 3] = 4.0, 0.5, 0.0
+    assert ca.end_of_way(30, obs) == pytest.approx((400.0 + 0.5 * ca.MAP_W, 480.0), abs=0.01)
+    assert ca.end_of_way(7, seen((700.0, 200.0), (672.0, 704.0))) == (672.0, 704.0)            # not in the table: the button
+    monkeypatch.setitem(ca.PRESSED_BY, 7, {"pusher@672,704": ("ball@640,224", "ball@1088,96")})
+    assert ca.end_of_way(7, seen((700.0, 200.0), (672.0, 704.0))) == (640.0, 224.0)
+    assert ca.end_of_way(7, seen((1000.0, 100.0), (672.0, 704.0))) == (1088.0, 96.0)
+    for level, shared in ((24, (1152.0, 512.0)), (27, (672.0, 672.0)), (30, (480.0, 416.0))):                         # a character steps on these too
+        assert ca.end_of_way(level, seen((600.0, 200.0), shared)) == shared
+
+
+def test_the_table_of_balls_names_devices_of_training_levels():
+    for level, pairs in ca.PRESSED_BY.items():
+        assert level in cs.TRAIN_LEVELS
+        role = {d["id"]: (d["type"], d["role"]) for d in se.load_sidecar(level)["devices"]}
+        for button, things in pairs.items():
+            assert role[button] == ("pusher", "trigger") and things and all(role[t][0] in ("ball", "box") for t in things)

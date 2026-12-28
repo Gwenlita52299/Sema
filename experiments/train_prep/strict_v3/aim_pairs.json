@@ -530,6 +530,22 @@
   },
   {
    "kind": "mech1",
+   "level": 26,
+   "ego": "fb",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "go_question": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 26,
+   "ego": "wg",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "go_question": 0
+  },
+  {
+   "kind": "mech1",
    "level": 23,
    "ego": "fb",
    "same_observation": 80,
@@ -557,22 +573,6 @@
    "level": 23,
    "ego": "wg",
    "same_observation": 365,
-   "cot_differs": 0,
-   "go_question": 0
-  },
-  {
-   "kind": "mech1",
-   "level": 26,
-   "ego": "fb",
-   "same_observation": 80,
-   "cot_differs": 0,
-   "go_question": 0
-  },
-  {
-   "kind": "mech1",
-   "level": 26,
-   "ego": "wg",
-   "same_observation": 80,
    "cot_differs": 0,
    "go_question": 0
   },
