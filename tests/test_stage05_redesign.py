@@ -1048,7 +1048,7 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         self.assertTrue(l24_ax["mech2"]["trigger_obs_identical"])
         self.assertFalse(l24_ax["mech2"]["spawn_obs_identical"])
         md = s5a.format_audit_markdown(ax)
-        self.assertIn("4-Axiom Audit", md)
+        self.assertIn("Structural assumptions, not measurements", md)
 
         # Deterministic SHA-256 helper
         arr = np.arange(20, dtype=np.float32).reshape(2, 10)
