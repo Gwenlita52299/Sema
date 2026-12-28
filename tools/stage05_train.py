@@ -1012,7 +1012,8 @@ class LevelEnv:
         out: dict[str, Any] = {}
         if conflict is not None:
             flip = {str(g) for g in conflict.flip_groups} if conflict.phase_theta == "B" else set()
-            out["memory"] = [{"on": m["on"], "recv": {g: 1 - v if g in flip else v for g, v in m["recv"].items()}} for m in st["memory"]]
+            out["memory"] = [{"on": m["on"], "recv": {g: 1 - v if g in flip else v for g, v in m["recv"].items()}, "trig": m.get("trig", {})}
+                             for m in st["memory"]]
         return out
 
     async def __aexit__(self, *exc) -> None:

@@ -478,6 +478,25 @@ def _device_xy(dev: dict[str, Any], level: int | None = None) -> tuple[float, fl
     raise ValueError(f"no position for device {dev!r}")
 
 
+def _saw_triggers(memory: dict[str, dict], now: dict[int, dict[int, bool]], recv_now: set[int]) -> None:
+    """What a character learns about a door out of its sight from the triggers it does see: `sawTriggers` in batch_rollout.js.
+
+    A trigger that turned since the character last saw it has turned the door too, whichever way round the door is (Mech II). So the
+    remembered door turns over, but only if the trigger was last seen no earlier than the door: otherwise the door may have been seen
+    after that turn. `now`: the triggers in view, by group and device. `recv_now`: the groups with a door in view.
+    """
+    trig, recv = memory.setdefault("trig", {}), memory["recv"]
+    for g, seen in now.items():
+        known = trig.setdefault(g, {})
+        before = any(known.values()) or any(on for i, on in seen.items() if i not in known)    # a first sight is no change
+        had = bool(known)
+        known.update(seen)
+        if had and before != any(known.values()) and g not in recv_now and g in recv:
+            recv[g] = not recv[g]
+    for g in recv_now & trig.keys():
+        trig[g] = {i: on for i, on in trig[g].items() if i in now.get(g, {})}
+
+
 def _visible_groups_from_mech(
     mech: dict[str, Any],
     own_pos: tuple[float, float],
@@ -489,22 +508,28 @@ def _visible_groups_from_mech(
 
     `memory` (start with `{}`; one per character and episode) keeps every group as this character last saw it. Without it a
     lever pulled a moment ago counts as not pulled as soon as the fog hides it. `observeV2` in the kernel does the same.
+    A door out of sight turns over in the memory when a trigger in sight has turned (`_saw_triggers`).
     """
     if conflict_cfg is None or not conflict_cfg.masks_remote_signals:
         raw_g = mech.get("groups") or {}
         return frozenset(int(g) for g, v in raw_g.items() if int(v) != 0)
     memory = {} if memory is None else memory
     trig, last_trig = {}, memory.setdefault("on", {})
+    now: dict[int, dict[int, bool]] = {}
+    recv_now: set[int] = set()
     recv = memory.setdefault("recv", {})   # a door in view says whether the group is open; its lever does not (Mech II, theta = B)
-    for dev in mech.get("devices") or ():
+    for i, dev in enumerate(mech.get("devices") or ()):
         if dev.get("g") is None:
             continue
         if conflict_cfg.is_device_visible(own_pos, _device_xy(dev, level)):
             on = int(dev.get("state", 0)) != 0
             if not dev.get("trig") and "state" in dev:
                 recv[int(dev["g"])] = on
+                recv_now.add(int(dev["g"]))
             else:
                 trig[int(dev["g"])] = trig.get(int(dev["g"]), False) or on
+                now.setdefault(int(dev["g"]), {})[i] = on
+    _saw_triggers(memory, now, recv_now)
     last_trig.update(trig)
     return frozenset(g for g, on in {**last_trig, **recv}.items() if on)
 

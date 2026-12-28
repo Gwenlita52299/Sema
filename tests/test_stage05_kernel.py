@@ -81,6 +81,44 @@ class Stage05Kernel(unittest.TestCase):
             self.assertTrue((fb[first:] > 0).all())
         self.run_env(4, fn)
 
+    def test_a_lever_pulled_out_of_sight_of_its_platform_is_done(self):
+        """Level 15: Fireboy passes the platforms of group 51 and then pulls their lever, more than 6 tiles away from them. Its
+        waypoint must move on in the step in which the lever turns, as without the mask. (theta = B: test_teacher_v3.py, and below for the kernel.)"""
+        async def fn(env):
+            lever = next(i for i, d in enumerate(env.devices) if d["g"] == 51 and d["trig"])
+            fog = s5.scenario(15, "fog", 0)[1]
+            for cc in (fog, s5.scenario(15, "mech1", 0)[1]):
+                acts = env.ref["actions"][:60]
+                masked, clear = await env.play(None, [{"seed": 0, "actions": acts, "conflict": c.to_js_config()} for c in (cc, s5.lift(cc))],
+                                               comm=False, protocol=None)
+                self.assertTrue(np.array_equal(masked["states"], clear["states"]))
+                turns = [t for t, _f, i, _v in masked["events"] if i == lever]
+                self.assertTrue(turns, "the reference run pulls the lever early")
+                t = turns[0] + 1
+                self.assertGreater(np.hypot(*(masked["states"][t, :2] - (624, 848))), 192)
+                own = lambda ep: ep["obs"][t:t + 4, 0, 374:377]  # noqa: E731
+                np.testing.assert_allclose(own(masked), own(clear), atol=1e-6)
+                self.assertGreater(float(np.abs(clear["obs"][t, 0, 374] - clear["obs"][t - 2, 0, 374])), 0.1)
+        self.run_env(15, fn)
+
+    def test_memory_of_the_kernel_equals_the_python_one(self):
+        """sawTriggers() and teacher_obs._saw_triggers() on the same random sights."""
+        async def fn(env):
+            rng = np.random.default_rng(1)
+            for _ in range(20):
+                sights, py, want = [], {"on": {}, "recv": {}}, []
+                for _ in range(40):
+                    now = {int(g): {int(i): int(rng.integers(2)) for i in rng.permutation(3)[:rng.integers(1, 4)]} for g in rng.permutation(3)[:rng.integers(3)]}
+                    recv = {int(g): int(rng.integers(2)) for g in rng.permutation(3)[:rng.integers(3)]}
+                    sights.append([{str(g): {str(i): on for i, on in d.items()} for g, d in now.items()}, {str(g): v for g, v in recv.items()}])
+                    py["recv"].update(recv)
+                    to._saw_triggers(py, now, set(recv))
+                    want.append({str(g): int(v) for g, v in py["recv"].items()})
+                got = await env.pool.pages[0].evaluate("""sights => { const m = {on: {}, recv: {}}; return sights.map(([now, recv]) => {
+                    Object.assign(m.recv, recv); window.__semaBatchRollout.sawTriggers(m, now, recv); return Object.assign({}, m.recv); }); }""", sights)
+                self.assertEqual(got, want)
+        self.run_env(3, fn)
+
     def test_strict_v3_protocol_mech1_freeze_and_silent_control(self):
         """Level 4 (Mech I, tau=80 on fb): frozen fb cannot emit NEED, can emit proactive HOLD, 0% orphans.
         Level 3 (silent control): strict-v3 commMask is NONE-only and emits 0 messages."""
