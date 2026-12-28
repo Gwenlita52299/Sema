@@ -5,8 +5,8 @@
 #   SEMA_CHROMIUM=/opt/pw-browsers/chromium nohup scripts/stage05_full.sh > checkpoints/stage05_full.log 2>&1 &
 #
 # 1. `view` on all levels, each with its budget B_L calibrated on 64 design-seed games.
-# 2. The four families on the levels where B_L does not depend on the cap "reference + 25" (tools/stage05_budgets.py).
-#    The other levels wait for a decision about that cap; LEVELS="..." names them explicitly afterwards.
+# 2. The four families on all 24 levels. B_L = min(H - 80, P90 + 25), the same formula everywhere. The former cap "reference + 25"
+#    was dropped on 2026-12-28 with the user's approval, after the pilots had been seen and before the test seeds were opened.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export OMP_NUM_THREADS=1
@@ -44,8 +44,6 @@ run() {                                                                         
 
 run --families || { echo "view training failed"; exit 1; }
 $PY tools/stage05_budgets.py --runs $PACKED
-LEVELS=${LEVELS:-$($PY tools/stage05_budgets.py --runs $PACKED --same)}
-echo "families on levels: $LEVELS"
-run --families oracle_comm no_comm_gru oracle_comm_gru no_comm_mlp --levels $LEVELS; RC=$?
+run --families oracle_comm no_comm_gru oracle_comm_gru no_comm_mlp; RC=$?
 echo "training finished with status $RC"
 exit $RC

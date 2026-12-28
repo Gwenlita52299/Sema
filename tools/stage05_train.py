@@ -180,7 +180,12 @@ def horizon(level: int, refs: dict | None = None) -> int:
 def default_active_budget(level: int, delta: int = BUDGET_DELTA, refs: dict | None = None) -> tuple[int, float]:
     """Deterministic fallback `(B_L, T_nom)` from reference length when no calibrated nominal policy exists yet."""
     t_nom = float((refs or json.loads(REFS.read_text()))[str(level)]["steps"])
-    return int(math.ceil(t_nom + delta)), t_nom
+    return min(horizon(level, refs) - MECH1_PAIR_DELAYS[1], int(math.ceil(t_nom + delta))), t_nom
+
+
+def budget_too_short(active_budget: int, t_nom_view: float) -> bool:
+    """B_L < P90 ("时限不足"): the horizon leaves less than the time `view` itself takes. Reported; nothing is changed for it."""
+    return int(active_budget) < float(t_nom_view)
 
 
 def active_budget_win(outcome: str, steps: int, tau: int, budget: int) -> bool:
@@ -1482,18 +1487,16 @@ def compute_calibrated_budget(
     """Compute frozen `(active_budget, t_nom_view, source)` from design-seed nominal wins.
 
     Uses `t_nom_view = ceil(p90(win_steps))` when at least half of design trials win, else `ref_steps`,
-    and sets `active_budget = min(horizon - max_delay, t_nom_view + delta)` (clamped `<= ref_steps + delta`
-    when calibrated from the nominal policy so `B_L` never gives extra slack above the reference run).
+    and sets `active_budget = min(horizon - max_delay, t_nom_view + delta)`. Until 2026-12-28 it was also held at
+    `ref_steps + delta` or less, and at `t_nom_view + 10` or more, even beyond `horizon - max_delay`.
     """
     if len(win_steps) >= max(1, n_trials // 2):
         t_nom_view = float(math.ceil(float(np.percentile(win_steps, 90))))
         source = "nominal_policy"
-        raw_budget = min(int(math.ceil(t_nom_view + int(delta))), int(ref_steps) + int(delta))
     else:
         t_nom_view = float(ref_steps)
         source = "ref_fallback"
-        raw_budget = int(math.ceil(t_nom_view + int(delta)))
-    budget = min(max(int(t_nom_view) + 10, int(horizon_steps) - int(max_delay)), raw_budget)
+    budget = min(int(horizon_steps) - int(max_delay), int(math.ceil(t_nom_view)) + int(delta))
     return int(budget), float(t_nom_view), source
 
 
@@ -1514,7 +1517,6 @@ async def calibrate_active_budget(
     budget, t_nom_view, source = compute_calibrated_budget(
         win_steps, int(env.ref["steps"]), int(env.H), n_trials=len(eps), delta=delta,
     )
-    uncapped = min(max(int(t_nom_view) + 10, int(env.H) - MECH1_PAIR_DELAYS[1]), int(math.ceil(t_nom_view + delta)))
     return {
         "level": env.level,
         "t_nom": round(t_nom_view, 2),
@@ -1523,7 +1525,7 @@ async def calibrate_active_budget(
         "active_budget": int(budget),
         "horizon": int(env.H),
         "ref_steps": int(env.ref["steps"]),
-        "active_budget_uncapped": uncapped,            # without "never above ref_steps + delta"
+        "budget_too_short": budget_too_short(budget, t_nom_view),
         "win_rate_design": round(len(win_steps) / max(1, len(eps)), 3),
         "source": source,
         "seed0": int(seed0),

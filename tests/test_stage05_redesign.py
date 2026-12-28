@@ -301,6 +301,18 @@ class TestMech1BudgetAndCausalDistill(unittest.TestCase):
         self.assertLess(budget, 247 + 25)
 
         # Clamped to H - 80 when t_nom_view + 25 would exceed H - 80
+        self.assertEqual(s5.compute_calibrated_budget([290] * 64, ref_steps=227, horizon_steps=400, n_trials=64)[0], 315)  # not 227 + 25
+        # L1: P90 = 276 leaves min(350 - 80, 301) = 270, the same for tau = 0 and tau = 80, and is marked
+        b1, t1, _ = s5.compute_calibrated_budget([276] * 64, ref_steps=227, horizon_steps=350, n_trials=64)
+        self.assertEqual((b1, s5.budget_too_short(b1, t1)), (270, True))
+        self.assertFalse(s5.budget_too_short(135, 110.0))
+        self.assertEqual(s5.compute_calibrated_budget([200], ref_steps=227, horizon_steps=350, n_trials=64), (252, 227.0, "ref_fallback"))
+        for h in (300, 350, 500):
+            for t in range(100, h + 1, 7):
+                for wins in ([t] * 64, [t]):
+                    self.assertLessEqual(s5.compute_calibrated_budget(wins, ref_steps=t, horizon_steps=h, n_trials=64)[0], h - 80)
+        for lv in dp.TRAIN_LEVELS:
+            self.assertLessEqual(s5.default_active_budget(lv)[0], s5.horizon(lv) - 80)
         b_clamp, t_c, _ = s5.compute_calibrated_budget([210] * 10, ref_steps=250, horizon_steps=300, n_trials=10)
         self.assertEqual(t_c, 210.0)
         self.assertEqual(b_clamp, 220)  # min(300 - 80, 210 + 25) = 220
@@ -841,6 +853,10 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         self.assertEqual(rep["rows"][0]["mech1"]["oracle_family"], "oracle_comm_gru")
         self.assertEqual(rep["summary"]["mech1 | structural_conflict"]["levels"], 16)      # all candidates stay in the report
         self.assertIn("INSUFFICIENT_SCENARIOS", s5b.markdown(rep))
+        self.assertNotIn("m1,m2,时限不足", s5b.markdown(rep))
+        tight = [dict(L, t_nom=L["active_budget"] + 1.0) for L in levels]
+        self.assertTrue(s5b.summarise(tight)["rows"][0]["budget_too_short"])
+        self.assertIn("m1,m2,时限不足", s5b.markdown(s5b.summarise(tight)))
         # a mean of 25 points carried by a few levels does not pass
         for L in levels:
             if L["level"] in m1[:4]:
@@ -860,7 +876,13 @@ class TestStage05BenchAndAudit(unittest.TestCase):
             self.assertFalse(r["in_set"])
             self.assertEqual(len(r["why_not"]), 1)
         # nothing about a family with a channel can be passed to the rule
-        self.assertEqual(list(inspect.signature(cset.choose_level).parameters), ["view", "no_comm_mlp", "no_comm_gru"])
+        self.assertEqual(list(inspect.signature(cset.choose_level).parameters), ["view", "no_comm_mlp", "no_comm_gru", "budget_too_short"])
+        late = [cset.choose_level((0.95, 0.2), (0.1, 0.1), (0.1, 0.1), short) for short in (True, False)]
+        self.assertEqual([r["in_set"] for r in late], [False, False])
+        self.assertIn("时限不足", late[0]["why_not"][0])
+        self.assertNotIn("未解出", late[0]["why_not"][0])
+        self.assertIn("未解出", late[1]["why_not"][0])
+        self.assertTrue(cset.choose_level((0.95, 0.92), (0.5, 0.6), (0.7, 0.7), True)["in_set"])      # marked, not taken out
         rows = [{"tau": t, "theta": h, "win": True, "active_win": t == 0} for t, h in ((0, "A"), (80, "B"))]
         self.assertEqual(cset.branch_wins(rows, "mech1"), (1.0, 0.0))
         self.assertEqual(cset.branch_wins(rows, "mech2"), (1.0, 1.0))
@@ -887,7 +909,7 @@ class TestStage05BenchAndAudit(unittest.TestCase):
                   for m in cset.CANDIDATES}
         d = {"rule": cset.RULE, "view_min": 0.9, "no_comm_max": 0.7, "min_levels": 6, "seed0": cset.SET_SEED0, "pairs": cset.SET_PAIRS,
              "complete": True, "chosen": {m: [int(lv) for lv, r in levels[m].items() if r["in_set"]] for m in levels}, "levels": levels,
-             "channel_family": {m: {lv: {"family": "oracle_comm", "wins": {"oracle_comm": 0.9, "oracle_comm_gru": 0.8}} for lv in levels[m]}
+             "budgets": {lv: {"b_l": 200, "p90": 175.0} for lv in levels["mech1"]}, "channel_family": {m: {lv: {"family": "oracle_comm", "wins": {"oracle_comm": 0.9, "oracle_comm_gru": 0.8}} for lv in levels[m]}
                                 for m in levels}, "weights_sha256": sums}
         f = root / "conflict_set.json"
         f.write_text(json.dumps(d))
@@ -934,6 +956,7 @@ class TestStage05BenchAndAudit(unittest.TestCase):
             broken(lambda d: d["chosen"]["mech2"].append(9), "the list of mech2")
             broken(lambda d: d["levels"]["mech1"][lv].update(in_set=False), "does not follow from its win rates")
             broken(lambda d: d["levels"]["mech1"][lv].update(view=[0.5, 1.0]), "does not follow from its win rates")
+            broken(lambda d: d["budgets"][lv].update(b_l=170), "does not follow from its win rates")
             broken(lambda d: d["levels"]["mech1"].pop(lv), "exactly the candidate levels")
             broken(lambda d: d["channel_family"]["mech1"][lv].update(family="oracle_comm_gru"), "another family")
             broken(lambda d: d.update(no_comm_max=0.8), "thresholds")

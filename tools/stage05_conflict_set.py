@@ -48,17 +48,23 @@ def branch_wins(rows: list[dict[str, Any]], mech: str) -> tuple[float, float]:
     return tuple(float(np.mean([w for w, f in zip(won, first) if f is side])) for side in (True, False))
 
 
-def choose_level(view: tuple[float, float], no_comm_mlp: tuple[float, float], no_comm_gru: tuple[float, float]) -> dict[str, Any]:
-    """The rule for one level and mechanism, from the branch win rates of `view` and the two families without a channel."""
+def choose_level(view: tuple[float, float], no_comm_mlp: tuple[float, float], no_comm_gru: tuple[float, float],
+                 budget_too_short: bool = False) -> dict[str, Any]:
+    """The rule for one level and mechanism, from the branch win rates of `view` and the two families without a channel.
+
+    `budget_too_short` (mech1 with B_L < P90) changes only the words of the reason, not the choice.
+    """
     totals = {"no_comm_gru": float(np.mean(no_comm_gru)), "no_comm_mlp": float(np.mean(no_comm_mlp))}
     strong = max(totals, key=totals.get)                                     # a tie goes to the family with memory
     reasons = []
     if min(view) < VIEW_MIN:
-        reasons.append(f"view does not solve both branches ({view[0]:.3f} / {view[1]:.3f} < {VIEW_MIN})")
+        what = "时限不足 (B_L < P90): view does not win in time" if budget_too_short else "未解出: view does not solve both branches"
+        reasons.append(f"{what} ({view[0]:.3f} / {view[1]:.3f} < {VIEW_MIN})")
     if totals[strong] > NO_COMM_MAX:
         reasons.append(f"{strong} manages without a channel ({totals[strong]:.3f} > {NO_COMM_MAX})")
     return {"view": list(view), "no_comm": totals,
-            "branches": {"no_comm_mlp": list(no_comm_mlp), "no_comm_gru": list(no_comm_gru)}, "strong_no_comm": strong, "in_set": not reasons, "why_not": reasons}
+            "branches": {"no_comm_mlp": list(no_comm_mlp), "no_comm_gru": list(no_comm_gru)}, "strong_no_comm": strong, "in_set": not reasons,
+            "budget_too_short": bool(budget_too_short), "why_not": reasons}
 
 
 def choose_channel_family(totals: dict[str, float]) -> str:
@@ -74,22 +80,26 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-async def play(env: s5.LevelEnv, teachers: Path, family: str, mech: str, pairs: int, budget: int, t_nom: float) -> tuple[float, float]:
+async def play(env: s5.LevelEnv, teachers: Path, family: str, mech: str, pairs: int, budget: int, t_nom: float) -> tuple[tuple, tuple]:
+    """Branch win rates by the metric of the mechanism, and within the fixed horizon."""
     pol = tt.TeacherPolicy.from_checkpoint(weights_file(teachers, family, env.level), device="cpu")
     comm = family in s5.COMM
     res = await s5.evaluate(env, pol.actor, comm, {mech: 2 * pairs}, SET_SEED0, float(pol.metadata.get("temperature", 0.0)),
                             protocol=s5.PROTOCOL_STRICT if comm else None, active_budget=budget, t_nom=t_nom, clear=family == s5.VIEW)
-    return branch_wins(res[mech], mech)
+    return branch_wins(res[mech], mech), branch_wins([dict(r, active_win=r["win"]) for r in res[mech]], mech)
 
 
-async def run_level(level: int, teachers: Path, pairs: int, families: tuple[str, ...]) -> dict[str, dict[str, tuple[float, float]]]:
+async def run_level(level: int, teachers: Path, pairs: int, families: tuple[str, ...]) -> dict[str, dict[str, Any]]:
     cs.assert_not_holdout(level)
     budget, t_nom = sb._load_frozen_budget(level, teachers)
     out: dict[str, dict] = {}
     async with s5.LevelEnv(level, points=1) as env:
         for mech in ("mech1", "mech2"):
             if CANDIDATES[mech](level):
-                out[mech] = {f: await play(env, teachers, f, mech, pairs, budget, t_nom) for f in families}
+                res = {f: await play(env, teachers, f, mech, pairs, budget, t_nom) for f in families}
+                out[mech] = {f: r[0] for f, r in res.items()}
+                out[mech]["fixed_h"] = {f: list(r[1]) for f, r in res.items()}
+                out[mech]["budget"] = {"b_l": budget, "p90": t_nom, "horizon": env.H, "budget_too_short": s5.budget_too_short(budget, t_nom)}
     return out
 
 
@@ -117,7 +127,9 @@ def check_frozen(path: Path, teachers: Path, root: Path = s5.ROOT) -> dict[str, 
         if sorted(int(lv) for lv in d["levels"][m]) != sorted(candidates(m)) or set(d["channel_family"][m]) != set(d["levels"][m]):
             raise RuntimeError(f"{rel}: {m} does not cover exactly the candidate levels")
         for lv, r in d["levels"][m].items():
-            if choose_level(tuple(r["view"]), tuple(r["branches"]["no_comm_mlp"]), tuple(r["branches"]["no_comm_gru"])) != r:
+            b = d["budgets"].get(lv, {})
+            short = m == "mech1" and s5.budget_too_short(b["b_l"], b["p90"])
+            if choose_level(tuple(r["view"]), tuple(r["branches"]["no_comm_mlp"]), tuple(r["branches"]["no_comm_gru"]), short) != r:
                 raise RuntimeError(f"{rel}: level {lv}, {m} does not follow from its win rates")
             if choose_channel_family(d["channel_family"][m][lv]["wins"]) != d["channel_family"][m][lv]["family"]:
                 raise RuntimeError(f"{rel}: level {lv}, {m} names another family for the channel than its win rates")
@@ -150,7 +162,8 @@ def main() -> int:
         ap.error(f"{a.out} is frozen already")
 
     blind = asyncio.run(run_all(a.levels, a.teachers, a.pairs, a.jobs, (s5.VIEW, "no_comm_mlp", "no_comm_gru")))
-    levels = {m: {str(lv): choose_level(r[m]["view"], r[m]["no_comm_mlp"], r[m]["no_comm_gru"]) for lv, r in blind.items() if m in r}
+    levels = {m: {str(lv): choose_level(r[m]["view"], r[m]["no_comm_mlp"], r[m]["no_comm_gru"],
+                                         m == "mech1" and r[m]["budget"]["budget_too_short"]) for lv, r in blind.items() if m in r}
               for m in CANDIDATES}
     heard = asyncio.run(run_all(a.levels, a.teachers, a.pairs, a.jobs, s5.COMM))     # only now, for the representative
     channel = {m: {str(lv): {"family": choose_channel_family(t), "wins": t} for lv, r in heard.items() if m in r
@@ -160,6 +173,8 @@ def main() -> int:
     a.out.write_text(json.dumps({
         "rule": RULE, "view_min": VIEW_MIN, "no_comm_max": NO_COMM_MAX, "min_levels": MIN_LEVELS, "seed0": SET_SEED0, "pairs": a.pairs,
         "complete": set(a.levels) == set(dp.TRAIN_LEVELS) and a.pairs == SET_PAIRS, "chosen": chosen, "levels": levels,
+        "budgets": {str(lv): r["mech1"]["budget"] for lv, r in blind.items() if "mech1" in r},
+        "mech1_fixed_h": {str(lv): r["mech1"]["fixed_h"] for lv, r in blind.items() if "mech1" in r},
         "channel_family": channel, "weights_sha256": {str(p.relative_to(a.teachers)): sha256(p) for p in need},
     }, indent=1) + "\n")
     print(json.dumps(chosen))

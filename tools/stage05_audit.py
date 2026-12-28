@@ -84,7 +84,7 @@ def audit_level_structure(level: int, fog_radius_tiles: int = cs.MECH2_FOG_RADIU
         "groups": group_info,
         "ref_steps": ref_steps,
         "horizon": s5.horizon(level, refs),
-        "default_active_budget": int(math.ceil(ref_steps + s5.BUDGET_DELTA)),
+        "default_active_budget": s5.default_active_budget(level, refs=refs)[0],
     }
 
 

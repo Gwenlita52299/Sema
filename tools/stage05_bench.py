@@ -442,6 +442,7 @@ def summarise(
             "strong_no_comm": nc,
             "oracle": orc,
         }
+        row["budget_too_short"] = m1_struct and s5.budget_too_short(row["active_budget"], row["t_nom"])      # 时限不足
         for m in MECHS:
             # Fixed per mechanism beforehand on seeds of their own, where there is a frozen set; else the model selection's choice
             frozen = (conflict_set or {}).get("levels", {}).get(m, {}).get(str(lv))
@@ -664,10 +665,10 @@ def markdown(rep: dict[str, Any]) -> str:
         "",
         "## Per-Level Breakdown",
         "",
-        "Format: `oracle_mlp / oracle_gru / no_comm_mlp / no_comm_gru / cut` (`*` = chosen on selection seeds).",
+        "Format: `oracle_mlp / oracle_gru / no_comm_mlp / no_comm_gru / cut` (`*` = chosen on selection seeds). `时限不足`: B_L < P90 of `view`.",
         "",
-        "| level | tags | B_L | nominal | mech1 (active) | mech2 | ΔJ mech1 | ΔJ mech2 | msgs (m1/m2) |",
-        "|--:|---|--:|---|---|---|--:|--:|--:|",
+        "| level | tags | B_L | nominal | mech1 (active) | mech2 | ΔJ mech1 | ΔJ mech1, fixed H | ΔJ mech2 | msgs (m1/m2) |",
+        "|--:|---|--:|---|---|---|--:|--:|--:|--:|",
     ]
     for r in rep["rows"]:
         tags = []
@@ -676,6 +677,8 @@ def markdown(rep: dict[str, Any]) -> str:
         else:
             tags.append("m1" if r["mech1_structural"] else "latch")
             tags.append("m2" if r["mech2_structural"] else "no-fog")
+        if r["budget_too_short"]:
+            tags.append("时限不足")
         cell = lambda m: " / ".join(  # noqa: E731
             [
                 f"{r[m][f]:.2f}{'*' if f in (r[m]['oracle_family'], r[m]['strong_family']) else ''}"
@@ -686,7 +689,7 @@ def markdown(rep: dict[str, Any]) -> str:
         )
         o.append(
             f"| {r['level']} | {','.join(tags)} | {r['active_budget']} | {cell('none')} | {cell('mech1')} | {cell('mech2')} | "
-            f"{r['mech1']['delta']:+.2f} | {r['mech2']['delta']:+.2f} | {r['mech1']['msgs']:.1f}/{r['mech2']['msgs']:.1f} |"
+            f"{r['mech1']['delta']:+.2f} | {r['mech1']['raw_delta']:+.2f} | {r['mech2']['delta']:+.2f} | {r['mech1']['msgs']:.1f}/{r['mech2']['msgs']:.1f} |"
         )
     return "\n".join(o) + "\n"
 
