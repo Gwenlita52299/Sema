@@ -1,0 +1,370 @@
+{
+ "best": 0.9765625,
+ "selection_win": {
+  "none": 1.0,
+  "mech1": 1.0,
+  "open": 1.0,
+  "open_A": 1.0,
+  "open_B": 1.0
+ },
+ "max_steps": 500000,
+ "seed": 0,
+ "active_budget": 195,
+ "t_nom": 170.0,
+ "t_nom_view": 170.0,
+ "budget_delta": 25,
+ "protocol": null,
+ "grad_steps": {
+  "distill": 0,
+  "ppo": 6003
+ },
+ "history": [
+  {
+   "level": 7,
+   "family": "view",
+   "steps": 100450,
+   "min": 1.9,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "open": 1.0,
+    "open_A": 1.0,
+    "open_B": 1.0
+   },
+   "temp": 0.5,
+   "first": 0.98,
+   "pace": 0.06,
+   "ok": 0.0,
+   "b_snaps": 24,
+   "alpha_listen": 0.0,
+   "alpha_sig": 0.0,
+   "eff_msg_cost": 0.0,
+   "ent": 0.666,
+   "ent_c": 0.0,
+   "vloss": 0.001,
+   "kl": 0.0106,
+   "coma_dv": 0.0,
+   "listen_kl": 0.0,
+   "sig_l1": 0.0,
+   "sec": {
+    "play": 56,
+    "reward": 8,
+    "learn": 19
+   }
+  },
+  {
+   "level": 7,
+   "family": "view",
+   "steps": 201566,
+   "min": 3.5,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "open": 1.0,
+    "open_A": 1.0,
+    "open_B": 1.0
+   },
+   "temp": 0.5,
+   "first": 0.95,
+   "pace": 0.08,
+   "ok": 0.0,
+   "b_snaps": 24,
+   "alpha_listen": 0.0,
+   "alpha_sig": 0.0,
+   "eff_msg_cost": 0.0,
+   "ent": 0.586,
+   "ent_c": 0.0,
+   "vloss": 0.022,
+   "kl": 0.0122,
+   "coma_dv": 0.0,
+   "listen_kl": 0.0,
+   "sig_l1": 0.0,
+   "sec": {
+    "play": 110,
+    "reward": 13,
+    "learn": 42
+   }
+  },
+  {
+   "level": 7,
+   "family": "view",
+   "steps": 300213,
+   "min": 5.1,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "open": 1.0,
+    "open_A": 1.0,
+    "open_B": 1.0
+   },
+   "temp": 0.5,
+   "first": 0.93,
+   "pace": 0.11,
+   "ok": 0.0,
+   "b_snaps": 24,
+   "alpha_listen": 0.0,
+   "alpha_sig": 0.0,
+   "eff_msg_cost": 0.0,
+   "ent": 0.721,
+   "ent_c": 0.0,
+   "vloss": 0.032,
+   "kl": 0.0131,
+   "coma_dv": 0.0,
+   "listen_kl": 0.0,
+   "sig_l1": 0.0,
+   "sec": {
+    "play": 164,
+    "reward": 18,
+    "learn": 68
+   }
+  },
+  {
+   "level": 7,
+   "family": "view",
+   "steps": 401002,
+   "min": 6.7,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "open": 1.0,
+    "open_A": 1.0,
+    "open_B": 1.0
+   },
+   "temp": 0.5,
+   "first": 0.97,
+   "pace": 0.13,
+   "ok": 0.0,
+   "b_snaps": 24,
+   "alpha_listen": 0.0,
+   "alpha_sig": 0.0,
+   "eff_msg_cost": 0.0,
+   "ent": 0.542,
+   "ent_c": 0.0,
+   "vloss": 0.014,
+   "kl": 0.0109,
+   "coma_dv": 0.0,
+   "listen_kl": 0.0,
+   "sig_l1": 0.0,
+   "sec": {
+    "play": 220,
+    "reward": 23,
+    "learn": 95
+   }
+  }
+ ],
+ "selection_rule": "view-weakest-branch-v1",
+ "chosen": {
+  "steps": 100450,
+  "temp": 0.5,
+  "win": {
+   "none": 1.0,
+   "mech1": 1.0,
+   "open": 1.0,
+   "open_A": 1.0,
+   "open_B": 1.0
+  },
+  "screen": 1.0,
+  "confirm": {
+   "none": 0.9921875,
+   "mech1_0": 0.9765625,
+   "mech1_80": 0.9765625,
+   "open_A": 0.9921875,
+   "open_B": 1.0
+  }
+ },
+ "candidates": [
+  {
+   "steps": 100450,
+   "temp": 0.0,
+   "win": {
+    "none": 0.8125,
+    "mech1": 0.6875,
+    "open": 0.7916666666666666,
+    "open_A": 0.8333333333333334,
+    "open_B": 0.75
+   },
+   "screen": 0.7658333333333334
+  },
+  {
+   "steps": 100450,
+   "temp": 0.5,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "open": 1.0,
+    "open_A": 1.0,
+    "open_B": 1.0
+   },
+   "screen": 1.0,
+   "confirm": {
+    "none": 0.9921875,
+    "mech1_0": 0.9765625,
+    "mech1_80": 0.9765625,
+    "open_A": 0.9921875,
+    "open_B": 1.0
+   }
+  },
+  {
+   "steps": 100450,
+   "temp": 1.0,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "open": 1.0,
+    "open_A": 1.0,
+    "open_B": 1.0
+   },
+   "screen": 1.0
+  },
+  {
+   "steps": 201566,
+   "temp": 0.0,
+   "win": {
+    "none": 1.0,
+    "mech1": 0.875,
+    "open": 1.0,
+    "open_A": 1.0,
+    "open_B": 1.0
+   },
+   "screen": 0.98125
+  },
+  {
+   "steps": 201566,
+   "temp": 0.5,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "open": 1.0,
+    "open_A": 1.0,
+    "open_B": 1.0
+   },
+   "screen": 1.0,
+   "confirm": {
+    "none": 1.0,
+    "mech1_0": 0.984375,
+    "mech1_80": 0.9453125,
+    "open_A": 1.0,
+    "open_B": 1.0
+   }
+  },
+  {
+   "steps": 201566,
+   "temp": 1.0,
+   "win": {
+    "none": 0.9375,
+    "mech1": 0.875,
+    "open": 0.9583333333333334,
+    "open_A": 0.9166666666666666,
+    "open_B": 1.0
+   },
+   "screen": 0.9385416666666666
+  },
+  {
+   "steps": 300213,
+   "temp": 0.0,
+   "win": {
+    "none": 0.9375,
+    "mech1": 0.9375,
+    "open": 0.9583333333333334,
+    "open_A": 0.9166666666666666,
+    "open_B": 1.0
+   },
+   "screen": 0.9479166666666666
+  },
+  {
+   "steps": 300213,
+   "temp": 0.5,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "open": 1.0,
+    "open_A": 1.0,
+    "open_B": 1.0
+   },
+   "screen": 1.0,
+   "confirm": {
+    "none": 0.9921875,
+    "mech1_0": 0.96875,
+    "mech1_80": 0.96875,
+    "open_A": 0.9921875,
+    "open_B": 0.9921875
+   }
+  },
+  {
+   "steps": 300213,
+   "temp": 1.0,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "open": 1.0,
+    "open_A": 1.0,
+    "open_B": 1.0
+   },
+   "screen": 1.0,
+   "confirm": {
+    "none": 0.9609375,
+    "mech1_0": 0.921875,
+    "mech1_80": 0.96875,
+    "open_A": 0.9609375,
+    "open_B": 0.9921875
+   }
+  },
+  {
+   "steps": 401002,
+   "temp": 0.0,
+   "win": {
+    "none": 0.9375,
+    "mech1": 0.9375,
+    "open": 0.9583333333333334,
+    "open_A": 0.9166666666666666,
+    "open_B": 1.0
+   },
+   "screen": 0.9479166666666666
+  },
+  {
+   "steps": 401002,
+   "temp": 0.5,
+   "win": {
+    "none": 1.0,
+    "mech1": 1.0,
+    "open": 1.0,
+    "open_A": 1.0,
+    "open_B": 1.0
+   },
+   "screen": 1.0,
+   "confirm": {
+    "none": 0.9921875,
+    "mech1_0": 0.96875,
+    "mech1_80": 0.9453125,
+    "open_A": 0.9921875,
+    "open_B": 1.0
+   }
+  },
+  {
+   "steps": 401002,
+   "temp": 1.0,
+   "win": {
+    "none": 1.0,
+    "mech1": 0.9375,
+    "open": 1.0,
+    "open_A": 1.0,
+    "open_B": 1.0
+   },
+   "screen": 0.990625
+  }
+ ],
+ "budget_calibration": {
+  "level": 7,
+  "t_nom": 170.0,
+  "t_nom_view": 170.0,
+  "budget_delta": 25,
+  "active_budget": 195,
+  "horizon": 450,
+  "ref_steps": 281,
+  "budget_too_short": false,
+  "win_rate_design": 1.0,
+  "source": "nominal_policy",
+  "seed0": 3000000,
+  "n": 64
+ }
+}
