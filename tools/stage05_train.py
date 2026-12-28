@@ -68,8 +68,10 @@ PROTOCOL_STRICT = "strict-v3"
 # Balanced scenario mixes:
 # - Families train on matched pairs of Mech I (tau=0, tau=80), matched pairs of Mech II (theta=A, theta=B), and nominal.
 MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))
-# - View trains with exact 50% theta=A (20% none + 15% mech1 + 15% open_A) / 50% theta=B (50% open_B).
-VIEW_MIX = (("none", 0.20), ("mech1", 0.15), ("open_A", 0.15), ("open_B", 0.50))
+# - View: 50% theta=A (15% none, 30% mech1, 5% open_A; without masks open_A is the very same game as none) / 50% open_B.
+VIEW_MIX = (("none", 0.15), ("mech1", 0.30), ("open_A", 0.05), ("open_B", 0.50))
+VIEW_PAUSE, VIEW_PAUSE_AT_START = 0.70, 0.50              # share of its delayed games with a practice pause; of these, from step 0
+VIEW_SEEDS = (0, 1, 2)                                    # on every level; the best by pick_view() is used, all are reported
 VIEW_DELAYS = (20, 40, 60, 80)
 
 TEMPERATURES = (0.0, 0.5, 1.0)
@@ -1106,7 +1108,7 @@ def stall_steps(cc: cs.ConflictConfig | None) -> int:
     return 80 + (max(cc.private_delay_fb, cc.private_delay_wg) if cc is not None else 0)
 
 
-def pause_for_partner(ep: dict, cc: cs.ConflictConfig, sync: list, rng: np.random.Generator) -> None:
+def pause_for_partner(ep: dict, cc: cs.ConflictConfig, sync: list, rng: np.random.Generator, at_start: float = 0.0) -> None:
     """Training only: the character that is not held back stands still for a while before one of the first events that need both.
     This is how waiting is found where one early move cannot be undone (L4: the ball lifts the pulley once)."""
     lags = cc.private_delay_fb, cc.private_delay_wg
@@ -1114,6 +1116,8 @@ def pause_for_partner(ep: dict, cc: cs.ConflictConfig, sync: list, rng: np.rando
         who = int(lags[0] > lags[1])
         at_t = sync[min(int(rng.geometric(0.6)), len(sync)) - 1][0]
         ep["pause"] = [who, max(0, at_t - int(rng.integers(0, 25))), max(lags) + int(rng.integers(5, 30))]
+        if at_start and rng.random() < at_start:
+            ep["pause"][1] = 0
 
 
 def paired_scenario(
@@ -1989,8 +1993,8 @@ async def train(
                             cc = lift(cc)
                             e["conflict"] = cc.to_js_config()
                         e.update(seed=s, stall=stall_steps(cc))
-                        if family == VIEW and env.shape.sync and rng.random() < 0.35:       # as in the four families
-                            pause_for_partner(e, cc, env.shape.sync, rng)
+                        if family == VIEW and env.shape.sync and rng.random() < VIEW_PAUSE:
+                            pause_for_partner(e, cc, env.shape.sync, rng, VIEW_PAUSE_AT_START)
                         if family == VIEW and cc.phase_theta == "B" and b_win_ema < 0.05 and rng.random() < 0.5:
                             e["explore"] = [80, 0.2]
                         elif not tune and first < 0.05 and rng.random() < 0.5:
@@ -2311,6 +2315,32 @@ async def train_view(level: int, family: str, out: Path, *, target: float = 0.93
     return await train(level, family, out, direct=True, target=target, **kw)
 
 
+async def train_view_seeds(level: int, family: str, out: Path, *, seed: int = 0, **kw) -> dict:
+    """`view` with each of VIEW_SEEDS, then the one whose weakest branch is best, on the same confirmation games.
+
+    `view` is a teacher and a measure of solvability, not a side of the comparison; each family has one seed. The runs are kept
+    under view_seeds/, a finished one is not repeated, and the record of the chosen one lists the results of all.
+    """
+    del seed
+    runs, name = [], f"level_{level:02d}"
+    for s in VIEW_SEEDS:
+        done = out / "view_seeds" / f"s{s}" / family / f"{name}.done"
+        res = json.loads(done.read_text()) if done.exists() else await train_view(level, family, done.parents[1], seed=s, **kw)
+        done.write_text(json.dumps(res))
+        d = json.loads(done.with_suffix(".json").read_text())
+        runs.append({"seed": s, **d["chosen"], "budget_calibration": d["budget_calibration"], "candidates": d["candidates"], "result": res})
+    best = pick_view(runs)
+    src, dst = out / "view_seeds" / f"s{best['seed']}" / family, out / family
+    dst.mkdir(parents=True, exist_ok=True)
+    for ext in (".pt", ".raw.pt", ".last.pt", ".episodes.json.gz", ".json"):
+        shutil.copy(src / f"{name}{ext}", dst / f"{name}{ext}")
+    d = json.loads((dst / f"{name}.json").read_text())
+    d.update(chosen_seed=best["seed"], seeds=[{k: v for k, v in r.items() if k != "result"} for r in runs])
+    (dst / f"{name}.json").write_text(json.dumps(d, indent=1))
+    kw["log"](json.dumps({"level": level, "family": family, "chosen_seed": best["seed"], "confirm": {r["seed"]: r["confirm"] for r in runs}}))
+    return best["result"]
+
+
 def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
     raw = lambda j: args.out / j[1] / f"level_{j[0]:02d}.raw.pt"  # noqa: E731
     done = lambda j: (args.out / j[1] / f"level_{j[0]:02d}.done").exists()  # noqa: E731
@@ -2388,7 +2418,7 @@ def main() -> int:
             a,
         )
     budget = {SKILL: a.steps, VIEW: a.view_steps}.get(a.family, a.tune_steps)
-    res = asyncio.run((train_view if a.family == VIEW else train)(
+    res = asyncio.run((train_view_seeds if a.family == VIEW else train)(
         a.level,
         a.family,
         a.out,

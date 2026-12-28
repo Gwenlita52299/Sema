@@ -103,3 +103,11 @@ training pause         win 0.29 return fb 6.08 wg 6.22 | wg over the first 80 st
 pause from 0 for 85    win 0.94 return fb 15.17 wg 15.11 | wg over the first 80 steps 0.17 | lost games: wg 6.48, won: wg 15.69 | mean logp of wg's first 60 actions -1.5
 pause from 0 for 109   win 0.96 return fb 15.15 wg 15.08 | wg over the first 80 steps 0.17 | lost games: wg 4.13, won: wg 15.56 | mean logp of wg's first 60 actions -1.5
 ```
+
+## open_A 与无干扰局等价
+
+view 去掉遮罩后，24 关的 open_A 与 none 逐位相同（每关 8 对局：动作、状态、观测、奖励；同一权重与种子）。所以 view 的训练配比按 none 0.15、mech1 0.30、open_A 0.05、open_B 0.50 调整，open_B 份额不变。
+
+## open_B 失败的次数
+
+被选中的无遮罩 view 里，open_B ≤ 0.08 的有 trial2_stopped、two_s0、dly_s0、wait_s1，共 4 / 10。其中 trial2_stopped 与 two_s0 是同一段训练（同代码路径、同种子 0），只是选中的检查点不同；按独立训练计是 3 / 9。修复前是 0 / 3。

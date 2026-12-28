@@ -1040,6 +1040,35 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         s5.pause_for_partner(ep, c0, [(18, None, 5, True, None)], np.random.default_rng(0))
         self.assertEqual(ep, {})
 
+    def test_view_takes_the_best_of_its_seeds_and_lists_all(self):
+        self.assertAlmostEqual(sum(p for _, p in s5.VIEW_MIX), 1.0)
+        weakest, trained = {0: 0.05, 1: 0.7, 2: 0.6}, []
+
+        async def fake(level, family, out, *, seed, **kw):
+            trained.append(seed)
+            f = out / family / f"level_{level:02d}"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            for ext in (".pt", ".raw.pt", ".last.pt", ".episodes.json.gz"):
+                Path(str(f) + ext).write_text(f"weights {seed}")
+            chosen = {"steps": 5, "temp": 0.0, "win": {}, "confirm": {"none": 0.99, "open_B": weakest[seed]}}
+            Path(str(f) + ".json").write_text(json.dumps({"chosen": chosen, "budget_calibration": {}, "candidates": []}))
+            return {"seed": seed}
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(s5, "train_view", fake):
+            run = lambda: asyncio.run(s5.train_view_seeds(1, "view", Path(tmp), log=lambda *_: None))  # noqa: E731
+            self.assertEqual(run(), {"seed": 1})
+            self.assertEqual((Path(tmp) / "view" / "level_01.raw.pt").read_text(), "weights 1")
+            d = json.loads((Path(tmp) / "view" / "level_01.json").read_text())
+            self.assertEqual((d["chosen_seed"], [r["confirm"]["open_B"] for r in d["seeds"]]), (1, [0.05, 0.7, 0.6]))
+            self.assertEqual(run(), {"seed": 1})
+            self.assertEqual(trained, [0, 1, 2])           # finished seeds are not trained again
+        ep, (_, c80) = {}, s5.paired_scenario(4, "mech1", 0, delayed_role="fb")
+        starts = []
+        for k in range(200):
+            s5.pause_for_partner(ep, c80[1] if isinstance(c80, tuple) else c80, [(74, 5, None, True, 1)], np.random.default_rng(k), 0.5)
+            starts.append(ep["pause"][1] == 0)
+        self.assertAlmostEqual(np.mean(starts), 0.5, delta=0.12)
+
     def test_waiting_is_not_cut_in_the_games_of_both_training_paths(self):
         """The games that distillation and RL really ask for, replayed in the kernel with the free character standing still."""
         class Caught(Exception):
