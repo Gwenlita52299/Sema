@@ -48,6 +48,7 @@ if str(TOOLS_DIR) not in sys.path:
 import ccg10  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
+import door_state as ds  # noqa: E402
 import gen_teacher_data as gtd  # noqa: E402
 import mech_validator as mv  # noqa: E402
 import prompt_contract as pc  # noqa: E402
@@ -353,8 +354,7 @@ class FailureDetector:
 def cleared_nodes(level: int, step_rec: dict[str, Any], prev: frozenset[str],
                   start_devices: dict[str, dict[str, Any]] | None) -> frozenset[str]:
     """DAG nodes completed up to this step, as in Stage 0.5: once completed, a node stays completed."""
-    mech = step_rec.get("mechanisms") or {}
-    return dp.DAGState.from_mechanisms(level, mech, prev_cleared=prev, start_devices=start_devices).cleared_nodes
+    return ds.dag_state(level, step_rec, prev_cleared=prev, start_devices=start_devices).cleared_nodes
 
 
 def device_states(step_rec: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -411,7 +411,7 @@ def distance_gain(level: int, role: str, start_rec: dict[str, Any], cleared: fro
     stood = [mv._char_pos(r, role) for r in steps if _grounded(r, role)]
     if pos0 is None or not stood:
         return None
-    state = dp.DAGState.from_mechanisms(level, mech, prev_cleared=cleared)
+    state = ds.dag_state(level, start_rec, prev_cleared=cleared)
     goal = dp.get_dag_pbrs(level).role_subgoal(role, state).target_xy
     starts = [pos0] if _grounded(start_rec, role) else [pos0, stood[0]]
     for opened in (state.groups_on | state.groups_open, None):   # both ends on the same graph

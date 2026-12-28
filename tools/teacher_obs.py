@@ -746,6 +746,9 @@ def build_critic_state(
       - `46..53` (8):  Joint DAG progress `(cleared_frac, d_fb/40, d_wg/40, phi/10, fb_at_exit, wg_at_exit, frontier_frac, time_left)`
       - `54..63` (10): Joint TaskQueue & conflict private state `(open/4, fb_hold, wg_hold, fb_ack, wg_ack, fb_ready, wg_ready, tau_fb/60, tau_wg/60, phase_B)`
     """
+    import door_state as ds
+    import mech_validator as mv
+
     s = np.zeros(CRITIC_STATE_DIM, dtype=np.float32)
     sc = se.load_sidecar(level)
     chars = mech.get("chars") or {}
@@ -791,7 +794,7 @@ def build_critic_state(
     s[29] = float(d2.get("prog") or 0.0)
 
     # 30..37: 8 mechanism groups
-    raw_groups = mech.get("groups") or {}
+    raw_groups = mv.as_open(mech, conflict_cfg).get("groups") or {}        # 1: open, whatever the lever
     for g in range(8):
         s[30 + g] = 1.0 if int(raw_groups.get(str(g), raw_groups.get(g, 0))) != 0 else 0.0
 
@@ -809,13 +812,14 @@ def build_critic_state(
     # 46..53: Joint DAG progress
     pbrs = dag_pbrs_obj
     if pbrs is None and level in dp.TRAIN_LEVELS:
-        pbrs = dp.get_dag_pbrs(level)
+        pbrs = ds.pbrs(level, mech, conflict=conflict_cfg)
     if pbrs is not None:
         st = dag_state
         if st is None:
-            st = dp.DAGState.from_mechanisms(
+            st = ds.dag_state(
                 level,
-                mech,
+                {"mechanisms": mech},
+                conflict=conflict_cfg,
                 active_requests=task_queue.active_help_requests() if task_queue is not None else (),
             )
         n_nodes = max(1, len(pbrs.skeleton.nodes))

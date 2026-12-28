@@ -20,6 +20,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+import conflict_scenarios as cs
 import sidecar_events as se
 import strict_v3 as sv
 
@@ -173,6 +174,29 @@ def _group_state(step_rec: dict[str, Any], group: Any, conflict: Any = None) -> 
     if flipped is None:
         flipped = flipped_groups(conflict)
     return trigger_state(step_rec, group) ^ int(group is not None and int(group) in flipped)
+
+
+def as_open(mech: dict[str, Any], conflict: Any = None) -> dict[str, Any]:
+    """`mech` with `groups` as `_group_state` has them, for code that takes `groups[g] == 1` for "the way is open": paths and milestones
+    (`gen_teacher_data.dag_state`), the critic's input, the rule baseline of the evaluation. Who used which lever is a question to
+    the record itself. Without a flipped group it is `mech`, unchanged."""
+    flipped = mech.get("flipped")
+    if flipped is None:
+        flipped = flipped_groups(conflict)
+    if not flipped:
+        return mech
+    rec = {"mechanisms": {**mech, "flipped": list(flipped)}}
+    return {**mech, "groups": {g: _group_state(rec, g) for g in mech.get("groups") or {}}, "flipped": []}
+
+
+def unjudged_fan(sidecar: dict[str, Any], group: Any, conflict: Any = None) -> bool:
+    """Mechanism II on a fan that blows sideways (levels 9 and 21): on or off, which one lets the sender pass? Such a fan is in
+    the way while it blows, and in the reference run it is switched off, but the tile graph has no sideways fans, so nothing can say
+    whether this sender is held up. No NEED or HOLD about it becomes a label. (Fans that lift are open while on.)"""
+    if group is None or (conflict.get("mechanism") if isinstance(conflict, dict) else getattr(conflict, "mechanism", None)) not in ("mech2", "both"):
+        return False
+    return int(group) in cs.select_mech2_flip_group(int(sidecar["level"])) and any(
+        d.get("type") == "wind" and d.get("group") == int(group) and abs(abs(d.get("rot") or 0) - 90) > 10 for d in sidecar.get("devices", ()))
 
 
 def group_record(step_rec: dict[str, Any]) -> dict[str, Any]:

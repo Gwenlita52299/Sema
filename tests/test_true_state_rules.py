@@ -12,6 +12,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import conflict_scenarios as cs  # noqa: E402
+import dag_pbrs as dp  # noqa: E402
+import door_state as ds  # noqa: E402
 import gen_teacher_data as gtd  # noqa: E402
 import live_env as le  # noqa: E402
 import mech_validator as mv  # noqa: E402
@@ -144,3 +146,88 @@ def test_the_record_agrees_with_the_doors_themselves():
                 seen |= doors
                 env.step(*a)
             assert seen == {0, 1}
+
+
+@game
+@pytest.mark.parametrize("level", (1, 4, 7))
+def test_closing_a_door_is_no_progress(level):
+    """The reference run pulls the lever of the flipped group. Under theta = B that closes its door: with everybody in the same place, the
+    potential of VoI, CTDE and DAgger must not rise, and nothing of the group is still to be earned after the start."""
+    ref, pbrs, g = json.loads(le.REF_ACTIONS.read_text())[str(level)]["actions"], dp.get_dag_pbrs(level), cs.select_mech2_flip_group(level)[0]
+    flipped = ds.pbrs(level, {"flipped": [g]})
+    assert type(ds.pbrs(level, {"flipped": []})) is type(ds.pbrs(level, {})) is type(pbrs) is dp.DAGPBRS
+    nodes = {n.id for n in pbrs.skeleton.nodes if n.group == g}
+    with le.LivePool(1) as pool:
+        for theta in "AB":
+            env = pool.open(0, level, 1, conflict=cs.build_conflict_scenario(level, "mech2", theta=theta, seed=1))
+            start, cleared, last, closed = env.get_step_record()["mechanisms"]["devices"], frozenset(), None, 0
+            start = {d["id"]: d for d in start}
+            for t, a in enumerate(ref):
+                r = env.get_step_record()
+                if r["mechanisms"]["terminal"]:
+                    break
+                now = ds.dag_state(level, r, prev_cleared=cleared, start_devices=start)
+                if theta == "A":
+                    old = dp.DAGState.from_mechanisms(level, r["mechanisms"], prev_cleared=cleared, start_devices=start)
+                    assert now == old and mv.as_open(r["mechanisms"]) is r["mechanisms"]
+                else:
+                    assert nodes and nodes <= now.cleared_nodes
+                    assert (g in now.groups_on) == (g in now.groups_open) == bool(mv._group_state(r, g))
+                    if last and mv._group_state(last, g) == 1 and mv._group_state(r, g) == 0:
+                        chars = last["mechanisms"]["chars"], last["mechanisms"]["doors"]
+                        still = {"mechanisms": {**r["mechanisms"], "chars": chars[0], "doors": chars[1]}}
+                        before = ds.dag_state(level, last, prev_cleared=cleared, start_devices=start)
+                        after = ds.dag_state(level, still, prev_cleared=before.cleared_nodes, start_devices=start)
+                        assert flipped.potential(after) <= flipped.potential(before) + 1e-9
+                        closed += 1
+                cleared, last = now.cleared_nodes, r
+                env.step(*a)
+            assert closed or theta == "A"
+
+
+def test_the_critic_is_told_about_doors_and_its_weights_say_so():
+    import critic_ccg as cc
+
+    enc = cc.AugmentedStateEncoder()
+    code = lambda r: enc.encode({**r, "mechanisms": mv.as_open(r["mechanisms"])}, level=LV)  # noqa: E731
+    assert np.array_equal(code(snap(1, "A")), code(snap(0, "B"))) and np.array_equal(code(snap(0, "A")), code(snap(1, "B")))
+    assert not np.array_equal(code(snap(0, "A")), code(snap(1, "A"))) and np.array_equal(code(snap(1, "A")), enc.encode(snap(1), level=LV))
+    assert mv.as_open(snap(0)["mechanisms"], CONF["B"])["groups"] == {str(G): 1}               # a record of the evaluation
+    cc.check_state_version(cc.STATE_VERSION, "here")
+    for old in (None, "levers"):
+        with pytest.raises(ValueError, match="critic"):
+            cc.check_state_version(old, "there")
+
+
+def test_an_old_critic_is_not_loaded(tmp_path):
+    import torch
+    import train_grpo as tg
+
+    torch.save({"critic": {}, "optimizer": {}, "voi": {}}, tmp_path / "critic.pt")
+    with pytest.raises(ValueError, match="version None"):
+        tg.load_critic_state(tmp_path, None, None, None, None, "cpu")
+
+
+def test_critic_state_of_the_teachers():
+    import teacher_obs as to
+
+    a, b = (to.build_critic_state(LV, snap(k, t)["mechanisms"]) for k, t in ((1, "A"), (0, "B")))
+    assert a[30 + G] == b[30 + G] == 1 and np.array_equal(
+        b[:63], to.build_critic_state(LV, snap(0)["mechanisms"], conflict_cfg=CONF["B"])[:63])       # [63] says theta itself
+    assert np.array_equal(to.build_critic_state(LV, snap(1)["mechanisms"]), a)
+
+
+@pytest.mark.parametrize("level,group,cell", ((9, 4, "@7,4"), (21, 3, "@7,2")))
+def test_sideways_fans_are_no_label(level, group, cell):
+    """The tile graph does not know them, so nobody can say whether the sender is held up. Lifting fans and Mechanism I are as before."""
+    side = se.load_sidecar(level)
+    fan = next(d for d in side["devices"] if d["type"] == "wind" and d["group"] == group)
+    msg = f"NEED {se.group_color(group)} wind {cell}"
+    for mech, on, theta, want in ((m, on, th, w) for m, w in (("mech2", True), ("mech1", None)) for on in (0, 1) for th in "AB"):
+        c = gtd.conflict_meta(cs.build_conflict_scenario(level, mech, theta=theta, seed=1))
+        rec = {"mechanisms": {"chars": {r: {"x": fan["x"], "y": fan["y"]} for r in ("fb", "wg")}, "groups": {str(group): on}}}
+        got = gtd.should_suppress_message("fb", msg, rec, sidecar=side, conflict=c)
+        assert got == ((True, "unblocked") if want or on else (False, None)), (mech, on, theta)
+    lift = se.load_sidecar(27)
+    assert not any(mv.unjudged_fan(lift, g, {"mechanism": "mech2"}) for g in range(8))
+    assert not any(mv.unjudged_fan(se.load_sidecar(28), g, {"mechanism": "mech2"}) for g in range(8))

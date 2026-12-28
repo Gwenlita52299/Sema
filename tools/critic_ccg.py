@@ -271,6 +271,16 @@ def dag_info_from_pbrs(dag_pbrs_obj: Any, dag_state: Any) -> dict[str, float]:
     }
 
 
+# What the 96 numbers mean. "doors-open": a mechanism group is 1 while its doors are open (`mech_validator.as_open`); before that it was
+# the state of its lever, which is the opposite for a flipped group. Weights of a critic say which they were trained with.
+STATE_VERSION = "doors-open"
+
+
+def check_state_version(saved: str | None, where: str) -> None:
+    if saved != STATE_VERSION:
+        raise ValueError(f"{where}: the critic was trained on states of version {saved!r}, this code makes {STATE_VERSION!r}")
+
+
 class AugmentedStateEncoder:
     """Deterministic 96-dim augmented Markov privileged state encoder:
 

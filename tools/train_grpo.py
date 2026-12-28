@@ -1184,7 +1184,7 @@ def build_outcomes_payload(
 def critic_state(critic, critic_optimizer, voi_est) -> dict[str, Any] | None:
     if critic is None:
         return None
-    return {"critic": critic.state_dict(), "optimizer": critic_optimizer.state_dict(),
+    return {"state_version": ccg_critic.STATE_VERSION, "critic": critic.state_dict(), "optimizer": critic_optimizer.state_dict(),
             "voi": {k: getattr(voi_est, k) for k in VOI_COUNTERS}}
 
 
@@ -1199,6 +1199,7 @@ def load_critic_state(ckpt_dir: Path, critic, critic_optimizer, kl_controllers, 
     if not f.is_file():
         raise SystemExit(f"{ckpt_dir} has no critic.pt: it is not a Stage 3 checkpoint that can be continued")
     st = torch.load(f, map_location=device, weights_only=True)
+    ccg_critic.check_state_version(st.get("state_version"), str(f))
     critic.load_state_dict(st["critic"])
     critic_optimizer.load_state_dict(st["optimizer"])
     for k in VOI_COUNTERS:
@@ -1440,7 +1441,7 @@ def _critic_data_of_eval(ep: dict, oc: rg.EpisodeOutcome, sidecar: dict, state_e
         t = int(x["t"])
         q.deliver(t)
         if t >= int(steps[start]["t"] if start < len(steps) else 0):
-            states.append(state_encoder.encode(x, t=t, t_max=t_max, level=int(ep["level"]), recent_aim_msg=recent,
+            states.append(state_encoder.encode({**x, "mechanisms": mv.as_open(x.get("mechanisms") or x.get("mech") or {}, ep.get("conflict"))}, t=t, t_max=t_max, level=int(ep["level"]), recent_aim_msg=recent,
                                                task_queue=[q.open[n] for n in sorted(q.open)]))
             actions.append([ccg10.parse_ccg10_id((x.get(r) or {}).get("action") or "") or 0 for r in ("fb", "wg")])
         for r in ("fb", "wg"):

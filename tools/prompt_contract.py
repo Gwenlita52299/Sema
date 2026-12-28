@@ -12,9 +12,10 @@ import json
 from pathlib import Path
 from typing import Any
 
-# What the pictures show, as page_recorder.js says it (`__semaRec.images`). "partner-gems": the gems the partner took stay visible,
-# from 2026-12-28 on. Before that they vanished; rows and checkpoints without a mark are from then, and the two do not mix.
-IMAGES = "partner-gems"
+# What the pictures show, as page_recorder.js says it (`__semaRec.images`). "partner-gems-no-hints", from 2026-12-28 on:
+# the gems the partner took stay visible, and the texts with which the game explains itself (level 1) are never drawn. "partner-gems", for
+# some hours before, still had the texts. Before that the gems vanished; rows and checkpoints without a mark are from then. None of them mix.
+IMAGES = "partner-gems-no-hints"
 OLD_IMAGES = "gems-vanish"
 V31: dict[str, Any] = {"prompt_style": "v3", "hist_actions": "full", "history": 1, "vision_mode": "dual", "images": IMAGES}
 FILE = "sema_prompt.json"

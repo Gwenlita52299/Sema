@@ -474,13 +474,6 @@ def picture_boxes(a: bytes, b: bytes) -> list[int]:
     return [int(v) for v in (cols.min() * 1248 / 448, rows.min() * 928 / 320, cols.max() * 1248 / 448, rows.max() * 928 / 320)]
 
 
-# The hints of level 1 are in no observation, in no scenario, and nothing masks them. (Gems are compared: page_recorder.js goes on
-# showing those that the partner took.)
-NO_HINTS_JS = """(hide) => { const s = (window.__fbwg_game || Phaser.GAMES[0]).state.getCurrentState();
-  for (const layer of s.root.children) if (layer.name === "tutorial" && (hide || "__shown" in layer)) {
-    if (hide) { layer.__shown = layer.visible; layer.visible = false; } else { layer.visible = layer.__shown; delete layer.__shown; } } }"""
-
-
 # Take device n (or with -1, -2 the door of fb, wg) out of the scene by hand, and put it back.
 TAKE_OUT_JS = """([n, out]) => { const s = (window.__fbwg_game || Phaser.GAMES[0]).state.getCurrentState();
   if (!out) { (window.__out || []).forEach(([v, was]) => { v.visible = was; }); window.__out = null; return; }
@@ -543,8 +536,7 @@ def check_drawn(pool: le.LivePool, page: int, level: int, at: tuple[int, ...] = 
 
 def check_pictures(pool: le.LivePool, page: int, level: int, steps: int = 72, every: int = 6) -> list[dict[str, Any]]:
     """What a student sees against what the teacher is told. One character plays the same actions twice; its partner plays the
-    reference in one episode and stands still in the other. While both observations are bit-identical, so must be both pictures
-    (gems too, but without hints: `hints_differ` counts the pairs in which these alone tell the episodes apart)."""
+    reference in one episode and stands still in the other. While both observations are bit-identical, so must be both pictures."""
     nodes, H, out = br.serialize_dag_nodes(level), s5.horizon(level), []
     ref = REFS[str(level)]["actions"]
     for i, ego in enumerate(le.ROLES):
@@ -562,12 +554,7 @@ def check_pictures(pool: le.LivePool, page: int, level: int, steps: int = 72, ev
                         break
                     obs = np.float32(env.teacher_obs(ego, t, None, nodes, H))
                     if t % every == 0 and (not idle or t in looks[0] and np.array_equal(obs, looks[0][t][0])):
-                        all_ = env.capture_dual_frames(ego)
-                        env._call(NO_HINTS_JS, True)
-                        env._frames = None                 # else the same pictures again
-                        look[t] = obs, env.capture_dual_frames(ego), all_
-                        env._call(NO_HINTS_JS, False)
-                        env._frames = None
+                        look[t] = obs, env.capture_dual_frames(ego)
                     a = list(ref[t])
                     a[1 - i] = 0 if idle else a[1 - i]
                     env.step(*a)
@@ -575,8 +562,7 @@ def check_pictures(pool: le.LivePool, page: int, level: int, steps: int = 72, ev
             first, second = looks
             bad = [[t, *picture_boxes(first[t][1][0], second[t][1][0])] for t in second if first[t][1] != second[t][1]]
             out.append({"level": level, "ego": ego, "scenario": label, "looked": len(first), "same_observation": len(second),
-                        "picture_differs": len(bad), "hints_differ": sum(first[t][2] != second[t][2] for t in second) - len(bad),
-                        "where": bad[:4]})
+                        "picture_differs": len(bad), "where": bad[:4]})
     return out
 
 
@@ -635,7 +621,7 @@ def main() -> int:
         total = collections.Counter()
         for r in rows_p:
             if r["scenario"] == label:
-                total.update({k: r[k] for k in ("looked", "same_observation", "picture_differs", "hints_differ")})
+                total.update({k: r[k] for k in ("looked", "same_observation", "picture_differs")})
         bad += total["picture_differs"]
         print("pictures", label, dict(total))
     for label in ("mech1", "mech2") if "drawn" in res else ():

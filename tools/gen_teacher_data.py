@@ -58,6 +58,7 @@ for _p in (str(TOOLS_DIR), str(GW_DIR)):
 import ccg10  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
+import door_state as ds  # noqa: E402
 import mech_validator as mv  # noqa: E402
 import prompt_contract as pc  # noqa: E402
 import sema_format as sf  # noqa: E402
@@ -345,7 +346,7 @@ def resolve_dag_waypoint(
     if not mech:
         return None, None
     dag = dag_pbrs_obj if dag_pbrs_obj is not None else dp.get_dag_pbrs(lv)
-    dstate = dp.DAGState.from_mechanisms(lv, mech, active_requests=active_requests, allow_holdout=False)
+    dstate = ds.dag_state(lv, step_rec, active_requests=active_requests, allow_holdout=False)
     sg = dag.role_subgoal(role, dstate)
     return sg.target_xy, sg.kind
 
@@ -372,7 +373,7 @@ def build_teacher_actor_obs(
 ):
     """Build information-shielded actor obs `s_t^i` via `tools/teacher_obs.py` (0 partner coord leakage)."""
     lv = assert_train_level(level)
-    mech = step_rec.get("mechanisms") or {}
+    mech = mv.as_open(step_rec.get("mechanisms") or {})
     dag = dag_pbrs_obj if dag_pbrs_obj is not None else dp.get_dag_pbrs(lv)
     return tobs.build_actor_obs(
         lv,
@@ -1124,7 +1125,8 @@ def should_suppress_message(
             return True, "unblocked"
         sender_p = mv._char_pos(step_rec, sender)
         if sender_p is not None:
-            near = mv.request_sites(mtype, hits, sender_p, step_rec, sidecar, conflict)
+            near = [d for d in mv.request_sites(mtype, hits, sender_p, step_rec, sidecar, conflict)
+                    if not mv.unjudged_fan(sidecar, d.get("group"), conflict)]
             if not near:
                 return True, "unblocked"
             # If the linked group is already active, sender is not blocked by it.

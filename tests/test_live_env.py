@@ -141,6 +141,41 @@ class PartnerGems(unittest.TestCase):
             self.assertTrue(x["frames"] == y["frames"], t)
 
 
+HINTS = """() => { const s = Phaser.GAMES[0].state.getCurrentState(), l = s.root.children.filter(c => c.name === "tutorial");
+  return { shown: (s.tutorialTexts || []).map(t => !!t.shown), layers: l.map(c => [c.visible, c.children.length]) }; }"""
+
+
+@unittest.skipIf(MISSING, MISSING)
+class NoHints(unittest.TestCase):
+    """The texts of level 1 fade in for either character. No student sees them, and the game goes on as if nobody had looked."""
+
+    def play(self, look, steps=30):
+        env = POOL.open(0, 1, 1)
+        for t in range(steps):
+            if look:
+                both_views(env), old_views(env)
+            env.step(*REFS["1"]["actions"][t])
+        return env
+
+    def test_the_texts_are_never_drawn_whatever_they_do(self):
+        env = self.play(False)
+        hints, views, old = env._call(HINTS), both_views(env), old_views(env)
+        self.assertTrue(any(hints["shown"]) and hints["layers"] and all(v and n for v, n in hints["layers"]), hints)
+        self.assertEqual(env._call(HINTS), hints)          # drawing leaves nothing behind
+        layer = 'Phaser.GAMES[0].state.getCurrentState().root.children.filter(c => c.name === "tutorial")'
+        env._call(f"() => {layer}.forEach(c => c.children.forEach(o => {{ o.__was = o.visible; o.visible = false; }}))")
+        self.assertEqual((both_views(env), old_views(env)), (views, old))
+        env._call(f"() => {layer}.forEach(c => c.children.forEach(o => {{ o.visible = o.__was; }}))")
+        env._call(f"() => {layer}.forEach(c => {{ c.name = 'something else'; }})")      # only now are they in the picture
+        shown, shown_old = both_views(env), old_views(env)
+        for i, role in enumerate(le.ROLES):
+            self.assertNotEqual(shown[i], views[i], role)
+            self.assertNotEqual(shown_old[i], old[i], role)
+
+    def test_the_game_does_not_notice(self):
+        self.assertEqual(*(self.play(look)._call(PHYSICS) for look in (True, False)))
+
+
 class Guards(unittest.TestCase):
     def test_holdout_levels_are_refused(self):
         pool = le.LivePool(1)                              # no browser: refused before anything is loaded

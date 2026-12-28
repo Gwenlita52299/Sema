@@ -84,7 +84,7 @@ def pick_donor(ep: dict, role: str, group: str, region, after: int = 10) -> int:
         raise ValueError(f"group {group} never opened in this episode: no donor frame")
     x0, y0, x1, y1 = region
     for s in ep["steps_log"]:
-        if s["t"] < opened + after or not ((s.get("mech") or {}).get("groups") or {}).get(group):
+        if s["t"] < opened + after or not mv._group_state({"mechanisms": s.get("mech")}, group, ep.get("conflict")):
             continue
         p = (s.get("pos") or {}).get(role)
         if p and not (x0 - 40 <= p["x"] <= x1 + 40 and y0 - 60 <= p["y"] <= y1 + 60):

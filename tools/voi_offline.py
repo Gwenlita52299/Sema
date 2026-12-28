@@ -33,6 +33,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import ccg10  # noqa: E402
 import critic_ccg as cc  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
+import door_state as ds  # noqa: E402
 import gen_teacher_data as gtd  # noqa: E402
 import mech_validator as mv  # noqa: E402
 import prompt_contract as pc  # noqa: E402
@@ -90,7 +91,7 @@ class Track:
 
     def __init__(self, env: Any, max_steps: int, terminal_potential: str = dp.DAGPBRSConfig.terminal_potential):
         self.level, self.max_steps = env.level, max_steps
-        self.pbrs = dp.get_dag_pbrs(env.level, dp.DAGPBRSConfig(terminal_potential=terminal_potential))
+        self.pbrs = ds.pbrs(env.level, env.get_step_record()["mechanisms"], dp.DAGPBRSConfig(terminal_potential=terminal_potential))
         self.enc, self.terminal_potential, self.phi_end = cc.AugmentedStateEncoder(), terminal_potential, 0.0
         self.start = {d["id"]: d for d in env.get_step_record()["mechanisms"].get("devices") or () if "id" in d}
         self.recent: dict[str, dict[str, Any]] = {r: {} for r in ROLES}
@@ -102,7 +103,7 @@ class Track:
         return t
 
     def _dag(self, rec: dict[str, Any], cleared: frozenset) -> dp.DAGState:
-        return dp.DAGState.from_mechanisms(self.level, rec["mechanisms"], prev_cleared=cleared, start_devices=self.start)
+        return ds.dag_state(self.level, rec, prev_cleared=cleared, start_devices=self.start)
 
     def acted(self, role: str, t: int, a: int, msg: str | None, cot: str | None) -> None:
         r = self.recent[role]
@@ -120,7 +121,7 @@ class Track:
 
     def encode(self, rec: dict[str, Any], q: sf.TaskQueue, t: int) -> np.ndarray:
         recent = {r: {**v, "steps_since_msg": t - v["msg_t"] if "msg_t" in v else 100.0} for r, v in self.recent.items()}
-        return self.enc.encode(rec, t=t, t_max=self.max_steps, level=self.level, recent_aim_msg=recent,
+        return self.enc.encode({**rec, "mechanisms": mv.as_open(rec["mechanisms"])}, t=t, t_max=self.max_steps, level=self.level, recent_aim_msg=recent,
                                task_queue=[q.open[n] for n in sorted(q.open)],
                                dag_info=cc.dag_info_from_pbrs(self.pbrs, self.dag))
 
@@ -350,7 +351,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = {k: str(v) for k, v in sorted(vars(a).items()) if k not in ("out", "episodes", "critic_steps")}
     if a.teacher_ckpt:
         settings["teachers"] = make_teacher.manifest
-    settings.update(images=pc.IMAGES, messages=gtd.MESSAGE_RULE)
+    settings.update(images=pc.IMAGES, messages=gtd.MESSAGE_RULE, critic_state=cc.STATE_VERSION)
     run_file = a.out / "run.json"
     if run_file.exists() and json.loads(run_file.read_text(encoding="utf-8")) != settings:
         raise SystemExit(f"{a.out} holds a run with other settings; choose another --out")
@@ -380,7 +381,7 @@ def main(argv: list[str] | None = None) -> int:
     res: dict[str, Any] = {"not_for_conclusions": unusable, "holdout_touched": 0, "episodes_played": [without_logs(d["info"]) for d in done]}
     if events:
         fit, critic = calibrate(events, steps=a.critic_steps, seed=a.seed)
-        torch.save({"state_dict": critic.state_dict(), "not_for_training": unusable, "terminal_potential": a.terminal_potential,
+        torch.save({"state_dict": critic.state_dict(), "state_version": cc.STATE_VERSION, "not_for_training": unusable, "terminal_potential": a.terminal_potential,
                     "fitted_episodes": sorted(getattr(critic, "fitted_episodes", ())),
                     "prompt_style": a.prompt_style if a.base_url else None},
                    a.out / "critic.pt")

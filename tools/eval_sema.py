@@ -765,7 +765,7 @@ async def run_episode(
                 errors["not_ccg10"] += 1
             sampled_msg = None                             # what the model said, where something else is sent
             if cond_cfg["frozen_rule"]:
-                msg = frozen_rule_message(role, t, state, mech, q, level=level)
+                msg = frozen_rule_message(role, t, state, mv.as_open(mech or {}, conflict_cfg), q, level=level)
             elif cond_cfg["comm_channel"]:
                 msg = sf.extract_msg(text)
                 if msg and cond_cfg["sham_comm"]:

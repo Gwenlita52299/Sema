@@ -161,6 +161,22 @@
     }
   }
 
+  // The game explains itself in a layer of texts (only level 1 of the training levels has any). A text fades in when either character walks
+  // into its area, which tells where the partner is. So no student ever sees that layer, whoever is there.
+  function withoutHints(s, fn) {
+    const was = ((s.root && s.root.children) || []).filter(function (l) { return l.name === "tutorial"; })
+      .map(function (l) { return [l, l.visible]; });
+    was.forEach(function (w) { w[0].visible = false; });
+    try { return fn(); } finally { was.forEach(function (w) { w[0].visible = w[1]; }); }
+  }
+
+  // What the student who plays `egoRole` is shown, apart from the partner itself.
+  function asSeenBy(s, egoRole, fogCfg, fn) {
+    withMechanismFog(s, egoRole, fogCfg, function () {
+      withPartnerGems(s, egoRole, function () { withoutHints(s, fn); });
+    });
+  }
+
   // The body whose place counts for a device, as bodyOf() in batch_rollout.js.
   function bodyOf(o) {
     const b = o.body || (o.sprite && o.sprite.body) || (o.platform && o.platform.body) || null, j = o.joint;
@@ -496,14 +512,10 @@
     const snap = function (k) { snaps[k] = pixels ? readPixels(g) : createImageBitmap(c); };
     snap("full");
     withHidden(s, "wg", function () {
-      withMechanismFog(s, "fb", conflictCfg, function () {
-        withPartnerGems(s, "fb", function () { r.render(g.stage); snap("hide_wg"); });
-      });
+      asSeenBy(s, "fb", conflictCfg, function () { r.render(g.stage); snap("hide_wg"); });
     });
     withHidden(s, "fb", function () {
-      withMechanismFog(s, "wg", conflictCfg, function () {
-        withPartnerGems(s, "wg", function () { r.render(g.stage); snap("hide_fb"); });
-      });
+      asSeenBy(s, "wg", conflictCfg, function () { r.render(g.stage); snap("hide_fb"); });
     });
     r.render(g.stage);
     const t1 = now();
@@ -603,15 +615,11 @@
 
       // Watergirl view (hide Fireboy when occluded; mask what is far from Watergirl)
       withHidden(s, occlude ? "fb" : null, function () {
-        withMechanismFog(s, "wg", fogCfg, function () {
-          withPartnerGems(s, "wg", function () { cleanRender(g); snap("wg"); });
-        });
+        asSeenBy(s, "wg", fogCfg, function () { cleanRender(g); snap("wg"); });
       });
       // Fireboy view (hide Watergirl when occluded; mask what is far from Fireboy)
       withHidden(s, occlude ? "wg" : null, function () {
-        withMechanismFog(s, "fb", fogCfg, function () {
-          withPartnerGems(s, "fb", function () { cleanRender(g); snap("fb"); });
-        });
+        asSeenBy(s, "fb", fogCfg, function () { cleanRender(g); snap("fb"); });
       });
     });
     cleanRender(g);
@@ -756,8 +764,8 @@
   }
 
   window.__semaRec = {
-    version: "0.4-v3.2",
-    images: "partner-gems",                                // prompt_contract.IMAGES
+    version: "0.5-v3.2",
+    images: "partner-gems-no-hints",                                // prompt_contract.IMAGES
     constants: {
       GLOBAL_W: GLOBAL_W,
       GLOBAL_H: GLOBAL_H,
