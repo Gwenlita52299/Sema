@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import math
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Sequence
@@ -478,23 +479,30 @@ def _device_xy(dev: dict[str, Any], level: int | None = None) -> tuple[float, fl
     raise ValueError(f"no position for device {dev!r}")
 
 
-def _saw_triggers(memory: dict[str, dict], now: dict[int, dict[int, bool]], recv_now: set[int]) -> None:
+def _saw_triggers(memory: dict[str, dict], now: dict[int, bool], doors: dict[int, bool]) -> None:
     """What a character learns about a door out of its sight from the triggers it does see: `sawTriggers` in batch_rollout.js.
 
-    A trigger that turned since the character last saw it has turned the door too, whichever way round the door is (Mech II). So the
-    remembered door turns over, but only if the trigger was last seen no earlier than the door: otherwise the door may have been seen
-    after that turn. `now`: the triggers in view, by group and device. `recv_now`: the groups with a door in view.
+    A door is open while any trigger of its group is pressed, or the other way round (Mech II, theta = B); that never changes during a
+    game. `memory["way"]`: which way round, once a door was seen together with its triggers; from then on the triggers tell. Before that a
+    turn of the triggers (`memory["trig"]`: as last seen) turns the remembered door over, unless the door was seen after them or they
+    were already pressed at first sight. In every other case the memory stays as it is.
+    `now`: True = a trigger in view is pressed, False = all triggers of the group are in view and none is; other groups are left out.
+    `doors`: the doors in view.
     """
-    trig, recv = memory.setdefault("trig", {}), memory["recv"]
-    for g, seen in now.items():
-        known = trig.setdefault(g, {})
-        before = any(known.values()) or any(on for i, on in seen.items() if i not in known)    # a first sight is no change
-        had = bool(known)
-        known.update(seen)
-        if had and before != any(known.values()) and g not in recv_now and g in recv:
-            recv[g] = not recv[g]
-    for g in recv_now & trig.keys():
-        trig[g] = {i: on for i, on in trig[g].items() if i in now.get(g, {})}
+    trig, way, recv = memory.setdefault("trig", {}), memory.setdefault("way", {}), memory["recv"]
+    for g, is_open in doors.items():
+        if g in now:
+            way[g], trig[g] = is_open != now[g], now[g]
+        else:
+            trig.pop(g, None)
+    for g in now.keys() - doors.keys():
+        if g in way:
+            recv[g] = now[g] != way[g]
+        elif g in recv:
+            if g in trig and trig[g] != now[g]:
+                recv[g] = not recv[g]
+            if g in trig or not now[g]:
+                trig[g] = now[g]
 
 
 def _visible_groups_from_mech(
@@ -515,21 +523,21 @@ def _visible_groups_from_mech(
         return frozenset(int(g) for g, v in raw_g.items() if int(v) != 0)
     memory = {} if memory is None else memory
     trig, last_trig = {}, memory.setdefault("on", {})
-    now: dict[int, dict[int, bool]] = {}
-    recv_now: set[int] = set()
+    doors: dict[int, bool] = {}
+    in_view, total = Counter(), Counter(int(d["g"]) for d in mech.get("devices") or () if d.get("g") is not None and d.get("trig"))
     recv = memory.setdefault("recv", {})   # a door in view says whether the group is open; its lever does not (Mech II, theta = B)
-    for i, dev in enumerate(mech.get("devices") or ()):
+    for dev in mech.get("devices") or ():
         if dev.get("g") is None:
             continue
         if conflict_cfg.is_device_visible(own_pos, _device_xy(dev, level)):
             on = int(dev.get("state", 0)) != 0
             if not dev.get("trig") and "state" in dev:
                 recv[int(dev["g"])] = on
-                recv_now.add(int(dev["g"]))
+                doors[int(dev["g"])] = on
             else:
                 trig[int(dev["g"])] = trig.get(int(dev["g"]), False) or on
-                now.setdefault(int(dev["g"]), {})[i] = on
-    _saw_triggers(memory, now, recv_now)
+                in_view[int(dev["g"])] += 1
+    _saw_triggers(memory, {g: on for g, on in trig.items() if on or in_view[g] >= total[g]}, doors)
     last_trig.update(trig)
     return frozenset(g for g, on in {**last_trig, **recv}.items() if on)
 

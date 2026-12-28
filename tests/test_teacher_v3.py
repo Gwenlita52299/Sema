@@ -301,6 +301,25 @@ class TestTeacherObs(unittest.TestCase):
             see = self._seer()                             # the door was never seen: the lever is all there is, theta stays unknown
             self.assertTrue(see(at_lever, 1, 1 ^ theta))
 
+    def test_what_cannot_be_told_stays_as_remembered(self):
+        cc = cs.build_conflict_scenario(1, mechanism="mech2", fog_radius_tiles=6, theta="A", seed=0)
+        at_door, mine, away = (110.0, 640.0), (1010.0, 640.0), (550.0, 100.0)
+
+        def play(sights, others=()):                       # (place, my trigger, a second one far off, door)
+            memory: dict = {}
+            for xy, one, two, door in sights:
+                out = to._visible_groups_from_mech({"devices": [
+                    {"g": 4, "x": 1000.0, "y": 640.0, "state": one, "trig": True}, *({"g": 4, "x": x, "y": 100.0, "state": two, "trig": True} for x in others),
+                    {"g": 4, "x": 100.0, "y": 640.0, "state": door}]}, xy, cc, memory)
+            return 4 in out
+
+        # Two buttons: the partner stands on the other one, so mine changes nothing (levels 1, 15, 19)
+        self.assertTrue(play([(at_door, 0, 1, 1), (mine, 0, 1, 1), (mine, 1, 1, 1)], others=[550.0]))
+        self.assertTrue(play([(at_door, 0, 1, 1), (mine, 1, 1, 1), (mine, 0, 1, 1)], others=[550.0]))
+        # A lever that the partner had pulled unseen before I first saw it, then turned back (level 16)
+        self.assertFalse(play([(at_door, 0, 0, 0), (away, 1, 0, 1), (mine, 1, 0, 1), (mine, 0, 0, 0)]))
+        self.assertTrue(play([(at_door, 0, 0, 0), (away, 1, 0, 1), (mine, 1, 0, 1), (mine, 0, 0, 0), (mine, 1, 0, 1)]))
+
     def test_memory_depends_only_on_what_was_in_view(self):
         """Two games that differ only out of view give the same memory, whatever the character saw before."""
         rng, cc = np.random.default_rng(0), cs.build_conflict_scenario(1, mechanism="mech2", fog_radius_tiles=6, theta="A", seed=0)

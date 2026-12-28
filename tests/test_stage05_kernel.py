@@ -107,15 +107,15 @@ class Stage05Kernel(unittest.TestCase):
             rng = np.random.default_rng(1)
             for _ in range(20):
                 sights, py, want = [], {"on": {}, "recv": {}}, []
-                for _ in range(40):
-                    now = {int(g): {int(i): int(rng.integers(2)) for i in rng.permutation(3)[:rng.integers(1, 4)]} for g in rng.permutation(3)[:rng.integers(3)]}
-                    recv = {int(g): int(rng.integers(2)) for g in rng.permutation(3)[:rng.integers(3)]}
-                    sights.append([{str(g): {str(i): on for i, on in d.items()} for g, d in now.items()}, {str(g): v for g, v in recv.items()}])
-                    py["recv"].update(recv)
-                    to._saw_triggers(py, now, set(recv))
-                    want.append({str(g): int(v) for g, v in py["recv"].items()})
-                got = await env.pool.pages[0].evaluate("""sights => { const m = {on: {}, recv: {}}; return sights.map(([now, recv]) => {
-                    Object.assign(m.recv, recv); window.__semaBatchRollout.sawTriggers(m, now, recv); return Object.assign({}, m.recv); }); }""", sights)
+                for _ in range(60):
+                    now, doors = ({int(g): int(rng.integers(2)) for g in rng.permutation(3)[:rng.integers(3)]} for _ in range(2))
+                    sights.append([{str(g): v for g, v in d.items()} for d in (now, doors)])
+                    py["recv"].update(doors)
+                    to._saw_triggers(py, now, doors)
+                    want.append([{str(g): int(v) for g, v in py[k].items()} for k in ("recv", "trig", "way")])
+                got = await env.pool.pages[0].evaluate("""sights => { const m = {on: {}, recv: {}}; return sights.map(([now, doors]) => {
+                    Object.assign(m.recv, doors); window.__semaBatchRollout.sawTriggers(m, now, doors);
+                    return JSON.parse(JSON.stringify([m.recv, m.trig, m.way])); }); }""", sights)
                 self.assertEqual(got, want)
         self.run_env(3, fn)
 
