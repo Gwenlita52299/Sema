@@ -1005,6 +1005,19 @@ class TestStage05BenchAndAudit(unittest.TestCase):
             self.assertEqual(e.exception.code, 2)
             self.assertIn(why, err.getvalue())
 
+    def test_view_is_chosen_by_its_weakest_branch(self):
+        game = lambda steps, tau=0, theta="A", won=True: {"win": won, "outcome": "success" if won else "timeout", "steps": steps, "tau": tau, "theta": theta}  # noqa: E731
+        rows = {"none": [game(150)] * 4, "mech1": [game(170), game(180), game(250, 80), game(290, 80)],
+                "open": [game(200), game(200), game(200, theta="B"), game(200, theta="B", won=False)]}
+        got = s5.view_branches(rows, 1, 350, 227)          # its own P90 is 150, so 175 active steps count
+        self.assertEqual(got, {"none": 1.0, "mech1_0": 0.5, "mech1_80": 0.5, "open_A": 1.0, "open_B": 0.5})
+        self.assertEqual(set(s5.view_branches(rows, 9, 350, 227)), {"none", "open_A", "open_B"})       # no temporal conflict
+        self.assertEqual(set(s5.view_branches(rows, 3, 350, 227)), {"none"})
+        c = lambda steps, **k: {"steps": steps, "temp": 0.0, "confirm": k}  # noqa: E731
+        one_sided, even, later = c(1, none=1.0, open_A=1.0, open_B=0.1), c(2, none=0.8, open_A=0.7, open_B=0.7), c(3, none=0.9, open_A=0.7, open_B=0.7)
+        self.assertIs(s5.pick_view([one_sided, even]), even)
+        self.assertIs(s5.pick_view([later, even]), later)
+
     def test_view_is_evaluated_without_masks(self):
         seen = {}
 

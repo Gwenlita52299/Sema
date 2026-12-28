@@ -75,6 +75,7 @@ TEMPERATURES = (0.0, 0.5, 1.0)
 # Model selection of the four families, fixed before any benchmark result (see family_selection_score / pick_finalists):
 SELECTION_RULE = "structural-confirm-v1"
 NOMINAL_FLOOR, SCREEN_FLOOR, N_FINALISTS = 0.90, 0.80, 5
+VIEW_RULE, VIEW_EVAL_EVERY = "view-weakest-branch-v1", 100_000
 SCREEN_N: dict[str, int] = {"none": 32, "mech1": 32, "mech2": 32}
 CONFIRM_N: dict[str, int] = {"none": 128, "mech1": 128, "mech2": 128}
 JITTER_PX = 16
@@ -1581,6 +1582,29 @@ def pick_winner(finalists: list[dict[str, Any]], level: int) -> dict[str, Any]:
     return max(finalists, key=lambda c: (family_selection_score(c["confirm"], level), c["steps"], -c["temp"]))
 
 
+def view_branches(rows: dict[str, list[dict[str, Any]]], level: int, horizon_steps: int, ref_steps: int) -> dict[str, float]:
+    """Win rate of `view` on every branch that counts on `level`, from the games of one candidate.
+
+    mech1 counts wins within the budget that this candidate itself would get: P90 of its own games without interference.
+    The frozen B_L is calibrated afterwards, on design seeds, from the candidate that is chosen.
+    """
+    use, rate = selection_scenarios(level), lambda v: float(np.mean(v))  # noqa: E731
+    out = {"none": rate([r["win"] for r in rows["none"]])}
+    if "mech1" in use:
+        b, _, _ = compute_calibrated_budget([r["steps"] for r in rows["none"] if r["win"]], ref_steps, horizon_steps, n_trials=len(rows["none"]))
+        for tau in MECH1_PAIR_DELAYS:
+            out[f"mech1_{tau}"] = rate([active_budget_win(r["outcome"], r["steps"], r["tau"], b) for r in rows["mech1"] if r["tau"] == tau])
+    if "mech2" in use:
+        for th in ("A", "B"):
+            out[f"open_{th}"] = rate([r["win"] for r in rows["open"] if r["theta"] == th])
+    return out
+
+
+def pick_view(finalists: list[dict[str, Any]]) -> dict[str, Any]:
+    """The finalist whose weakest branch is best (what the choice of real-conflict levels asks of `view`), then the best mean."""
+    return max(finalists, key=lambda c: (min(c["confirm"].values()), float(np.mean(list(c["confirm"].values()))), c["steps"], -c["temp"]))
+
+
 def message_stats(rows: list[dict[str, Any]]) -> dict[str, float]:
     """Messages per episode and the share whose (sender, primitive, group) was already said in the same episode."""
     total = repeated = 0
@@ -1878,7 +1902,7 @@ async def train(
         if family in FAMILIES and init:
             await distill(learner, env, init, rng, rounds, alpha_sig=alpha_sig)
 
-        next_eval, eval_every, clock = (0 if family in FAMILIES and init else 200_000), 200_000, np.zeros(3)
+        next_eval, eval_every, clock = (0 if family in FAMILIES and init else VIEW_EVAL_EVERY if family == VIEW else 200_000), VIEW_EVAL_EVERY if family == VIEW else 200_000, np.zeros(3)
         protocol = PROTOCOL_STRICT if learner.comm else None
 
         def run_meta(w: dict[str, float], tp: float, at_steps: int) -> dict[str, Any]:
@@ -2103,6 +2127,7 @@ async def train(
                         sc = 0.35 * w_eval["none"] + 0.15 * w_eval["mech1"] + 0.25 * w_eval["open_A"] + 0.25 * w_eval["open_B"]
                         if w_eval["none"] < 0.9:
                             sc -= 0.2 * (0.9 - w_eval["none"])
+                        cands.append({"steps": steps, "temp": tp, "win": w_eval, "screen": sc})
                     elif tune:
                         sc = family_selection_score(w_eval, level, nominal_floor=SCREEN_FLOOR)
                         w_eval = {m: w_eval[m] for m in selection_scenarios(level)}
@@ -2132,7 +2157,7 @@ async def train(
                 hist.append(row)
                 log(json.dumps(row))
                 torch.save(learner.state(), path.with_suffix(".last.pt"))
-                if family in FAMILIES:                     # the choice is made after training, see below
+                if tune:                                   # the choice is made after training, see below
                     best, best_win = max(best, score), dict(win) if score >= best else best_win
                     kept[steps] = (learner.policy(), copy.deepcopy(learner.state()))
                 elif score >= best:
@@ -2157,9 +2182,31 @@ async def train(
                     "grad_steps": dict(learner.grad_steps),
                     "history": hist,
                 }, indent=1))
-                if streak >= 2 or steps >= max_steps * (2 if not tune and win["none"] < 0.5 else 1):
+                if streak >= (4 if family == VIEW else 2) or steps >= max_steps * (2 if not tune and win["none"] < 0.5 else 1):
                     break
 
+        if family == VIEW:                                 # screened on few games, chosen on many, like the families
+            order = sorted(cands, key=lambda c: (c["screen"], c["steps"], -c["temp"]), reverse=True)
+            finalists = order[:N_FINALISTS]
+            last = max((c for c in cands if c["steps"] == steps), key=lambda c: c["screen"])
+            finalists += [] if any(c is last for c in finalists) else [last]
+            games = []
+            for c in finalists:
+                res = await evaluate(env, kept[c["steps"]][0].actor, False, {"none": 128, "mech1": 256, "open": 256}, CONFIRM_SEED0, c["temp"],
+                                     protocol=None, active_budget=active_budget, t_nom=t_nom, clear=True)
+                c["confirm"] = view_branches(res, level, env.H, int(env.ref["steps"]))
+                games.append({"steps": c["steps"], "temp": c["temp"], "episodes": res})
+            won_by = pick_view(finalists)
+            best, best_win = min(won_by["confirm"].values()), dict(won_by["win"])
+            pol, st_best = kept[won_by["steps"]]
+            pol.metadata.update(run_meta(best_win, won_by["temp"], won_by["steps"]), confirm=won_by["confirm"], selection_rule=VIEW_RULE)
+            pol.save_checkpoint(path, export_blob=False)
+            torch.save(raw_state(st_best), path.with_suffix(".raw.pt"))
+            path.with_suffix(".episodes.json.gz").write_bytes(gzip.compress(json.dumps(games, separators=(",", ":")).encode(), mtime=0))
+            d = json.loads(path.with_suffix(".json").read_text())
+            d.update(best=best, selection_win=best_win, selection_rule=VIEW_RULE, chosen=won_by, candidates=cands)
+            path.with_suffix(".json").write_text(json.dumps(d, indent=1))
+            log(json.dumps({"level": level, "family": family, "chosen": won_by}))
         if family in FAMILIES:
             finalists, games = pick_finalists(cands, level), []
             for c in finalists:
