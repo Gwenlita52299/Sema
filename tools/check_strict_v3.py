@@ -439,6 +439,9 @@ def check_text(pool: le.LivePool, page: int, level: int, teachers: Path | None, 
 # ------------------------------------------------------------------ unchanged
 
 def digest(eps: list[dict]) -> list[str]:
+    """What a kernel returns, byte for byte, without the counts `turns` and `was` that the memory carries since own-sight-v3: a kernel
+    from before has none. What the memory says about the doors (`on`, `recv`) counts."""
+    eps = [{**e, "memory": [{k: v for k, v in m.items() if k not in ("turns", "was")} for m in e["memory"]]} if e.get("memory") else e for e in eps]
     return [hashlib.sha256(json.dumps(e, sort_keys=True).encode()).hexdigest()[:16] for e in eps]
 
 
