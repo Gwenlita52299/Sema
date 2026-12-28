@@ -1018,6 +1018,15 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         self.assertIs(s5.pick_view([one_sided, even]), even)
         self.assertIs(s5.pick_view([later, even]), later)
 
+    def test_view_trains_with_either_character_held_back(self):
+        for lv in (1, 4):                                  # the default role of L4 is always Fireboy
+            rng = np.random.default_rng(0)
+            got = [s5.view_delay_scenario(lv, k, rng)[1] for k in range(300)]
+            taus = [(c.private_delay_fb, c.private_delay_wg) for c in got]
+            self.assertTrue(all(min(t) == 0 and max(t) in s5.VIEW_DELAYS for t in taus))
+            self.assertGreater(min(sum(t[0] > 0 for t in taus), sum(t[1] > 0 for t in taus)), 100)
+            self.assertAlmostEqual(np.mean([max(t) == 80 for t in taus]), 0.5, delta=0.1)
+
     def test_view_is_evaluated_without_masks(self):
         seen = {}
 

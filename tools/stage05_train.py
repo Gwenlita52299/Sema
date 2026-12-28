@@ -70,6 +70,7 @@ PROTOCOL_STRICT = "strict-v3"
 MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))
 # - View trains with exact 50% theta=A (20% none + 15% mech1 + 15% open_A) / 50% theta=B (50% open_B).
 VIEW_MIX = (("none", 0.20), ("mech1", 0.15), ("open_A", 0.15), ("open_B", 0.50))
+VIEW_DELAYS = (20, 40, 60, 80)
 
 TEMPERATURES = (0.0, 0.5, 1.0)
 # Model selection of the four families, fixed before any benchmark result (see family_selection_score / pick_finalists):
@@ -1091,6 +1092,14 @@ def scenario(level: int, mechanism: str, seed: int) -> tuple[dict, cs.ConflictCo
     return {"seed": int(seed), "conflict": cc.to_js_config(), "jitter": _jitter_for(level, seed)}, cc
 
 
+def view_delay_scenario(level: int, seed: int, rng: np.random.Generator) -> tuple[dict, cs.ConflictConfig]:
+    """mech1 training game of `view`: either character is held back, as in the evaluation, half of the time by 80 steps and
+    otherwise by 20 to 60, which leads up to waiting that long. Games without a delay are the `none` scenario already."""
+    tau = int(rng.choice(VIEW_DELAYS, p=(1 / 6, 1 / 6, 1 / 6, 1 / 2)))
+    cc = cs.build_conflict_scenario(level, "mech1", tau_priv=tau, delayed_role=("fb", "wg")[int(rng.integers(2))], seed=seed)
+    return {"seed": int(seed), "conflict": cc.to_js_config(), "jitter": _jitter_for(level, seed)}, cc
+
+
 def paired_scenario(
     level: int,
     mechanism: str,
@@ -1960,7 +1969,10 @@ async def train(
                             cfgs.append(e)
                             info.append((None, None, cc, e.get("jitter"), pid))
                     else:
-                        e, cc = scenario(level, mech, s % EVAL_SEED0)
+                        if family == VIEW and mech == "mech1":
+                            e, cc = view_delay_scenario(level, s % EVAL_SEED0, rng)
+                        else:
+                            e, cc = scenario(level, mech, s % EVAL_SEED0)
                         if family == VIEW:                 # sees everything in every scenario, mech1 included
                             cc = lift(cc)
                             e["conflict"] = cc.to_js_config()
