@@ -70,6 +70,7 @@ PROTOCOL_STRICT = "strict-v3"
 MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))
 # - View trains with exact 50% theta=A (20% none + 15% mech1 + 15% open_A) / 50% theta=B (50% open_B).
 VIEW_MIX = (("none", 0.20), ("mech1", 0.15), ("open_A", 0.15), ("open_B", 0.50))
+VIEW_DELAYS = (20, 40, 60, 80)
 
 TEMPERATURES = (0.0, 0.5, 1.0)
 # Model selection of the four families, fixed before any benchmark result (see family_selection_score / pick_finalists):
@@ -1091,6 +1092,30 @@ def scenario(level: int, mechanism: str, seed: int) -> tuple[dict, cs.ConflictCo
     return {"seed": int(seed), "conflict": cc.to_js_config(), "jitter": _jitter_for(level, seed)}, cc
 
 
+def view_delay_scenario(level: int, seed: int, rng: np.random.Generator) -> tuple[dict, cs.ConflictConfig]:
+    """mech1 training game of `view`: either character is held back, as in the evaluation, half of the time by 80 steps and
+    otherwise by 20 to 60, which leads up to waiting that long. Games without a delay are the `none` scenario already."""
+    tau = int(rng.choice(VIEW_DELAYS, p=(1 / 6, 1 / 6, 1 / 6, 1 / 2)))
+    cc = cs.build_conflict_scenario(level, "mech1", tau_priv=tau, delayed_role=("fb", "wg")[int(rng.integers(2))], seed=seed)
+    return {"seed": int(seed), "conflict": cc.to_js_config(), "jitter": _jitter_for(level, seed)}, cc
+
+
+def stall_steps(cc: cs.ConflictConfig | None) -> int:
+    """Training games stop when neither character has come to a new place for so many steps. A delay does not count: with 80 steps
+    in all, a game was cut at step 81 exactly when one character was held back by 80 and the other rightly waited."""
+    return 80 + (max(cc.private_delay_fb, cc.private_delay_wg) if cc is not None else 0)
+
+
+def pause_for_partner(ep: dict, cc: cs.ConflictConfig, sync: list, rng: np.random.Generator) -> None:
+    """Training only: the character that is not held back stands still for a while before one of the first events that need both.
+    This is how waiting is found where one early move cannot be undone (L4: the ball lifts the pulley once)."""
+    lags = cc.private_delay_fb, cc.private_delay_wg
+    if max(lags):
+        who = int(lags[0] > lags[1])
+        at_t = sync[min(int(rng.geometric(0.6)), len(sync)) - 1][0]
+        ep["pause"] = [who, max(0, at_t - int(rng.integers(0, 25))), max(lags) + int(rng.integers(5, 30))]
+
+
 def paired_scenario(
     level: int,
     mechanism: str,
@@ -1713,12 +1738,12 @@ async def distill(
             if mech in ("mech1", "mech2"):
                 role = ("fb", "wg")[int(rng.integers(2))]
                 ps = paired_scenario(env.level, mech, s % EVAL_SEED0, delayed_role=role)
-                cfgs_p = [dict(ep_cfg, seed=s, stall=80) for ep_cfg, _ in ps]
+                cfgs_p = [dict(ep_cfg, seed=s, stall=stall_steps(cc)) for ep_cfg, cc in ps]
                 info_p = [(None, cc) for _, cc in ps]
                 pair_groups.append((cfgs_p, info_p))
             else:
                 ep_cfg, cc = scenario(env.level, "none", s % EVAL_SEED0)
-                pair_groups.append(([dict(ep_cfg, seed=s, stall=80)], [(None, cc)]))
+                pair_groups.append(([dict(ep_cfg, seed=s, stall=stall_steps(cc))], [(None, cc)]))
             # Nominal A-branch backplay snippets (never apply theta=B onto theta=A ref snapshots)
             if env.starts:
                 k = int(rng.integers(len(env.starts)))
@@ -1950,21 +1975,22 @@ async def train(
                         pid = pair_counter
                         pair_counter += 1
                         for ep_cfg, cc in ps:
-                            e = dict(ep_cfg, seed=s, stall=80)
+                            e = dict(ep_cfg, seed=s, stall=stall_steps(cc))
                             if env.shape.sync and rng.random() < 0.35:
-                                lags = cc.private_delay_fb, cc.private_delay_wg
-                                if max(lags):
-                                    who = int(lags[0] > lags[1])
-                                    at_t = env.shape.sync[min(int(rng.geometric(0.6)), len(env.shape.sync)) - 1][0]
-                                    e["pause"] = [who, max(0, at_t - int(rng.integers(0, 25))), max(lags) + int(rng.integers(5, 30))]
+                                pause_for_partner(e, cc, env.shape.sync, rng)
                             cfgs.append(e)
                             info.append((None, None, cc, e.get("jitter"), pid))
                     else:
-                        e, cc = scenario(level, mech, s % EVAL_SEED0)
+                        if family == VIEW and mech == "mech1":
+                            e, cc = view_delay_scenario(level, s % EVAL_SEED0, rng)
+                        else:
+                            e, cc = scenario(level, mech, s % EVAL_SEED0)
                         if family == VIEW:                 # sees everything in every scenario, mech1 included
                             cc = lift(cc)
                             e["conflict"] = cc.to_js_config()
-                        e.update(seed=s, stall=80)
+                        e.update(seed=s, stall=stall_steps(cc))
+                        if family == VIEW and env.shape.sync and rng.random() < 0.35:       # as in the four families
+                            pause_for_partner(e, cc, env.shape.sync, rng)
                         if family == VIEW and cc.phase_theta == "B" and b_win_ema < 0.05 and rng.random() < 0.5:
                             e["explore"] = [80, 0.2]
                         elif not tune and first < 0.05 and rng.random() < 0.5:

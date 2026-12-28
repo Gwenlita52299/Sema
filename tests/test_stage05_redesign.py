@@ -1018,6 +1018,82 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         self.assertIs(s5.pick_view([one_sided, even]), even)
         self.assertIs(s5.pick_view([later, even]), later)
 
+    def test_view_trains_with_either_character_held_back(self):
+        for lv in (1, 4):                                  # the default role of L4 is always Fireboy
+            rng = np.random.default_rng(0)
+            got = [s5.view_delay_scenario(lv, k, rng)[1] for k in range(300)]
+            taus = [(c.private_delay_fb, c.private_delay_wg) for c in got]
+            self.assertTrue(all(min(t) == 0 and max(t) in s5.VIEW_DELAYS for t in taus))
+            self.assertGreater(min(sum(t[0] > 0 for t in taus), sum(t[1] > 0 for t in taus)), 100)
+            self.assertAlmostEqual(np.mean([max(t) == 80 for t in taus]), 0.5, delta=0.1)
+
+    def test_training_games_leave_time_to_wait_for_a_partner(self):
+        (_, c0), (_, c80) = s5.paired_scenario(4, "mech1", 0, delayed_role="fb")
+        self.assertEqual((s5.stall_steps(None), s5.stall_steps(c0), s5.stall_steps(c80)), (80, 80, 160))
+        for k in range(50):
+            ep = {}
+            s5.pause_for_partner(ep, c80, [(18, None, 5, True, None)], np.random.default_rng(k))
+            who, first, n = ep["pause"]
+            self.assertEqual(who, 1)                       # the one that is free to move
+            self.assertTrue(0 <= first <= 18 and n >= 85)
+        ep = {}
+        s5.pause_for_partner(ep, c0, [(18, None, 5, True, None)], np.random.default_rng(0))
+        self.assertEqual(ep, {})
+
+    def test_waiting_is_not_cut_in_the_games_of_both_training_paths(self):
+        """The games that distillation and RL really ask for, replayed in the kernel with the free character standing still."""
+        class Caught(Exception):
+            pass
+
+        async def asked(env, start):                       # the configurations of the first training batch
+            got = []
+
+            async def catch(weights, cfgs, **kw):
+                got.extend(cfgs)
+                raise Caught
+            real, env.play = env.play, catch
+            try:
+                await start()
+            except Caught:
+                pass
+            finally:
+                env.play = real
+            return got
+
+        async def main():
+            async with s5.LevelEnv(4, points=1) as env:
+                with tempfile.TemporaryDirectory() as tmp:
+                    raw = Path(tmp) / "view.pt"
+                    torch.save(s5.Learner("view").state(), raw)
+                    paths = {"distill": await asked(env, lambda: s5.distill(s5.Learner("no_comm_mlp"), env, raw, np.random.default_rng(0)))}
+
+                    class Same:                            # train() opens an environment of its own; give it this one
+                        def __init__(self, *a, **k): pass
+                        async def __aenter__(self): return env
+                        async def __aexit__(self, *a): return None
+                        def __getattr__(self, k): return getattr(env, k)
+                    for fam in ("no_comm_mlp", "view"):
+                        with mock.patch.object(s5, "LevelEnv", Same):
+                            paths[fam] = await asked(env, lambda: s5.train(4, fam, Path(tmp), max_steps=1e4, seed=0, batch=20_000, backplay=False,
+                                                                          active_budget=183, t_nom=158.0, log=lambda *_: None))
+                for name, cfgs in paths.items():
+                    lag = lambda c: max(c["conflict"]["private_delay_fb"], c["conflict"]["private_delay_wg"]) if "conflict" in c else 0  # noqa: E731
+                    held = [c for c in cfgs if lag(c) == 80 and "stall" in c]
+                    free = [c for c in cfgs if lag(c) == 0 and "stall" in c]
+                    self.assertTrue(held and free, name)
+                    still = np.zeros((env.H, 2), int).tolist()
+                    eps = await env.play(None, [dict(c, actions=still) for c in (held[0], free[0])], comm=False, protocol=None)
+                    self.assertGreaterEqual(eps[0]["steps"], 160, name)
+                    self.assertEqual(eps[1]["steps"], 81, name)
+                # the longest pause on top of the delay: Fireboy sets out at 80, Watergirl only after her pause
+                go = np.zeros((env.H, 2), int)
+                go[:, 0], go[109:, 1] = 1, 2
+                cc = s5.paired_scenario(4, "mech1", 0, delayed_role="fb")[1]
+                ep = dict(cc[0], actions=go.tolist(), stall=s5.stall_steps(cc[1]), pause=[1, 0, 80 + 29])
+                e = (await env.play(None, [ep], comm=False, protocol=None))[0]
+                self.assertGreater(e["steps"], 160)
+        asyncio.run(main())
+
     def test_view_is_evaluated_without_masks(self):
         seen = {}
 
