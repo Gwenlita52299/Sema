@@ -1,5 +1,16 @@
 [
  {
+  "level": 2,
+  "p90": 164.0,
+  "source": "nominal_policy",
+  "win_rate_design": 0.938,
+  "n": 64,
+  "ref_steps": 233,
+  "horizon": 350,
+  "b_l": 189,
+  "budget_too_short": false
+ },
+ {
   "level": 3,
   "p90": 93.0,
   "source": "nominal_policy",
