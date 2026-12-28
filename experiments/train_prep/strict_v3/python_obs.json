@@ -1,0 +1,288 @@
+{
+ "seed0": 6000000,
+ "failed": [],
+ "obs": {
+  "1": {
+   "none": {
+    "positions supplied: waypoint differs by > 0.01": 154,
+    "observations": 156,
+    "own_physics differs": 156,
+    "own_door differs": 156,
+    "devices differs": 156,
+    "waypoint differs": 156,
+    "waypoint differs by > 0.01": 154,
+    "identical": 0,
+    "largest": {
+     "own_physics": 5e-05,
+     "own_door": 5e-05,
+     "other_door": 0.0,
+     "map": 0.0,
+     "devices": 0.002,
+     "queue": 0.0,
+     "waypoint": 1.8275,
+     "fog_flag": 0.0,
+     "frozen_flag": 0.0
+    }
+   },
+   "mech1": {
+    "positions supplied: waypoint differs by > 0.01": 198,
+    "observations": 200,
+    "own_physics differs": 200,
+    "own_door differs": 200,
+    "waypoint differs": 200,
+    "waypoint differs by > 0.01": 198,
+    "identical": 0,
+    "largest": {
+     "own_physics": 5e-05,
+     "own_door": 5e-05,
+     "other_door": 0.0,
+     "map": 0.0,
+     "devices": 0.0,
+     "queue": 0.0,
+     "waypoint": 1.8275,
+     "fog_flag": 0.0,
+     "frozen_flag": 0.0
+    }
+   },
+   "mech2_B": {
+    "positions supplied: waypoint differs by > 0.01": 154,
+    "observations": 156,
+    "own_physics differs": 156,
+    "own_door differs": 156,
+    "devices differs": 7,
+    "waypoint differs": 156,
+    "waypoint differs by > 0.01": 154,
+    "identical": 0,
+    "largest": {
+     "own_physics": 5e-05,
+     "own_door": 5e-05,
+     "other_door": 0.0,
+     "map": 0.0,
+     "devices": 0.00198,
+     "queue": 0.0,
+     "waypoint": 1.8275,
+     "fog_flag": 0.0,
+     "frozen_flag": 0.0
+    }
+   }
+  },
+  "24": {
+   "none": {
+    "positions supplied: device slot value 5 differs by > 0.01": 400,
+    "positions supplied: devices differs by > 0.01": 200,
+    "positions supplied: waypoint differs by > 0.01": 200,
+    "observations": 200,
+    "own_physics differs": 200,
+    "own_door differs": 200,
+    "devices differs": 200,
+    "devices differs by > 0.01": 200,
+    "waypoint differs": 200,
+    "waypoint differs by > 0.01": 200,
+    "identical": 0,
+    "largest": {
+     "own_physics": 5e-05,
+     "own_door": 5e-05,
+     "other_door": 0.0,
+     "map": 0.0,
+     "devices": 0.11601,
+     "queue": 0.0,
+     "waypoint": 0.9954,
+     "fog_flag": 0.0,
+     "frozen_flag": 0.0
+    }
+   },
+   "mech1": {
+    "positions supplied: device slot value 5 differs by > 0.01": 400,
+    "positions supplied: devices differs by > 0.01": 200,
+    "positions supplied: waypoint differs by > 0.01": 200,
+    "observations": 200,
+    "own_physics differs": 200,
+    "own_door differs": 200,
+    "devices differs": 200,
+    "devices differs by > 0.01": 200,
+    "waypoint differs": 200,
+    "waypoint differs by > 0.01": 200,
+    "identical": 0,
+    "largest": {
+     "own_physics": 5e-05,
+     "own_door": 5e-05,
+     "other_door": 0.0,
+     "map": 0.0,
+     "devices": 0.11601,
+     "queue": 0.0,
+     "waypoint": 0.05767,
+     "fog_flag": 0.0,
+     "frozen_flag": 0.0
+    }
+   },
+   "mech2_B": {
+    "positions supplied: device slot value 5 differs by > 0.01": 400,
+    "positions supplied: devices differs by > 0.01": 200,
+    "positions supplied: waypoint differs by > 0.01": 200,
+    "observations": 200,
+    "own_physics differs": 200,
+    "own_door differs": 200,
+    "devices differs": 200,
+    "devices differs by > 0.01": 200,
+    "waypoint differs": 200,
+    "waypoint differs by > 0.01": 200,
+    "identical": 0,
+    "largest": {
+     "own_physics": 5e-05,
+     "own_door": 5e-05,
+     "other_door": 0.0,
+     "map": 0.0,
+     "devices": 0.11601,
+     "queue": 0.0,
+     "waypoint": 1.1618,
+     "fog_flag": 0.0,
+     "frozen_flag": 0.0
+    }
+   }
+  },
+  "5": {
+   "none": {
+    "positions supplied: waypoint differs by > 0.01": 192,
+    "observations": 198,
+    "own_physics differs": 198,
+    "own_door differs": 198,
+    "devices differs": 198,
+    "waypoint differs": 198,
+    "waypoint differs by > 0.01": 192,
+    "identical": 0,
+    "largest": {
+     "own_physics": 5e-05,
+     "own_door": 5e-05,
+     "other_door": 0.0,
+     "map": 0.0,
+     "devices": 0.00269,
+     "queue": 0.0,
+     "waypoint": 1.59686,
+     "fog_flag": 0.0,
+     "frozen_flag": 0.0
+    }
+   },
+   "mech1": {
+    "positions supplied: waypoint differs by > 0.01": 175,
+    "observations": 200,
+    "own_physics differs": 200,
+    "own_door differs": 200,
+    "map differs": 3,
+    "map differs by > 0.01": 3,
+    "devices differs": 186,
+    "devices differs by > 0.01": 1,
+    "waypoint differs": 200,
+    "waypoint differs by > 0.01": 175,
+    "devices shown by one side only": 1,
+    "identical": 0,
+    "largest": {
+     "own_physics": 5e-05,
+     "own_door": 5e-05,
+     "other_door": 0.0,
+     "map": 1.0,
+     "devices": 1.0,
+     "queue": 0.0,
+     "waypoint": 1.6853,
+     "fog_flag": 0.0,
+     "frozen_flag": 0.0
+    }
+   },
+   "mech2_B": {
+    "positions supplied: waypoint differs by > 0.01": 149,
+    "observations": 198,
+    "own_physics differs": 198,
+    "own_door differs": 198,
+    "devices differs": 158,
+    "devices differs by > 0.01": 1,
+    "waypoint differs": 198,
+    "waypoint differs by > 0.01": 149,
+    "devices shown by one side only": 1,
+    "identical": 0,
+    "largest": {
+     "own_physics": 5e-05,
+     "own_door": 5e-05,
+     "other_door": 0.0,
+     "map": 0.0,
+     "devices": 1.0,
+     "queue": 0.0,
+     "waypoint": 1.57185,
+     "fog_flag": 0.0,
+     "frozen_flag": 0.0
+    }
+   }
+  },
+  "20": {
+   "none": {
+    "positions supplied: devices differs by > 0.01": 72,
+    "positions supplied: waypoint differs by > 0.01": 195,
+    "observations": 200,
+    "own_physics differs": 200,
+    "own_door differs": 200,
+    "devices differs": 200,
+    "devices differs by > 0.01": 80,
+    "waypoint differs": 200,
+    "waypoint differs by > 0.01": 195,
+    "positions supplied: device slot value 5 differs by > 0.01": 140,
+    "identical": 0,
+    "largest": {
+     "own_physics": 5e-05,
+     "own_door": 5e-05,
+     "other_door": 0.0,
+     "map": 0.0,
+     "devices": 8.00028,
+     "queue": 0.0,
+     "waypoint": 1.94129,
+     "fog_flag": 0.0,
+     "frozen_flag": 0.0
+    }
+   },
+   "mech1": {
+    "positions supplied: waypoint differs by > 0.01": 199,
+    "observations": 200,
+    "own_physics differs": 200,
+    "own_door differs": 200,
+    "devices differs": 80,
+    "devices differs by > 0.01": 1,
+    "waypoint differs": 200,
+    "waypoint differs by > 0.01": 199,
+    "identical": 0,
+    "largest": {
+     "own_physics": 5e-05,
+     "own_door": 5e-05,
+     "other_door": 0.0,
+     "map": 0.0,
+     "devices": 0.0242,
+     "queue": 0.0,
+     "waypoint": 1.94439,
+     "fog_flag": 0.0,
+     "frozen_flag": 0.0
+    }
+   },
+   "mech2_B": {
+    "positions supplied: devices differs by > 0.01": 12,
+    "positions supplied: waypoint differs by > 0.01": 195,
+    "observations": 200,
+    "own_physics differs": 200,
+    "own_door differs": 200,
+    "devices differs": 159,
+    "devices differs by > 0.01": 27,
+    "waypoint differs": 200,
+    "waypoint differs by > 0.01": 195,
+    "devices shown by one side only": 13,
+    "positions supplied: device slot value 5 differs by > 0.01": 12,
+    "identical": 0,
+    "largest": {
+     "own_physics": 5e-05,
+     "own_door": 5e-05,
+     "other_door": 0.0,
+     "map": 0.0,
+     "devices": 5.99988,
+     "queue": 0.0,
+     "waypoint": 1.94129,
+     "fog_flag": 0.0,
+     "frozen_flag": 0.0
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,486 @@
+{
+ "seed0": 6000000,
+ "failed": [],
+ "drawn": {
+  "1": [
+   {
+    "level": 1,
+    "scenario": "mech1",
+    "hidden": 28,
+    "shown": 0,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 1,
+    "scenario": "mech2",
+    "hidden": 28,
+    "shown": 0,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "2": [
+   {
+    "level": 2,
+    "scenario": "mech1",
+    "hidden": 35,
+    "shown": 1,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 2,
+    "scenario": "mech2",
+    "hidden": 35,
+    "shown": 1,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "3": [
+   {
+    "level": 3,
+    "scenario": "mech1",
+    "hidden": 10,
+    "shown": 2,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 3,
+    "scenario": "mech2",
+    "hidden": 10,
+    "shown": 2,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "4": [
+   {
+    "level": 4,
+    "scenario": "mech1",
+    "hidden": 22,
+    "shown": 6,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 4,
+    "scenario": "mech2",
+    "hidden": 22,
+    "shown": 6,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "5": [
+   {
+    "level": 5,
+    "scenario": "mech1",
+    "hidden": 29,
+    "shown": 3,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 5,
+    "scenario": "mech2",
+    "hidden": 29,
+    "shown": 3,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "6": [
+   {
+    "level": 6,
+    "scenario": "mech1",
+    "hidden": 4,
+    "shown": 0,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 6,
+    "scenario": "mech2",
+    "hidden": 4,
+    "shown": 0,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "7": [
+   {
+    "level": 7,
+    "scenario": "mech1",
+    "hidden": 53,
+    "shown": 3,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 7,
+    "scenario": "mech2",
+    "hidden": 53,
+    "shown": 3,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "8": [
+   {
+    "level": 8,
+    "scenario": "mech1",
+    "hidden": 44,
+    "shown": 0,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 8,
+    "scenario": "mech2",
+    "hidden": 44,
+    "shown": 0,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "9": [
+   {
+    "level": 9,
+    "scenario": "mech1",
+    "hidden": 11,
+    "shown": 1,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 9,
+    "scenario": "mech2",
+    "hidden": 11,
+    "shown": 1,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "11": [
+   {
+    "level": 11,
+    "scenario": "mech1",
+    "hidden": 23,
+    "shown": 5,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 11,
+    "scenario": "mech2",
+    "hidden": 23,
+    "shown": 5,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "12": [
+   {
+    "level": 12,
+    "scenario": "mech1",
+    "hidden": 8,
+    "shown": 0,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 12,
+    "scenario": "mech2",
+    "hidden": 8,
+    "shown": 0,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "15": [
+   {
+    "level": 15,
+    "scenario": "mech1",
+    "hidden": 67,
+    "shown": 5,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 15,
+    "scenario": "mech2",
+    "hidden": 67,
+    "shown": 5,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "16": [
+   {
+    "level": 16,
+    "scenario": "mech1",
+    "hidden": 18,
+    "shown": 2,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 16,
+    "scenario": "mech2",
+    "hidden": 18,
+    "shown": 2,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "17": [
+   {
+    "level": 17,
+    "scenario": "mech1",
+    "hidden": 61,
+    "shown": 7,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 17,
+    "scenario": "mech2",
+    "hidden": 61,
+    "shown": 7,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "19": [
+   {
+    "level": 19,
+    "scenario": "mech1",
+    "hidden": 55,
+    "shown": 1,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 19,
+    "scenario": "mech2",
+    "hidden": 55,
+    "shown": 1,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "21": [
+   {
+    "level": 21,
+    "scenario": "mech1",
+    "hidden": 35,
+    "shown": 1,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 21,
+    "scenario": "mech2",
+    "hidden": 35,
+    "shown": 1,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "20": [
+   {
+    "level": 20,
+    "scenario": "mech1",
+    "hidden": 74,
+    "shown": 10,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 20,
+    "scenario": "mech2",
+    "hidden": 74,
+    "shown": 10,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "24": [
+   {
+    "level": 24,
+    "scenario": "mech1",
+    "hidden": 20,
+    "shown": 8,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 24,
+    "scenario": "mech2",
+    "hidden": 20,
+    "shown": 8,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "23": [
+   {
+    "level": 23,
+    "scenario": "mech1",
+    "hidden": 27,
+    "shown": 1,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 23,
+    "scenario": "mech2",
+    "hidden": 27,
+    "shown": 1,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "26": [
+   {
+    "level": 26,
+    "scenario": "mech1",
+    "hidden": 24,
+    "shown": 0,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 26,
+    "scenario": "mech2",
+    "hidden": 24,
+    "shown": 0,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "27": [
+   {
+    "level": 27,
+    "scenario": "mech1",
+    "hidden": 39,
+    "shown": 5,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 27,
+    "scenario": "mech2",
+    "hidden": 39,
+    "shown": 5,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "28": [
+   {
+    "level": 28,
+    "scenario": "mech1",
+    "hidden": 34,
+    "shown": 2,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 28,
+    "scenario": "mech2",
+    "hidden": 34,
+    "shown": 2,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "30": [
+   {
+    "level": 30,
+    "scenario": "mech1",
+    "hidden": 40,
+    "shown": 4,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 30,
+    "scenario": "mech2",
+    "hidden": 40,
+    "shown": 4,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ],
+  "31": [
+   {
+    "level": 31,
+    "scenario": "mech1",
+    "hidden": 32,
+    "shown": 0,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   },
+   {
+    "level": 31,
+    "scenario": "mech2",
+    "hidden": 32,
+    "shown": 0,
+    "hidden_but_drawn": [],
+    "not_in_picture": [],
+    "restored": true
+   }
+  ]
+ }
+}
