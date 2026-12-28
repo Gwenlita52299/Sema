@@ -1,0 +1,709 @@
+{
+ "failed": 0,
+ "mech1": {
+  "pairs": 48,
+  "steps": 2989,
+  "cot_differs_pairs": 0,
+  "cot_differs_steps": 0,
+  "cot_from_true_state_differs_pairs": 11,
+  "cot_from_true_state_differs_steps": 224
+ },
+ "mech2": {
+  "pairs": 38,
+  "steps": 3491,
+  "cot_differs_pairs": 0,
+  "cot_differs_steps": 0,
+  "cot_from_true_state_differs_pairs": 9,
+  "cot_from_true_state_differs_steps": 288
+ },
+ "rows": [
+  {
+   "kind": "mech1",
+   "level": 1,
+   "ego": "fb",
+   "same_observation": 79,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 1,
+   "ego": "fb",
+   "same_observation": 85,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 6
+  },
+  {
+   "kind": "mech1",
+   "level": 1,
+   "ego": "wg",
+   "same_observation": 78,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 1,
+   "ego": "wg",
+   "same_observation": 85,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 6
+  },
+  {
+   "kind": "mech1",
+   "level": 2,
+   "ego": "fb",
+   "same_observation": 73,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 2,
+   "ego": "fb",
+   "same_observation": 41,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 2,
+   "ego": "wg",
+   "same_observation": 65,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 4
+  },
+  {
+   "kind": "mech2",
+   "level": 2,
+   "ego": "wg",
+   "same_observation": 78,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 17
+  },
+  {
+   "kind": "mech1",
+   "level": 3,
+   "ego": "fb",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 3,
+   "ego": "wg",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 5,
+   "ego": "fb",
+   "same_observation": 30,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 4
+  },
+  {
+   "kind": "mech1",
+   "level": 5,
+   "ego": "wg",
+   "same_observation": 10,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 2
+  },
+  {
+   "kind": "mech1",
+   "level": 6,
+   "ego": "fb",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 6,
+   "ego": "wg",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 4,
+   "ego": "fb",
+   "same_observation": 16,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 4,
+   "ego": "fb",
+   "same_observation": 147,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 4,
+   "ego": "wg",
+   "same_observation": 16,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 4,
+   "ego": "wg",
+   "same_observation": 125,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 8,
+   "ego": "fb",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 8,
+   "ego": "fb",
+   "same_observation": 10,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 8,
+   "ego": "wg",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 39
+  },
+  {
+   "kind": "mech2",
+   "level": 8,
+   "ego": "wg",
+   "same_observation": 17,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 7,
+   "ego": "fb",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 7,
+   "ego": "fb",
+   "same_observation": 276,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 37
+  },
+  {
+   "kind": "mech1",
+   "level": 7,
+   "ego": "wg",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 63
+  },
+  {
+   "kind": "mech2",
+   "level": 7,
+   "ego": "wg",
+   "same_observation": 128,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 9,
+   "ego": "fb",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 9,
+   "ego": "fb",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 9,
+   "ego": "wg",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 22
+  },
+  {
+   "kind": "mech2",
+   "level": 9,
+   "ego": "wg",
+   "same_observation": 150,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 11,
+   "ego": "fb",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 23
+  },
+  {
+   "kind": "mech2",
+   "level": 11,
+   "ego": "fb",
+   "same_observation": 92,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 35
+  },
+  {
+   "kind": "mech1",
+   "level": 11,
+   "ego": "wg",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 11,
+   "ego": "wg",
+   "same_observation": 16,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 12,
+   "ego": "fb",
+   "same_observation": 43,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 12,
+   "ego": "wg",
+   "same_observation": 43,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 16,
+   "ego": "fb",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 16,
+   "ego": "fb",
+   "same_observation": 13,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 16,
+   "ego": "wg",
+   "same_observation": 16,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 16,
+   "ego": "wg",
+   "same_observation": 15,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 15,
+   "ego": "fb",
+   "same_observation": 60,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 15,
+   "ego": "fb",
+   "same_observation": 5,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 15,
+   "ego": "wg",
+   "same_observation": 20,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 3
+  },
+  {
+   "kind": "mech2",
+   "level": 15,
+   "ego": "wg",
+   "same_observation": 21,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 17,
+   "ego": "fb",
+   "same_observation": 55,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 17,
+   "ego": "fb",
+   "same_observation": 7,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 17,
+   "ego": "wg",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 13
+  },
+  {
+   "kind": "mech2",
+   "level": 17,
+   "ego": "wg",
+   "same_observation": 139,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 72
+  },
+  {
+   "kind": "mech1",
+   "level": 19,
+   "ego": "fb",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 19,
+   "ego": "fb",
+   "same_observation": 107,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 13
+  },
+  {
+   "kind": "mech1",
+   "level": 19,
+   "ego": "wg",
+   "same_observation": 44,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 19,
+   "ego": "wg",
+   "same_observation": 15,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 20,
+   "ego": "fb",
+   "same_observation": 24,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 20,
+   "ego": "fb",
+   "same_observation": 52,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 20,
+   "ego": "wg",
+   "same_observation": 25,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 20,
+   "ego": "wg",
+   "same_observation": 52,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 21,
+   "ego": "fb",
+   "same_observation": 22,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 21,
+   "ego": "fb",
+   "same_observation": 4,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 21,
+   "ego": "wg",
+   "same_observation": 51,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 21,
+   "ego": "wg",
+   "same_observation": 110,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 24,
+   "ego": "fb",
+   "same_observation": 68,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 24,
+   "ego": "fb",
+   "same_observation": 0,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 24,
+   "ego": "wg",
+   "same_observation": 70,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 24,
+   "ego": "wg",
+   "same_observation": 0,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 23,
+   "ego": "fb",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 39
+  },
+  {
+   "kind": "mech2",
+   "level": 23,
+   "ego": "fb",
+   "same_observation": 365,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 94
+  },
+  {
+   "kind": "mech1",
+   "level": 23,
+   "ego": "wg",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 23,
+   "ego": "wg",
+   "same_observation": 365,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 26,
+   "ego": "fb",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 26,
+   "ego": "wg",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 28,
+   "ego": "fb",
+   "same_observation": 77,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 28,
+   "ego": "fb",
+   "same_observation": 74,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 28,
+   "ego": "wg",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 28,
+   "ego": "wg",
+   "same_observation": 57,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 27,
+   "ego": "fb",
+   "same_observation": 31,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 27,
+   "ego": "fb",
+   "same_observation": 107,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 27,
+   "ego": "wg",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 27,
+   "ego": "wg",
+   "same_observation": 229,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 30,
+   "ego": "fb",
+   "same_observation": 53,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 12
+  },
+  {
+   "kind": "mech2",
+   "level": 30,
+   "ego": "fb",
+   "same_observation": 169,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 8
+  },
+  {
+   "kind": "mech1",
+   "level": 30,
+   "ego": "wg",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 30,
+   "ego": "wg",
+   "same_observation": 143,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 31,
+   "ego": "fb",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 31,
+   "ego": "fb",
+   "same_observation": 94,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech1",
+   "level": 31,
+   "ego": "wg",
+   "same_observation": 80,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  },
+  {
+   "kind": "mech2",
+   "level": 31,
+   "ego": "wg",
+   "same_observation": 18,
+   "cot_differs": 0,
+   "cot_from_true_state_differs": 0
+  }
+ ]
+}

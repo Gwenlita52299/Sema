@@ -1,0 +1,234 @@
+[
+ {
+  "level": 1,
+  "group": 4,
+  "step": 79,
+  "door": "closes",
+  "only_this_group": true,
+  "raw": 0.6115,
+  "now": 0.0
+ },
+ {
+  "level": 2,
+  "group": 0,
+  "step": 61,
+  "door": "closes",
+  "only_this_group": true,
+  "raw": -0.7749,
+  "now": 0.0
+ },
+ {
+  "level": 2,
+  "group": 0,
+  "step": 92,
+  "door": "opens",
+  "only_this_group": true,
+  "raw": -0.03,
+  "now": 0.03
+ },
+ {
+  "level": 2,
+  "group": 0,
+  "step": 107,
+  "door": "closes",
+  "only_this_group": true,
+  "raw": 0.0,
+  "now": -0.03
+ },
+ {
+  "level": 2,
+  "group": 0,
+  "step": 108,
+  "door": "opens",
+  "only_this_group": true,
+  "raw": -0.03,
+  "now": 0.03
+ },
+ {
+  "level": 2,
+  "group": 0,
+  "step": 138,
+  "door": "closes",
+  "only_this_group": true,
+  "raw": 0.0,
+  "now": 0.0
+ },
+ {
+  "level": 2,
+  "group": 0,
+  "step": 140,
+  "door": "opens",
+  "only_this_group": true,
+  "raw": 0.0,
+  "now": 0.0
+ },
+ {
+  "level": 2,
+  "group": 0,
+  "step": 145,
+  "door": "closes",
+  "only_this_group": true,
+  "raw": 0.0,
+  "now": 0.0
+ },
+ {
+  "level": 2,
+  "group": 0,
+  "step": 146,
+  "door": "opens",
+  "only_this_group": true,
+  "raw": 0.0,
+  "now": 0.0
+ },
+ {
+  "level": 4,
+  "group": 4,
+  "step": 83,
+  "door": "closes",
+  "only_this_group": true,
+  "raw": -0.2563,
+  "now": -1.3381
+ },
+ {
+  "level": 7,
+  "group": 0,
+  "step": 117,
+  "door": "closes",
+  "only_this_group": true,
+  "raw": 0.8079,
+  "now": 0.0
+ },
+ {
+  "level": 8,
+  "group": 2,
+  "door": "never moves"
+ },
+ {
+  "level": 9,
+  "group": 4,
+  "step": 58,
+  "door": "opens",
+  "only_this_group": true,
+  "raw": 0.0,
+  "now": 0.0
+ },
+ {
+  "level": 11,
+  "group": 2,
+  "door": "never moves"
+ },
+ {
+  "level": 15,
+  "group": 2,
+  "step": 73,
+  "door": "closes",
+  "only_this_group": true,
+  "raw": 0.038,
+  "now": 0.0
+ },
+ {
+  "level": 16,
+  "group": 3,
+  "door": "never moves"
+ },
+ {
+  "level": 17,
+  "group": 2,
+  "step": 55,
+  "door": "closes",
+  "only_this_group": true,
+  "raw": 0.625,
+  "now": 0.0
+ },
+ {
+  "level": 19,
+  "group": 5,
+  "step": 44,
+  "door": "closes",
+  "only_this_group": true,
+  "raw": 0.704,
+  "now": 0.0
+ },
+ {
+  "level": 19,
+  "group": 5,
+  "step": 59,
+  "door": "opens",
+  "only_this_group": true,
+  "raw": 0.0,
+  "now": 0.0
+ },
+ {
+  "level": 20,
+  "group": 5,
+  "door": "never moves"
+ },
+ {
+  "level": 21,
+  "group": 3,
+  "step": 101,
+  "door": "opens",
+  "only_this_group": true,
+  "raw": 0.0,
+  "now": 0.0
+ },
+ {
+  "level": 23,
+  "group": 0,
+  "step": 253,
+  "door": "closes",
+  "only_this_group": true,
+  "raw": 0.6869,
+  "now": 0.0
+ },
+ {
+  "level": 24,
+  "group": 3,
+  "step": 118,
+  "door": "closes",
+  "only_this_group": true,
+  "raw": 0.2067,
+  "now": -0.177
+ },
+ {
+  "level": 27,
+  "group": 4,
+  "step": 81,
+  "door": "closes",
+  "only_this_group": true,
+  "raw": 1.161,
+  "now": 0.0
+ },
+ {
+  "level": 27,
+  "group": 4,
+  "step": 158,
+  "door": "opens",
+  "only_this_group": true,
+  "raw": 0.0,
+  "now": 0.0
+ },
+ {
+  "level": 28,
+  "group": 0,
+  "door": "never moves"
+ },
+ {
+  "level": 30,
+  "group": 3,
+  "step": 161,
+  "door": "closes",
+  "only_this_group": true,
+  "raw": 0.5826,
+  "now": 0.0
+ },
+ {
+  "level": 31,
+  "group": 3,
+  "step": 107,
+  "door": "closes",
+  "only_this_group": true,
+  "raw": -0.3145,
+  "now": -0.0675
+ }
+]

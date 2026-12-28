@@ -1,0 +1,391 @@
+[
+ {
+  "level": 1,
+  "theta": "A",
+  "group": 4,
+  "receiver": "platform",
+  "trigger 0 receivers [0]": 79,
+  "filter: trigger 0 receivers [0] -> label": 79,
+  "trigger 1 receivers [1]": 148,
+  "filter: trigger 1 receivers [1] -> unblocked": 141,
+  "filter: trigger 1 receivers [1] -> at_exit": 7
+ },
+ {
+  "level": 1,
+  "theta": "B",
+  "group": 4,
+  "receiver": "platform",
+  "trigger 0 receivers [1]": 79,
+  "filter: trigger 0 receivers [1] -> unblocked": 79,
+  "trigger 1 receivers [0]": 46,
+  "filter: trigger 1 receivers [0] -> label": 46
+ },
+ {
+  "level": 2,
+  "theta": "A",
+  "group": 0,
+  "receiver": "platform",
+  "trigger 0 receivers [0]": 179,
+  "filter: trigger 0 receivers [0] -> label": 174,
+  "trigger 1 receivers [1]": 54,
+  "filter: trigger 1 receivers [1] -> unblocked": 54,
+  "filter: trigger 0 receivers [0] -> at_exit": 5
+ },
+ {
+  "level": 2,
+  "theta": "B",
+  "group": 0,
+  "receiver": "platform",
+  "trigger 0 receivers [1]": 129,
+  "filter: trigger 0 receivers [1] -> unblocked": 129,
+  "trigger 1 receivers [0]": 35,
+  "filter: trigger 1 receivers [0] -> label": 35
+ },
+ {
+  "level": 4,
+  "theta": "A",
+  "group": 4,
+  "receiver": "platform",
+  "trigger 0 receivers [0]": 83,
+  "filter: trigger 0 receivers [0] -> label": 83,
+  "trigger 1 receivers [1]": 75,
+  "filter: trigger 1 receivers [1] -> unblocked": 71,
+  "filter: trigger 1 receivers [1] -> at_exit": 4
+ },
+ {
+  "level": 4,
+  "theta": "B",
+  "group": 4,
+  "receiver": "platform",
+  "trigger 0 receivers [1]": 83,
+  "filter: trigger 0 receivers [1] -> unblocked": 83,
+  "trigger 1 receivers [0]": 72,
+  "filter: trigger 1 receivers [0] -> label": 72
+ },
+ {
+  "level": 7,
+  "theta": "A",
+  "group": 0,
+  "receiver": "platform",
+  "trigger 0 receivers [0]": 117,
+  "filter: trigger 0 receivers [0] -> label": 117,
+  "trigger 1 receivers [1]": 164,
+  "filter: trigger 1 receivers [1] -> unblocked": 160,
+  "filter: trigger 1 receivers [1] -> at_exit": 4
+ },
+ {
+  "level": 7,
+  "theta": "B",
+  "group": 0,
+  "receiver": "platform",
+  "trigger 0 receivers [1]": 117,
+  "filter: trigger 0 receivers [1] -> unblocked": 117,
+  "trigger 1 receivers [0]": 164,
+  "filter: trigger 1 receivers [0] -> label": 160,
+  "filter: trigger 1 receivers [0] -> at_exit": 4
+ },
+ {
+  "level": 8,
+  "theta": "A",
+  "group": 2,
+  "receiver": "platform",
+  "trigger 0 receivers [0]": 178,
+  "filter: trigger 0 receivers [0] -> label": 178,
+  "trigger 1 receivers [1]": 114,
+  "filter: trigger 1 receivers [1] -> unblocked": 110,
+  "filter: trigger 1 receivers [1] -> at_exit": 4
+ },
+ {
+  "level": 8,
+  "theta": "B",
+  "group": 2,
+  "receiver": "platform",
+  "trigger 0 receivers [1]": 17,
+  "filter: trigger 0 receivers [1] -> unblocked": 17
+ },
+ {
+  "level": 9,
+  "theta": "A",
+  "group": 4,
+  "receiver": "wind",
+  "trigger 1 receivers [1]": 58,
+  "filter: trigger 1 receivers [1] -> unblocked": 58,
+  "trigger 0 receivers [0]": 138,
+  "filter: trigger 0 receivers [0] -> label": 63,
+  "filter: trigger 0 receivers [0] -> at_exit": 75
+ },
+ {
+  "level": 9,
+  "theta": "B",
+  "group": 4,
+  "receiver": "wind",
+  "trigger 1 receivers [0]": 58,
+  "filter: trigger 1 receivers [0] -> label": 58,
+  "trigger 0 receivers [1]": 138,
+  "filter: trigger 0 receivers [1] -> unblocked": 63,
+  "filter: trigger 0 receivers [1] -> at_exit": 75
+ },
+ {
+  "level": 11,
+  "theta": "A",
+  "group": 2,
+  "receiver": "platform",
+  "trigger 0 receivers [0]": 281,
+  "filter: trigger 0 receivers [0] -> label": 276,
+  "filter: trigger 0 receivers [0] -> at_exit": 5
+ },
+ {
+  "level": 11,
+  "theta": "B",
+  "group": 2,
+  "receiver": "platform",
+  "trigger 0 receivers [1]": 190,
+  "filter: trigger 0 receivers [1] -> unblocked": 190
+ },
+ {
+  "level": 15,
+  "theta": "A",
+  "group": 2,
+  "receiver": "platform",
+  "trigger 0 receivers [0]": 73,
+  "filter: trigger 0 receivers [0] -> label": 73,
+  "trigger 1 receivers [1]": 365,
+  "filter: trigger 1 receivers [1] -> unblocked": 360,
+  "filter: trigger 1 receivers [1] -> at_exit": 5
+ },
+ {
+  "level": 15,
+  "theta": "B",
+  "group": 2,
+  "receiver": "platform",
+  "trigger 0 receivers [1]": 73,
+  "filter: trigger 0 receivers [1] -> unblocked": 73,
+  "trigger 1 receivers [0]": 365,
+  "filter: trigger 1 receivers [0] -> label": 365
+ },
+ {
+  "level": 16,
+  "theta": "A",
+  "group": 3,
+  "receiver": "platform",
+  "trigger 0 receivers [0]": 149,
+  "filter: trigger 0 receivers [0] -> label": 149,
+  "trigger 1 receivers [1]": 264,
+  "filter: trigger 1 receivers [1] -> unblocked": 260,
+  "filter: trigger 1 receivers [1] -> at_exit": 4
+ },
+ {
+  "level": 16,
+  "theta": "B",
+  "group": 3,
+  "receiver": "platform",
+  "trigger 0 receivers [1]": 413,
+  "filter: trigger 0 receivers [1] -> unblocked": 408,
+  "filter: trigger 0 receivers [1] -> at_exit": 5
+ },
+ {
+  "level": 17,
+  "theta": "A",
+  "group": 2,
+  "receiver": "platform",
+  "trigger 0 receivers [0]": 55,
+  "filter: trigger 0 receivers [0] -> label": 55,
+  "trigger 1 receivers [1]": 229,
+  "filter: trigger 1 receivers [1] -> unblocked": 225,
+  "filter: trigger 1 receivers [1] -> at_exit": 4
+ },
+ {
+  "level": 17,
+  "theta": "B",
+  "group": 2,
+  "receiver": "platform",
+  "trigger 0 receivers [1]": 55,
+  "filter: trigger 0 receivers [1] -> unblocked": 55,
+  "trigger 1 receivers [0]": 229,
+  "filter: trigger 1 receivers [0] -> label": 229
+ },
+ {
+  "level": 19,
+  "theta": "A",
+  "group": 5,
+  "receiver": "platform",
+  "trigger 0 receivers [0]": 219,
+  "filter: trigger 0 receivers [0] -> label": 214,
+  "trigger 1 receivers [1]": 92,
+  "filter: trigger 1 receivers [1] -> unblocked": 92,
+  "filter: trigger 0 receivers [0] -> at_exit": 5
+ },
+ {
+  "level": 19,
+  "theta": "B",
+  "group": 5,
+  "receiver": "platform",
+  "trigger 0 receivers [1]": 156,
+  "filter: trigger 0 receivers [1] -> unblocked": 156,
+  "trigger 1 receivers [0]": 15,
+  "filter: trigger 1 receivers [0] -> label": 15
+ },
+ {
+  "level": 20,
+  "theta": "A",
+  "group": 5,
+  "receiver": "platform",
+  "trigger 0 receivers [0]": 138,
+  "filter: trigger 0 receivers [0] -> label": 134,
+  "filter: trigger 0 receivers [0] -> at_exit": 4
+ },
+ {
+  "level": 20,
+  "theta": "B",
+  "group": 5,
+  "receiver": "platform",
+  "trigger 0 receivers [1]": 138,
+  "filter: trigger 0 receivers [1] -> unblocked": 134,
+  "filter: trigger 0 receivers [1] -> at_exit": 4
+ },
+ {
+  "level": 21,
+  "theta": "A",
+  "group": 3,
+  "receiver": "wind",
+  "trigger 1 receivers [1]": 101,
+  "filter: trigger 1 receivers [1] -> unblocked": 101,
+  "trigger 0 receivers [0]": 28,
+  "filter: trigger 0 receivers [0] -> label": 19,
+  "filter: trigger 0 receivers [0] -> at_exit": 9
+ },
+ {
+  "level": 21,
+  "theta": "B",
+  "group": 3,
+  "receiver": "wind",
+  "trigger 1 receivers [0]": 101,
+  "filter: trigger 1 receivers [0] -> label": 101,
+  "trigger 0 receivers [1]": 9,
+  "filter: trigger 0 receivers [1] -> unblocked": 9
+ },
+ {
+  "level": 23,
+  "theta": "A",
+  "group": 0,
+  "receiver": "platform",
+  "trigger 0 receivers [0]": 253,
+  "filter: trigger 0 receivers [0] -> label": 253,
+  "trigger 1 receivers [1]": 161,
+  "filter: trigger 1 receivers [1] -> unblocked": 157,
+  "filter: trigger 1 receivers [1] -> at_exit": 4
+ },
+ {
+  "level": 23,
+  "theta": "B",
+  "group": 0,
+  "receiver": "platform",
+  "trigger 0 receivers [1]": 253,
+  "filter: trigger 0 receivers [1] -> unblocked": 253,
+  "trigger 1 receivers [0]": 139,
+  "filter: trigger 1 receivers [0] -> label": 139
+ },
+ {
+  "level": 24,
+  "theta": "A",
+  "group": 3,
+  "receiver": "platform",
+  "trigger 0 receivers [0]": 118,
+  "filter: trigger 0 receivers [0] -> label": 118,
+  "trigger 1 receivers [1]": 129,
+  "filter: trigger 1 receivers [1] -> unblocked": 113,
+  "filter: trigger 1 receivers [1] -> at_exit": 16
+ },
+ {
+  "level": 24,
+  "theta": "B",
+  "group": 3,
+  "receiver": "platform",
+  "trigger 0 receivers [1]": 118,
+  "filter: trigger 0 receivers [1] -> unblocked": 118,
+  "trigger 1 receivers [0]": 129,
+  "filter: trigger 1 receivers [0] -> label": 129
+ },
+ {
+  "level": 27,
+  "theta": "A",
+  "group": 4,
+  "receiver": "wind",
+  "trigger 0 receivers [0]": 160,
+  "filter: trigger 0 receivers [0] -> label": 156,
+  "trigger 1 receivers [1]": 77,
+  "filter: trigger 1 receivers [1] -> unblocked": 77,
+  "filter: trigger 0 receivers [0] -> at_exit": 4
+ },
+ {
+  "level": 27,
+  "theta": "B",
+  "group": 4,
+  "receiver": "wind",
+  "trigger 0 receivers [1]": 160,
+  "filter: trigger 0 receivers [1] -> unblocked": 160,
+  "trigger 1 receivers [0]": 77,
+  "filter: trigger 1 receivers [0] -> label": 77
+ },
+ {
+  "level": 28,
+  "theta": "A",
+  "group": 0,
+  "receiver": "platform",
+  "trigger 0 receivers [0]": 132,
+  "filter: trigger 0 receivers [0] -> label": 132,
+  "trigger 1 receivers [1]": 83,
+  "filter: trigger 1 receivers [1] -> unblocked": 32,
+  "filter: trigger 1 receivers [1] -> at_exit": 51
+ },
+ {
+  "level": 28,
+  "theta": "B",
+  "group": 0,
+  "receiver": "platform",
+  "trigger 0 receivers [1]": 74,
+  "filter: trigger 0 receivers [1] -> unblocked": 74
+ },
+ {
+  "level": 30,
+  "theta": "A",
+  "group": 3,
+  "receiver": "platform",
+  "trigger 0 receivers [0]": 161,
+  "filter: trigger 0 receivers [0] -> label": 161,
+  "trigger 1 receivers [1]": 46,
+  "filter: trigger 1 receivers [1] -> unblocked": 29,
+  "filter: trigger 1 receivers [1] -> at_exit": 17
+ },
+ {
+  "level": 30,
+  "theta": "B",
+  "group": 3,
+  "receiver": "platform",
+  "trigger 0 receivers [1]": 161,
+  "filter: trigger 0 receivers [1] -> unblocked": 161,
+  "trigger 1 receivers [0]": 46,
+  "filter: trigger 1 receivers [0] -> label": 46
+ },
+ {
+  "level": 31,
+  "theta": "A",
+  "group": 3,
+  "receiver": "platform",
+  "trigger 0 receivers [0]": 107,
+  "filter: trigger 0 receivers [0] -> label": 107,
+  "trigger 1 receivers [1]": 143,
+  "filter: trigger 1 receivers [1] -> unblocked": 136,
+  "filter: trigger 1 receivers [1] -> at_exit": 7
+ },
+ {
+  "level": 31,
+  "theta": "B",
+  "group": 3,
+  "receiver": "platform",
+  "trigger 0 receivers [1]": 107,
+  "filter: trigger 0 receivers [1] -> unblocked": 107,
+  "trigger 1 receivers [0]": 109,
+  "filter: trigger 1 receivers [0] -> label": 109
+ }
+]
