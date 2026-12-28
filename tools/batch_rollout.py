@@ -69,7 +69,9 @@ def serialize_dag_nodes(level: int) -> list[dict]:
         is_hold = False
         if nd.group is not None:
             pts = pbrs._group_triggers.get(nd.group) or []
-            if pts:
+            if level == 8 and nd.group in pbrs._ball_triggers:  # trial: the ball that presses it, where the map starts it, as dag_pbrs._trigger_xy
+                trig_xy = [float(v) for v in pbrs._ball_triggers[nd.group]["pos"]]
+            elif pts:
                 trig_xy = [float(pts[0][0]), float(pts[0][1])]
             is_hold = rp.trigger_mode(level, nd.group) == "hold"
         out.append({
