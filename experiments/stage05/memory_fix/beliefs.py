@@ -99,22 +99,24 @@ def check(env, g: dict, ep: dict, n: Counter) -> None:
 
 
 async def main() -> None:
-    res = {}
+    res = json.loads(a.out.read_text()) if a.out.exists() else {}
     for level in s5.dp.TRAIN_LEVELS:
+        if str(level) in res:                              # after an interruption
+            continue
         n: Counter = Counter()
         async with s5.LevelEnv(level) as env:
             path = a.plays / f"play_{level:02d}.pkl"
             games = pickle.loads(path.read_bytes()) if path.exists() else []
-            for k in range(0, len(games), 16):
-                eps = await env.play(None, [dict(g["cfg"], actions=g["actions"]) for g in games[k:k + 16]], comm=False, protocol=None)
-                for g, ep in zip(games[k:k + 16], eps):
+            for k in range(0, len(games), 8):
+                eps = await env.play(None, [dict(g["cfg"], actions=g["actions"]) for g in games[k:k + 8]], comm=False, protocol=None)
+                for g, ep in zip(games[k:k + 8], eps):
                     check(env, g, ep, n)
             if not games:                                  # no mechanism on this level: only the rule of the engine
                 e = s5.scenario(level, "fog", 0)[0]
                 ep = (await env.play(None, [dict(e, actions=env.ref["actions"])], comm=False, protocol=None))[0]
                 check(env, {"cfg": e, "theta": "A", "steps": ep["steps"]}, ep, n)
-        res[level] = {"games": len(games), "pulleys": len(env.shape.pulleys), **{k if isinstance(k, str) else " / ".join(k): int(v) for k, v in sorted(n.items(), key=str)}}
-        print(level, res[level], flush=True)
+        res[str(level)] = {"games": len(games), "pulleys": len(env.shape.pulleys), **{k if isinstance(k, str) else " / ".join(k): int(v) for k, v in sorted(n.items(), key=str)}}
+        print(level, res[str(level)], flush=True)
         a.out.write_text(json.dumps(res, indent=1))
 
 

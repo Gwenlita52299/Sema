@@ -21,7 +21,9 @@ for f in $PACKED/*comm*/level_*.json; do
 done
 
 mkdir -p $RUNS $TMP
-[ -d $SKILLS/skill ] || $PY tools/stage05_pack.py --restore --runs $SKILLS > /dev/null
+# The archive holds no .pt of its `view`, so the restore stops there, after the skills. Only the skills are needed.
+[ -d $SKILLS/skill ] || $PY tools/stage05_pack.py --restore --runs $SKILLS > /dev/null 2>&1
+for l in $LEVELS; do [ -s "$SKILLS/skill/level_$(printf %02d "$l").raw.pt" ] || { echo "no skill of level $l"; exit 1; }; done
 [ -e $RUNS/skill ] || ln -s ../stage05_r2/skill $RUNS/skill
 $PY tools/stage05_pack.py --restore --runs $RUNS --packed $PACKED || exit 1
 inputs() { (cd $PACKED && for l in $LEVELS; do sha256sum "view/level_$(printf %02d "$l").raw.pt"; done && sha256sum budgets.json); }

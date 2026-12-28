@@ -66,8 +66,8 @@ async def score(level: int) -> list[dict]:
     if not games:
         return []
     async with s5.LevelEnv(level) as env:
-        for k in range(0, len(games), 32):
-            part = games[k:k + 32]
+        for k in range(0, len(games), 8):
+            part = games[k:k + 8]
             kw = {"comm": False, "protocol": None}
             fixed = await env.play(None, [dict(g["cfg"], actions=g["actions"]) for g in part], **kw)
             clear = await env.play(None, [dict(g["cfg"], conflict=g["clear"], actions=g["actions"]) for g in part], **kw)
@@ -104,8 +104,11 @@ async def main() -> None:
         return
     rows = []
     for f in sorted(a.out.glob("play_*.pkl")):
-        rows += await score(int(f.stem[5:]))
-        print("scored", f.stem, flush=True)
+        part = a.out / f"scope2_{f.stem[5:]}.json"         # kept, so that an interruption loses one level
+        if not part.exists():
+            part.write_text(json.dumps(await score(int(f.stem[5:]))))
+            print("scored", f.stem, flush=True)
+        rows += json.loads(part.read_text())
     (a.out / "scope.json").write_text(json.dumps(rows, indent=1))
 
 

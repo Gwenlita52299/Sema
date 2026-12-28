@@ -22,8 +22,10 @@ import stage05_train as s5  # noqa: E402
 
 
 async def main() -> None:
-    res = {}
+    res = json.loads(a.out.read_text()) if a.out.exists() else {}
     for level in s5.dp.TRAIN_LEVELS:
+        if any(k.startswith(f"{level:02d} ") for k in res):    # after an interruption; written once a level is complete
+            continue
         async with s5.LevelEnv(level) as env:
             pol = s5.tt.TeacherPolicy.from_checkpoint(a.weights / "view" / f"level_{level:02d}.pt", device="cpu")
             t = float(pol.metadata.get("temperature", 0.0))
