@@ -161,6 +161,7 @@ def _canonicalize_step(row: dict[str, Any], mode: str, require_ccg10: bool = Tru
         "negative_type": r.get("negative_type"),
         "unlabelled_msg": r.get("unlabelled_msg"),
         "unlabelled_reason": r.get("unlabelled_reason"),
+        "teacher_p_speak": r.get("teacher_p_speak"),
         "repeat": int(r.get("repeat", 1)),
     }
 
@@ -244,6 +245,9 @@ def pack_trajectories(
             runs.append(cur_run)
 
         chunk_idx = 0
+        versions = {r.get("image_version") for r in grp}
+        if len(versions) > 1:
+            raise ValueError(f"level {level}, {episode}, {role}: pictures of different versions in one episode: {versions}")
         for run in runs:
             canon_steps = [_canonicalize_step(r, mode, require_ccg10=require_ccg10) for r in run]
             for start in range(0, len(canon_steps), chunk_size):
@@ -283,6 +287,7 @@ def pack_trajectories(
                     "t_end": seg[-1]["t"],
                     "mirror": bool(run[start].get("mirror", False)),
                     "prompt_style": prompt_style or run[start].get("prompt_style", "v3"),
+                    "image_version": grp[0].get("image_version"),
                     "not_for_training": any(bool(r.get("not_for_training")) for r in run),
                 })
                 chunk_idx += 1

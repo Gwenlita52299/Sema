@@ -110,6 +110,57 @@
     }
   }
 
+  // A gem that is gone tells where the partner was, which neither the teacher observation nor any text says. So a student goes on
+  // seeing the gems its partner took; those it took itself are gone. When a gem is taken, its picture moves from the gem to a stand-in
+  // outside the scene and keeps bobbing there as if nothing had happened; the gem itself is destroyed as always, with its body.
+  // Everything hangs on the level (s.__semaGems), so snapshots save and restore it.
+  function watchGems(s) {
+    const layer = s && s.pers1 && s.pers2 && s.game && s.game.layers && s.game.layers.underGround;
+    if (!layer || s.__semaGems) return;
+    const taken = function (p) { return p.data.diamonds + p.data.silverDiamond; };
+    const all = s.__semaGems = { order: layer.children.slice(), taken: [], missed: taken(s.pers1) + taken(s.pers2) };
+    if (all.missed) console.warn("[semaRec] " + all.missed + " gems were taken before the recorder looked: they stay invisible");
+    all.order.forEach(function (gem) {
+      const picture = gem.sprite;
+      if (!picture || String(picture._frame && picture._frame.name).indexOf("diamond_") !== 0 || typeof gem.grabbed !== "function") return;
+      const grabbed = gem.__semaGrabbed = gem.grabbed;
+      gem.grabbed = function (pers) {
+        const game = gem.game, twin = game.make.sprite(gem.x, gem.y, gem.key, gem.frameName);
+        twin.anchor.set(gem.anchor.x, gem.anchor.y);
+        twin.scale.set(gem.scale.x, gem.scale.y);
+        twin.rotation = gem.rotation;
+        twin.addChild(picture);                            // away from the gem, so destroy() leaves the picture and its tween alone
+        all.taken.push({ gem: gem, twin: twin, by: pers === s.pers1 ? "fb" : "wg" });
+        const out = grabbed.apply(this, arguments);
+        gem.game = game;                                   // the bobbing may only start now: up to 2 s after the level did
+        return out;
+      };
+    });
+  }
+
+  function withPartnerGems(s, egoRole, fn) {
+    watchGems(s);
+    const all = s.__semaGems, gems = all ? all.taken.filter(function (t) { return t.by !== egoRole; }) : [];
+    if (!gems.length) return fn();
+    const layer = s.game.layers.underGround;
+    gems.sort(function (a, b) { return all.order.indexOf(a.gem) - all.order.indexOf(b.gem); });
+    const twinOf = new Map(gems.map(function (t) { return [t.gem, t.twin]; }));
+    try {
+      gems.forEach(function (t) {                          // behind and in front of the same things as the gem was
+        let at = 0;
+        for (let i = all.order.indexOf(t.gem) - 1; i >= 0 && !at; i--) {
+          at = layer.children.indexOf(twinOf.get(all.order[i]) || all.order[i]) + 1;
+        }
+        layer.addChildAt(t.twin, at);
+        syncTextures(t.twin);
+        t.twin.updateTransform();                          // rendering uses the places of the last update, and it was not there
+      });
+      return fn();
+    } finally {
+      gems.forEach(function (t) { if (t.twin.parent === layer) layer.removeChild(t.twin); });
+    }
+  }
+
   // The body whose place counts for a device, as bodyOf() in batch_rollout.js.
   function bodyOf(o) {
     const b = o.body || (o.sprite && o.sprite.body) || (o.platform && o.platform.body) || null, j = o.joint;
@@ -215,6 +266,7 @@
   // ---------------------------------------------------------------- Mech I & Mech II runtime hooks
 
   function setConflictConfig(cfg) {
+    watchGems(level());                                    // every environment calls this before the first step
     const prev = Object.assign({}, conflictCfg);
     if (!cfg || typeof cfg !== "object") {
       conflictCfg = Object.assign({}, prev, {
@@ -444,10 +496,14 @@
     const snap = function (k) { snaps[k] = pixels ? readPixels(g) : createImageBitmap(c); };
     snap("full");
     withHidden(s, "wg", function () {
-      withMechanismFog(s, "fb", conflictCfg, function () { r.render(g.stage); snap("hide_wg"); });
+      withMechanismFog(s, "fb", conflictCfg, function () {
+        withPartnerGems(s, "fb", function () { r.render(g.stage); snap("hide_wg"); });
+      });
     });
     withHidden(s, "fb", function () {
-      withMechanismFog(s, "wg", conflictCfg, function () { r.render(g.stage); snap("hide_fb"); });
+      withMechanismFog(s, "wg", conflictCfg, function () {
+        withPartnerGems(s, "wg", function () { r.render(g.stage); snap("hide_fb"); });
+      });
     });
     r.render(g.stage);
     const t1 = now();
@@ -547,11 +603,15 @@
 
       // Watergirl view (hide Fireboy when occluded; mask what is far from Watergirl)
       withHidden(s, occlude ? "fb" : null, function () {
-        withMechanismFog(s, "wg", fogCfg, function () { cleanRender(g); snap("wg"); });
+        withMechanismFog(s, "wg", fogCfg, function () {
+          withPartnerGems(s, "wg", function () { cleanRender(g); snap("wg"); });
+        });
       });
       // Fireboy view (hide Watergirl when occluded; mask what is far from Fireboy)
       withHidden(s, occlude ? "wg" : null, function () {
-        withMechanismFog(s, "fb", fogCfg, function () { cleanRender(g); snap("fb"); });
+        withMechanismFog(s, "fb", fogCfg, function () {
+          withPartnerGems(s, "fb", function () { cleanRender(g); snap("fb"); });
+        });
       });
     });
     cleanRender(g);
@@ -696,7 +756,8 @@
   }
 
   window.__semaRec = {
-    version: "0.3-v3.1",
+    version: "0.4-v3.2",
+    images: "partner-gems",                                // prompt_contract.IMAGES
     constants: {
       GLOBAL_W: GLOBAL_W,
       GLOBAL_H: GLOBAL_H,
@@ -715,6 +776,7 @@
     start: function (opts) {
       cfg = Object.assign({ intervalMs: 200, jpegQuality: 0.90, encode: "bitmap" }, opts || {});
       hookKills(level());
+      watchGems(level());
       running = true; stepIdx = 0; abortRequested = false; t0 = now();
       steps.length = 0;
       events.push({ t: t0, type: "rec_start", held: Array.from(held) });

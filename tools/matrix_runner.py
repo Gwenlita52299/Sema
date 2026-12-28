@@ -226,6 +226,10 @@ class Runner:
         return ep
 
 
+# Not how the teacher speaks in the data, in DAgger and in VoI, where its messages are drawn: do not compare the win rates.
+TEACHER_MESSAGES = "always its first choice (in the training data they are drawn at the selected temperature; win rates do not compare)"
+
+
 def play_teacher(c: dict[str, Any], specs: list[tuple[str, em.MatrixCellSpec, int]], out: Path) -> dict[str, dict[str, Any]]:
     """The oracle_comm cells. The teacher needs the level's DAG skeleton and live_env.py, which exist for training levels only."""
     import gen_teacher_data as gtd
@@ -250,9 +254,9 @@ def play_teacher(c: dict[str, Any], specs: list[tuple[str, em.MatrixCellSpec, in
             for name, spec, k in todo:
                 seed, conflict = es.episode_seed(spec.seed, spec.level, k), spec.to_conflict_config()
                 env = pool.open(0, spec.level, seed, conflict=conflict)
-                _, info = vo.play_episode(env, vo.teacher_decider(env, *make(env, conflict), 0.0), episode=name, k=0,
+                _, info = vo.play_episode(env, vo.teacher_decider(env, *make(env, conflict), 0.0, draw=False), episode=name, k=0,
                                           max_steps=min(make.horizon(spec.level), c["cap"] or make.horizon(spec.level)), seed=seed, max_events=0)
-                ep = {**info, "condition": "oracle_comm", "checkpoint": (make.manifest.get(str(spec.level)) or make.manifest["all"])["path"], "errors": {}, "n_messages": sum(
+                ep = {**info, "condition": "oracle_comm", "teacher_messages": TEACHER_MESSAGES, "checkpoint": (make.manifest.get(str(spec.level)) or make.manifest["all"])["path"], "errors": {}, "n_messages": sum(
                     bool(s[r]["msg"]) for s in info["steps_log"] for r in ("fb", "wg"))}
                 (out / "episodes" / f"{name}.json").write_text(json.dumps(ep, ensure_ascii=False), encoding="utf-8")
                 print(f"[matrix] {name}: {ep['outcome']} {ep['steps']} steps, {ep['n_messages']} messages", flush=True)
@@ -335,6 +339,7 @@ async def run(c: dict[str, Any], out: Path, allow_holdout: bool) -> dict[str, An
         "note": c["note"], "models": models, "teacher": c.get("teacher"), "levels": c["levels"], "holdout_allowed": allow_holdout,
         "episodes": len(eps),
         "baselines": {b: {"condition": eps[n].get("condition"), "checkpoint": eps[n].get("checkpoint"),
+                          **({"teacher_messages": eps[n]["teacher_messages"]} if "teacher_messages" in eps[n] else {}),
                           "messages": sum(r.n_messages for r in main if r.baseline == b),
                           "prompt_tokens_first_step": (costs(eps[n]) or [{}])[0].get("prompt_tokens")} for b, n in first.items()},
         "compute_alignment": compute_alignment([(eps[n], eps[n.replace("sema_", "equal_compute_no_comm_", 1)])
@@ -358,6 +363,8 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"{a.out} holds a run with other settings; choose another --out")
     f.write_text(settings, encoding="utf-8")
     info = asyncio.run(run(c, a.out, a.allow_holdout))
+    if any("teacher_messages" in b for b in info["baselines"].values()):
+        print(f"[matrix] the messages of the oracle_comm teacher: {TEACHER_MESSAGES}", flush=True)
     print(json.dumps({k: info[k] for k in ("episodes", "baselines", "compute_alignment")}, indent=1, ensure_ascii=False))
     args = ["--records", str(a.out / "records.json"), "--out-dir", str(a.out), "--note", c["note"]]
     for name, flag in (("cross_seed", "--cross-seed"), ("pareto", "--pareto")):

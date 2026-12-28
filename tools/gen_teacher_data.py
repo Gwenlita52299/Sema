@@ -24,6 +24,10 @@ Runs a frozen native CCG-10 information-shielded privileged teacher with uniform
      - No `DONE / READY / RELEASE` when `mech_validator.py` confirms no physical transition / traversal.
      - If the teacher says such a message all the same, the partner hears it, as in its training, and the row says so
        (`unlabelled_msg`): neither the message nor silence is a label there. A silent negative is a step in which nothing was said.
+     - What the teacher says is drawn from its legal messages at the temperature it was selected with (`draw_message`), as in
+       Stage 0.5; at temperature 0 it says its first choice. The label is the message that was said and passed the filter. The
+       action label is still the teacher's best action. A row says how likely the teacher was to speak (`teacher_p_speak`), and a
+       draw of silence makes no silent negative by itself.
   5. Strict holdout guard:
      - NEVER opens or generates data on holdout levels `{10, 13, 14, 18, 22, 25, 29, 32}`.
 """
@@ -42,7 +46,7 @@ import sys
 import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Protocol, Sequence
+from typing import Any, Callable, Iterable, Protocol, Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS_DIR = ROOT / "tools"
@@ -55,6 +59,7 @@ import ccg10  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
 import mech_validator as mv  # noqa: E402
+import prompt_contract as pc  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
 import strict_v3 as sv  # noqa: E402
@@ -173,17 +178,22 @@ class TeacherStepOutput(Protocol):
 
 
 def normalize_teacher_output(out: Any) -> dict[str, Any]:
-    """Normalize teacher policy output into `{action_probs, advantages, comm_id, comm_probs}`."""
+    """Normalize teacher policy output into `{action_probs, advantages, comm_id, comm_probs, message_probs, message_temperature}`.
+
+    `comm_id` is the teacher's first choice among the legal messages. What it says is drawn from `message_probs` (`draw_message`);
+    None: it always says its first choice."""
     if isinstance(out, dict):
         probs = list(out.get("action_probs") or out.get("probs") or [])
         advs = out.get("advantages")
         comm_id = int(out.get("comm_id", 0))
         comm_probs = out.get("comm_probs")
+        message_probs, message_temperature = out.get("message_probs"), out.get("message_temperature")
     else:
         probs = list(getattr(out, "action_probs", getattr(out, "probs", ())))
         advs = getattr(out, "advantages", None)
         comm_id = int(getattr(out, "comm_id", 0))
         comm_probs = getattr(out, "comm_probs", None)
+        message_probs, message_temperature = getattr(out, "message_probs", None), getattr(out, "message_temperature", None)
     if len(probs) != len(ccg10.CCG10_NAMES):
         raise ValueError(f"teacher must output 10 CCG-10 action probs, got {len(probs)}")
     total = sum(max(0.0, float(p)) for p in probs)
@@ -206,7 +216,87 @@ def normalize_teacher_output(out: Any) -> dict[str, Any]:
         "advantages": advs_list,
         "comm_id": comm_id,
         "comm_probs": list(comm_probs) if comm_probs is not None else None,
+        "message_probs": [float(p) for p in message_probs] if message_probs is not None else None,
+        "message_temperature": message_temperature,
     }
+
+
+# ------------------------------------------------------------------ what the teacher says
+
+MESSAGE_RULE = "drawn at the selected temperature"           # in the settings of a run: data drawn otherwise does not mix with it
+
+
+def message_probs(comm_logits: Sequence[float], temperature: float | None) -> list[float] | None:
+    """The probabilities the teacher's messages are drawn from: its logits after the mask of legal messages, at the temperature it
+    was selected with in Stage 0.5, as the training kernel draws them (`stage05_train.at_temperature` divides the weights by it).
+    None at temperature 0 (or none given): then it says its first choice."""
+    if not temperature:
+        return None
+    z = [float(x) / float(temperature) for x in comm_logits]
+    top = max(z)
+    p = [math.exp(x - top) for x in z]
+    total = sum(p)
+    return [x / total for x in p]
+
+
+def step_rng(what: str, seed: int | str, t: int, role: str) -> random.Random:
+    """The random numbers of one decision. They depend on nothing drawn before, so a replay, a fork and both branches of a twin
+    draw the same at the same step: a difference between branches comes from what the teacher sees, not from the drawing."""
+    return random.Random(f"{what}/{seed}/{t}/{role}")
+
+
+def draw_message(out: dict[str, Any], seed: int | str, t: int, role: str) -> int:
+    """The primitive the teacher says at this step. The one implementation for data generation, twins, DAgger and VoI.
+    `out` is from `normalize_teacher_output`."""
+    probs = out["message_probs"]
+    if probs is None:
+        return out["comm_id"]
+    u, acc = step_rng("message", seed, t, role).random(), 0.0
+    for i, p in enumerate(probs):
+        acc += p
+        if u < acc:
+            return i
+    return max(i for i, p in enumerate(probs) if p > 0.0)  # rounding
+
+
+def message_record(out: dict[str, Any], said: int, seed: int | str) -> dict[str, Any]:
+    """What a sample keeps about the drawing. `teacher_p_speak`: how likely the teacher was to say anything at all here;
+    `teacher_may_speak`: whether the protocol allowed it any message (None: not known, its messages are not drawn)."""
+    probs = out["message_probs"]
+    may = any(probs[1:]) if probs is not None else True if out["comm_id"] else None
+    return {"message_seed": str(seed), "message_temperature": float(out["message_temperature"] or 0.0) if probs is not None else 0.0,
+            "teacher_p_speak": round(1.0 - probs[0], 6) if probs is not None else float(out["comm_id"] != 0),
+            "teacher_may_speak": may,
+            "teacher_first_choice": COMM_PRIMITIVES[out["comm_id"]], "teacher_said": COMM_PRIMITIVES[said]}
+
+
+def speech_stats(samples: Iterable[dict[str, Any]]) -> dict[str, float]:
+    """Counts (they can be added up) of how the labels speak against how the teacher speaks. No threshold is applied anywhere.
+
+    Over the steps in which the teacher had a legal message (`may_speak`): `said` and `p_speak_sum`, the messages drawn and expected;
+    `labelled`: said and a label; `unlabelled`: said and heard, but no label (the filter); `other`: said, but there was no text for it
+    or the protocol refused it. Then said / may_speak is the teacher's rate and labelled / (may_speak - unlabelled) that of the labels.
+    `drew_silence` / `drew_speech`: the draw went against the teacher's first choice. `mixed_*`: situations that the student's words
+    describe alike (level, role, text input, reasoning) in which some samples are labelled with a message and some with silence."""
+    n: dict[str, float] = dict.fromkeys(("samples", "may_speak", "said", "p_speak_sum", "labelled", "unlabelled", "other", "drew_silence",
+                                         "drew_speech", "situations", "mixed_situations", "mixed_samples", "mixed_spoken"), 0)
+    groups: dict[tuple, list[int]] = {}
+    for s in samples:
+        n["samples"] += 1
+        if s.get("teacher_may_speak"):
+            first, said = s["teacher_first_choice"] != "NONE", s["teacher_said"] != "NONE"
+            n["may_speak"] += 1
+            n["said"] += said
+            n["p_speak_sum"] += s["teacher_p_speak"]
+            n["labelled" if s["msg"] else "unlabelled" if s.get("unlabelled_msg") else "other"] += said
+            n["drew_silence"] += first and not said
+            n["drew_speech"] += said and not first
+        if not s.get("unlabelled_msg"):
+            groups.setdefault((s["level"], s["role"], s["current"]["extra"], s["cot"]), [0, 0])[bool(s.get("msg"))] += 1
+    mixed = [g for g in groups.values() if g[0] and g[1]]
+    n.update(p_speak_sum=round(n["p_speak_sum"], 3), situations=len(groups), mixed_situations=len(mixed),
+             mixed_samples=sum(map(sum, mixed)), mixed_spoken=sum(g[1] for g in mixed))
+    return n
 
 
 # ------------------------------------------------------------------ Stage 0.5 / 4.1 direct wiring
@@ -487,6 +577,13 @@ def make_teacher_policy_fn(
     comm_enabled = bool(getattr(teacher_policy, "comm_enabled", True))
     max_steps = teacher_horizon(teacher_policy, max_steps)
     recurrent = getattr(teacher_policy, "recurrent", False)
+    temperature = (getattr(teacher_policy, "metadata", None) or {}).get("temperature")
+
+    def spoken(out: Any) -> Any:                           # the action stays the teacher's best one; only messages are drawn
+        out.message_probs = message_probs(out.comm_logits, temperature) if comm_enabled else None
+        out.message_temperature = temperature
+        return out
+
     if comm is None:
         comm = TeacherComm(lv, se.load_sidecar(lv), conflict_cfg)
 
@@ -506,8 +603,8 @@ def make_teacher_policy_fn(
 
         def _live_fn(role: str, step_rec: dict[str, Any], q: sf.TaskQueue, t: int) -> Any:
             obs, before = _look(role, step_rec, q, t)
-            out = teacher_policy.act(obs, greedy=True, safety_mask=env.safety_mask(role) if use_safety_mask else None,
-                                     hidden=before, comm_mask=comm.legal(role, step_rec, q).mask if comm_enabled else None)
+            out = spoken(teacher_policy.act(obs, greedy=True, safety_mask=env.safety_mask(role) if use_safety_mask else None,
+                                            hidden=before, comm_mask=comm.legal(role, step_rec, q).mask if comm_enabled else None))
             if memory:
                 memory.store(role, t, before, out.hidden)
             return out
@@ -534,8 +631,8 @@ def make_teacher_policy_fn(
             dag_pbrs_obj=dag,
         )
         smask = compute_teacher_safety_mask(lv, role, step_rec) if use_safety_mask else None
-        return teacher_policy.act(obs_i, greedy=True, safety_mask=smask,
-                                  comm_mask=comm.legal(role, step_rec, q).mask if comm_enabled else None)
+        return spoken(teacher_policy.act(obs_i, greedy=True, safety_mask=smask,
+                                         comm_mask=comm.legal(role, step_rec, q).mask if comm_enabled else None))
 
     return _fn
 
@@ -1161,6 +1258,7 @@ def build_sft_sample(
         "unlabelled_reason": unlabelled_reason if unlabelled_msg else None,
         "mech_validated": bool(mech_validated),
         "source": source,
+        "image_version": pc.IMAGES,
     }
     if extra_meta:
         row.update(extra_meta)
@@ -1295,7 +1393,7 @@ def generate_counterfactual_twin(
     branch_a_label: str = "deliver",
     branch_b_label: str = "drop",
     task_info_a: dict[str, Any] | None = None,
-    rng: random.Random | None = None,
+    message_seed: int | str | None = None,
     comm_header_fn: Callable[..., tuple[str | None, dict[str, Any] | None]] | None = None,
     rules: MessageRules = MessageRules(),
 ) -> CounterfactualTwinPair | None:
@@ -1308,13 +1406,14 @@ def generate_counterfactual_twin(
     Returns `None` if physical verification or bit-identity fails.
     The receiver speaks in both branches as in the episode (`comm_header_fn`, without it only READY, ACK and RELEASE). The
     sender says nothing more, else it would ask again and `drop` would no longer mean that the request never arrives.
+    What the receiver says is drawn, and worded, with the random numbers of the episode (`message_seed`), the same in both branches.
     """
     assert_train_level(env.level)
     receiver = "wg" if sender == "fb" else "fb"
     snap_key = f"twin_{twin_id}"
     env.save_snapshot(snap_key)
     q_snap = _task_queue_snapshot(base_queue)
-    rng = rng or random.Random(seed)
+    message_seed = seed if message_seed is None else message_seed
 
     def _run_branch(branch_label: str, inject_msg: str | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
         env.load_snapshot(snap_key)
@@ -1355,14 +1454,16 @@ def generate_counterfactual_twin(
             wp_r, _ = resolve_dag_waypoint(env.level, receiver, rec)
             cot_r = build_aligned_cot(env.level, receiver, pos_r, c_r, target_pos=wp_r)
 
-            comm_r = COMM_PRIMITIVES[out_r["comm_id"]] if 0 <= out_r["comm_id"] < len(COMM_PRIMITIVES) else "NONE"
+            said = draw_message(out_r, message_seed, t_cur, receiver)
+            comm_r = COMM_PRIMITIVES[said]
             verdict, tier_r = Verdict(), None
             if comm_r != "NONE":
-                hdr, info = (comm_header_fn(receiver, out_r["comm_id"], rec, q, sidecar) if comm_header_fn is not None
+                hdr, info = (comm_header_fn(receiver, said, rec, q, sidecar) if comm_header_fn is not None
                              else reference_header(q, receiver, comm_r, sidecar))
                 if hdr:
-                    tier_r = sample_msg_tier(rng)
-                    verdict = judge_message(receiver, format_tiered_message(hdr, tier_r, rng), rec, q, rules=rules,
+                    wording = step_rng("text", message_seed, t_cur, receiver)
+                    tier_r = sample_msg_tier(wording)
+                    verdict = judge_message(receiver, format_tiered_message(hdr, tier_r, wording), rec, q, rules=rules,
                                             conflict=conflict, sidecar=sidecar, task_info=info)
                 if verdict.msg:
                     q.send(receiver, verdict.msg, t_cur, about=info, at=pos_r)
@@ -1396,6 +1497,7 @@ def generate_counterfactual_twin(
                 twin_branch=branch_label,
                 mech_validated=True,
                 source="stage1_counterfactual_twin",
+                extra_meta=message_record(out_r, said, message_seed),
             )
             branch_samples.append(sample)
             hist_buf.append({
@@ -1530,8 +1632,9 @@ def collect_episode_from_env(
             cot = build_aligned_cot(env.level, role, pos, c_star, target_pos=wp)
 
             # Resolve proposed message from teacher's comm primitive
-            comm_id = out["comm_id"]
-            comm_prim = COMM_PRIMITIVES[comm_id] if 0 <= comm_id < len(COMM_PRIMITIVES) else "NONE"
+            comm_id = draw_message(out, seed, t, role)
+            record = message_record(out, comm_id, seed)
+            comm_prim = COMM_PRIMITIVES[comm_id]
             raw_header: str | None = None
             task_info: dict[str, Any] | None = None
             if comm_prim != "NONE":
@@ -1543,8 +1646,9 @@ def collect_episode_from_env(
             tier: str | None = None
             proposed_msg: str | None = None
             if raw_header:
-                tier = sample_msg_tier(rng, cfg.tier_probs)
-                proposed_msg = format_tiered_message(raw_header, tier, rng)
+                wording = step_rng("text", seed, t, role)
+                tier = sample_msg_tier(wording, cfg.tier_probs)
+                proposed_msg = format_tiered_message(raw_header, tier, wording)
 
             verdict = judge_message(
                 role,
@@ -1576,8 +1680,9 @@ def collect_episode_from_env(
                 final_prim = comm_prim
                 if comm_prim in ("NEED", "HOLD") and collect_twins and len(twins) < max_twins_per_ep:
                     pending_triggers.append((role, final_msg, task_info))
-            elif _is_at_exit_door(role, rec, sidecar):
-                # Explicitly tag naturally silent at-exit steps as silent negatives for balance.
+            elif not record["teacher_may_speak"] and _is_at_exit_door(role, rec, sidecar):
+                # Explicitly tag naturally silent at-exit steps as silent negatives for balance. Not where the teacher had a legal
+                # message and silence was drawn: that is an ordinary step, without mark or extra weight.
                 is_silent_neg = True
                 neg_type = "at_exit"
                 silent_neg_count += 1
@@ -1609,6 +1714,7 @@ def collect_episode_from_env(
                 unlabelled_reason=verdict.unlabelled,
                 mech_validated=True,
                 source="stage1_teacher",
+                extra_meta=record,
             )
             samples.append(sample)
 
@@ -1651,7 +1757,7 @@ def collect_episode_from_env(
                 fork_horizon=cfg.fork_horizon,
                 conflict=conflict,
                 task_info_a=trig_task_info,
-                rng=rng,
+                message_seed=seed,
                 comm_header_fn=comm_header_fn,
                 rules=rules,
             )
@@ -1734,6 +1840,8 @@ def write_dataset_shards(
         "msg_tier_counts": tier_counts,
         "silent_negatives": sum(1 for s in samples if s.get("is_silent_negative")),
         "unlabelled_messages": sum(1 for s in samples if s.get("unlabelled_msg")),
+        "speech": speech_stats(samples),
+        "image_version": pc.IMAGES,
         "config": asdict(cfg) if cfg is not None else None,
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
@@ -1880,7 +1988,8 @@ def generate_dataset(
     ep_dir, frames = out / "episodes", out / "frames"
     settings = {k: v for k, v in asdict(cfg).items() if k not in ("target_steps", "target_twin_pairs", "num_pages")}
     settings = json.loads(json.dumps({**settings, "teacher": teacher, "smoke": smoke, "keep_failed": keep_failed,
-                                      "teachers": getattr(make_teacher, "manifest", None)}))
+                                      "teachers": getattr(make_teacher, "manifest", None),
+                                      "image_version": pc.IMAGES, "messages": MESSAGE_RULE}))
     outside = {lv: m["temperature"] for lv, m in (getattr(make_teacher, "manifest", None) or {}).items()
                if m["temperature"] is not None and not cfg.temp_min <= m["temperature"] <= cfg.temp_max}
     if outside:
@@ -1943,7 +2052,7 @@ def generate_dataset(
             write_dataset_shards(ep_dir / ep, res["samples"], twins, cfg=cfg)
         else:
             shutil.rmtree(frames / ep, ignore_errors=True)
-        return {"episode": ep, "level": lv, "outcome": res["outcome"], "kept": kept, "n_steps": res["n_steps"],
+        return {"episode": ep, "level": lv, "seed": res["seed"], "outcome": res["outcome"], "kept": kept, "n_steps": res["n_steps"],
                 "twins": len(twins) if kept else 0, "twins_same_actions": len(res["twins"]) - len(twins),
                 "messages": sum(1 for s in res["samples"] if s["msg"]), "conflict": conflict_meta(conflict),
                 "jitter_px": [round(x, 2) for x in jitter]}
@@ -2008,6 +2117,8 @@ def _join_episodes(out: Path, rows: list[dict[str, Any]], cfg: DataGenConfig, *,
         "msg_tier_counts": {t: sum(s["msg_tier_counts"][t] for s in sums) for t in MSG_TIERS},
         "silent_negatives": sum(s["silent_negatives"] for s in sums),
         "unlabelled_messages": sum(s["unlabelled_messages"] for s in sums),
+        "speech": speech_stats(json.loads(x) for x in (out / "stage1_main.jsonl").open(encoding="utf-8")),
+        "image_version": pc.IMAGES,
         "config": asdict(cfg),
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")

@@ -38,6 +38,7 @@ for _p in (str(ROOT / "tools"), str(GW)):
 
 import ccg10  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
+import prompt_contract as pc  # noqa: E402
 import record_demo as rd  # noqa: E402
 import sema_format as sf  # noqa: E402
 
@@ -317,6 +318,8 @@ class LivePool:
         call = env._call
         call(_PAGE_JS)
         call("cfg => window.__semaRec.setConflictConfig(cfg)", conflict.to_js_config() if conflict else None)
+        if call("() => window.__semaRec.images") != pc.IMAGES:
+            raise RuntimeError(f"page_recorder.js does not draw the pictures of prompt_contract.IMAGES ({pc.IMAGES})")
         if any(jitter_px):
             call("dx => window.__semaLive.jitter(dx)", [float(x) for x in jitter_px])
         if conflict is not None:

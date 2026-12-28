@@ -563,7 +563,7 @@ def run_teacher_takeover(
     if ring.restore(ring_steps_ago) is not entry:
         raise RuntimeError("the snapshot is gone after the idle run")
 
-    rng = random.Random(seed + trigger.t * 97)
+    message_seed = f"{seed}/{trigger.t}"
     q = gtd._task_queue_restore(entry.queue_snap)
     hist_by_role = {r: [dict(h) for h in hs] for r, hs in entry.hist_by_role.items()}
     rewind_to_t = entry.t
@@ -607,8 +607,8 @@ def run_teacher_takeover(
             wp, _ = gtd.resolve_dag_waypoint(env.level, role, rec)
             cot = gtd.build_aligned_cot(env.level, role, pos, c_star, target_pos=wp)
 
-            comm_id = out["comm_id"]
-            comm_prim = gtd.COMM_PRIMITIVES[comm_id] if 0 <= comm_id < len(gtd.COMM_PRIMITIVES) else "NONE"
+            comm_id = gtd.draw_message(out, message_seed, t_cur, role)
+            comm_prim = gtd.COMM_PRIMITIVES[comm_id]
             raw_header: str | None = None
             task_info: dict[str, Any] | None = None
             if comm_prim != "NONE":
@@ -624,8 +624,9 @@ def run_teacher_takeover(
             tier: str | None = None
             proposed_msg: str | None = None
             if raw_header:
-                tier = gtd.sample_msg_tier(rng)
-                proposed_msg = gtd.format_tiered_message(raw_header, tier, rng)
+                wording = gtd.step_rng("text", message_seed, t_cur, role)
+                tier = gtd.sample_msg_tier(wording)
+                proposed_msg = gtd.format_tiered_message(raw_header, tier, wording)
 
             verdict = gtd.judge_message(
                 role, proposed_msg, rec, q,
@@ -673,6 +674,7 @@ def run_teacher_takeover(
                 mech_validated=True,
                 source=f"stage2_dagger_r{cfg.round_idx}",
                 extra_meta={
+                    **gtd.message_record(out, comm_id, message_seed),
                     "dagger_round": cfg.round_idx,
                     "trigger_type": trigger.trigger_type,
                     "rewind_from_t": trigger.t,

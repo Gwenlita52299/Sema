@@ -46,8 +46,11 @@ ROLES = ("fb", "wg")
 Decide = Callable[[str, dict[str, Any], sf.TaskQueue, int, int], tuple[int, str | None, str | None, dict[str, Any] | None]]
 
 
-def teacher_decider(env: Any, teacher_fn: Callable[..., Any], header_fn: Callable[..., tuple] | None, noise: float) -> Decide:
-    """A Stage 0.5 teacher (or the stand-in), with a random action in `noise` of the steps so that the K pairs differ."""
+def teacher_decider(env: Any, teacher_fn: Callable[..., Any], header_fn: Callable[..., tuple] | None, noise: float,
+                    *, draw: bool = True) -> Decide:
+    """A Stage 0.5 teacher (or the stand-in), with a random action in `noise` of the steps so that the K pairs differ.
+    Its messages are drawn as in the data (`gtd.draw_message`); both branches of a pair have the same xi, so the same random numbers.
+    `draw=False`: it says its first choice (the teacher as a reference in the evaluation matrix)."""
     sidecar = se.load_sidecar(env.level)
 
     def decide(role: str, rec: dict[str, Any], q: sf.TaskQueue, t: int, xi: int):
@@ -58,7 +61,8 @@ def teacher_decider(env: Any, teacher_fn: Callable[..., Any], header_fn: Callabl
             a = rng.randrange(10)
         wp, _ = gtd.resolve_dag_waypoint(env.level, role, rec)
         cot = gtd.build_aligned_cot(env.level, role, mv._char_pos(rec, role) or (0.0, 0.0), a, target_pos=wp)
-        header, info = header_fn(role, out["comm_id"], rec, q, sidecar) if header_fn and out["comm_id"] else (None, None)
+        said = gtd.draw_message(out, xi, t, role) if draw else out["comm_id"]
+        header, info = header_fn(role, said, rec, q, sidecar) if header_fn and said else (None, None)
         if not header:
             return a, None, cot, None
         msg = gtd.format_tiered_message(header, gtd.sample_msg_tier(rng), rng)
@@ -229,7 +233,7 @@ def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: i
                 event_id=f"{episode}/{t:04d}/{role}", level=env.level, sender=role, emit_step=t, msg_text=msg,
                 deliver_branches=pairs["deliver"], drop_branches=pairs["drop"], delta_j_inf=float(np.mean(dj)),
                 mech_completed_gain=switched["deliver"] > switched["drop"]))
-    return events, {"episode": episode, "level": env.level, "outcome": outcome, "steps": steps, "events": len(events),
+    return events, {"episode": episode, "level": env.level, "seed": seed, "outcome": outcome, "steps": steps, "events": len(events),
                     "unlabelled_messages": unlabelled, "fork_steps": fork_steps, "return": ret, "steps_log": log, "queue_log": q.log,
                     "gamma_phi_end": ve.VoIConfig.gamma ** steps * track.phi_end}
 
@@ -347,6 +351,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = {k: str(v) for k, v in sorted(vars(a).items()) if k not in ("out", "episodes", "critic_steps")}
     if a.teacher_ckpt:
         settings["teachers"] = make_teacher.manifest
+    settings.update(images=pc.IMAGES, messages=gtd.MESSAGE_RULE)
     run_file = a.out / "run.json"
     if run_file.exists() and json.loads(run_file.read_text(encoding="utf-8")) != settings:
         raise SystemExit(f"{a.out} holds a run with other settings; choose another --out")

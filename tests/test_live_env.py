@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -57,9 +58,87 @@ def both_views(env):
     return [env.capture_dual_frames(r) for r in le.ROLES]
 
 
+def old_views(env):
+    """The two pictures with a hidden partner of the old three-picture capture: what Fireboy sees, what Watergirl sees."""
+    f = env._call("() => window.__semaRec.capture3(0.9, 'bitmap', null)")["frames"]
+    return [f["hide_wg"], f["hide_fb"]]
+
+
 def fresh_record(env):
     env._rec = None
     return env.get_step_record()
+
+
+GEMS = """() => { const s = (window.__fbwg_game || Phaser.GAMES[0]).state.getCurrentState(), l = s.game.layers.underGround;
+  const gems = c => c.filter(o => o.children && o.children.some(k => String(k._frame && k._frame.name).startsWith("diamond_"))).length;
+  return { drawn: gems(l.children), taken: s.__semaGems.taken.map(t => t.by), bob: s.__semaGems.taken.map(t => t.twin.children[0].y) }; }"""
+
+
+@unittest.skipIf(MISSING, MISSING)
+class PartnerGems(unittest.TestCase):
+    """The gems the partner took stay in the student's picture; the game goes on as if nobody had looked."""
+    LEVEL, STEPS = 3, 60
+
+    def play(self, env, stop=None, still=None):
+        for t in range(env.steps_done, stop or self.STEPS):
+            env.step(*(0 if r == still else a for r, a in zip(le.ROLES, REFS[str(self.LEVEL)]["actions"][t])))
+
+    def test_each_student_sees_what_its_partner_took(self):
+        env = POOL.open(0, self.LEVEL, 1)
+        env.save_snapshot("start")
+        start, first = env._call(GEMS), both_views(env)
+        self.play(env)
+        end, views, old = env._call(GEMS), both_views(env), old_views(env)
+        self.assertEqual(set(end["taken"]), set(le.ROLES))
+        self.assertEqual((start["taken"], end["drawn"]), ([], start["drawn"] - len(end["taken"])))   # the scene itself is the game's
+        self.assertEqual(env._call(GEMS), end)             # drawing leaves nothing behind
+        self.assertEqual(both_views(env), views)
+        for i, role in enumerate(le.ROLES):
+            keep = "r => { const g = Phaser.GAMES[0].state.getCurrentState().__semaGems; g.all = g.taken; g.taken = g.taken.filter(t => t.by !== r); }"
+            env._call(keep, le.ROLES[1 - i])               # forget the partner's gems: only now is there a difference
+            self.assertNotEqual(both_views(env)[i], views[i], role)
+            self.assertNotEqual(old_views(env)[i], old[i], role)
+            env._call("() => { const g = Phaser.GAMES[0].state.getCurrentState().__semaGems; g.taken = g.all; delete g.all; }")
+            env._call(keep, role)                          # forget its own: it does not see those anyway
+            self.assertEqual(both_views(env)[i], views[i], role)
+            self.assertEqual(old_views(env)[i], old[i], role)
+            env._call("() => { const g = Phaser.GAMES[0].state.getCurrentState().__semaGems; g.taken = g.all; delete g.all; }")
+        env.load_snapshot("start")                         # back before the first gem, and once more
+        self.assertEqual(env._call(GEMS), start)
+        self.assertEqual(both_views(env), first)
+        self.play(env)
+        self.assertEqual(env._call(GEMS), end)
+        self.assertEqual(both_views(env), views)
+
+    def test_the_game_does_not_notice(self):
+        got = []
+        for watched in (True, False):
+            env = POOL.open(0, self.LEVEL, 1)
+            if not watched:                                # the gems of the game itself again
+                env._call("() => { const s = Phaser.GAMES[0].state.getCurrentState(); s.game.layers.underGround.children.forEach(o => { "
+                          "if (o.__semaGrabbed) o.grabbed = o.__semaGrabbed; }); }")
+            self.play(env)
+            self.assertEqual(bool(env._call(GEMS)["taken"]), watched)
+            got.append(env._call(PHYSICS))
+        self.assertEqual(*got)
+
+    def test_a_student_cannot_tell_whether_its_partner_took_one(self):
+        """A pair of tools/check_gem_leak.py: the partner plays or stands still, Mechanism I hides the rest. While the teacher
+        observations are the same, the pictures are the same bytes."""
+        import check_gem_leak as cg
+
+        level, i, steps = 12, 0, 12
+        now = cs.build_conflict_scenario(level, "mech1", tau_priv=0, seed=1)
+        env = POOL.open(0, level, 1, conflict=now)
+        env.save_snapshot("start")
+        a = cg.play(env, i, level, False, now, steps)
+        self.assertIn("wg", env._call(GEMS)["taken"])
+        env.load_snapshot("start")
+        b = cg.play(env, i, level, True, replace(now, delayed_role="wg", private_delay_wg=cg.DELAY), steps)
+        self.assertTrue(any(x["gems"] != y["gems"] for x, y in zip(a, b)))
+        for t, (x, y) in enumerate(zip(a, b)):
+            self.assertEqual(x["obs"].tolist(), y["obs"].tolist())
+            self.assertTrue(x["frames"] == y["frames"], t)
 
 
 class Guards(unittest.TestCase):

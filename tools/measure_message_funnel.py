@@ -67,9 +67,10 @@ def play(pool: le.LivePool, page: int, make: Any, cfg: gtd.DataGenConfig, level:
     cap, side, c = make.horizon(level), se.load_sidecar(level), collections.Counter()
 
     policy = make.policy(level)
-    w = base64.b64encode(at_temperature(policy.actor, float(policy.metadata.get("temperature") or 1.0)).astype("<f4").tobytes()).decode()
+    temperature = float(policy.metadata.get("temperature") or 0.0)
+    w = base64.b64encode(at_temperature(policy.actor, temperature).astype("<f4").tobytes()).decode()
     ep = pool.open(page, level, br.level_seed(level))._call("([w, c]) => window.__semaBatchRollout(w, c)", [w, {
-        "episodes": [{"seed": n, "conflict": conflict.to_js_config(), "jitter": list(jitter)}], "maxSteps": cap, "greedy": False,
+        "episodes": [{"seed": n, "conflict": conflict.to_js_config(), "jitter": list(jitter)}], "maxSteps": cap, "greedy": not temperature,
         "obs": False, "obsVersion": 2, "comm": True, **sv.kernel_config(level, sv.PROTOCOL), "dagNodes": br.serialize_dag_nodes(level)}])["episodes"][0]
     for m in ep["messages"]:
         c[f"kernel {KINDS[m[2]]}"] += 1
@@ -131,6 +132,7 @@ def play(pool: le.LivePool, page: int, make: Any, cfg: gtd.DataGenConfig, level:
             env, teacher_fn, episode=f"L{level}_{n}", sidecar=side, frames_dir=Path(tmp), cfg=replace(cfg, max_steps_per_ep=cap),
             seed=rng.randrange(2**31), conflict=gtd.conflict_meta(conflict), comm_header_fn=header, max_twins_per_ep=forks, rules=rules))
     c["unlabelled_heard"], c["silent_negatives"] = res["unlabelled_messages"], res["silent_negatives"]
+    c.update({f"speech_{k}": v for k, v in gtd.speech_stats(res["samples"]).items()})
     kept = res["outcome"] == "success"
     return {"level": level, "conflict": gtd.conflict_meta(conflict), "kernel_outcome": ep["outcome"], "outcome": res["outcome"],
             "steps": res["n_steps"], "kept": kept, "twins": c["twins_diverged"] * kept, **c}
@@ -168,7 +170,7 @@ PATCH = _Patch()
 def summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     c: collections.Counter = collections.Counter()
     for r in rows:
-        c.update({k: v for k, v in r.items() if isinstance(v, (int, np.integer)) and k != "level"})
+        c.update({k: v for k, v in r.items() if isinstance(v, (int, float, np.integer)) and k != "level"})
     n = max(1, len(rows))
     return {"episodes": len(rows), "successful": sum(r["kept"] for r in rows), "per_episode": {
         k: round(c[k] / n, 3) for k in ("steps", "kernel", "chosen", "sent", "forks", "twins")}, "totals": {k: c[k] for k in sorted(c)}}

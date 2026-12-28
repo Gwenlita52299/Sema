@@ -70,7 +70,7 @@ def slots_from_intervals(intervals: dict[str, list[tuple[float, float]]], t0: fl
                    if any(_overlaps(a, b, t0 + j * width, t0 + (j + 1) * width) for a, b in ivs))
             for j in range(n)]
 
-RECORDER_VERSION = "0.2"  # 0.2: mechanisms recorded (mechanisms.js)
+RECORDER_VERSION = "0.3"  # 0.2: mechanisms recorded (mechanisms.js); 0.3: hide_* show the gems the partner took
 GAME_NAME = "12_fireboy-and-watergirl"
 PAGE_JS = Path(__file__).with_name("recorder") / "page_recorder.js"
 MECH_JS = Path(__file__).with_name("recorder") / "mechanisms.js"  # step 5: window.__semaMechanisms()

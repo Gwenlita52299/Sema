@@ -106,7 +106,7 @@ def test_resume_checks_what_the_checkpoint_was_trained_with(tmp_path):
 
 
 def test_sft_data_says_its_prompt():
-    row = {"schema_version": "v3.1", "history": [], "prompt_style": "full", "current": {"global_image": "g", "ego_image": "e"}}
+    row = {"schema_version": "v3.1", "image_version": pc.IMAGES, "history": [], "prompt_style": "full", "current": {"global_image": "g", "ego_image": "e"}}
     assert ts.prompt_of_rows([row], ts.DEFAULTS) == pc.V31               # the config's style is what is rendered
     with pytest.raises(pc.PromptMismatch, match="prompt_style"):
         ts.prompt_of_rows([row], {**ts.DEFAULTS, "prompt_style": None})

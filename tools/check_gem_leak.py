@@ -8,7 +8,10 @@ in the first and stands still for the 80 steps of its private delay in the secon
 bit-identical, a teacher cannot tell the two apart; the pictures should not either.
 
   told_apart    the first step at which the gems (hints) in the scene differ while all observations up to there are identical;
-                `pictures_differ`: the student's picture shows it
+                `pictures_differ`: the student's picture shows it. Since the pictures keep showing the gems the partner took
+                (withPartnerGems in page_recorder.js), it should not
+  pictures_apart  the first step at which the student's pictures are not byte-identical although all observations up to there are,
+                whatever the reason; `compared`: the number of steps looked at
   at_the_gem    distance in px between the partner and the gem at the step after it vanished, for gems the student did not take
   last_gem      error in px of "the partner is where the last gem vanished", over the steps in which the partner is out of the student's
                 192 px and has taken one; `start`: error of "it is still where it began", at the same steps
@@ -83,6 +86,7 @@ def check(pool: le.LivePool, page: int, level: int) -> list[dict[str, Any]]:
             row[f"told_apart_{what}"] = t
             # Hints fade for 400 ms and the gem's picture is gone at once: look a few steps later, still inside the identical part.
             row[f"pictures_differ_{what}"] = t is not None and any(a[k]["frames"] != b[k]["frames"] for k in range(t, min(same, t + 3)))
+        row["pictures_apart"], row["compared"] = next((t for t in range(same) if a[t]["frames"] != b[t]["frames"]), None), same
         at, by_gem, by_start, last = [], [], [], None
         for t in range(1, len(a)):
             for g in set(a[t - 1]["gems"]) - set(a[t]["gems"]):
@@ -119,6 +123,8 @@ def main(argv: list[str] | None = None) -> int:
     flat = lambda k: [x for r in rows for x in r[k]]  # noqa: E731
     med = lambda v: round(statistics.median(v), 1) if v else None  # noqa: E731
     res = {"pairs": len(rows), "failed": int(failed), "gems_tell_apart": len(gems), "median_step": med(gems),
+           "steps_compared": sum(r["compared"] for r in rows),
+           "pictures_apart": [(r["level"], r["ego"], r["pictures_apart"]) for r in rows if r["pictures_apart"] is not None],
            "in_the_picture": sum(r["pictures_differ_gems"] for r in rows),
            "hints_tell_apart": [(r["level"], r["ego"], r["told_apart_hints"]) for r in rows if r["told_apart_hints"] is not None],
            "gems_taken_by_partner": len(flat("at_the_gem")), "at_the_gem_median": med(flat("at_the_gem")),

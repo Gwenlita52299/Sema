@@ -12,7 +12,11 @@ import json
 from pathlib import Path
 from typing import Any
 
-V31: dict[str, Any] = {"prompt_style": "v3", "hist_actions": "full", "history": 1, "vision_mode": "dual"}
+# What the pictures show, as page_recorder.js says it (`__semaRec.images`). "partner-gems": the gems the partner took stay visible,
+# from 2026-12-28 on. Before that they vanished; rows and checkpoints without a mark are from then, and the two do not mix.
+IMAGES = "partner-gems"
+OLD_IMAGES = "gems-vanish"
+V31: dict[str, Any] = {"prompt_style": "v3", "hist_actions": "full", "history": 1, "vision_mode": "dual", "images": IMAGES}
 FILE = "sema_prompt.json"
 
 
@@ -20,10 +24,12 @@ class PromptMismatch(ValueError):
     """A model would see another prompt than in training."""
 
 
-def contract(prompt_style: str, hist_actions: str | bool, history: int, vision_mode: str) -> dict[str, Any]:
+def contract(prompt_style: str, hist_actions: str | bool, history: int, vision_mode: str,
+             images: str = IMAGES) -> dict[str, Any]:
     if isinstance(hist_actions, bool):
         hist_actions = "full" if hist_actions else "none"
-    return {"prompt_style": prompt_style, "hist_actions": hist_actions, "history": int(history), "vision_mode": vision_mode}
+    return {"prompt_style": prompt_style, "hist_actions": hist_actions, "history": int(history), "vision_mode": vision_mode,
+            "images": images}
 
 
 def compare(trained: dict[str, Any] | None, asked: dict[str, Any], where: str, *, unchecked: bool = False) -> None:
@@ -34,6 +40,7 @@ def compare(trained: dict[str, Any] | None, asked: dict[str, Any], where: str, *
                                  "If that is known to be right, say so: --unchecked-prompt, or prompt_unchecked in a config")
         print(f"[prompt] WARNING: {where} does not say which prompt it was trained with; asked with {asked}", flush=True)
         return
+    trained = {"images": OLD_IMAGES, **trained}
     bad = {k: (trained.get(k), v) for k, v in asked.items() if trained.get(k) != v}
     if bad:                                                # `unchecked` does not excuse a difference that is known
         raise PromptMismatch(f"{where}: " + ", ".join(f"{k} was {a!r} in training, is {b!r} now" for k, (a, b) in bad.items()))

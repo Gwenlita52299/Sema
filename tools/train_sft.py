@@ -137,7 +137,8 @@ def prompt_of_rows(rows: Sequence[dict[str, Any]], cfg: dict) -> dict[str, Any]:
         turns = int(r.get("history_window", 1)) if packed else len(r.get("history") or [])
         if v31 and not packed:                             # the first step of an episode has no past; packing takes the window
             turns = int(cfg.get("history_window", 1)) if cfg.get("pack_trajectories") else max(1, turns)
-        c = pc.contract(cfg.get("prompt_style") or r.get("prompt_style", "v3"), r.get("hist_actions", "full"), turns, "dual" if dual else "legacy")
+        c = pc.contract(cfg.get("prompt_style") or r.get("prompt_style", "v3"), r.get("hist_actions", "full"), turns, "dual" if dual else "legacy",
+                        r.get("image_version") or pc.OLD_IMAGES)
         seen[json.dumps(c)] = (c, v31)
     if not seen:
         raise SystemExit("no rows")
