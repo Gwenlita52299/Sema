@@ -308,6 +308,16 @@ def speech_stats(samples: Iterable[dict[str, Any]]) -> dict[str, float]:
 
 # ------------------------------------------------------------------ Stage 0.5 / 4.1 direct wiring
 
+# Data and its measurements stay below the scenarios that choose the levels (stage05_conflict_set.SET_SEED0 = 1_300_000_000) and those of the
+# final test (stage05_bench.TEST_SEED0 = 1_500_000_000). The last million is left out for seeds made from another one (`seed + t * 31`).
+SCENARIO_SEEDS = 1_299_000_000
+
+
+def draw_scenario_seed(rng: random.Random) -> int:
+    """The seed of a scenario or an episode. All that play episodes for data or to measure it draw it here."""
+    return rng.randrange(SCENARIO_SEEDS)
+
+
 def sample_conflict_config(
     level: int,
     cfg: DataGenConfig,
@@ -327,7 +337,7 @@ def sample_conflict_config(
         theta=theta,
         fog_radius_tiles=cfg.fog_radius_tiles,
         occlude_partner=True,
-        seed=rng.randint(0, 2**31 - 1),
+        seed=draw_scenario_seed(rng),
         allow_holdout=False,
     )
 
@@ -2055,7 +2065,7 @@ def generate_dataset(
         shutil.rmtree(frames / ep, ignore_errors=True)     # left by an interrupted run
         res = collect_episode_from_env(
             env, teacher_fn, episode=ep, sidecar=se.load_sidecar(lv), frames_dir=frames / ep, cfg=ep_cfg,
-            seed=rng.randrange(2**31), conflict=conflict_meta(conflict), comm_header_fn=header_fn)
+            seed=draw_scenario_seed(rng), conflict=conflict_meta(conflict), comm_header_fn=header_fn)
         kept = keep_failed or res["outcome"] == "success"
         twins = [tw for tw in res["twins"] if tw.action_diverged]
         if kept:

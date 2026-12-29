@@ -991,7 +991,7 @@ def collect_recoveries(
         jitter = tuple(rng.uniform(-scenario.jitter_px, scenario.jitter_px) for _ in range(2))
         env = pool.open(i, lv, br.level_seed(lv), conflict=conflict, jitter_px=jitter)
         teacher_fn, header_fn = make_teacher(env, conflict)
-        seed = rng.randrange(2**31)
+        seed = gtd.draw_scenario_seed(rng)
         return run_dagger_episode(
             env, make_vlm(env, seed), teacher_fn, episode=job["episode"], sidecar=se.load_sidecar(lv),
             frames_dir=out / "frames" / job["episode"], cfg=cfg, seed=seed, comm_header_fn=header_fn, conflict=conflict,

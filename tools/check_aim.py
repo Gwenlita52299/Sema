@@ -101,7 +101,7 @@ def teachers(a: argparse.Namespace) -> dict[str, Any]:
 
         with tempfile.TemporaryDirectory() as tmp:
             r = gtd.collect_episode_from_env(env, teacher, episode=f"L{lv}_{n}", sidecar=se.load_sidecar(lv), frames_dir=Path(tmp),
-                                             cfg=replace(cfg, max_steps_per_ep=make.horizon(lv)), seed=rng.randrange(2**31),
+                                             cfg=replace(cfg, max_steps_per_ep=make.horizon(lv)), seed=gtd.draw_scenario_seed(rng),
                                              conflict=gtd.conflict_meta(conflict), comm_header_fn=header, max_twins_per_ep=0)
         did = {(s["role"], s["t"]): s["exec_ccg10_id"] for s in r["samples"]}
         for g in got:

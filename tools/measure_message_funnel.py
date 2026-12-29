@@ -130,7 +130,7 @@ def play(pool: le.LivePool, page: int, make: Any, cfg: gtd.DataGenConfig, level:
     with tempfile.TemporaryDirectory() as tmp:
         res = PATCH.run(run, note, lambda: gtd.collect_episode_from_env(
             env, teacher_fn, episode=f"L{level}_{n}", sidecar=side, frames_dir=Path(tmp), cfg=replace(cfg, max_steps_per_ep=cap),
-            seed=rng.randrange(2**31), conflict=gtd.conflict_meta(conflict), comm_header_fn=header, max_twins_per_ep=forks, rules=rules))
+            seed=gtd.draw_scenario_seed(rng), conflict=gtd.conflict_meta(conflict), comm_header_fn=header, max_twins_per_ep=forks, rules=rules))
     c["unlabelled_heard"], c["silent_negatives"] = res["unlabelled_messages"], res["silent_negatives"]
     c.update({f"speech_{k}": v for k, v in gtd.speech_stats(res["samples"]).items()})
     kept = res["outcome"] == "success"
