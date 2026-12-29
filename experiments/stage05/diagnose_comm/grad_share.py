@@ -67,7 +67,7 @@ async def one(lv: int, fam: str, which: str, tmp: Path) -> dict:
 
         def record(params, limit):
             params = list(params)
-            if params[0] is actor[0]:
+            if params[0] is actor[0]:                    # split_comm is off here
                 grads[learner.comm].append([p.grad.detach().clone() if p.grad is not None else torch.zeros_like(p) for p in actor])
             return torch.tensor(0.0)
         nn.utils.clip_grad_norm_ = record

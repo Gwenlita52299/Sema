@@ -1216,6 +1216,18 @@ class Learner:
                                      {"params": self.critic.parameters(), "lr": 1e-3}], eps=1e-5)
         self.lr, self.mean, self.var, self.count = lr, 0.0, 1.0, 1e-4
         self.gen = np.random.default_rng(seed)
+        self.split_comm = False                            # trial arm D only: the outputs of the messages are clipped and stopped on their own
+
+    def clip_actor(self) -> None:
+        if not self.split_comm:
+            nn.utils.clip_grad_norm_(self.actor.parameters(), 0.5)
+            return
+        head = self.actor.act_head
+        move = [p.grad for p in self.actor.parameters() if p is not head.weight and p is not head.bias]
+        for part in (move + [head.weight.grad[:to.N_ACTIONS], head.bias.grad[:to.N_ACTIONS]], [head.weight.grad[to.N_ACTIONS:], head.bias.grad[to.N_ACTIONS:]]):
+            norm = torch.sqrt(sum((g ** 2).sum() for g in part))
+            for g in part:
+                g.mul_((0.5 / (norm + 1e-6)).clamp(max=1.0))
 
     def state(self) -> dict:
         return {"actor": self.actor.state_dict(), "critic": self.critic.state_dict(), "norm": (self.mean, self.var)}
@@ -1482,13 +1494,13 @@ class Learner:
                 self.opt.zero_grad(set_to_none=True)
                 (loss + vl).backward()
                 self.grad_steps["ppo"] += 1
-                nn.utils.clip_grad_norm_(self.actor.parameters(), 0.5)
+                self.clip_actor()
                 nn.utils.clip_grad_norm_(self.critic.parameters(), 0.5)
                 self.opt.step()
 
                 with torch.no_grad():
                     kl_a = float((((ratio - 1) - (lp - lpa[idx])) * w).sum() / k_live)
-                    kl = max(kl_a, kl_c_val)
+                    kl = kl_a if self.split_comm else max(kl_a, kl_c_val)
                     stats.append((float(da.entropy().mean()), ent_c_val, float(vl), kl, listen_val, sig_val))
             if kl > 0.03:
                 break
