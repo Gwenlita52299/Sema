@@ -18,8 +18,10 @@ from typing import Any
 IMAGES = "partner-gems-no-hints"
 OLD_IMAGES = "gems-vanish"
 # What the aim of a CoT is (cot_aim.VERSION). "next-cell", from 2026-12-28 on: the coarse cell the character gets into next, never on the other
-# side than its action. Before that the cell of the far goal; rows and checkpoints without a mark are from then. The two do not mix.
-COT = "next-cell"
+# side than its action. "next-cell/own-sight-v3.1", from 2026-12-29 on: the same, on the way to the goal of the new memory rule
+# (stage05_train.MEMORY_RULE); before, the goal could lie back at a lever just pulled. Before "next-cell" it was the cell of the far goal;
+# rows and checkpoints without a mark are from then. None of them mix.
+COT = "next-cell/own-sight-v3.1"
 OLD_COT = "far-goal"
 V31: dict[str, Any] = {"prompt_style": "v3", "hist_actions": "full", "history": 1, "vision_mode": "dual", "images": IMAGES, "cot": COT}
 FILE = "sema_prompt.json"

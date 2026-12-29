@@ -439,6 +439,9 @@ def check_text(pool: le.LivePool, page: int, level: int, teachers: Path | None, 
 # ------------------------------------------------------------------ unchanged
 
 def digest(eps: list[dict]) -> list[str]:
+    """What a kernel returns, byte for byte, without the counts `turns` and `was` that the memory carries since own-sight-v3: a kernel
+    from before has none. What the memory says about the doors (`on`, `recv`) counts."""
+    eps = [{**e, "memory": [{k: v for k, v in m.items() if k not in ("turns", "was")} for m in e["memory"]]} if e.get("memory") else e for e in eps]
     return [hashlib.sha256(json.dumps(e, sort_keys=True).encode()).hexdigest()[:16] for e in eps]
 
 
@@ -505,9 +508,9 @@ def check_drawn(pool: le.LivePool, page: int, level: int, at: tuple[int, ...] = 
                   return [s.door1, s.door2].map(d => [d.sprite.x, d.sprite.y]); }""")
                 for role in le.ROLES:
                     told[role] = env.teacher_obs(role, t, None, nodes, H)
-                    env.conflict, keep = None, env.conflict
+                    env.conflict, keep, seen = None, env.conflict, env._seen
                     plain[role] = env.teacher_obs(role, t, None, nodes, H)
-                    env.conflict = keep
+                    env.conflict, env._seen = keep, seen           # what it sees without the mask is not to be remembered
                     before[role] = env.capture_dual_frames(role)
                 for n in range(-2, len(names)):
                     env._call(TAKE_OUT_JS, [n, True])
@@ -529,6 +532,9 @@ def check_drawn(pool: le.LivePool, page: int, level: int, at: tuple[int, ...] = 
                         if not gone and not drawn:
                             r["not_in_picture"].append(what)
                 r["restored"] = all(before[role] == env.capture_dual_frames(role) for role in le.ROLES)
+            else:
+                for role in le.ROLES:                      # for its memory of what it saw on the way
+                    env.teacher_obs(role, t, None, nodes, H)
             env.step(*(REFS[str(level)]["actions"][t] if t < len(REFS[str(level)]["actions"]) else (0, 0)))
         out.append(r)
     return out

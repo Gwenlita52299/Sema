@@ -1,0 +1,146 @@
+{
+ "1": {
+  "snapshots": 74,
+  "carried_wrong": 0,
+  "fresh": 20,
+  "start_pressed": 0
+ },
+ "2": {
+  "snapshots": 76,
+  "carried_wrong": 0,
+  "fresh": 20,
+  "start_pressed": 0
+ },
+ "3": {
+  "snapshots": 63,
+  "carried_wrong": 0,
+  "fresh": 4,
+  "start_pressed": 0
+ },
+ "4": {
+  "snapshots": 51,
+  "carried_wrong": 0,
+  "fresh": 20,
+  "start_pressed": 0
+ },
+ "5": {
+  "snapshots": 37,
+  "carried_wrong": 0,
+  "fresh": 12,
+  "start_pressed": 0
+ },
+ "6": {
+  "snapshots": 28,
+  "carried_wrong": 0,
+  "fresh": 4,
+  "start_pressed": 0
+ },
+ "7": {
+  "snapshots": 92,
+  "carried_wrong": 0,
+  "fresh": 20,
+  "start_pressed": 0
+ },
+ "8": {
+  "snapshots": 96,
+  "carried_wrong": 0,
+  "fresh": 20,
+  "start_pressed": 0
+ },
+ "9": {
+  "snapshots": 64,
+  "carried_wrong": 0,
+  "fresh": 12,
+  "start_pressed": 12
+ },
+ "11": {
+  "snapshots": 92,
+  "carried_wrong": 0,
+  "fresh": 20,
+  "start_pressed": 0
+ },
+ "12": {
+  "snapshots": 13,
+  "carried_wrong": 0,
+  "fresh": 4,
+  "start_pressed": 0
+ },
+ "15": {
+  "snapshots": 217,
+  "carried_wrong": 0,
+  "fresh": 20,
+  "start_pressed": 0
+ },
+ "16": {
+  "snapshots": 81,
+  "carried_wrong": 0,
+  "fresh": 12,
+  "start_pressed": 0
+ },
+ "17": {
+  "snapshots": 93,
+  "carried_wrong": 0,
+  "fresh": 12,
+  "start_pressed": 0
+ },
+ "19": {
+  "snapshots": 102,
+  "carried_wrong": 0,
+  "fresh": 20,
+  "start_pressed": 0
+ },
+ "20": {
+  "snapshots": 44,
+  "carried_wrong": 0,
+  "fresh": 20,
+  "start_pressed": 0
+ },
+ "21": {
+  "snapshots": 41,
+  "carried_wrong": 0,
+  "fresh": 20,
+  "start_pressed": 20
+ },
+ "23": {
+  "snapshots": 205,
+  "carried_wrong": 0,
+  "fresh": 20,
+  "start_pressed": 0
+ },
+ "24": {
+  "snapshots": 81,
+  "carried_wrong": 0,
+  "fresh": 20,
+  "start_pressed": 0
+ },
+ "26": {
+  "snapshots": 25,
+  "carried_wrong": 0,
+  "fresh": 4,
+  "start_pressed": 0
+ },
+ "27": {
+  "snapshots": 77,
+  "carried_wrong": 0,
+  "fresh": 20,
+  "start_pressed": 0
+ },
+ "28": {
+  "snapshots": 70,
+  "carried_wrong": 0,
+  "fresh": 12,
+  "start_pressed": 12
+ },
+ "30": {
+  "snapshots": 101,
+  "carried_wrong": 0,
+  "fresh": 20,
+  "start_pressed": 0
+ },
+ "31": {
+  "snapshots": 82,
+  "carried_wrong": 0,
+  "fresh": 20,
+  "start_pressed": 0
+ }
+}

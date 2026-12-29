@@ -36,6 +36,7 @@ for _p in (str(ROOT / "tools"), str(GW)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import batch_rollout as br  # noqa: E402
 import ccg10  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import mech_validator as mv  # noqa: E402
@@ -168,10 +169,13 @@ class LiveGameEnv:
 
         teacher_obs.build_actor_obs() does not give the same numbers for the same state, so a teacher trained in the
         page must not be fed from it. Under fog the numbers also hold what `role` saw earlier, so ask at every step.
+        Under a mask an episode cannot be joined on the way without that memory, as in the kernel.
         """
+        if step > 0 and role not in self._seen and self.conflict is not None and self.conflict.masks_remote_signals:
+            raise ValueError(f"{role} is asked for the first time at step {step} of an episode under a mask: what it saw before is missing")
         opts = {"step": int(step), "maxSteps": int(max_steps), "queue": queue, "comm": True, "dagNodes": dag_nodes,
                 "conflict": self.conflict.to_js_config() if self.conflict is not None else None,
-                "memory": self._seen.get(role) or {"on": {}, "recv": {}}}
+                "memory": self._seen.get(role) or {"on": {}, "recv": {}, "turns": {}, "was": {}}}
         obs, memory = self._call("([r, o]) => [window.__semaBatchRollout.observeV2(r, o), o.memory]", [ROLES.index(role), opts])
         self._seen = {**self._seen, role: memory}          # a new dict: snapshots keep the old one
         return obs
@@ -368,6 +372,7 @@ class LivePool:
         fix = await page.evaluate("() => window.__semaClock.fixAtPlayable(600)")
         if not fix.get("aligned"):
             raise PageError(f"level {level}: clock not aligned: {fix}")
+        await br.install_trigger_starts(page, level)
 
     def run(
         self,

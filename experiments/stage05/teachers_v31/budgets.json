@@ -78,9 +78,9 @@
  },
  {
   "level": 8,
-  "p90": 377.0,
+  "p90": 373.0,
   "source": "nominal_policy",
-  "win_rate_design": 0.688,
+  "win_rate_design": 0.797,
   "n": 64,
   "ref_steps": 292,
   "horizon": 450,
@@ -121,6 +121,17 @@
   "budget_too_short": false
  },
  {
+  "level": 15,
+  "p90": 518.0,
+  "source": "nominal_policy",
+  "win_rate_design": 0.984,
+  "n": 64,
+  "ref_steps": 438,
+  "horizon": 700,
+  "b_l": 543,
+  "budget_too_short": false
+ },
+ {
   "level": 16,
   "p90": 424.0,
   "source": "nominal_policy",
@@ -129,6 +140,127 @@
   "ref_steps": 413,
   "horizon": 650,
   "b_l": 449,
+  "budget_too_short": false
+ },
+ {
+  "level": 17,
+  "p90": 209.0,
+  "source": "nominal_policy",
+  "win_rate_design": 1.0,
+  "n": 64,
+  "ref_steps": 284,
+  "horizon": 450,
+  "b_l": 234,
+  "budget_too_short": false
+ },
+ {
+  "level": 19,
+  "p90": 293.0,
+  "source": "nominal_policy",
+  "win_rate_design": 0.984,
+  "n": 64,
+  "ref_steps": 311,
+  "horizon": 500,
+  "b_l": 318,
+  "budget_too_short": false
+ },
+ {
+  "level": 20,
+  "p90": 153.0,
+  "source": "nominal_policy",
+  "win_rate_design": 1.0,
+  "n": 64,
+  "ref_steps": 138,
+  "horizon": 300,
+  "b_l": 178,
+  "budget_too_short": false
+ },
+ {
+  "level": 21,
+  "p90": 123.0,
+  "source": "nominal_policy",
+  "win_rate_design": 1.0,
+  "n": 64,
+  "ref_steps": 129,
+  "horizon": 300,
+  "b_l": 148,
+  "budget_too_short": false
+ },
+ {
+  "level": 23,
+  "p90": 401.0,
+  "source": "nominal_policy",
+  "win_rate_design": 0.969,
+  "n": 64,
+  "ref_steps": 414,
+  "horizon": 650,
+  "b_l": 426,
+  "budget_too_short": false
+ },
+ {
+  "level": 24,
+  "p90": 218.0,
+  "source": "nominal_policy",
+  "win_rate_design": 0.922,
+  "n": 64,
+  "ref_steps": 247,
+  "horizon": 400,
+  "b_l": 243,
+  "budget_too_short": false
+ },
+ {
+  "level": 26,
+  "p90": 78.0,
+  "source": "nominal_policy",
+  "win_rate_design": 1.0,
+  "n": 64,
+  "ref_steps": 80,
+  "horizon": 300,
+  "b_l": 103,
+  "budget_too_short": false
+ },
+ {
+  "level": 27,
+  "p90": 236.0,
+  "source": "nominal_policy",
+  "win_rate_design": 0.953,
+  "n": 64,
+  "ref_steps": 237,
+  "horizon": 400,
+  "b_l": 261,
+  "budget_too_short": false
+ },
+ {
+  "level": 28,
+  "p90": 218.0,
+  "source": "nominal_policy",
+  "win_rate_design": 0.969,
+  "n": 64,
+  "ref_steps": 215,
+  "horizon": 350,
+  "b_l": 243,
+  "budget_too_short": false
+ },
+ {
+  "level": 30,
+  "p90": 180.0,
+  "source": "nominal_policy",
+  "win_rate_design": 0.938,
+  "n": 64,
+  "ref_steps": 207,
+  "horizon": 350,
+  "b_l": 205,
+  "budget_too_short": false
+ },
+ {
+  "level": 31,
+  "p90": 251.0,
+  "source": "nominal_policy",
+  "win_rate_design": 0.922,
+  "n": 64,
+  "ref_steps": 250,
+  "horizon": 400,
+  "b_l": 276,
   "budget_too_short": false
  }
 ]

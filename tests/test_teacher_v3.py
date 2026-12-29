@@ -272,6 +272,88 @@ class TestTeacherObs(unittest.TestCase):
         self.assertEqual(obs_fog[19], 0.0)
         self.assertEqual(obs_fog[382], 1.0)
 
+    def _seer(self):
+        """One lever (group 4) far from its door. Returns see(xy, lever, door) -> is the group on, for one character."""
+        cc, memory = cs.build_conflict_scenario(1, mechanism="mech2", fog_radius_tiles=6, theta="A", seed=0), {}  # its first call is the start of the level
+        return lambda xy, lever, door: 4 in to._visible_groups_from_mech({"devices": [
+            {"g": 4, "x": 1000.0, "y": 640.0, "state": lever, "trig": True}, {"g": 4, "x": 100.0, "y": 640.0, "state": door}]}, xy, cc, memory, start=not memory)
+
+    def test_a_lever_seen_to_turn_turns_the_remembered_door(self):
+        """The remembered door used to win over the lever in view: whoever pulled a lever was sent back to the same lever."""
+        at_door, at_lever, away = (110.0, 640.0), (1010.0, 640.0), (550.0, 100.0)
+        for theta in (0, 1):                               # 1: the door is open while the lever is off
+            see = self._seer()
+            for xy, lever in ((at_door, 0), (away, 0), (at_lever, 0), (at_lever, 1), (away, 1), (at_lever, 1), (at_lever, 0), (away, 0), (at_door, 0)):
+                self.assertEqual(see(xy, lever, lever ^ theta), bool(lever ^ theta), (theta, xy, lever))
+
+    def test_a_lever_turned_unseen(self):
+        at_door, at_lever, away = (110.0, 640.0), (1010.0, 640.0), (550.0, 100.0)
+        for theta in (0, 1):
+            see = self._seer()                             # the partner turns it; the change shows when the lever is seen again
+            for xy, lever in ((at_door, 0), (at_lever, 0), (away, 0)):
+                see(xy, lever, lever ^ theta)
+            self.assertEqual(see(away, 1, 1 ^ theta), bool(theta), "nothing in view, nothing learnt")
+            self.assertEqual(see(at_lever, 1, 1 ^ theta), bool(1 ^ theta))
+            see = self._seer()                             # the door was seen after the turn: the lever adds nothing
+            for xy, lever in ((at_door, 0), (at_lever, 0), (away, 1), (at_door, 1), (away, 1), (at_lever, 1)):
+                got = see(xy, lever, lever ^ theta)
+            self.assertEqual(got, bool(1 ^ theta))
+            see = self._seer()                             # the door was never seen: the lever is all there is, theta stays unknown
+            self.assertTrue(see(at_lever, 1, 1 ^ theta))
+
+    def test_what_cannot_be_told_stays_as_remembered(self):
+        cc = cs.build_conflict_scenario(1, mechanism="mech2", fog_radius_tiles=6, theta="A", seed=0)
+        at_door, mine, away = (110.0, 640.0), (1010.0, 640.0), (550.0, 100.0)
+
+        def play(sights, others=(), start=False):          # (place, my trigger, a second one far off, door); start: the first is the start of the level
+            memory: dict = {}
+            for xy, one, two, door in sights:
+                out = to._visible_groups_from_mech({"devices": [
+                    {"g": 4, "x": 1000.0, "y": 640.0, "state": one, "trig": True}, *({"g": 4, "x": x, "y": 100.0, "state": two, "trig": True} for x in others),
+                    {"g": 4, "x": 100.0, "y": 640.0, "state": door}]}, xy, cc, memory, start=start and not memory)
+            return 4 in out
+
+        # Two buttons: the partner stands on the other one, so mine changes nothing (levels 1, 15, 19)
+        self.assertTrue(play([(at_door, 0, 1, 1), (mine, 0, 1, 1), (mine, 1, 1, 1)], others=[550.0]))
+        self.assertTrue(play([(at_door, 0, 1, 1), (mine, 1, 1, 1), (mine, 0, 1, 1)], others=[550.0]))
+        # A lever that the partner had pulled unseen before I first saw it, then turned back (level 16)
+        self.assertFalse(play([(at_door, 0, 0, 0), (away, 1, 0, 1), (mine, 1, 0, 1), (mine, 0, 0, 0)], start=True))
+        self.assertTrue(play([(at_door, 0, 0, 0), (away, 1, 0, 1), (mine, 1, 0, 1), (mine, 0, 0, 0), (mine, 1, 0, 1)], start=True))
+        # A lever in the position in which I had seen its door, then turned (level 17): the door turns, and again at every later turn
+        seen = [(away, 0, 0, 0), (mine, 1, 0, 1), (at_door, 1, 0, 1), (mine, 1, 0, 1)]
+        self.assertFalse(play(seen + [(mine, 0, 0, 0)], start=True))
+        self.assertTrue(play(seen + [(mine, 0, 0, 0), (mine, 1, 0, 1)], start=True))
+        # The same turned round (theta = B)
+        seen = [(away, 0, 0, 1), (mine, 1, 0, 0), (at_door, 1, 0, 0), (mine, 1, 0, 0)]
+        self.assertTrue(play(seen + [(mine, 0, 0, 1)], start=True))
+        self.assertFalse(play(seen + [(mine, 0, 0, 1), (mine, 1, 0, 0)], start=True))
+
+    def test_a_lever_that_starts_on(self):
+        """Levels 9, 21 and 28: the door is open at the start because its lever is on; that tells the way round once the lever is seen."""
+        self.assertEqual({lv: sorted(g for g, on in to.trigger_starts(lv).items() if on) for lv in dp.TRAIN_LEVELS if any(to.trigger_starts(lv).values())},
+                         {9: [4], 21: [3, 4], 28: [1, 4]})
+        for theta in (False, True):
+            memory = {"on": {}, "recv": {4: not theta}}    # (now, doors, start)
+            for now, doors, start in (({}, {4: not theta}, True), ({4: True}, {}, False), ({4: False}, {}, False)):
+                to._saw_triggers(memory, now, doors, {4: True}, start)
+                self.assertEqual(memory["recv"][4], now.get(4, True) != theta)
+
+    def test_memory_depends_only_on_what_was_in_view(self):
+        """Two games that differ only out of view give the same memory, whatever the character saw before."""
+        rng, cc = np.random.default_rng(0), cs.build_conflict_scenario(1, mechanism="mech2", fog_radius_tiles=6, theta="A", seed=0)
+        spots = [(100.0 + 450 * (k % 3), 100.0 + 350 * (k // 3)) for k in range(6)]
+        devices = [{"g": int(g), "x": x, "y": y, "trig": bool(t)} for (x, y), g, t in zip(spots, (0, 0, 0, 1, 1, 1), (1, 1, 0, 1, 0, 0))]
+        for _ in range(200):
+            memories, compared = ({}, {}), 0
+            for _ in range(30):
+                xy, state, other = spots[rng.integers(6)], rng.integers(0, 2, 6), rng.integers(0, 2, 6)
+                for m, st in zip(memories, (state, other)):
+                    devs = [dict(d, state=int(state[i] if cc.is_device_visible(xy, (d["x"], d["y"])) else st[i])) for i, d in enumerate(devices)]
+                    to._visible_groups_from_mech({"devices": devs}, xy, cc, m)
+                compared += int((state != other).any())
+                self.assertEqual(*memories)
+            self.assertGreater(compared, 0)
+
     def test_mech1_masks_remote_partner_door_and_devices_while_unflipped(self):
         """Mech I masks remote other-door (17..19) & remote dynamic devices (>192px) while keeping theta='A' and obs[382]=0."""
         near_dev = {"id": "lever@200,860", "type": "lever", "x": 200.0, "y": 860.0, "state": 1, "g": 4, "trig": True}

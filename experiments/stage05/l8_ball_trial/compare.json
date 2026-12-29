@@ -1,0 +1,444 @@
+{
+ "seed 0": {
+  "button": {
+   "B_L": 289,
+   "P90": 264.0,
+   "chosen_steps": 204687,
+   "temp": 1.0,
+   "confirm": {
+    "none": 0.8671875,
+    "mech1_0": 0.8359375,
+    "mech1_80": 0.890625,
+    "open_A": 0.8671875,
+    "open_B": 0.03125
+   },
+   "games": {
+    "none": {
+     "n": 128,
+     "win": 111,
+     "active_win": 111,
+     "outcome": {
+      "success": 111,
+      "death": 17
+     },
+     "median_win_steps": 228,
+     "limits": [
+      317
+     ]
+    },
+    "mech1": {
+     "n": 256,
+     "win": 226,
+     "active_win": 222,
+     "outcome": {
+      "success": 226,
+      "death": 30
+     },
+     "median_win_steps": 240.0,
+     "limits": [
+      317
+     ]
+    },
+    "open": {
+     "n": 256,
+     "win": 115,
+     "active_win": 115,
+     "outcome": {
+      "success": 115,
+      "timeout": 88,
+      "death": 53
+     },
+     "median_win_steps": 228,
+     "limits": [
+      317
+     ]
+    }
+   }
+  },
+  "ball": {
+   "B_L": 370,
+   "P90": 373.0,
+   "chosen_steps": 502587,
+   "temp": 0.5,
+   "confirm": {
+    "none": 0.859375,
+    "mech1_0": 0.8046875,
+    "mech1_80": 0.8125,
+    "open_A": 0.859375,
+    "open_B": 0.8046875
+   },
+   "games": {
+    "none": {
+     "n": 128,
+     "win": 110,
+     "active_win": 110,
+     "outcome": {
+      "success": 110,
+      "death": 16,
+      "timeout": 2
+     },
+     "median_win_steps": 304.5,
+     "limits": [
+      317
+     ]
+    },
+    "mech1": {
+     "n": 256,
+     "win": 214,
+     "active_win": 167,
+     "outcome": {
+      "success": 214,
+      "timeout": 6,
+      "death": 36
+     },
+     "median_win_steps": 325.0,
+     "limits": [
+      317
+     ]
+    },
+    "open": {
+     "n": 256,
+     "win": 213,
+     "active_win": 213,
+     "outcome": {
+      "success": 213,
+      "death": 40,
+      "timeout": 3
+     },
+     "median_win_steps": 299,
+     "limits": [
+      317
+     ]
+    }
+   }
+  },
+  "paired": {
+   "none": {
+    "n": 128,
+    "gained": 13,
+    "lost": 14,
+    "p": 1
+   },
+   "mech1_0": {
+    "n": 128,
+    "gained": 13,
+    "lost": 14,
+    "p": 1
+   },
+   "mech1_80": {
+    "n": 128,
+    "gained": 11,
+    "lost": 22,
+    "p": 0.08014331245794892
+   },
+   "open_A": {
+    "n": 128,
+    "gained": 13,
+    "lost": 14,
+    "p": 1
+   },
+   "open_B": {
+    "n": 128,
+    "gained": 100,
+    "lost": 1,
+    "p": 8.04638123325432e-29
+   }
+  }
+ },
+ "seed 1": {
+  "button": {
+   "B_L": 370,
+   "P90": 377.0,
+   "chosen_steps": 502098,
+   "temp": 0.5,
+   "confirm": {
+    "none": 0.71875,
+    "mech1_0": 0.578125,
+    "mech1_80": 0.5859375,
+    "open_A": 0.71875,
+    "open_B": 0.4765625
+   },
+   "games": {
+    "none": {
+     "n": 128,
+     "win": 92,
+     "active_win": 92,
+     "outcome": {
+      "success": 92,
+      "timeout": 31,
+      "death": 5
+     },
+     "median_win_steps": 300.5,
+     "limits": [
+      317
+     ]
+    },
+    "mech1": {
+     "n": 256,
+     "win": 167,
+     "active_win": 116,
+     "outcome": {
+      "success": 167,
+      "timeout": 79,
+      "death": 10
+     },
+     "median_win_steps": 308,
+     "limits": [
+      317
+     ]
+    },
+    "open": {
+     "n": 256,
+     "win": 153,
+     "active_win": 153,
+     "outcome": {
+      "success": 153,
+      "timeout": 86,
+      "death": 17
+     },
+     "median_win_steps": 282,
+     "limits": [
+      317
+     ]
+    }
+   }
+  },
+  "ball": {
+   "B_L": 328,
+   "P90": 303.0,
+   "chosen_steps": 203088,
+   "temp": 0.5,
+   "confirm": {
+    "none": 0.828125,
+    "mech1_0": 0.8046875,
+    "mech1_80": 0.8046875,
+    "open_A": 0.828125,
+    "open_B": 0.6875
+   },
+   "games": {
+    "none": {
+     "n": 128,
+     "win": 106,
+     "active_win": 106,
+     "outcome": {
+      "success": 106,
+      "death": 18,
+      "timeout": 4
+     },
+     "median_win_steps": 258.5,
+     "limits": [
+      317
+     ]
+    },
+    "mech1": {
+     "n": 256,
+     "win": 210,
+     "active_win": 198,
+     "outcome": {
+      "success": 210,
+      "death": 35,
+      "timeout": 11
+     },
+     "median_win_steps": 274.0,
+     "limits": [
+      317
+     ]
+    },
+    "open": {
+     "n": 256,
+     "win": 194,
+     "active_win": 194,
+     "outcome": {
+      "success": 194,
+      "death": 49,
+      "timeout": 13
+     },
+     "median_win_steps": 254.0,
+     "limits": [
+      317
+     ]
+    }
+   }
+  },
+  "paired": {
+   "none": {
+    "n": 128,
+    "gained": 29,
+    "lost": 15,
+    "p": 0.048766765904474596
+   },
+   "mech1_0": {
+    "n": 128,
+    "gained": 29,
+    "lost": 15,
+    "p": 0.048766765904474596
+   },
+   "mech1_80": {
+    "n": 128,
+    "gained": 42,
+    "lost": 13,
+    "p": 0.00011361060320691507
+   },
+   "open_A": {
+    "n": 128,
+    "gained": 29,
+    "lost": 15,
+    "p": 0.048766765904474596
+   },
+   "open_B": {
+    "n": 128,
+    "gained": 43,
+    "lost": 16,
+    "p": 0.0005843646280443461
+   }
+  }
+ },
+ "seed 2": {
+  "button": {
+   "B_L": 292,
+   "P90": 267.0,
+   "chosen_steps": 403914,
+   "temp": 0.5,
+   "confirm": {
+    "none": 0.8359375,
+    "mech1_0": 0.828125,
+    "mech1_80": 0.8125,
+    "open_A": 0.8359375,
+    "open_B": 0.0078125
+   },
+   "games": {
+    "none": {
+     "n": 128,
+     "win": 107,
+     "active_win": 107,
+     "outcome": {
+      "success": 107,
+      "death": 13,
+      "timeout": 8
+     },
+     "median_win_steps": 240,
+     "limits": [
+      317
+     ]
+    },
+    "mech1": {
+     "n": 256,
+     "win": 215,
+     "active_win": 213,
+     "outcome": {
+      "success": 215,
+      "death": 22,
+      "timeout": 19
+     },
+     "median_win_steps": 249,
+     "limits": [
+      317
+     ]
+    },
+    "open": {
+     "n": 256,
+     "win": 108,
+     "active_win": 108,
+     "outcome": {
+      "success": 108,
+      "timeout": 117,
+      "death": 31
+     },
+     "median_win_steps": 240.5,
+     "limits": [
+      317
+     ]
+    }
+   }
+  },
+  "ball": {
+   "B_L": 364,
+   "P90": 339.0,
+   "chosen_steps": 401712,
+   "temp": 0.5,
+   "confirm": {
+    "none": 0.78125,
+    "mech1_0": 0.7578125,
+    "mech1_80": 0.859375,
+    "open_A": 0.78125,
+    "open_B": 0.7578125
+   },
+   "games": {
+    "none": {
+     "n": 128,
+     "win": 100,
+     "active_win": 100,
+     "outcome": {
+      "success": 100,
+      "timeout": 12,
+      "death": 16
+     },
+     "median_win_steps": 284.5,
+     "limits": [
+      317
+     ]
+    },
+    "mech1": {
+     "n": 256,
+     "win": 211,
+     "active_win": 179,
+     "outcome": {
+      "success": 211,
+      "timeout": 17,
+      "death": 28
+     },
+     "median_win_steps": 301,
+     "limits": [
+      317
+     ]
+    },
+    "open": {
+     "n": 256,
+     "win": 197,
+     "active_win": 197,
+     "outcome": {
+      "success": 197,
+      "death": 35,
+      "timeout": 24
+     },
+     "median_win_steps": 264,
+     "limits": [
+      317
+     ]
+    }
+   }
+  },
+  "paired": {
+   "none": {
+    "n": 128,
+    "gained": 16,
+    "lost": 23,
+    "p": 0.3367836351899314
+   },
+   "mech1_0": {
+    "n": 128,
+    "gained": 16,
+    "lost": 23,
+    "p": 0.3367836351899314
+   },
+   "mech1_80": {
+    "n": 128,
+    "gained": 17,
+    "lost": 14,
+    "p": 0.720100131817162
+   },
+   "open_A": {
+    "n": 128,
+    "gained": 16,
+    "lost": 23,
+    "p": 0.3367836351899314
+   },
+   "open_B": {
+    "n": 128,
+    "gained": 96,
+    "lost": 0,
+    "p": 2.524354896707238e-29
+   }
+  }
+ }
+}

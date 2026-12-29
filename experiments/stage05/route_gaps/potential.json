@@ -1,0 +1,9496 @@
+{
+ "16": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": false
+  },
+  "A, reference": {
+   "steps": 413,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    46.28
+   ],
+   "falls": 83,
+   "largest_fall": -0.22,
+   "fall_at": 272,
+   "largest_rise": 1.88,
+   "rise_at": 149,
+   "sum_of_falls": -5.63
+  },
+  "B, reference": {
+   "steps": 413,
+   "outcome": "timeout",
+   "phi": [
+    15.39,
+    16.64
+   ],
+   "falls": 81,
+   "largest_fall": -0.7,
+   "fall_at": 398,
+   "largest_rise": 0.83,
+   "rise_at": 7,
+   "sum_of_falls": -10.4,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     158.5,
+     205.1
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 414,
+    "gap": 414,
+    "gap_on_the_way_to_the_door": 414,
+    "constant": 47,
+    "nearer": 38,
+    "farther": 45,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     202.8,
+     245.2
+    ]
+   }
+  },
+  "B, witness": {
+   "steps": 243,
+   "outcome": "success",
+   "phi": [
+    15.39,
+    48.97
+   ],
+   "falls": 23,
+   "largest_fall": -11.91,
+   "fall_at": 120,
+   "largest_rise": 13.4,
+   "rise_at": 143,
+   "sum_of_falls": -22.29,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 23,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 2,
+    "largest_change_then": 13.4,
+    "distance": [
+     0.0,
+     360.0
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 14,
+    "net_reward_there": -0.01,
+    "most_lost_there": 0.18,
+    "no_way": 164,
+    "gap": 164,
+    "gap_on_the_way_to_the_door": 164,
+    "constant": 9,
+    "nearer": 39,
+    "farther": 16,
+    "way_appears_or_ends": 1,
+    "largest_change_then": 0.18,
+    "distance": [
+     0.0,
+     307.2
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 313,
+    "outcome": "success",
+    "phi": [
+     15.39,
+     60.82
+    ],
+    "falls": 36,
+    "largest_fall": -0.25,
+    "fall_at": 170,
+    "largest_rise": 12.29,
+    "rise_at": 141,
+    "sum_of_falls": -4.12,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 27,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 17.89,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 173,
+     "gap": 173,
+     "gap_on_the_way_to_the_door": 173,
+     "constant": 10,
+     "nearer": 40,
+     "farther": 11,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 0.18,
+     "distance": [
+      0.0,
+      241.2
+     ]
+    }
+   },
+   {
+    "steps": 303,
+    "outcome": "success",
+    "phi": [
+     15.39,
+     60.88
+    ],
+    "falls": 29,
+    "largest_fall": -0.54,
+    "fall_at": 237,
+    "largest_rise": 12.3,
+    "rise_at": 120,
+    "sum_of_falls": -3.93,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 12,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 18.0,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 143,
+     "gap": 143,
+     "gap_on_the_way_to_the_door": 143,
+     "constant": 8,
+     "nearer": 31,
+     "farther": 7,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 0.18,
+     "distance": [
+      0.0,
+      241.2
+     ]
+    }
+   },
+   {
+    "steps": 356,
+    "outcome": "success",
+    "phi": [
+     15.39,
+     60.82
+    ],
+    "falls": 24,
+    "largest_fall": -0.35,
+    "fall_at": 141,
+    "largest_rise": 12.25,
+    "rise_at": 133,
+    "sum_of_falls": -2.76,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 14,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 17.89,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 156,
+     "gap": 156,
+     "gap_on_the_way_to_the_door": 156,
+     "constant": 6,
+     "nearer": 37,
+     "farther": 10,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 0.18,
+     "distance": [
+      0.0,
+      241.2
+     ]
+    }
+   },
+   {
+    "steps": 316,
+    "outcome": "success",
+    "phi": [
+     15.39,
+     49.06
+    ],
+    "falls": 48,
+    "largest_fall": -11.91,
+    "fall_at": 126,
+    "largest_rise": 12.63,
+    "rise_at": 146,
+    "sum_of_falls": -17.54,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 20,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 12.63,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 171,
+     "gap": 171,
+     "gap_on_the_way_to_the_door": 171,
+     "constant": 13,
+     "nearer": 40,
+     "farther": 12,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 0.18,
+     "distance": [
+      0.0,
+      241.2
+     ]
+    }
+   },
+   {
+    "steps": 263,
+    "outcome": "success",
+    "phi": [
+     15.39,
+     60.82
+    ],
+    "falls": 19,
+    "largest_fall": -0.27,
+    "fall_at": 246,
+    "largest_rise": 12.99,
+    "rise_at": 126,
+    "sum_of_falls": -2.33,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 15,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 17.89,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 147,
+     "gap": 147,
+     "gap_on_the_way_to_the_door": 147,
+     "constant": 6,
+     "nearer": 39,
+     "farther": 10,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 0.18,
+     "distance": [
+      0.0,
+      241.2
+     ]
+    }
+   },
+   {
+    "steps": 320,
+    "outcome": "success",
+    "phi": [
+     15.39,
+     60.86
+    ],
+    "falls": 43,
+    "largest_fall": -0.3,
+    "fall_at": 233,
+    "largest_rise": 12.24,
+    "rise_at": 125,
+    "sum_of_falls": -4.77,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 10,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 17.94,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 160,
+     "gap": 160,
+     "gap_on_the_way_to_the_door": 160,
+     "constant": 9,
+     "nearer": 41,
+     "farther": 11,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 0.18,
+     "distance": [
+      0.0,
+      241.2
+     ]
+    }
+   },
+   {
+    "steps": 336,
+    "outcome": "success",
+    "phi": [
+     15.39,
+     48.94
+    ],
+    "falls": 41,
+    "largest_fall": -11.7,
+    "fall_at": 107,
+    "largest_rise": 11.91,
+    "rise_at": 113,
+    "sum_of_falls": -53.53,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 8,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 4,
+     "largest_change_then": 13.79,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 10,
+     "net_reward_there": -0.01,
+     "most_lost_there": 0.09,
+     "no_way": 153,
+     "gap": 153,
+     "gap_on_the_way_to_the_door": 153,
+     "constant": 5,
+     "nearer": 40,
+     "farther": 15,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 0.18,
+     "distance": [
+      0.0,
+      301.0
+     ]
+    }
+   },
+   {
+    "steps": 401,
+    "outcome": "success",
+    "phi": [
+     15.39,
+     60.93
+    ],
+    "falls": 75,
+    "largest_fall": -0.6,
+    "fall_at": 320,
+    "largest_rise": 12.3,
+    "rise_at": 143,
+    "sum_of_falls": -9.41,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 13,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 18.0,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 165,
+     "gap": 165,
+     "gap_on_the_way_to_the_door": 165,
+     "constant": 9,
+     "nearer": 38,
+     "farther": 10,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 0.18,
+     "distance": [
+      0.0,
+      241.2
+     ]
+    }
+   }
+  ]
+ },
+ "19": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": false,
+   "wg": false
+  },
+  "A, reference": {
+   "steps": 311,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    37.58
+   ],
+   "falls": 53,
+   "largest_fall": -0.29,
+   "fall_at": 288,
+   "largest_rise": 2.35,
+   "rise_at": 44,
+   "sum_of_falls": -3.23
+  },
+  "B, reference": {
+   "steps": 5,
+   "outcome": "death",
+   "phi": [
+    12.69,
+    12.74
+   ],
+   "falls": 0,
+   "largest_fall": 0.0,
+   "fall_at": 2,
+   "largest_rise": 0.04,
+   "rise_at": 1,
+   "sum_of_falls": 0.0,
+   "fb": {
+    "gap_as_280_plus_guide": 6,
+    "net_reward_there": -0.01,
+    "most_lost_there": 0.01,
+    "no_way": 6,
+    "gap": 6,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 1,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     310.9,
+     311.0
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 6,
+    "gap": 6,
+    "gap_on_the_way_to_the_door": 6,
+    "constant": 0,
+    "nearer": 1,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     184.2,
+     185.2
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 500,
+    "outcome": "timeout",
+    "phi": [
+     12.69,
+     20.58
+    ],
+    "falls": 45,
+    "largest_fall": -3.96,
+    "fall_at": 352,
+    "largest_rise": 3.96,
+    "rise_at": 353,
+    "sum_of_falls": -39.92,
+    "fb": {
+     "gap_as_280_plus_guide": 154,
+     "net_reward_there": 0.2,
+     "most_lost_there": 0.21,
+     "no_way": 154,
+     "gap": 501,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 23,
+     "nearer": 42,
+     "farther": 38,
+     "way_appears_or_ends": 25,
+     "largest_change_then": 14.62,
+     "distance": [
+      46.7,
+      341.1
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 347,
+     "net_reward_there": 0.62,
+     "most_lost_there": 0.49,
+     "no_way": 501,
+     "gap": 501,
+     "gap_on_the_way_to_the_door": 501,
+     "constant": 23,
+     "nearer": 51,
+     "farther": 31,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      80.0,
+      294.1
+     ]
+    }
+   },
+   {
+    "steps": 500,
+    "outcome": "timeout",
+    "phi": [
+     12.69,
+     40.9
+    ],
+    "falls": 92,
+    "largest_fall": -3.47,
+    "fall_at": 302,
+    "largest_rise": 13.01,
+    "rise_at": 376,
+    "sum_of_falls": -18.3,
+    "fb": {
+     "gap_as_280_plus_guide": 261,
+     "net_reward_there": -0.39,
+     "most_lost_there": 0.44,
+     "no_way": 271,
+     "gap": 394,
+     "gap_on_the_way_to_the_door": 125,
+     "constant": 87,
+     "nearer": 86,
+     "farther": 53,
+     "way_appears_or_ends": 11,
+     "largest_change_then": 14.83,
+     "distance": [
+      0.0,
+      315.2
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 230,
+     "net_reward_there": 0.14,
+     "most_lost_there": 0.69,
+     "no_way": 501,
+     "gap": 501,
+     "gap_on_the_way_to_the_door": 501,
+     "constant": 29,
+     "nearer": 62,
+     "farther": 56,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      80.0,
+      297.4
+     ]
+    }
+   },
+   {
+    "steps": 500,
+    "outcome": "timeout",
+    "phi": [
+     12.69,
+     40.91
+    ],
+    "falls": 101,
+    "largest_fall": -3.96,
+    "fall_at": 105,
+    "largest_rise": 13.1,
+    "rise_at": 234,
+    "sum_of_falls": -12.75,
+    "fb": {
+     "gap_as_280_plus_guide": 155,
+     "net_reward_there": 1.55,
+     "most_lost_there": 0.21,
+     "no_way": 157,
+     "gap": 431,
+     "gap_on_the_way_to_the_door": 267,
+     "constant": 142,
+     "nearer": 64,
+     "farther": 51,
+     "way_appears_or_ends": 7,
+     "largest_change_then": 14.84,
+     "distance": [
+      0.0,
+      340.6
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 344,
+     "net_reward_there": 0.11,
+     "most_lost_there": 0.56,
+     "no_way": 501,
+     "gap": 501,
+     "gap_on_the_way_to_the_door": 501,
+     "constant": 16,
+     "nearer": 82,
+     "farther": 73,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      80.0,
+      295.4
+     ]
+    }
+   },
+   {
+    "steps": 500,
+    "outcome": "timeout",
+    "phi": [
+     12.69,
+     40.94
+    ],
+    "falls": 100,
+    "largest_fall": -4.03,
+    "fall_at": 153,
+    "largest_rise": 13.04,
+    "rise_at": 289,
+    "sum_of_falls": -25.43,
+    "fb": {
+     "gap_as_280_plus_guide": 179,
+     "net_reward_there": 2.69,
+     "most_lost_there": 0.22,
+     "no_way": 184,
+     "gap": 408,
+     "gap_on_the_way_to_the_door": 212,
+     "constant": 110,
+     "nearer": 54,
+     "farther": 48,
+     "way_appears_or_ends": 15,
+     "largest_change_then": 14.81,
+     "distance": [
+      0.0,
+      341.1
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 317,
+     "net_reward_there": 0.15,
+     "most_lost_there": 0.88,
+     "no_way": 501,
+     "gap": 501,
+     "gap_on_the_way_to_the_door": 501,
+     "constant": 28,
+     "nearer": 81,
+     "farther": 75,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      80.0,
+      300.9
+     ]
+    }
+   },
+   {
+    "steps": 500,
+    "outcome": "timeout",
+    "phi": [
+     12.69,
+     40.88
+    ],
+    "falls": 92,
+    "largest_fall": -3.47,
+    "fall_at": 154,
+    "largest_rise": 12.18,
+    "rise_at": 259,
+    "sum_of_falls": -13.73,
+    "fb": {
+     "gap_as_280_plus_guide": 116,
+     "net_reward_there": -0.03,
+     "most_lost_there": 0.22,
+     "no_way": 122,
+     "gap": 361,
+     "gap_on_the_way_to_the_door": 242,
+     "constant": 124,
+     "nearer": 44,
+     "farther": 38,
+     "way_appears_or_ends": 9,
+     "largest_change_then": 14.82,
+     "distance": [
+      1.0,
+      332.1
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 379,
+     "net_reward_there": 0.13,
+     "most_lost_there": 0.41,
+     "no_way": 501,
+     "gap": 501,
+     "gap_on_the_way_to_the_door": 501,
+     "constant": 22,
+     "nearer": 79,
+     "farther": 68,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      80.0,
+      295.4
+     ]
+    }
+   },
+   {
+    "steps": 500,
+    "outcome": "timeout",
+    "phi": [
+     12.69,
+     40.89
+    ],
+    "falls": 87,
+    "largest_fall": -3.46,
+    "fall_at": 172,
+    "largest_rise": 13.03,
+    "rise_at": 216,
+    "sum_of_falls": -9.45,
+    "fb": {
+     "gap_as_280_plus_guide": 136,
+     "net_reward_there": 0.01,
+     "most_lost_there": 0.21,
+     "no_way": 141,
+     "gap": 427,
+     "gap_on_the_way_to_the_door": 285,
+     "constant": 137,
+     "nearer": 50,
+     "farther": 47,
+     "way_appears_or_ends": 5,
+     "largest_change_then": 14.83,
+     "distance": [
+      0.0,
+      315.2
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 360,
+     "net_reward_there": -0.51,
+     "most_lost_there": 0.95,
+     "no_way": 501,
+     "gap": 501,
+     "gap_on_the_way_to_the_door": 501,
+     "constant": 19,
+     "nearer": 79,
+     "farther": 64,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      80.0,
+      298.7
+     ]
+    }
+   },
+   {
+    "steps": 500,
+    "outcome": "timeout",
+    "phi": [
+     12.69,
+     40.9
+    ],
+    "falls": 75,
+    "largest_fall": -3.94,
+    "fall_at": 231,
+    "largest_rise": 13.04,
+    "rise_at": 381,
+    "sum_of_falls": -21.79,
+    "fb": {
+     "gap_as_280_plus_guide": 194,
+     "net_reward_there": 1.54,
+     "most_lost_there": 0.22,
+     "no_way": 200,
+     "gap": 410,
+     "gap_on_the_way_to_the_door": 120,
+     "constant": 72,
+     "nearer": 57,
+     "farther": 37,
+     "way_appears_or_ends": 13,
+     "largest_change_then": 14.82,
+     "distance": [
+      0.0,
+      337.9
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 301,
+     "net_reward_there": 0.51,
+     "most_lost_there": 0.69,
+     "no_way": 501,
+     "gap": 501,
+     "gap_on_the_way_to_the_door": 501,
+     "constant": 24,
+     "nearer": 68,
+     "farther": 53,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      80.0,
+      297.8
+     ]
+    }
+   },
+   {
+    "steps": 500,
+    "outcome": "timeout",
+    "phi": [
+     12.69,
+     40.88
+    ],
+    "falls": 110,
+    "largest_fall": -4.02,
+    "fall_at": 292,
+    "largest_rise": 12.69,
+    "rise_at": 208,
+    "sum_of_falls": -20.11,
+    "fb": {
+     "gap_as_280_plus_guide": 103,
+     "net_reward_there": -0.09,
+     "most_lost_there": 0.23,
+     "no_way": 113,
+     "gap": 396,
+     "gap_on_the_way_to_the_door": 293,
+     "constant": 137,
+     "nearer": 51,
+     "farther": 51,
+     "way_appears_or_ends": 11,
+     "largest_change_then": 14.81,
+     "distance": [
+      0.0,
+      332.1
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 388,
+     "net_reward_there": 0.17,
+     "most_lost_there": 0.37,
+     "no_way": 501,
+     "gap": 501,
+     "gap_on_the_way_to_the_door": 501,
+     "constant": 24,
+     "nearer": 84,
+     "farther": 78,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      80.0,
+      295.4
+     ]
+    }
+   }
+  ]
+ },
+ "20": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": false,
+   "wg": false
+  },
+  "A, reference": {
+   "steps": 138,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    23.28
+   ],
+   "falls": 25,
+   "largest_fall": -0.37,
+   "fall_at": 76,
+   "largest_rise": 2.01,
+   "rise_at": 74,
+   "sum_of_falls": -2.38
+  },
+  "B, reference": {
+   "steps": 138,
+   "outcome": "timeout",
+   "phi": [
+    33.74,
+    72.85
+   ],
+   "falls": 15,
+   "largest_fall": -0.75,
+   "fall_at": 77,
+   "largest_rise": 20.85,
+   "rise_at": 109,
+   "sum_of_falls": -2.66,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 2,
+    "gap_on_the_way_to_the_door": 2,
+    "constant": 0,
+    "nearer": 1,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     3.0,
+     49.1
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 22,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 22,
+    "gap": 24,
+    "gap_on_the_way_to_the_door": 24,
+    "constant": 14,
+    "nearer": 2,
+    "farther": 0,
+    "way_appears_or_ends": 2,
+    "largest_change_then": 17.42,
+    "distance": [
+     0.0,
+     360.0
+    ]
+   }
+  },
+  "B, witness": {
+   "steps": 138,
+   "outcome": "success",
+   "phi": [
+    33.74,
+    75.39
+   ],
+   "falls": 12,
+   "largest_fall": -0.8,
+   "fall_at": 55,
+   "largest_rise": 20.9,
+   "rise_at": 110,
+   "sum_of_falls": -2.9,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 2,
+    "gap_on_the_way_to_the_door": 2,
+    "constant": 0,
+    "nearer": 1,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     0.0,
+     49.1
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 38,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 38,
+    "gap": 39,
+    "gap_on_the_way_to_the_door": 39,
+    "constant": 19,
+    "nearer": 1,
+    "farther": 0,
+    "way_appears_or_ends": 2,
+    "largest_change_then": 17.95,
+    "distance": [
+     0.0,
+     360.0
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 103,
+    "outcome": "success",
+    "phi": [
+     33.74,
+     74.08
+    ],
+    "falls": 14,
+    "largest_fall": -0.53,
+    "fall_at": 39,
+    "largest_rise": 20.75,
+    "rise_at": 82,
+    "sum_of_falls": -2.89,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 8,
+     "gap_on_the_way_to_the_door": 8,
+     "constant": 0,
+     "nearer": 3,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      49.1
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 22,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 22,
+     "gap": 29,
+     "gap_on_the_way_to_the_door": 29,
+     "constant": 13,
+     "nearer": 3,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 17.52,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    }
+   },
+   {
+    "steps": 110,
+    "outcome": "success",
+    "phi": [
+     33.74,
+     74.66
+    ],
+    "falls": 13,
+    "largest_fall": -0.57,
+    "fall_at": 43,
+    "largest_rise": 20.27,
+    "rise_at": 80,
+    "sum_of_falls": -2.72,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 8,
+     "gap_on_the_way_to_the_door": 8,
+     "constant": 0,
+     "nearer": 3,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      49.1
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 22,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 22,
+     "gap": 36,
+     "gap_on_the_way_to_the_door": 36,
+     "constant": 17,
+     "nearer": 8,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 17.37,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    }
+   },
+   {
+    "steps": 300,
+    "outcome": "timeout",
+    "phi": [
+     33.74,
+     71.29
+    ],
+    "falls": 31,
+    "largest_fall": -0.28,
+    "fall_at": 24,
+    "largest_rise": 20.55,
+    "rise_at": 76,
+    "sum_of_falls": -2.14,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 225,
+     "gap_on_the_way_to_the_door": 225,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      8.0,
+      49.1
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 21,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 21,
+     "gap": 31,
+     "gap_on_the_way_to_the_door": 31,
+     "constant": 12,
+     "nearer": 6,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 17.42,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    }
+   },
+   {
+    "steps": 116,
+    "outcome": "success",
+    "phi": [
+     33.74,
+     74.09
+    ],
+    "falls": 17,
+    "largest_fall": -0.52,
+    "fall_at": 44,
+    "largest_rise": 20.35,
+    "rise_at": 81,
+    "sum_of_falls": -2.81,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 10,
+     "gap_on_the_way_to_the_door": 10,
+     "constant": 0,
+     "nearer": 5,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      1.0,
+      49.1
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 21,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 21,
+     "gap": 32,
+     "gap_on_the_way_to_the_door": 32,
+     "constant": 13,
+     "nearer": 7,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 17.37,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    }
+   },
+   {
+    "steps": 109,
+    "outcome": "success",
+    "phi": [
+     33.74,
+     74.91
+    ],
+    "falls": 14,
+    "largest_fall": -0.83,
+    "fall_at": 53,
+    "largest_rise": 20.27,
+    "rise_at": 81,
+    "sum_of_falls": -3.33,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 11,
+     "gap_on_the_way_to_the_door": 11,
+     "constant": 0,
+     "nearer": 5,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      49.1
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 21,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 21,
+     "gap": 33,
+     "gap_on_the_way_to_the_door": 33,
+     "constant": 15,
+     "nearer": 7,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 17.47,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    }
+   },
+   {
+    "steps": 101,
+    "outcome": "success",
+    "phi": [
+     33.74,
+     74.38
+    ],
+    "falls": 15,
+    "largest_fall": -0.57,
+    "fall_at": 39,
+    "largest_rise": 20.6,
+    "rise_at": 77,
+    "sum_of_falls": -2.41,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 11,
+     "gap_on_the_way_to_the_door": 11,
+     "constant": 0,
+     "nearer": 6,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      49.1
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 22,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 22,
+     "gap": 31,
+     "gap_on_the_way_to_the_door": 31,
+     "constant": 13,
+     "nearer": 4,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 17.42,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    }
+   },
+   {
+    "steps": 105,
+    "outcome": "success",
+    "phi": [
+     33.74,
+     74.28
+    ],
+    "falls": 15,
+    "largest_fall": -0.52,
+    "fall_at": 44,
+    "largest_rise": 20.8,
+    "rise_at": 83,
+    "sum_of_falls": -2.71,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 9,
+     "gap_on_the_way_to_the_door": 9,
+     "constant": 0,
+     "nearer": 4,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      49.1
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 22,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 22,
+     "gap": 28,
+     "gap_on_the_way_to_the_door": 28,
+     "constant": 14,
+     "nearer": 2,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 17.42,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    }
+   },
+   {
+    "steps": 123,
+    "outcome": "success",
+    "phi": [
+     33.74,
+     74.63
+    ],
+    "falls": 18,
+    "largest_fall": -0.64,
+    "fall_at": 111,
+    "largest_rise": 20.35,
+    "rise_at": 80,
+    "sum_of_falls": -4.36,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 19,
+     "gap_on_the_way_to_the_door": 19,
+     "constant": 4,
+     "nearer": 7,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      49.1
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 20,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 20,
+     "gap": 31,
+     "gap_on_the_way_to_the_door": 31,
+     "constant": 12,
+     "nearer": 6,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 17.42,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    }
+   }
+  ]
+ },
+ "23": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": false,
+   "wg": false
+  },
+  "A, reference": {
+   "steps": 414,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    47.88
+   ],
+   "falls": 81,
+   "largest_fall": -0.18,
+   "fall_at": 373,
+   "largest_rise": 2.59,
+   "rise_at": 41,
+   "sum_of_falls": -4.13
+  },
+  "B, reference": {
+   "steps": 71,
+   "outcome": "death",
+   "phi": [
+    5.06,
+    6.08
+   ],
+   "falls": 8,
+   "largest_fall": -0.28,
+   "fall_at": 18,
+   "largest_rise": 0.3,
+   "rise_at": 11,
+   "sum_of_falls": -0.52,
+   "fb": {
+    "gap_as_280_plus_guide": 72,
+    "net_reward_there": 0.49,
+    "most_lost_there": 0.03,
+    "no_way": 72,
+    "gap": 72,
+    "gap_on_the_way_to_the_door": 72,
+    "constant": 1,
+    "nearer": 10,
+    "farther": 7,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     299.7,
+     310.4
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 72,
+    "net_reward_there": 0.52,
+    "most_lost_there": 0.47,
+    "no_way": 72,
+    "gap": 72,
+    "gap_on_the_way_to_the_door": 72,
+    "constant": 3,
+    "nearer": 8,
+    "farther": 9,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     323.2,
+     339.0
+    ]
+   }
+  },
+  "B, witness": {
+   "steps": 383,
+   "outcome": "success",
+   "phi": [
+    5.06,
+    39.48
+   ],
+   "falls": 150,
+   "largest_fall": -0.96,
+   "fall_at": 37,
+   "largest_rise": 15.85,
+   "rise_at": 56,
+   "sum_of_falls": -6.75,
+   "fb": {
+    "gap_as_280_plus_guide": 352,
+    "net_reward_there": 0.73,
+    "most_lost_there": 0.59,
+    "no_way": 352,
+    "gap": 352,
+    "gap_on_the_way_to_the_door": 352,
+    "constant": 71,
+    "nearer": 89,
+    "farther": 133,
+    "way_appears_or_ends": 1,
+    "largest_change_then": 13.45,
+    "distance": [
+     0.0,
+     311.1
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 56,
+    "net_reward_there": 0.53,
+    "most_lost_there": 1.78,
+    "no_way": 56,
+    "gap": 56,
+    "gap_on_the_way_to_the_door": 56,
+    "constant": 0,
+    "nearer": 6,
+    "farther": 6,
+    "way_appears_or_ends": 1,
+    "largest_change_then": 15.86,
+    "distance": [
+     0.0,
+     339.0
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 324,
+    "outcome": "success",
+    "phi": [
+     5.06,
+     39.48
+    ],
+    "falls": 11,
+    "largest_fall": -0.59,
+    "fall_at": 38,
+    "largest_rise": 16.03,
+    "rise_at": 48,
+    "sum_of_falls": -1.8,
+    "fb": {
+     "gap_as_280_plus_guide": 303,
+     "net_reward_there": 0.74,
+     "most_lost_there": 0.58,
+     "no_way": 303,
+     "gap": 303,
+     "gap_on_the_way_to_the_door": 303,
+     "constant": 2,
+     "nearer": 24,
+     "farther": 8,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 13.51,
+     "distance": [
+      0.0,
+      310.2
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 48,
+     "net_reward_there": 0.36,
+     "most_lost_there": 0.92,
+     "no_way": 48,
+     "gap": 48,
+     "gap_on_the_way_to_the_door": 48,
+     "constant": 0,
+     "nearer": 4,
+     "farther": 3,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 16.03,
+     "distance": [
+      0.0,
+      339.0
+     ]
+    }
+   },
+   {
+    "steps": 279,
+    "outcome": "success",
+    "phi": [
+     5.06,
+     39.43
+    ],
+    "falls": 9,
+    "largest_fall": -0.6,
+    "fall_at": 38,
+    "largest_rise": 16.4,
+    "rise_at": 50,
+    "sum_of_falls": -1.88,
+    "fb": {
+     "gap_as_280_plus_guide": 258,
+     "net_reward_there": 0.74,
+     "most_lost_there": 0.53,
+     "no_way": 258,
+     "gap": 258,
+     "gap_on_the_way_to_the_door": 258,
+     "constant": 3,
+     "nearer": 21,
+     "farther": 6,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 13.51,
+     "distance": [
+      0.0,
+      310.2
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 50,
+     "net_reward_there": 0.06,
+     "most_lost_there": 1.23,
+     "no_way": 50,
+     "gap": 50,
+     "gap_on_the_way_to_the_door": 50,
+     "constant": 0,
+     "nearer": 4,
+     "farther": 4,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 16.4,
+     "distance": [
+      0.0,
+      339.0
+     ]
+    }
+   },
+   {
+    "steps": 327,
+    "outcome": "success",
+    "phi": [
+     5.06,
+     39.43
+    ],
+    "falls": 18,
+    "largest_fall": -0.77,
+    "fall_at": 47,
+    "largest_rise": 16.33,
+    "rise_at": 54,
+    "sum_of_falls": -4.35,
+    "fb": {
+     "gap_as_280_plus_guide": 273,
+     "net_reward_there": 0.74,
+     "most_lost_there": 0.55,
+     "no_way": 273,
+     "gap": 273,
+     "gap_on_the_way_to_the_door": 273,
+     "constant": 1,
+     "nearer": 25,
+     "farther": 13,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 13.51,
+     "distance": [
+      1.0,
+      310.2
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 54,
+     "net_reward_there": 0.06,
+     "most_lost_there": 1.22,
+     "no_way": 54,
+     "gap": 54,
+     "gap_on_the_way_to_the_door": 54,
+     "constant": 0,
+     "nearer": 4,
+     "farther": 3,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 16.33,
+     "distance": [
+      0.0,
+      339.0
+     ]
+    }
+   },
+   {
+    "steps": 145,
+    "outcome": "success",
+    "phi": [
+     5.06,
+     39.43
+    ],
+    "falls": 13,
+    "largest_fall": -0.6,
+    "fall_at": 38,
+    "largest_rise": 16.03,
+    "rise_at": 48,
+    "sum_of_falls": -1.84,
+    "fb": {
+     "gap_as_280_plus_guide": 122,
+     "net_reward_there": 0.74,
+     "most_lost_there": 0.58,
+     "no_way": 122,
+     "gap": 122,
+     "gap_on_the_way_to_the_door": 122,
+     "constant": 1,
+     "nearer": 20,
+     "farther": 11,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 13.44,
+     "distance": [
+      0.0,
+      310.2
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 48,
+     "net_reward_there": 0.36,
+     "most_lost_there": 0.92,
+     "no_way": 48,
+     "gap": 48,
+     "gap_on_the_way_to_the_door": 48,
+     "constant": 0,
+     "nearer": 4,
+     "farther": 3,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 16.03,
+     "distance": [
+      0.0,
+      339.0
+     ]
+    }
+   },
+   {
+    "steps": 153,
+    "outcome": "success",
+    "phi": [
+     5.06,
+     39.38
+    ],
+    "falls": 10,
+    "largest_fall": -0.77,
+    "fall_at": 47,
+    "largest_rise": 16.33,
+    "rise_at": 54,
+    "sum_of_falls": -2.07,
+    "fb": {
+     "gap_as_280_plus_guide": 127,
+     "net_reward_there": 0.74,
+     "most_lost_there": 0.54,
+     "no_way": 127,
+     "gap": 127,
+     "gap_on_the_way_to_the_door": 127,
+     "constant": 1,
+     "nearer": 16,
+     "farther": 10,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 13.51,
+     "distance": [
+      0.0,
+      310.2
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 54,
+     "net_reward_there": 0.06,
+     "most_lost_there": 1.22,
+     "no_way": 54,
+     "gap": 54,
+     "gap_on_the_way_to_the_door": 54,
+     "constant": 0,
+     "nearer": 4,
+     "farther": 3,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 16.33,
+     "distance": [
+      1.0,
+      339.0
+     ]
+    }
+   },
+   {
+    "steps": 276,
+    "outcome": "success",
+    "phi": [
+     5.06,
+     39.48
+    ],
+    "falls": 11,
+    "largest_fall": -0.77,
+    "fall_at": 47,
+    "largest_rise": 16.33,
+    "rise_at": 54,
+    "sum_of_falls": -2.23,
+    "fb": {
+     "gap_as_280_plus_guide": 253,
+     "net_reward_there": 0.74,
+     "most_lost_there": 0.55,
+     "no_way": 253,
+     "gap": 253,
+     "gap_on_the_way_to_the_door": 253,
+     "constant": 3,
+     "nearer": 23,
+     "farther": 11,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 13.44,
+     "distance": [
+      0.0,
+      310.2
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 54,
+     "net_reward_there": 0.06,
+     "most_lost_there": 1.22,
+     "no_way": 54,
+     "gap": 54,
+     "gap_on_the_way_to_the_door": 54,
+     "constant": 0,
+     "nearer": 4,
+     "farther": 3,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 16.33,
+     "distance": [
+      0.0,
+      339.0
+     ]
+    }
+   },
+   {
+    "steps": 153,
+    "outcome": "success",
+    "phi": [
+     5.06,
+     39.38
+    ],
+    "falls": 10,
+    "largest_fall": -0.77,
+    "fall_at": 47,
+    "largest_rise": 16.33,
+    "rise_at": 54,
+    "sum_of_falls": -2.07,
+    "fb": {
+     "gap_as_280_plus_guide": 127,
+     "net_reward_there": 0.74,
+     "most_lost_there": 0.54,
+     "no_way": 127,
+     "gap": 127,
+     "gap_on_the_way_to_the_door": 127,
+     "constant": 1,
+     "nearer": 16,
+     "farther": 10,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 13.51,
+     "distance": [
+      0.0,
+      310.2
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 54,
+     "net_reward_there": 0.06,
+     "most_lost_there": 1.22,
+     "no_way": 54,
+     "gap": 54,
+     "gap_on_the_way_to_the_door": 54,
+     "constant": 0,
+     "nearer": 4,
+     "farther": 3,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 16.33,
+     "distance": [
+      1.0,
+      339.0
+     ]
+    }
+   },
+   {
+    "steps": 284,
+    "outcome": "success",
+    "phi": [
+     5.06,
+     39.43
+    ],
+    "falls": 12,
+    "largest_fall": -0.6,
+    "fall_at": 38,
+    "largest_rise": 16.4,
+    "rise_at": 50,
+    "sum_of_falls": -2.16,
+    "fb": {
+     "gap_as_280_plus_guide": 257,
+     "net_reward_there": 0.74,
+     "most_lost_there": 0.54,
+     "no_way": 257,
+     "gap": 257,
+     "gap_on_the_way_to_the_door": 257,
+     "constant": 1,
+     "nearer": 19,
+     "farther": 9,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 13.44,
+     "distance": [
+      0.0,
+      310.2
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 50,
+     "net_reward_there": 0.06,
+     "most_lost_there": 1.22,
+     "no_way": 50,
+     "gap": 50,
+     "gap_on_the_way_to_the_door": 50,
+     "constant": 0,
+     "nearer": 4,
+     "farther": 4,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 16.4,
+     "distance": [
+      0.0,
+      339.0
+     ]
+    }
+   }
+  ]
+ },
+ "24": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": false,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 247,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    29.18
+   ],
+   "falls": 39,
+   "largest_fall": -0.35,
+   "fall_at": 191,
+   "largest_rise": 2.08,
+   "rise_at": 192,
+   "sum_of_falls": -2.96
+  },
+  "B, reference": {
+   "steps": 247,
+   "outcome": "timeout",
+   "phi": [
+    16.48,
+    16.19
+   ],
+   "falls": 67,
+   "largest_fall": -0.64,
+   "fall_at": 139,
+   "largest_rise": 0.74,
+   "rise_at": 154,
+   "sum_of_falls": -6.79,
+   "fb": {
+    "gap_as_280_plus_guide": 248,
+    "net_reward_there": -1.69,
+    "most_lost_there": 2.18,
+    "no_way": 248,
+    "gap": 248,
+    "gap_on_the_way_to_the_door": 248,
+    "constant": 4,
+    "nearer": 56,
+    "farther": 71,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     308.8,
+     352.5
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     81.0,
+     113.5
+    ]
+   }
+  },
+  "B, witness": {
+   "steps": 112,
+   "outcome": "success",
+   "phi": [
+    16.48,
+    40.43
+   ],
+   "falls": 13,
+   "largest_fall": -0.33,
+   "fall_at": 41,
+   "largest_rise": 14.18,
+   "rise_at": 99,
+   "sum_of_falls": -1.76,
+   "fb": {
+    "gap_as_280_plus_guide": 99,
+    "net_reward_there": 1.38,
+    "most_lost_there": 0.46,
+    "no_way": 99,
+    "gap": 99,
+    "gap_on_the_way_to_the_door": 99,
+    "constant": 1,
+    "nearer": 23,
+    "farther": 6,
+    "way_appears_or_ends": 1,
+    "largest_change_then": 14.14,
+    "distance": [
+     0.0,
+     311.5
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     1.0,
+     111.0
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 108,
+    "outcome": "success",
+    "phi": [
+     16.48,
+     40.38
+    ],
+    "falls": 17,
+    "largest_fall": -0.52,
+    "fall_at": 4,
+    "largest_rise": 14.28,
+    "rise_at": 91,
+    "sum_of_falls": -2.36,
+    "fb": {
+     "gap_as_280_plus_guide": 91,
+     "net_reward_there": 1.39,
+     "most_lost_there": 0.44,
+     "no_way": 91,
+     "gap": 91,
+     "gap_on_the_way_to_the_door": 91,
+     "constant": 0,
+     "nearer": 16,
+     "farther": 5,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.18,
+     "distance": [
+      0.0,
+      311.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      1.0,
+      121.4
+     ]
+    }
+   },
+   {
+    "steps": 90,
+    "outcome": "success",
+    "phi": [
+     16.48,
+     40.38
+    ],
+    "falls": 9,
+    "largest_fall": -0.57,
+    "fall_at": 7,
+    "largest_rise": 14.12,
+    "rise_at": 79,
+    "sum_of_falls": -1.68,
+    "fb": {
+     "gap_as_280_plus_guide": 79,
+     "net_reward_there": 1.4,
+     "most_lost_there": 0.47,
+     "no_way": 79,
+     "gap": 79,
+     "gap_on_the_way_to_the_door": 79,
+     "constant": 1,
+     "nearer": 16,
+     "farther": 7,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.12,
+     "distance": [
+      0.0,
+      311.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      121.4
+     ]
+    }
+   },
+   {
+    "steps": 93,
+    "outcome": "success",
+    "phi": [
+     16.48,
+     40.38
+    ],
+    "falls": 10,
+    "largest_fall": -0.47,
+    "fall_at": 3,
+    "largest_rise": 14.01,
+    "rise_at": 74,
+    "sum_of_falls": -1.38,
+    "fb": {
+     "gap_as_280_plus_guide": 74,
+     "net_reward_there": 1.37,
+     "most_lost_there": 0.45,
+     "no_way": 74,
+     "gap": 74,
+     "gap_on_the_way_to_the_door": 74,
+     "constant": 0,
+     "nearer": 15,
+     "farther": 5,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.15,
+     "distance": [
+      0.0,
+      311.6
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      1.0,
+      121.4
+     ]
+    }
+   },
+   {
+    "steps": 68,
+    "outcome": "success",
+    "phi": [
+     16.48,
+     40.38
+    ],
+    "falls": 9,
+    "largest_fall": -0.47,
+    "fall_at": 3,
+    "largest_rise": 14.37,
+    "rise_at": 56,
+    "sum_of_falls": -1.34,
+    "fb": {
+     "gap_as_280_plus_guide": 56,
+     "net_reward_there": 1.27,
+     "most_lost_there": 0.44,
+     "no_way": 56,
+     "gap": 56,
+     "gap_on_the_way_to_the_door": 56,
+     "constant": 0,
+     "nearer": 15,
+     "farther": 5,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.3,
+     "distance": [
+      0.0,
+      311.6
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      121.4
+     ]
+    }
+   },
+   {
+    "steps": 85,
+    "outcome": "success",
+    "phi": [
+     16.48,
+     40.38
+    ],
+    "falls": 13,
+    "largest_fall": -0.56,
+    "fall_at": 64,
+    "largest_rise": 14.38,
+    "rise_at": 71,
+    "sum_of_falls": -2.09,
+    "fb": {
+     "gap_as_280_plus_guide": 71,
+     "net_reward_there": 1.39,
+     "most_lost_there": 0.47,
+     "no_way": 71,
+     "gap": 71,
+     "gap_on_the_way_to_the_door": 71,
+     "constant": 1,
+     "nearer": 16,
+     "farther": 6,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.12,
+     "distance": [
+      0.0,
+      311.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      121.4
+     ]
+    }
+   },
+   {
+    "steps": 69,
+    "outcome": "success",
+    "phi": [
+     16.48,
+     40.27
+    ],
+    "falls": 7,
+    "largest_fall": -0.45,
+    "fall_at": 4,
+    "largest_rise": 14.57,
+    "rise_at": 59,
+    "sum_of_falls": -1.04,
+    "fb": {
+     "gap_as_280_plus_guide": 59,
+     "net_reward_there": 1.04,
+     "most_lost_there": 0.56,
+     "no_way": 59,
+     "gap": 59,
+     "gap_on_the_way_to_the_door": 59,
+     "constant": 1,
+     "nearer": 15,
+     "farther": 6,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.48,
+     "distance": [
+      0.0,
+      311.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      121.4
+     ]
+    }
+   },
+   {
+    "steps": 77,
+    "outcome": "success",
+    "phi": [
+     16.48,
+     40.43
+    ],
+    "falls": 8,
+    "largest_fall": -0.31,
+    "fall_at": 24,
+    "largest_rise": 14.62,
+    "rise_at": 67,
+    "sum_of_falls": -1.02,
+    "fb": {
+     "gap_as_280_plus_guide": 67,
+     "net_reward_there": 1.0,
+     "most_lost_there": 0.49,
+     "no_way": 67,
+     "gap": 67,
+     "gap_on_the_way_to_the_door": 67,
+     "constant": 1,
+     "nearer": 13,
+     "farther": 5,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.52,
+     "distance": [
+      0.0,
+      311.5
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      121.4
+     ]
+    }
+   },
+   {
+    "steps": 72,
+    "outcome": "success",
+    "phi": [
+     16.48,
+     40.27
+    ],
+    "falls": 8,
+    "largest_fall": -0.44,
+    "fall_at": 3,
+    "largest_rise": 14.59,
+    "rise_at": 59,
+    "sum_of_falls": -1.28,
+    "fb": {
+     "gap_as_280_plus_guide": 59,
+     "net_reward_there": 1.03,
+     "most_lost_there": 0.42,
+     "no_way": 59,
+     "gap": 59,
+     "gap_on_the_way_to_the_door": 59,
+     "constant": 1,
+     "nearer": 16,
+     "farther": 6,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.54,
+     "distance": [
+      0.0,
+      311.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      121.4
+     ]
+    }
+   }
+  ]
+ },
+ "30": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": false,
+   "wg": false
+  },
+  "A, reference": {
+   "steps": 207,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    28.18
+   ],
+   "falls": 31,
+   "largest_fall": -0.21,
+   "fall_at": 56,
+   "largest_rise": 2.52,
+   "rise_at": 111,
+   "sum_of_falls": -1.9
+  },
+  "B, reference": {
+   "steps": 207,
+   "outcome": "timeout",
+   "phi": [
+    20.29,
+    7.81
+   ],
+   "falls": 38,
+   "largest_fall": -13.74,
+   "fall_at": 42,
+   "largest_rise": 0.5,
+   "rise_at": 67,
+   "sum_of_falls": -15.64,
+   "fb": {
+    "gap_as_280_plus_guide": 208,
+    "net_reward_there": 0.17,
+    "most_lost_there": 0.71,
+    "no_way": 208,
+    "gap": 208,
+    "gap_on_the_way_to_the_door": 208,
+    "constant": 7,
+    "nearer": 27,
+    "farther": 46,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     299.4,
+     317.2
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 166,
+    "net_reward_there": -0.09,
+    "most_lost_there": 0.32,
+    "no_way": 166,
+    "gap": 166,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 4,
+    "nearer": 21,
+    "farther": 13,
+    "way_appears_or_ends": 1,
+    "largest_change_then": 13.76,
+    "distance": [
+     14.9,
+     299.0
+    ]
+   }
+  },
+  "B, witness": {
+   "steps": 259,
+   "outcome": "success",
+   "phi": [
+    20.29,
+    27.27
+   ],
+   "falls": 53,
+   "largest_fall": -13.56,
+   "fall_at": 231,
+   "largest_rise": 14.23,
+   "rise_at": 251,
+   "sum_of_falls": -18.01,
+   "fb": {
+    "gap_as_280_plus_guide": 251,
+    "net_reward_there": 0.93,
+    "most_lost_there": 1.04,
+    "no_way": 251,
+    "gap": 251,
+    "gap_on_the_way_to_the_door": 251,
+    "constant": 1,
+    "nearer": 63,
+    "farther": 40,
+    "way_appears_or_ends": 1,
+    "largest_change_then": 14.17,
+    "distance": [
+     1.0,
+     314.1
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 29,
+    "net_reward_there": -0.38,
+    "most_lost_there": 0.51,
+    "no_way": 29,
+    "gap": 29,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 2,
+    "farther": 10,
+    "way_appears_or_ends": 1,
+    "largest_change_then": 13.61,
+    "distance": [
+     0.0,
+     296.0
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 350,
+    "outcome": "timeout",
+    "phi": [
+     20.29,
+     24.96
+    ],
+    "falls": 6,
+    "largest_fall": -0.32,
+    "fall_at": 12,
+    "largest_rise": 2.57,
+    "rise_at": 36,
+    "sum_of_falls": -0.85,
+    "fb": {
+     "gap_as_280_plus_guide": 351,
+     "net_reward_there": 1.11,
+     "most_lost_there": 0.73,
+     "no_way": 351,
+     "gap": 351,
+     "gap_on_the_way_to_the_door": 351,
+     "constant": 3,
+     "nearer": 10,
+     "farther": 10,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      280.6,
+      317.5
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      41.3
+     ]
+    }
+   },
+   {
+    "steps": 350,
+    "outcome": "timeout",
+    "phi": [
+     20.29,
+     24.95
+    ],
+    "falls": 5,
+    "largest_fall": -0.24,
+    "fall_at": 5,
+    "largest_rise": 2.33,
+    "rise_at": 34,
+    "sum_of_falls": -0.69,
+    "fb": {
+     "gap_as_280_plus_guide": 351,
+     "net_reward_there": 1.1,
+     "most_lost_there": 0.69,
+     "no_way": 351,
+     "gap": 351,
+     "gap_on_the_way_to_the_door": 351,
+     "constant": 3,
+     "nearer": 14,
+     "farther": 10,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      280.9,
+      316.8
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      41.3
+     ]
+    }
+   },
+   {
+    "steps": 350,
+    "outcome": "timeout",
+    "phi": [
+     20.29,
+     24.94
+    ],
+    "falls": 4,
+    "largest_fall": -0.28,
+    "fall_at": 18,
+    "largest_rise": 1.5,
+    "rise_at": 38,
+    "sum_of_falls": -0.6,
+    "fb": {
+     "gap_as_280_plus_guide": 351,
+     "net_reward_there": 1.09,
+     "most_lost_there": 0.66,
+     "no_way": 351,
+     "gap": 351,
+     "gap_on_the_way_to_the_door": 351,
+     "constant": 0,
+     "nearer": 4,
+     "farther": 5,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      281.1,
+      316.2
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      41.3
+     ]
+    }
+   },
+   {
+    "steps": 350,
+    "outcome": "timeout",
+    "phi": [
+     20.29,
+     24.95
+    ],
+    "falls": 4,
+    "largest_fall": -0.26,
+    "fall_at": 16,
+    "largest_rise": 1.5,
+    "rise_at": 34,
+    "sum_of_falls": -0.74,
+    "fb": {
+     "gap_as_280_plus_guide": 351,
+     "net_reward_there": 1.1,
+     "most_lost_there": 0.74,
+     "no_way": 351,
+     "gap": 351,
+     "gap_on_the_way_to_the_door": 351,
+     "constant": 2,
+     "nearer": 6,
+     "farther": 6,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      280.9,
+      317.7
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      41.3
+     ]
+    }
+   },
+   {
+    "steps": 350,
+    "outcome": "timeout",
+    "phi": [
+     20.29,
+     24.96
+    ],
+    "falls": 5,
+    "largest_fall": -0.28,
+    "fall_at": 18,
+    "largest_rise": 1.5,
+    "rise_at": 34,
+    "sum_of_falls": -0.73,
+    "fb": {
+     "gap_as_280_plus_guide": 351,
+     "net_reward_there": 1.11,
+     "most_lost_there": 0.68,
+     "no_way": 351,
+     "gap": 351,
+     "gap_on_the_way_to_the_door": 351,
+     "constant": 4,
+     "nearer": 8,
+     "farther": 9,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      280.6,
+      316.6
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      41.3
+     ]
+    }
+   },
+   {
+    "steps": 350,
+    "outcome": "timeout",
+    "phi": [
+     20.29,
+     24.96
+    ],
+    "falls": 5,
+    "largest_fall": -0.32,
+    "fall_at": 12,
+    "largest_rise": 1.5,
+    "rise_at": 37,
+    "sum_of_falls": -0.87,
+    "fb": {
+     "gap_as_280_plus_guide": 351,
+     "net_reward_there": 1.11,
+     "most_lost_there": 0.73,
+     "no_way": 351,
+     "gap": 351,
+     "gap_on_the_way_to_the_door": 351,
+     "constant": 3,
+     "nearer": 11,
+     "farther": 9,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      280.6,
+      317.5
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      41.3
+     ]
+    }
+   },
+   {
+    "steps": 350,
+    "outcome": "timeout",
+    "phi": [
+     20.29,
+     24.95
+    ],
+    "falls": 3,
+    "largest_fall": -0.28,
+    "fall_at": 18,
+    "largest_rise": 2.64,
+    "rise_at": 34,
+    "sum_of_falls": -0.62,
+    "fb": {
+     "gap_as_280_plus_guide": 351,
+     "net_reward_there": 1.1,
+     "most_lost_there": 0.67,
+     "no_way": 351,
+     "gap": 351,
+     "gap_on_the_way_to_the_door": 351,
+     "constant": 2,
+     "nearer": 7,
+     "farther": 8,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      280.9,
+      316.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      41.3
+     ]
+    }
+   },
+   {
+    "steps": 350,
+    "outcome": "timeout",
+    "phi": [
+     20.29,
+     24.96
+    ],
+    "falls": 3,
+    "largest_fall": -0.28,
+    "fall_at": 18,
+    "largest_rise": 1.5,
+    "rise_at": 34,
+    "sum_of_falls": -0.61,
+    "fb": {
+     "gap_as_280_plus_guide": 351,
+     "net_reward_there": 1.11,
+     "most_lost_there": 0.68,
+     "no_way": 351,
+     "gap": 351,
+     "gap_on_the_way_to_the_door": 351,
+     "constant": 0,
+     "nearer": 5,
+     "farther": 5,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      280.9,
+      316.6
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      41.3
+     ]
+    }
+   }
+  ]
+ },
+ "7": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 281,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    37.58
+   ],
+   "falls": 59,
+   "largest_fall": -0.28,
+   "fall_at": 205,
+   "largest_rise": 2.72,
+   "rise_at": 117,
+   "sum_of_falls": -3.87
+  },
+  "B, reference": {
+   "steps": 281,
+   "outcome": "timeout",
+   "phi": [
+    36.13,
+    38.84
+   ],
+   "falls": 17,
+   "largest_fall": -10.46,
+   "fall_at": 42,
+   "largest_rise": 3.5,
+   "rise_at": 17,
+   "sum_of_falls": -12.18,
+   "fb": {
+    "gap_as_280_plus_guide": 240,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.01,
+    "no_way": 240,
+    "gap": 240,
+    "gap_on_the_way_to_the_door": 240,
+    "constant": 0,
+    "nearer": 1,
+    "farther": 1,
+    "way_appears_or_ends": 1,
+    "largest_change_then": 10.46,
+    "distance": [
+     0.0,
+     290.6
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     0.0,
+     113.8
+    ]
+   }
+  },
+  "B, witness": {
+   "steps": 368,
+   "outcome": "success",
+   "phi": [
+    36.13,
+    34.41
+   ],
+   "falls": 99,
+   "largest_fall": -1.22,
+   "fall_at": 339,
+   "largest_rise": 3.55,
+   "rise_at": 51,
+   "sum_of_falls": -14.45,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     5.2,
+     125.7
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     0.0,
+     56.7
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 131,
+    "outcome": "success",
+    "phi": [
+     36.13,
+     47.48
+    ],
+    "falls": 20,
+    "largest_fall": -0.69,
+    "fall_at": 51,
+    "largest_rise": 3.91,
+    "rise_at": 29,
+    "sum_of_falls": -4.68,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      79.9
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      55.7
+     ]
+    }
+   },
+   {
+    "steps": 128,
+    "outcome": "success",
+    "phi": [
+     36.13,
+     47.24
+    ],
+    "falls": 23,
+    "largest_fall": -0.57,
+    "fall_at": 84,
+    "largest_rise": 3.5,
+    "rise_at": 28,
+    "sum_of_falls": -4.94,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      78.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      55.7
+     ]
+    }
+   },
+   {
+    "steps": 127,
+    "outcome": "success",
+    "phi": [
+     36.13,
+     47.3
+    ],
+    "falls": 15,
+    "largest_fall": -0.57,
+    "fall_at": 100,
+    "largest_rise": 3.91,
+    "rise_at": 29,
+    "sum_of_falls": -4.29,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      78.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      54.7
+     ]
+    }
+   },
+   {
+    "steps": 156,
+    "outcome": "success",
+    "phi": [
+     36.13,
+     47.25
+    ],
+    "falls": 23,
+    "largest_fall": -0.53,
+    "fall_at": 63,
+    "largest_rise": 3.5,
+    "rise_at": 35,
+    "sum_of_falls": -4.33,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      79.9
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      55.7
+     ]
+    }
+   },
+   {
+    "steps": 131,
+    "outcome": "success",
+    "phi": [
+     36.13,
+     47.58
+    ],
+    "falls": 22,
+    "largest_fall": -0.65,
+    "fall_at": 86,
+    "largest_rise": 3.7,
+    "rise_at": 27,
+    "sum_of_falls": -4.95,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      79.9
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      55.7
+     ]
+    }
+   },
+   {
+    "steps": 135,
+    "outcome": "success",
+    "phi": [
+     36.13,
+     47.35
+    ],
+    "falls": 21,
+    "largest_fall": -0.65,
+    "fall_at": 93,
+    "largest_rise": 3.75,
+    "rise_at": 28,
+    "sum_of_falls": -4.55,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      75.9
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      55.7
+     ]
+    }
+   },
+   {
+    "steps": 164,
+    "outcome": "success",
+    "phi": [
+     36.13,
+     47.3
+    ],
+    "falls": 24,
+    "largest_fall": -0.58,
+    "fall_at": 7,
+    "largest_rise": 3.62,
+    "rise_at": 39,
+    "sum_of_falls": -4.84,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      75.9
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      55.7
+     ]
+    }
+   },
+   {
+    "steps": 130,
+    "outcome": "success",
+    "phi": [
+     36.13,
+     46.92
+    ],
+    "falls": 20,
+    "largest_fall": -0.71,
+    "fall_at": 28,
+    "largest_rise": 3.7,
+    "rise_at": 29,
+    "sum_of_falls": -5.23,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      78.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      55.7
+     ]
+    }
+   }
+  ]
+ },
+ "11": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 281,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    33.08
+   ],
+   "falls": 54,
+   "largest_fall": -0.3,
+   "fall_at": 205,
+   "largest_rise": 2.71,
+   "rise_at": 57,
+   "sum_of_falls": -3.79
+  },
+  "B, reference": {
+   "steps": 281,
+   "outcome": "timeout",
+   "phi": [
+    17.35,
+    26.76
+   ],
+   "falls": 20,
+   "largest_fall": -0.59,
+   "fall_at": 194,
+   "largest_rise": 9.78,
+   "rise_at": 70,
+   "sum_of_falls": -4.25,
+   "fb": {
+    "gap_as_280_plus_guide": 70,
+    "net_reward_there": 0.15,
+    "most_lost_there": 0.02,
+    "no_way": 70,
+    "gap": 70,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 1,
+    "nearer": 4,
+    "farther": 1,
+    "way_appears_or_ends": 1,
+    "largest_change_then": 9.92,
+    "distance": [
+     63.3,
+     303.9
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     99.1,
+     142.0
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 450,
+    "outcome": "timeout",
+    "phi": [
+     17.35,
+     31.45
+    ],
+    "falls": 46,
+    "largest_fall": -0.65,
+    "fall_at": 84,
+    "largest_rise": 8.05,
+    "rise_at": 10,
+    "sum_of_falls": -12.33,
+    "fb": {
+     "gap_as_280_plus_guide": 10,
+     "net_reward_there": 0.12,
+     "most_lost_there": 0.01,
+     "no_way": 10,
+     "gap": 10,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 1,
+     "nearer": 2,
+     "farther": 1,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 9.95,
+     "distance": [
+      7.1,
+      303.9
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      99.1,
+      139.0
+     ]
+    }
+   },
+   {
+    "steps": 450,
+    "outcome": "timeout",
+    "phi": [
+     17.35,
+     31.88
+    ],
+    "falls": 44,
+    "largest_fall": -0.43,
+    "fall_at": 91,
+    "largest_rise": 9.54,
+    "rise_at": 11,
+    "sum_of_falls": -12.09,
+    "fb": {
+     "gap_as_280_plus_guide": 11,
+     "net_reward_there": 0.12,
+     "most_lost_there": 0.01,
+     "no_way": 11,
+     "gap": 11,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 1,
+     "nearer": 3,
+     "farther": 1,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 9.95,
+     "distance": [
+      7.1,
+      303.9
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      99.1,
+      119.2
+     ]
+    }
+   },
+   {
+    "steps": 450,
+    "outcome": "timeout",
+    "phi": [
+     17.35,
+     31.88
+    ],
+    "falls": 39,
+    "largest_fall": -0.65,
+    "fall_at": 386,
+    "largest_rise": 9.52,
+    "rise_at": 15,
+    "sum_of_falls": -12.25,
+    "fb": {
+     "gap_as_280_plus_guide": 15,
+     "net_reward_there": 0.13,
+     "most_lost_there": 0.01,
+     "no_way": 15,
+     "gap": 15,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 2,
+     "farther": 1,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 10.03,
+     "distance": [
+      7.1,
+      303.9
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      99.1,
+      120.2
+     ]
+    }
+   },
+   {
+    "steps": 450,
+    "outcome": "timeout",
+    "phi": [
+     17.35,
+     31.88
+    ],
+    "falls": 41,
+    "largest_fall": -0.89,
+    "fall_at": 21,
+    "largest_rise": 10.65,
+    "rise_at": 18,
+    "sum_of_falls": -14.76,
+    "fb": {
+     "gap_as_280_plus_guide": 18,
+     "net_reward_there": 0.15,
+     "most_lost_there": 0.01,
+     "no_way": 18,
+     "gap": 18,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 3,
+     "farther": 1,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 10.91,
+     "distance": [
+      7.1,
+      303.9
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      99.1,
+      124.4
+     ]
+    }
+   },
+   {
+    "steps": 450,
+    "outcome": "timeout",
+    "phi": [
+     17.35,
+     31.88
+    ],
+    "falls": 41,
+    "largest_fall": -0.51,
+    "fall_at": 71,
+    "largest_rise": 10.5,
+    "rise_at": 18,
+    "sum_of_falls": -11.81,
+    "fb": {
+     "gap_as_280_plus_guide": 18,
+     "net_reward_there": 0.15,
+     "most_lost_there": 0.01,
+     "no_way": 18,
+     "gap": 18,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 5,
+     "farther": 1,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 10.91,
+     "distance": [
+      7.1,
+      303.9
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      99.1,
+      124.4
+     ]
+    }
+   },
+   {
+    "steps": 450,
+    "outcome": "timeout",
+    "phi": [
+     17.35,
+     31.88
+    ],
+    "falls": 36,
+    "largest_fall": -0.43,
+    "fall_at": 10,
+    "largest_rise": 9.64,
+    "rise_at": 14,
+    "sum_of_falls": -13.27,
+    "fb": {
+     "gap_as_280_plus_guide": 14,
+     "net_reward_there": 0.12,
+     "most_lost_there": 0.0,
+     "no_way": 14,
+     "gap": 14,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 3,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 10.05,
+     "distance": [
+      7.1,
+      303.9
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      99.1,
+      119.2
+     ]
+    }
+   },
+   {
+    "steps": 450,
+    "outcome": "timeout",
+    "phi": [
+     17.35,
+     31.88
+    ],
+    "falls": 41,
+    "largest_fall": -0.43,
+    "fall_at": 114,
+    "largest_rise": 9.62,
+    "rise_at": 12,
+    "sum_of_falls": -12.59,
+    "fb": {
+     "gap_as_280_plus_guide": 12,
+     "net_reward_there": 0.13,
+     "most_lost_there": 0.01,
+     "no_way": 12,
+     "gap": 12,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 3,
+     "farther": 1,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 10.03,
+     "distance": [
+      7.1,
+      303.9
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      99.1,
+      119.2
+     ]
+    }
+   },
+   {
+    "steps": 450,
+    "outcome": "timeout",
+    "phi": [
+     17.35,
+     31.88
+    ],
+    "falls": 38,
+    "largest_fall": -0.5,
+    "fall_at": 10,
+    "largest_rise": 10.13,
+    "rise_at": 24,
+    "sum_of_falls": -12.33,
+    "fb": {
+     "gap_as_280_plus_guide": 24,
+     "net_reward_there": 0.15,
+     "most_lost_there": 0.06,
+     "no_way": 24,
+     "gap": 24,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 4,
+     "farther": 3,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 10.54,
+     "distance": [
+      7.1,
+      304.1
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      99.1,
+      124.4
+     ]
+    }
+   }
+  ]
+ },
+ "31": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 250,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    31.48
+   ],
+   "falls": 49,
+   "largest_fall": -0.21,
+   "fall_at": 233,
+   "largest_rise": 2.68,
+   "rise_at": 36,
+   "sum_of_falls": -3.02
+  },
+  "B, reference": {
+   "steps": 216,
+   "outcome": "death",
+   "phi": [
+    28.95,
+    27.59
+   ],
+   "falls": 32,
+   "largest_fall": -0.93,
+   "fall_at": 155,
+   "largest_rise": 0.67,
+   "rise_at": 107,
+   "sum_of_falls": -6.78,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 217,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     80.0,
+     170.3
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     27.4,
+     47.8
+    ]
+   }
+  },
+  "B, witness": {
+   "steps": 373,
+   "outcome": "success",
+   "phi": [
+    28.95,
+    58.82
+   ],
+   "falls": 17,
+   "largest_fall": -18.05,
+   "fall_at": 356,
+   "largest_rise": 17.93,
+   "rise_at": 338,
+   "sum_of_falls": -41.54,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 339,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 5,
+    "largest_change_then": 14.13,
+    "distance": [
+     0.0,
+     360.0
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 27,
+    "net_reward_there": -0.32,
+    "most_lost_there": 0.32,
+    "no_way": 298,
+    "gap": 27,
+    "gap_on_the_way_to_the_door": 27,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 3,
+    "way_appears_or_ends": 4,
+    "largest_change_then": 14.33,
+    "distance": [
+     0.0,
+     294.0
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 169,
+    "outcome": "success",
+    "phi": [
+     28.95,
+     58.72
+    ],
+    "falls": 34,
+    "largest_fall": -18.13,
+    "fall_at": 141,
+    "largest_rise": 18.93,
+    "rise_at": 88,
+    "sum_of_falls": -178.85,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 106,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 21,
+     "largest_change_then": 14.15,
+     "distance": [
+      1.0,
+      333.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 20,
+     "net_reward_there": -0.22,
+     "most_lost_there": 0.25,
+     "no_way": 66,
+     "gap": 20,
+     "gap_on_the_way_to_the_door": 20,
+     "constant": 0,
+     "nearer": 1,
+     "farther": 2,
+     "way_appears_or_ends": 20,
+     "largest_change_then": 14.29,
+     "distance": [
+      0.0,
+      292.8
+     ]
+    }
+   },
+   {
+    "steps": 179,
+    "outcome": "success",
+    "phi": [
+     28.95,
+     58.68
+    ],
+    "falls": 35,
+    "largest_fall": -18.1,
+    "fall_at": 140,
+    "largest_rise": 18.94,
+    "rise_at": 132,
+    "sum_of_falls": -62.39,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 135,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 7,
+     "largest_change_then": 14.14,
+     "distance": [
+      0.0,
+      333.8
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 22,
+     "net_reward_there": -0.22,
+     "most_lost_there": 0.22,
+     "no_way": 96,
+     "gap": 22,
+     "gap_on_the_way_to_the_door": 22,
+     "constant": 0,
+     "nearer": 1,
+     "farther": 2,
+     "way_appears_or_ends": 4,
+     "largest_change_then": 14.29,
+     "distance": [
+      0.0,
+      292.2
+     ]
+    }
+   },
+   {
+    "steps": 160,
+    "outcome": "success",
+    "phi": [
+     28.95,
+     58.78
+    ],
+    "falls": 31,
+    "largest_fall": -18.0,
+    "fall_at": 143,
+    "largest_rise": 18.93,
+    "rise_at": 96,
+    "sum_of_falls": -127.25,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 106,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 15,
+     "largest_change_then": 14.15,
+     "distance": [
+      0.0,
+      333.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 17,
+     "net_reward_there": -0.3,
+     "most_lost_there": 0.3,
+     "no_way": 69,
+     "gap": 17,
+     "gap_on_the_way_to_the_door": 17,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 3,
+     "way_appears_or_ends": 14,
+     "largest_change_then": 14.34,
+     "distance": [
+      0.0,
+      293.8
+     ]
+    }
+   },
+   {
+    "steps": 163,
+    "outcome": "success",
+    "phi": [
+     28.95,
+     58.72
+    ],
+    "falls": 29,
+    "largest_fall": -18.16,
+    "fall_at": 134,
+    "largest_rise": 18.93,
+    "rise_at": 88,
+    "sum_of_falls": -198.97,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 102,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 23,
+     "largest_change_then": 14.15,
+     "distance": [
+      0.0,
+      333.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 18,
+     "net_reward_there": -0.3,
+     "most_lost_there": 0.3,
+     "no_way": 61,
+     "gap": 18,
+     "gap_on_the_way_to_the_door": 18,
+     "constant": 1,
+     "nearer": 1,
+     "farther": 2,
+     "way_appears_or_ends": 20,
+     "largest_change_then": 14.34,
+     "distance": [
+      0.0,
+      293.8
+     ]
+    }
+   },
+   {
+    "steps": 160,
+    "outcome": "success",
+    "phi": [
+     28.95,
+     58.68
+    ],
+    "falls": 30,
+    "largest_fall": -18.11,
+    "fall_at": 128,
+    "largest_rise": 18.93,
+    "rise_at": 90,
+    "sum_of_falls": -180.88,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 106,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 21,
+     "largest_change_then": 14.14,
+     "distance": [
+      1.0,
+      324.5
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 20,
+     "net_reward_there": -0.31,
+     "most_lost_there": 0.31,
+     "no_way": 65,
+     "gap": 20,
+     "gap_on_the_way_to_the_door": 20,
+     "constant": 1,
+     "nearer": 1,
+     "farther": 2,
+     "way_appears_or_ends": 18,
+     "largest_change_then": 14.29,
+     "distance": [
+      0.0,
+      294.0
+     ]
+    }
+   },
+   {
+    "steps": 172,
+    "outcome": "success",
+    "phi": [
+     28.95,
+     58.67
+    ],
+    "falls": 30,
+    "largest_fall": -18.11,
+    "fall_at": 139,
+    "largest_rise": 18.98,
+    "rise_at": 88,
+    "sum_of_falls": -113.3,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 133,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 13,
+     "largest_change_then": 14.14,
+     "distance": [
+      1.0,
+      333.2
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 17,
+     "net_reward_there": -0.22,
+     "most_lost_there": 0.22,
+     "no_way": 90,
+     "gap": 17,
+     "gap_on_the_way_to_the_door": 17,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 2,
+     "way_appears_or_ends": 4,
+     "largest_change_then": 14.29,
+     "distance": [
+      0.0,
+      292.2
+     ]
+    }
+   },
+   {
+    "steps": 183,
+    "outcome": "success",
+    "phi": [
+     28.95,
+     58.72
+    ],
+    "falls": 40,
+    "largest_fall": -18.09,
+    "fall_at": 149,
+    "largest_rise": 18.93,
+    "rise_at": 91,
+    "sum_of_falls": -199.72,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 116,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 23,
+     "largest_change_then": 14.13,
+     "distance": [
+      1.0,
+      332.6
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 18,
+     "net_reward_there": -0.22,
+     "most_lost_there": 0.22,
+     "no_way": 67,
+     "gap": 18,
+     "gap_on_the_way_to_the_door": 18,
+     "constant": 0,
+     "nearer": 1,
+     "farther": 2,
+     "way_appears_or_ends": 18,
+     "largest_change_then": 14.34,
+     "distance": [
+      0.0,
+      292.2
+     ]
+    }
+   },
+   {
+    "steps": 177,
+    "outcome": "success",
+    "phi": [
+     28.95,
+     58.67
+    ],
+    "falls": 31,
+    "largest_fall": -17.78,
+    "fall_at": 134,
+    "largest_rise": 18.94,
+    "rise_at": 85,
+    "sum_of_falls": -146.8,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 104,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 17,
+     "largest_change_then": 14.15,
+     "distance": [
+      1.0,
+      332.6
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 21,
+     "net_reward_there": -0.31,
+     "most_lost_there": 0.31,
+     "no_way": 67,
+     "gap": 21,
+     "gap_on_the_way_to_the_door": 21,
+     "constant": 0,
+     "nearer": 1,
+     "farther": 2,
+     "way_appears_or_ends": 18,
+     "largest_change_then": 14.29,
+     "distance": [
+      0.0,
+      294.0
+     ]
+    }
+   }
+  ]
+ },
+ "27": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 237,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    29.68
+   ],
+   "falls": 32,
+   "largest_fall": -0.25,
+   "fall_at": 151,
+   "largest_rise": 2.69,
+   "rise_at": 31,
+   "sum_of_falls": -2.04
+  },
+  "B, reference": {
+   "steps": 237,
+   "outcome": "timeout",
+   "phi": [
+    19.02,
+    40.86
+   ],
+   "falls": 25,
+   "largest_fall": -16.1,
+   "fall_at": 158,
+   "largest_rise": 20.88,
+   "rise_at": 81,
+   "sum_of_falls": -32.96,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 31,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 1,
+    "largest_change_then": 5.26,
+    "distance": [
+     16.4,
+     309.8
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 1,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 1,
+    "gap": 1,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 2,
+    "largest_change_then": 13.11,
+    "distance": [
+     0.0,
+     307.9
+    ]
+   }
+  },
+  "B, witness": {
+   "steps": 310,
+   "outcome": "success",
+   "phi": [
+    19.02,
+    50.73
+   ],
+   "falls": 41,
+   "largest_fall": -3.75,
+   "fall_at": 102,
+   "largest_rise": 15.56,
+   "rise_at": 259,
+   "sum_of_falls": -14.62,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 41,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 1,
+    "largest_change_then": 0.85,
+    "distance": [
+     1.0,
+     316.4
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 3,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 3,
+    "gap": 3,
+    "gap_on_the_way_to_the_door": 3,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 6,
+    "largest_change_then": 9.89,
+    "distance": [
+     0.0,
+     298.6
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 118,
+    "outcome": "success",
+    "phi": [
+     19.02,
+     61.77
+    ],
+    "falls": 7,
+    "largest_fall": -0.64,
+    "fall_at": 77,
+    "largest_rise": 20.91,
+    "rise_at": 79,
+    "sum_of_falls": -2.36,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 40,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 7.15,
+     "distance": [
+      1.0,
+      316.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      307.9
+     ]
+    }
+   },
+   {
+    "steps": 122,
+    "outcome": "success",
+    "phi": [
+     19.02,
+     62.72
+    ],
+    "falls": 8,
+    "largest_fall": -1.08,
+    "fall_at": 72,
+    "largest_rise": 20.91,
+    "rise_at": 71,
+    "sum_of_falls": -2.74,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 33,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 7.11,
+     "distance": [
+      1.0,
+      313.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      307.9
+     ]
+    }
+   },
+   {
+    "steps": 109,
+    "outcome": "success",
+    "phi": [
+     19.02,
+     62.77
+    ],
+    "falls": 6,
+    "largest_fall": -12.71,
+    "fall_at": 5,
+    "largest_rise": 20.91,
+    "rise_at": 73,
+    "sum_of_falls": -15.65,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 30,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 7.13,
+     "distance": [
+      0.0,
+      312.6
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 4,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 4,
+     "gap": 4,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 13.62,
+     "distance": [
+      0.0,
+      307.9
+     ]
+    }
+   },
+   {
+    "steps": 118,
+    "outcome": "success",
+    "phi": [
+     19.02,
+     62.62
+    ],
+    "falls": 7,
+    "largest_fall": -13.21,
+    "fall_at": 4,
+    "largest_rise": 20.91,
+    "rise_at": 74,
+    "sum_of_falls": -16.18,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 34,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 7.19,
+     "distance": [
+      1.0,
+      312.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 6,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 6,
+     "gap": 6,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 13.79,
+     "distance": [
+      0.0,
+      315.8
+     ]
+    }
+   },
+   {
+    "steps": 119,
+    "outcome": "success",
+    "phi": [
+     19.02,
+     62.62
+    ],
+    "falls": 5,
+    "largest_fall": -1.86,
+    "fall_at": 28,
+    "largest_rise": 20.9,
+    "rise_at": 79,
+    "sum_of_falls": -3.74,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 34,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 7.21,
+     "distance": [
+      1.0,
+      324.3
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 2,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 2,
+     "gap": 2,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 0.61,
+     "distance": [
+      0.0,
+      307.9
+     ]
+    }
+   },
+   {
+    "steps": 122,
+    "outcome": "success",
+    "phi": [
+     19.02,
+     62.07
+    ],
+    "falls": 9,
+    "largest_fall": -0.64,
+    "fall_at": 67,
+    "largest_rise": 20.96,
+    "rise_at": 69,
+    "sum_of_falls": -1.97,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 26,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 5.08,
+     "distance": [
+      0.0,
+      309.8
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      307.9
+     ]
+    }
+   },
+   {
+    "steps": 20,
+    "outcome": "death",
+    "phi": [
+     19.02,
+     22.92
+    ],
+    "falls": 0,
+    "largest_fall": 0.0,
+    "fall_at": 2,
+    "largest_rise": 1.5,
+    "rise_at": 20,
+    "sum_of_falls": 0.0,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 21,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      281.2,
+      310.2
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      30.4,
+      49.7
+     ]
+    }
+   },
+   {
+    "steps": 113,
+    "outcome": "success",
+    "phi": [
+     19.02,
+     62.72
+    ],
+    "falls": 3,
+    "largest_fall": -1.08,
+    "fall_at": 70,
+    "largest_rise": 20.91,
+    "rise_at": 72,
+    "sum_of_falls": -1.66,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 29,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 5.29,
+     "distance": [
+      0.0,
+      309.8
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      307.9
+     ]
+    }
+   }
+  ]
+ },
+ "1": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 227,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    27.69
+   ],
+   "falls": 40,
+   "largest_fall": -0.42,
+   "fall_at": 197,
+   "largest_rise": 3.11,
+   "rise_at": 101,
+   "sum_of_falls": -3.28
+  },
+  "B, reference": {
+   "steps": 125,
+   "outcome": "death",
+   "phi": [
+    11.15,
+    15.4
+   ],
+   "falls": 7,
+   "largest_fall": -2.91,
+   "fall_at": 102,
+   "largest_rise": 3.06,
+   "rise_at": 98,
+   "sum_of_falls": -7.91,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 126,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     80.0,
+     360.0
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 126,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     80.0,
+     360.0
+    ]
+   }
+  },
+  "B, witness": {
+   "steps": 347,
+   "outcome": "success",
+   "phi": [
+    11.15,
+    40.98
+   ],
+   "falls": 31,
+   "largest_fall": -11.19,
+   "fall_at": 289,
+   "largest_rise": 15.03,
+   "rise_at": 321,
+   "sum_of_falls": -38.57,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 322,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 1,
+    "largest_change_then": 14.92,
+    "distance": [
+     0.0,
+     360.0
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 321,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 1,
+    "largest_change_then": 15.03,
+    "distance": [
+     0.0,
+     360.0
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 265,
+    "outcome": "success",
+    "phi": [
+     11.15,
+     40.88
+    ],
+    "falls": 22,
+    "largest_fall": -11.16,
+    "fall_at": 193,
+    "largest_rise": 14.54,
+    "rise_at": 234,
+    "sum_of_falls": -28.87,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 220,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.39,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 234,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.44,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    }
+   },
+   {
+    "steps": 224,
+    "outcome": "success",
+    "phi": [
+     11.15,
+     40.93
+    ],
+    "falls": 22,
+    "largest_fall": -12.25,
+    "fall_at": 138,
+    "largest_rise": 14.44,
+    "rise_at": 185,
+    "sum_of_falls": -48.68,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 184,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.39,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 185,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.39,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    }
+   },
+   {
+    "steps": 282,
+    "outcome": "success",
+    "phi": [
+     11.15,
+     40.93
+    ],
+    "falls": 29,
+    "largest_fall": -11.83,
+    "fall_at": 156,
+    "largest_rise": 14.34,
+    "rise_at": 244,
+    "sum_of_falls": -32.26,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 243,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.14,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 244,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.34,
+     "distance": [
+      1.0,
+      360.0
+     ]
+    }
+   },
+   {
+    "steps": 245,
+    "outcome": "success",
+    "phi": [
+     11.15,
+     40.99
+    ],
+    "falls": 20,
+    "largest_fall": -11.21,
+    "fall_at": 175,
+    "largest_rise": 14.93,
+    "rise_at": 212,
+    "sum_of_falls": -35.17,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 203,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.39,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 212,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.93,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    }
+   },
+   {
+    "steps": 295,
+    "outcome": "success",
+    "phi": [
+     11.15,
+     40.93
+    ],
+    "falls": 26,
+    "largest_fall": -11.16,
+    "fall_at": 200,
+    "largest_rise": 15.32,
+    "rise_at": 242,
+    "sum_of_falls": -29.49,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 242,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.97,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 263,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.39,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    }
+   },
+   {
+    "steps": 350,
+    "outcome": "timeout",
+    "phi": [
+     11.15,
+     35.01
+    ],
+    "falls": 57,
+    "largest_fall": -11.9,
+    "fall_at": 317,
+    "largest_rise": 14.85,
+    "rise_at": 341,
+    "sum_of_falls": -47.78,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 347,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.39,
+     "distance": [
+      37.9,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 341,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.85,
+     "distance": [
+      41.9,
+      360.0
+     ]
+    }
+   },
+   {
+    "steps": 263,
+    "outcome": "success",
+    "phi": [
+     11.15,
+     40.93
+    ],
+    "falls": 19,
+    "largest_fall": -11.84,
+    "fall_at": 175,
+    "largest_rise": 15.0,
+    "rise_at": 203,
+    "sum_of_falls": -43.74,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 210,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.29,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 203,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 15.0,
+     "distance": [
+      1.0,
+      360.0
+     ]
+    }
+   },
+   {
+    "steps": 267,
+    "outcome": "success",
+    "phi": [
+     11.15,
+     40.93
+    ],
+    "falls": 20,
+    "largest_fall": -11.32,
+    "fall_at": 166,
+    "largest_rise": 14.39,
+    "rise_at": 225,
+    "sum_of_falls": -37.42,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 224,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.39,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 225,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.39,
+     "distance": [
+      1.0,
+      360.0
+     ]
+    }
+   }
+  ]
+ },
+ "2": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 233,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    28.29
+   ],
+   "falls": 28,
+   "largest_fall": -0.3,
+   "fall_at": 157,
+   "largest_rise": 2.7,
+   "rise_at": 185,
+   "sum_of_falls": -2.33
+  },
+  "B, reference": {
+   "steps": 85,
+   "outcome": "death",
+   "phi": [
+    6.11,
+    7.26
+   ],
+   "falls": 10,
+   "largest_fall": -0.59,
+   "fall_at": 73,
+   "largest_rise": 0.59,
+   "rise_at": 20,
+   "sum_of_falls": -1.44,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 86,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     360.0,
+     360.0
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 86,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     217.0,
+     267.9
+    ]
+   }
+  },
+  "B, witness": {
+   "steps": 163,
+   "outcome": "success",
+   "phi": [
+    6.11,
+    40.88
+   ],
+   "falls": 28,
+   "largest_fall": -18.17,
+   "fall_at": 131,
+   "largest_rise": 19.34,
+   "rise_at": 96,
+   "sum_of_falls": -167.68,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 103,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 3,
+    "largest_change_then": 14.38,
+    "distance": [
+     0.0,
+     360.0
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 127,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 19,
+    "largest_change_then": 14.89,
+    "distance": [
+     0.0,
+     354.0
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 150,
+    "outcome": "success",
+    "phi": [
+     6.11,
+     40.89
+    ],
+    "falls": 11,
+    "largest_fall": -18.28,
+    "fall_at": 120,
+    "largest_rise": 19.73,
+    "rise_at": 87,
+    "sum_of_falls": -41.76,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 111,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 5,
+     "largest_change_then": 14.95,
+     "distance": [
+      1.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 93,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 3,
+     "largest_change_then": 4.1,
+     "distance": [
+      0.0,
+      267.9
+     ]
+    }
+   },
+   {
+    "steps": 149,
+    "outcome": "success",
+    "phi": [
+     6.11,
+     40.93
+    ],
+    "falls": 18,
+    "largest_fall": -17.31,
+    "fall_at": 116,
+    "largest_rise": 19.39,
+    "rise_at": 88,
+    "sum_of_falls": -103.55,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 103,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 13,
+     "largest_change_then": 14.99,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 101,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 13,
+     "largest_change_then": 3.66,
+     "distance": [
+      0.0,
+      267.9
+     ]
+    }
+   },
+   {
+    "steps": 138,
+    "outcome": "success",
+    "phi": [
+     6.11,
+     40.93
+    ],
+    "falls": 13,
+    "largest_fall": -17.13,
+    "fall_at": 110,
+    "largest_rise": 19.39,
+    "rise_at": 86,
+    "sum_of_falls": -104.73,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 101,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 13,
+     "largest_change_then": 14.99,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 102,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 13,
+     "largest_change_then": 14.36,
+     "distance": [
+      0.0,
+      296.3
+     ]
+    }
+   },
+   {
+    "steps": 308,
+    "outcome": "success",
+    "phi": [
+     6.11,
+     40.98
+    ],
+    "falls": 72,
+    "largest_fall": -18.23,
+    "fall_at": 130,
+    "largest_rise": 18.62,
+    "rise_at": 88,
+    "sum_of_falls": -81.21,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 114,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 9,
+     "largest_change_then": 14.36,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 95,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 5,
+     "largest_change_then": 4.1,
+     "distance": [
+      0.0,
+      267.9
+     ]
+    }
+   },
+   {
+    "steps": 124,
+    "outcome": "success",
+    "phi": [
+     6.11,
+     40.93
+    ],
+    "falls": 9,
+    "largest_fall": -17.14,
+    "fall_at": 97,
+    "largest_rise": 20.4,
+    "rise_at": 104,
+    "sum_of_falls": -36.94,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 96,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 5,
+     "largest_change_then": 14.99,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 96,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 5,
+     "largest_change_then": 6.03,
+     "distance": [
+      0.0,
+      267.9
+     ]
+    }
+   },
+   {
+    "steps": 174,
+    "outcome": "success",
+    "phi": [
+     6.11,
+     40.98
+    ],
+    "falls": 26,
+    "largest_fall": -17.1,
+    "fall_at": 105,
+    "largest_rise": 19.39,
+    "rise_at": 86,
+    "sum_of_falls": -78.34,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 98,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 9,
+     "largest_change_then": 14.99,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 99,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 9,
+     "largest_change_then": 14.4,
+     "distance": [
+      0.0,
+      296.1
+     ]
+    }
+   },
+   {
+    "steps": 161,
+    "outcome": "success",
+    "phi": [
+     6.11,
+     40.93
+    ],
+    "falls": 19,
+    "largest_fall": -17.34,
+    "fall_at": 124,
+    "largest_rise": 19.39,
+    "rise_at": 98,
+    "sum_of_falls": -72.18,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 113,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 9,
+     "largest_change_then": 14.99,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 112,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 9,
+     "largest_change_then": 3.3,
+     "distance": [
+      0.0,
+      267.9
+     ]
+    }
+   },
+   {
+    "steps": 148,
+    "outcome": "success",
+    "phi": [
+     6.11,
+     40.98
+    ],
+    "falls": 12,
+    "largest_fall": -17.23,
+    "fall_at": 128,
+    "largest_rise": 19.39,
+    "rise_at": 86,
+    "sum_of_falls": -102.2,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 121,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 13,
+     "largest_change_then": 14.99,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 121,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 13,
+     "largest_change_then": 3.75,
+     "distance": [
+      0.0,
+      267.9
+     ]
+    }
+   }
+  ]
+ },
+ "3": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 194,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    21.38
+   ],
+   "falls": 52,
+   "largest_fall": -0.26,
+   "fall_at": 14,
+   "largest_rise": 1.35,
+   "rise_at": 74,
+   "sum_of_falls": -4.06
+  }
+ },
+ "4": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 158,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    21.78
+   ],
+   "falls": 26,
+   "largest_fall": -0.27,
+   "fall_at": 19,
+   "largest_rise": 2.56,
+   "rise_at": 83,
+   "sum_of_falls": -2.06
+  },
+  "B, reference": {
+   "steps": 158,
+   "outcome": "timeout",
+   "phi": [
+    19.22,
+    19.07
+   ],
+   "falls": 11,
+   "largest_fall": -14.65,
+   "fall_at": 138,
+   "largest_rise": 14.59,
+   "rise_at": 91,
+   "sum_of_falls": -32.59,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 106,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 4,
+    "largest_change_then": 14.65,
+    "distance": [
+     65.3,
+     360.0
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     51.9,
+     81.5
+    ]
+   }
+  },
+  "B, witness": {
+   "steps": 263,
+   "outcome": "success",
+   "phi": [
+    19.22,
+    41.88
+   ],
+   "falls": 24,
+   "largest_fall": -2.9,
+   "fall_at": 12,
+   "largest_rise": 14.67,
+   "rise_at": 24,
+   "sum_of_falls": -4.51,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 24,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 1,
+    "largest_change_then": 14.67,
+    "distance": [
+     1.0,
+     360.0
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     0.0,
+     81.5
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 69,
+    "outcome": "success",
+    "phi": [
+     19.22,
+     40.43
+    ],
+    "falls": 2,
+    "largest_fall": -3.87,
+    "fall_at": 15,
+    "largest_rise": 14.68,
+    "rise_at": 25,
+    "sum_of_falls": -3.9,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 25,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.68,
+     "distance": [
+      1.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      81.5
+     ]
+    }
+   },
+   {
+    "steps": 71,
+    "outcome": "success",
+    "phi": [
+     19.22,
+     40.44
+    ],
+    "falls": 1,
+    "largest_fall": -2.74,
+    "fall_at": 12,
+    "largest_rise": 15.54,
+    "rise_at": 41,
+    "sum_of_falls": -2.74,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 41,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 15.54,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      81.5
+     ]
+    }
+   },
+   {
+    "steps": 62,
+    "outcome": "success",
+    "phi": [
+     19.22,
+     40.43
+    ],
+    "falls": 1,
+    "largest_fall": -2.78,
+    "fall_at": 11,
+    "largest_rise": 14.58,
+    "rise_at": 23,
+    "sum_of_falls": -2.78,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 23,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.58,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      81.5
+     ]
+    }
+   },
+   {
+    "steps": 68,
+    "outcome": "success",
+    "phi": [
+     19.22,
+     40.43
+    ],
+    "falls": 2,
+    "largest_fall": -3.97,
+    "fall_at": 16,
+    "largest_rise": 14.62,
+    "rise_at": 28,
+    "sum_of_falls": -4.13,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 28,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.62,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      81.5
+     ]
+    }
+   },
+   {
+    "steps": 72,
+    "outcome": "success",
+    "phi": [
+     19.22,
+     40.43
+    ],
+    "falls": 3,
+    "largest_fall": -3.8,
+    "fall_at": 13,
+    "largest_rise": 15.13,
+    "rise_at": 35,
+    "sum_of_falls": -3.84,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 35,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 15.13,
+     "distance": [
+      1.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      81.5
+     ]
+    }
+   },
+   {
+    "steps": 82,
+    "outcome": "success",
+    "phi": [
+     19.22,
+     40.43
+    ],
+    "falls": 2,
+    "largest_fall": -3.96,
+    "fall_at": 15,
+    "largest_rise": 15.6,
+    "rise_at": 45,
+    "sum_of_falls": -3.98,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 45,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 15.61,
+     "distance": [
+      1.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      81.5
+     ]
+    }
+   },
+   {
+    "steps": 83,
+    "outcome": "success",
+    "phi": [
+     19.22,
+     40.43
+    ],
+    "falls": 4,
+    "largest_fall": -3.94,
+    "fall_at": 14,
+    "largest_rise": 15.07,
+    "rise_at": 46,
+    "sum_of_falls": -4.08,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 46,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 15.07,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      82.5
+     ]
+    }
+   },
+   {
+    "steps": 73,
+    "outcome": "success",
+    "phi": [
+     19.22,
+     40.43
+    ],
+    "falls": 3,
+    "largest_fall": -3.88,
+    "fall_at": 14,
+    "largest_rise": 14.79,
+    "rise_at": 27,
+    "sum_of_falls": -3.92,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 27,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 14.58,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      81.5
+     ]
+    }
+   }
+  ]
+ },
+ "5": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 116,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    19.08
+   ],
+   "falls": 19,
+   "largest_fall": -0.48,
+   "fall_at": 86,
+   "largest_rise": 2.69,
+   "rise_at": 26,
+   "sum_of_falls": -1.31
+  }
+ },
+ "6": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 88,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    10.78
+   ],
+   "falls": 12,
+   "largest_fall": -0.25,
+   "fall_at": 12,
+   "largest_rise": 0.5,
+   "rise_at": 15,
+   "sum_of_falls": -0.93
+  }
+ },
+ "8": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 292,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    37.18
+   ],
+   "falls": 58,
+   "largest_fall": -0.45,
+   "fall_at": 267,
+   "largest_rise": 2.81,
+   "rise_at": 41,
+   "sum_of_falls": -4.8
+  },
+  "B, reference": {
+   "steps": 17,
+   "outcome": "death",
+   "phi": [
+    19.15,
+    20.31
+   ],
+   "falls": 0,
+   "largest_fall": 0.0,
+   "fall_at": 4,
+   "largest_rise": 0.57,
+   "rise_at": 13,
+   "sum_of_falls": 0.0,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     23.2,
+     46.8
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 18,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     320.1,
+     320.7
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 286,
+    "outcome": "success",
+    "phi": [
+     19.15,
+     73.16
+    ],
+    "falls": 27,
+    "largest_fall": -0.26,
+    "fall_at": 36,
+    "largest_rise": 13.49,
+    "rise_at": 215,
+    "sum_of_falls": -1.87,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 64,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 17.95,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 151,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      325.4
+     ]
+    }
+   },
+   {
+    "steps": 220,
+    "outcome": "success",
+    "phi": [
+     19.15,
+     59.29
+    ],
+    "falls": 15,
+    "largest_fall": -0.25,
+    "fall_at": 35,
+    "largest_rise": 11.65,
+    "rise_at": 52,
+    "sum_of_falls": -1.51,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      120.2
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 155,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 1.64,
+     "distance": [
+      0.0,
+      324.6
+     ]
+    }
+   },
+   {
+    "steps": 208,
+    "outcome": "success",
+    "phi": [
+     19.15,
+     59.19
+    ],
+    "falls": 17,
+    "largest_fall": -0.48,
+    "fall_at": 38,
+    "largest_rise": 11.65,
+    "rise_at": 58,
+    "sum_of_falls": -1.86,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      116.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 154,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 6.32,
+     "distance": [
+      0.0,
+      326.4
+     ]
+    }
+   },
+   {
+    "steps": 450,
+    "outcome": "timeout",
+    "phi": [
+     19.15,
+     58.24
+    ],
+    "falls": 32,
+    "largest_fall": -0.61,
+    "fall_at": 39,
+    "largest_rise": 11.63,
+    "rise_at": 52,
+    "sum_of_falls": -3.01,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      117.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 154,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 1.34,
+     "distance": [
+      1.0,
+      325.4
+     ]
+    }
+   },
+   {
+    "steps": 303,
+    "outcome": "success",
+    "phi": [
+     19.15,
+     73.16
+    ],
+    "falls": 18,
+    "largest_fall": -0.56,
+    "fall_at": 46,
+    "largest_rise": 13.86,
+    "rise_at": 239,
+    "sum_of_falls": -2.9,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 47,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 17.95,
+     "distance": [
+      0.0,
+      360.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 192,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      325.6
+     ]
+    }
+   },
+   {
+    "steps": 450,
+    "outcome": "timeout",
+    "phi": [
+     19.15,
+     58.25
+    ],
+    "falls": 34,
+    "largest_fall": -0.37,
+    "fall_at": 18,
+    "largest_rise": 11.6,
+    "rise_at": 54,
+    "sum_of_falls": -2.66,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      117.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 170,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 5.82,
+     "distance": [
+      1.0,
+      325.6
+     ]
+    }
+   },
+   {
+    "steps": 234,
+    "outcome": "success",
+    "phi": [
+     19.15,
+     59.21
+    ],
+    "falls": 23,
+    "largest_fall": -0.37,
+    "fall_at": 15,
+    "largest_rise": 11.65,
+    "rise_at": 59,
+    "sum_of_falls": -2.2,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      113.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 185,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 3.79,
+     "distance": [
+      1.0,
+      325.6
+     ]
+    }
+   },
+   {
+    "steps": 292,
+    "outcome": "success",
+    "phi": [
+     19.15,
+     59.76
+    ],
+    "falls": 28,
+    "largest_fall": -0.52,
+    "fall_at": 5,
+    "largest_rise": 11.63,
+    "rise_at": 55,
+    "sum_of_falls": -2.5,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      117.0
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 199,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 1,
+     "largest_change_then": 5.88,
+     "distance": [
+      1.0,
+      324.4
+     ]
+    }
+   }
+  ]
+ },
+ "9": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 196,
+   "outcome": "success",
+   "phi": [
+    1.0,
+    22.58
+   ],
+   "falls": 29,
+   "largest_fall": -0.23,
+   "fall_at": 52,
+   "largest_rise": 1.17,
+   "rise_at": 122,
+   "sum_of_falls": -1.59
+  },
+  "B, reference": {
+   "steps": 32,
+   "outcome": "death",
+   "phi": [
+    21.81,
+    22.75
+   ],
+   "falls": 3,
+   "largest_fall": -0.27,
+   "fall_at": 28,
+   "largest_rise": 0.68,
+   "rise_at": 10,
+   "sum_of_falls": -0.53,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     142.1,
+     170.5
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     112.4,
+     113.4
+    ]
+   }
+  },
+  "B, witness": {
+   "steps": 196,
+   "outcome": "success",
+   "phi": [
+    21.81,
+    37.93
+   ],
+   "falls": 2,
+   "largest_fall": -0.05,
+   "fall_at": 3,
+   "largest_rise": 1.24,
+   "rise_at": 138,
+   "sum_of_falls": -0.1,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     0.0,
+     170.5
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     0.0,
+     113.4
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 122,
+    "outcome": "success",
+    "phi": [
+     21.81,
+     37.93
+    ],
+    "falls": 3,
+    "largest_fall": -0.05,
+    "fall_at": 56,
+    "largest_rise": 1.42,
+    "rise_at": 63,
+    "sum_of_falls": -0.14,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      170.5
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      113.4
+     ]
+    }
+   },
+   {
+    "steps": 229,
+    "outcome": "success",
+    "phi": [
+     21.81,
+     37.93
+    ],
+    "falls": 10,
+    "largest_fall": -0.36,
+    "fall_at": 224,
+    "largest_rise": 1.25,
+    "rise_at": 50,
+    "sum_of_falls": -1.21,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      170.5
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      113.4
+     ]
+    }
+   },
+   {
+    "steps": 116,
+    "outcome": "success",
+    "phi": [
+     21.81,
+     37.98
+    ],
+    "falls": 2,
+    "largest_fall": -0.06,
+    "fall_at": 48,
+    "largest_rise": 1.31,
+    "rise_at": 47,
+    "sum_of_falls": -0.11,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      170.5
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      113.4
+     ]
+    }
+   },
+   {
+    "steps": 175,
+    "outcome": "success",
+    "phi": [
+     21.81,
+     37.93
+    ],
+    "falls": 11,
+    "largest_fall": -0.16,
+    "fall_at": 171,
+    "largest_rise": 1.14,
+    "rise_at": 47,
+    "sum_of_falls": -0.76,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      170.5
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      113.4
+     ]
+    }
+   },
+   {
+    "steps": 128,
+    "outcome": "success",
+    "phi": [
+     21.81,
+     37.93
+    ],
+    "falls": 3,
+    "largest_fall": -0.09,
+    "fall_at": 55,
+    "largest_rise": 1.59,
+    "rise_at": 117,
+    "sum_of_falls": -0.2,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      170.5
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      115.6
+     ]
+    }
+   },
+   {
+    "steps": 200,
+    "outcome": "success",
+    "phi": [
+     21.81,
+     37.93
+    ],
+    "falls": 8,
+    "largest_fall": -0.23,
+    "fall_at": 106,
+    "largest_rise": 1.43,
+    "rise_at": 105,
+    "sum_of_falls": -0.99,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      1.0,
+      170.5
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      113.4
+     ]
+    }
+   },
+   {
+    "steps": 189,
+    "outcome": "success",
+    "phi": [
+     21.81,
+     37.93
+    ],
+    "falls": 11,
+    "largest_fall": -0.22,
+    "fall_at": 72,
+    "largest_rise": 1.3,
+    "rise_at": 47,
+    "sum_of_falls": -1.07,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      170.5
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      113.4
+     ]
+    }
+   },
+   {
+    "steps": 106,
+    "outcome": "success",
+    "phi": [
+     21.81,
+     37.88
+    ],
+    "falls": 3,
+    "largest_fall": -0.1,
+    "fall_at": 31,
+    "largest_rise": 0.97,
+    "rise_at": 46,
+    "sum_of_falls": -0.2,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      1.0,
+      170.5
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      113.4
+     ]
+    }
+   }
+  ]
+ },
+ "12": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 43,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    6.28
+   ],
+   "falls": 5,
+   "largest_fall": -0.17,
+   "fall_at": 24,
+   "largest_rise": 0.48,
+   "rise_at": 40,
+   "sum_of_falls": -0.48
+  }
+ },
+ "15": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 438,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    56.28
+   ],
+   "falls": 88,
+   "largest_fall": -0.22,
+   "fall_at": 268,
+   "largest_rise": 2.62,
+   "rise_at": 150,
+   "sum_of_falls": -6.35
+  },
+  "B, reference": {
+   "steps": 438,
+   "outcome": "timeout",
+   "phi": [
+    26.27,
+    30.21
+   ],
+   "falls": 93,
+   "largest_fall": -11.6,
+   "fall_at": 4,
+   "largest_rise": 14.09,
+   "rise_at": 17,
+   "sum_of_falls": -50.77,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     80.0,
+     156.4
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 86,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 7,
+    "largest_change_then": 16.21,
+    "distance": [
+     22.4,
+     360.0
+    ]
+   }
+  },
+  "B, witness": {
+   "steps": 440,
+   "outcome": "success",
+   "phi": [
+    26.27,
+    58.38
+   ],
+   "falls": 99,
+   "largest_fall": -11.75,
+   "fall_at": 2,
+   "largest_rise": 13.42,
+   "rise_at": 17,
+   "sum_of_falls": -94.31,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     0.0,
+     156.4
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 78,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 17,
+    "largest_change_then": 15.54,
+    "distance": [
+     0.0,
+     359.1
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 388,
+    "outcome": "success",
+    "phi": [
+     26.27,
+     67.86
+    ],
+    "falls": 81,
+    "largest_fall": -11.82,
+    "fall_at": 2,
+    "largest_rise": 13.42,
+    "rise_at": 17,
+    "sum_of_falls": -63.97,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      1.0,
+      156.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 43,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 15,
+     "largest_change_then": 17.49,
+     "distance": [
+      0.0,
+      359.3
+     ]
+    }
+   },
+   {
+    "steps": 700,
+    "outcome": "timeout",
+    "phi": [
+     26.27,
+     35.05
+    ],
+    "falls": 180,
+    "largest_fall": -11.72,
+    "fall_at": 2,
+    "largest_rise": 13.43,
+    "rise_at": 17,
+    "sum_of_falls": -73.63,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      80.0,
+      156.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 41,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 13,
+     "largest_change_then": 15.55,
+     "distance": [
+      1.0,
+      358.3
+     ]
+    }
+   },
+   {
+    "steps": 447,
+    "outcome": "success",
+    "phi": [
+     26.27,
+     58.37
+    ],
+    "falls": 104,
+    "largest_fall": -11.74,
+    "fall_at": 2,
+    "largest_rise": 13.45,
+    "rise_at": 17,
+    "sum_of_falls": -51.02,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      156.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 34,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 9,
+     "largest_change_then": 15.57,
+     "distance": [
+      0.0,
+      358.9
+     ]
+    }
+   },
+   {
+    "steps": 347,
+    "outcome": "success",
+    "phi": [
+     26.27,
+     67.91
+    ],
+    "falls": 69,
+    "largest_fall": -11.7,
+    "fall_at": 2,
+    "largest_rise": 13.47,
+    "rise_at": 17,
+    "sum_of_falls": -52.16,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      156.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 34,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 11,
+     "largest_change_then": 17.48,
+     "distance": [
+      0.0,
+      359.1
+     ]
+    }
+   },
+   {
+    "steps": 460,
+    "outcome": "success",
+    "phi": [
+     26.27,
+     67.86
+    ],
+    "falls": 94,
+    "largest_fall": -11.74,
+    "fall_at": 2,
+    "largest_rise": 13.47,
+    "rise_at": 17,
+    "sum_of_falls": -61.22,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      156.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 41,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 13,
+     "largest_change_then": 17.49,
+     "distance": [
+      0.0,
+      358.9
+     ]
+    }
+   },
+   {
+    "steps": 494,
+    "outcome": "success",
+    "phi": [
+     26.27,
+     58.43
+    ],
+    "falls": 116,
+    "largest_fall": -11.73,
+    "fall_at": 2,
+    "largest_rise": 13.44,
+    "rise_at": 17,
+    "sum_of_falls": -68.52,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      156.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 41,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 13,
+     "largest_change_then": 15.56,
+     "distance": [
+      0.0,
+      358.7
+     ]
+    }
+   },
+   {
+    "steps": 404,
+    "outcome": "success",
+    "phi": [
+     26.27,
+     67.86
+    ],
+    "falls": 90,
+    "largest_fall": -11.77,
+    "fall_at": 2,
+    "largest_rise": 13.42,
+    "rise_at": 17,
+    "sum_of_falls": -64.42,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      156.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 43,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 15,
+     "largest_change_then": 17.49,
+     "distance": [
+      0.0,
+      359.3
+     ]
+    }
+   },
+   {
+    "steps": 355,
+    "outcome": "success",
+    "phi": [
+     26.27,
+     58.38
+    ],
+    "falls": 63,
+    "largest_fall": -11.68,
+    "fall_at": 2,
+    "largest_rise": 13.47,
+    "rise_at": 17,
+    "sum_of_falls": -50.86,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      156.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 29,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 9,
+     "largest_change_then": 15.54,
+     "distance": [
+      0.0,
+      358.7
+     ]
+    }
+   }
+  ]
+ },
+ "17": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 284,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    37.88
+   ],
+   "falls": 39,
+   "largest_fall": -0.32,
+   "fall_at": 211,
+   "largest_rise": 3.55,
+   "rise_at": 67,
+   "sum_of_falls": -3.39
+  },
+  "B, reference": {
+   "steps": 284,
+   "outcome": "timeout",
+   "phi": [
+    34.61,
+    42.78
+   ],
+   "falls": 24,
+   "largest_fall": -6.91,
+   "fall_at": 274,
+   "largest_rise": 6.62,
+   "rise_at": 283,
+   "sum_of_falls": -11.24,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     12.4,
+     54.4
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 14,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 1,
+    "largest_change_then": 7.49,
+    "distance": [
+     0.0,
+     292.7
+    ]
+   }
+  },
+  "B, witness": {
+   "steps": 192,
+   "outcome": "success",
+   "phi": [
+    34.61,
+    60.13
+   ],
+   "falls": 30,
+   "largest_fall": -2.79,
+   "fall_at": 120,
+   "largest_rise": 3.89,
+   "rise_at": 164,
+   "sum_of_falls": -7.23,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     0.0,
+     91.6
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     0.0,
+     28.5
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 204,
+    "outcome": "success",
+    "phi": [
+     34.61,
+     63.97
+    ],
+    "falls": 42,
+    "largest_fall": -0.97,
+    "fall_at": 117,
+    "largest_rise": 5.19,
+    "rise_at": 157,
+    "sum_of_falls": -7.45,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      99.1
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      29.7
+     ]
+    }
+   },
+   {
+    "steps": 216,
+    "outcome": "success",
+    "phi": [
+     34.61,
+     62.05
+    ],
+    "falls": 49,
+    "largest_fall": -2.59,
+    "fall_at": 96,
+    "largest_rise": 3.56,
+    "rise_at": 88,
+    "sum_of_falls": -8.71,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      89.6
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      28.5
+     ]
+    }
+   },
+   {
+    "steps": 289,
+    "outcome": "success",
+    "phi": [
+     34.61,
+     60.46
+    ],
+    "falls": 66,
+    "largest_fall": -2.89,
+    "fall_at": 212,
+    "largest_rise": 3.68,
+    "rise_at": 206,
+    "sum_of_falls": -19.39,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 92,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 2.73,
+     "distance": [
+      0.0,
+      129.2
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      29.7
+     ]
+    }
+   },
+   {
+    "steps": 192,
+    "outcome": "success",
+    "phi": [
+     34.61,
+     60.4
+    ],
+    "falls": 37,
+    "largest_fall": -2.78,
+    "fall_at": 110,
+    "largest_rise": 4.22,
+    "rise_at": 8,
+    "sum_of_falls": -11.2,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 14,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 2.83,
+     "distance": [
+      0.0,
+      93.4
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      29.7
+     ]
+    }
+   },
+   {
+    "steps": 170,
+    "outcome": "success",
+    "phi": [
+     34.61,
+     64.21
+    ],
+    "falls": 28,
+    "largest_fall": -1.19,
+    "fall_at": 125,
+    "largest_rise": 3.66,
+    "rise_at": 149,
+    "sum_of_falls": -4.64,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      99.1
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      29.7
+     ]
+    }
+   },
+   {
+    "steps": 162,
+    "outcome": "success",
+    "phi": [
+     34.61,
+     64.15
+    ],
+    "falls": 29,
+    "largest_fall": -0.74,
+    "fall_at": 117,
+    "largest_rise": 3.7,
+    "rise_at": 9,
+    "sum_of_falls": -4.13,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      99.1
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      29.7
+     ]
+    }
+   },
+   {
+    "steps": 335,
+    "outcome": "success",
+    "phi": [
+     34.61,
+     60.35
+    ],
+    "falls": 99,
+    "largest_fall": -2.79,
+    "fall_at": 105,
+    "largest_rise": 3.5,
+    "rise_at": 8,
+    "sum_of_falls": -16.09,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      91.6
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      28.5
+     ]
+    }
+   },
+   {
+    "steps": 227,
+    "outcome": "success",
+    "phi": [
+     34.61,
+     59.54
+    ],
+    "falls": 53,
+    "largest_fall": -2.74,
+    "fall_at": 116,
+    "largest_rise": 5.35,
+    "rise_at": 152,
+    "sum_of_falls": -12.7,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      90.6
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      28.5
+     ]
+    }
+   }
+  ]
+ },
+ "21": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 129,
+   "outcome": "success",
+   "phi": [
+    2.0,
+    18.88
+   ],
+   "falls": 21,
+   "largest_fall": -0.2,
+   "fall_at": 78,
+   "largest_rise": 1.19,
+   "rise_at": 51,
+   "sum_of_falls": -1.28
+  },
+  "B, reference": {
+   "steps": 129,
+   "outcome": "timeout",
+   "phi": [
+    34.44,
+    38.26
+   ],
+   "falls": 10,
+   "largest_fall": -0.3,
+   "fall_at": 24,
+   "largest_rise": 2.0,
+   "rise_at": 99,
+   "sum_of_falls": -1.28,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     23.6,
+     28.8
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     0.0,
+     64.2
+    ]
+   }
+  },
+  "B, witness": {
+   "steps": 160,
+   "outcome": "success",
+   "phi": [
+    34.44,
+    45.49
+   ],
+   "falls": 25,
+   "largest_fall": -2.61,
+   "fall_at": 123,
+   "largest_rise": 3.0,
+   "rise_at": 62,
+   "sum_of_falls": -5.51,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 64,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 2,
+    "largest_change_then": 14.86,
+    "distance": [
+     1.0,
+     299.2
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     1.0,
+     90.7
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 130,
+    "outcome": "success",
+    "phi": [
+     34.44,
+     62.9
+    ],
+    "falls": 19,
+    "largest_fall": -0.46,
+    "fall_at": 49,
+    "largest_rise": 13.96,
+    "rise_at": 105,
+    "sum_of_falls": -2.11,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 61,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 14.86,
+     "distance": [
+      0.0,
+      300.2
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      64.2
+     ]
+    }
+   },
+   {
+    "steps": 105,
+    "outcome": "success",
+    "phi": [
+     34.44,
+     62.95
+    ],
+    "falls": 8,
+    "largest_fall": -0.35,
+    "fall_at": 72,
+    "largest_rise": 14.21,
+    "rise_at": 79,
+    "sum_of_falls": -0.68,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 44,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 14.86,
+     "distance": [
+      1.0,
+      302.5
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      64.2
+     ]
+    }
+   },
+   {
+    "steps": 113,
+    "outcome": "success",
+    "phi": [
+     34.44,
+     62.9
+    ],
+    "falls": 5,
+    "largest_fall": -0.42,
+    "fall_at": 87,
+    "largest_rise": 13.96,
+    "rise_at": 94,
+    "sum_of_falls": -0.57,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 48,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 14.81,
+     "distance": [
+      1.0,
+      302.7
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      64.2
+     ]
+    }
+   },
+   {
+    "steps": 131,
+    "outcome": "success",
+    "phi": [
+     34.44,
+     62.95
+    ],
+    "falls": 10,
+    "largest_fall": -0.19,
+    "fall_at": 91,
+    "largest_rise": 13.95,
+    "rise_at": 97,
+    "sum_of_falls": -0.68,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 51,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 14.86,
+     "distance": [
+      1.0,
+      300.9
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      64.2
+     ]
+    }
+   },
+   {
+    "steps": 106,
+    "outcome": "success",
+    "phi": [
+     34.44,
+     62.95
+    ],
+    "falls": 8,
+    "largest_fall": -0.15,
+    "fall_at": 72,
+    "largest_rise": 13.95,
+    "rise_at": 80,
+    "sum_of_falls": -0.5,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 44,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 14.86,
+     "distance": [
+      1.0,
+      298.2
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      64.2
+     ]
+    }
+   },
+   {
+    "steps": 110,
+    "outcome": "success",
+    "phi": [
+     34.44,
+     62.96
+    ],
+    "falls": 8,
+    "largest_fall": -0.28,
+    "fall_at": 74,
+    "largest_rise": 14.08,
+    "rise_at": 76,
+    "sum_of_falls": -0.76,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 39,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 14.87,
+     "distance": [
+      1.0,
+      302.5
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      64.2
+     ]
+    }
+   },
+   {
+    "steps": 106,
+    "outcome": "success",
+    "phi": [
+     34.44,
+     62.12
+    ],
+    "falls": 3,
+    "largest_fall": -0.83,
+    "fall_at": 37,
+    "largest_rise": 14.0,
+    "rise_at": 87,
+    "sum_of_falls": -1.11,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 51,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 14.03,
+     "distance": [
+      1.0,
+      300.9
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      64.2
+     ]
+    }
+   },
+   {
+    "steps": 97,
+    "outcome": "success",
+    "phi": [
+     34.44,
+     62.95
+    ],
+    "falls": 4,
+    "largest_fall": -0.28,
+    "fall_at": 70,
+    "largest_rise": 13.95,
+    "rise_at": 74,
+    "sum_of_falls": -0.38,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 39,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 2,
+     "largest_change_then": 14.86,
+     "distance": [
+      1.0,
+      299.8
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      64.2
+     ]
+    }
+   }
+  ]
+ },
+ "26": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 80,
+   "outcome": "success",
+   "phi": [
+    0.0,
+    9.98
+   ],
+   "falls": 17,
+   "largest_fall": -0.15,
+   "fall_at": 30,
+   "largest_rise": 0.49,
+   "rise_at": 72,
+   "sum_of_falls": -1.28
+  }
+ },
+ "28": {
+  "way_from_the_start_with_every_door_open": {
+   "fb": true,
+   "wg": true
+  },
+  "A, reference": {
+   "steps": 215,
+   "outcome": "success",
+   "phi": [
+    2.0,
+    28.48
+   ],
+   "falls": 33,
+   "largest_fall": -0.2,
+   "fall_at": 204,
+   "largest_rise": 2.99,
+   "rise_at": 83,
+   "sum_of_falls": -2.22
+  },
+  "B, reference": {
+   "steps": 11,
+   "outcome": "death",
+   "phi": [
+    32.71,
+    32.96
+   ],
+   "falls": 0,
+   "largest_fall": 0.0,
+   "fall_at": 2,
+   "largest_rise": 0.1,
+   "rise_at": 4,
+   "sum_of_falls": 0.0,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     66.7,
+     66.7
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     64.2,
+     69.2
+    ]
+   }
+  },
+  "B, witness": {
+   "steps": 165,
+   "outcome": "success",
+   "phi": [
+    32.71,
+    57.72
+   ],
+   "falls": 12,
+   "largest_fall": -0.1,
+   "fall_at": 50,
+   "largest_rise": 3.74,
+   "rise_at": 78,
+   "sum_of_falls": -0.74,
+   "fb": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     0.0,
+     66.7
+    ]
+   },
+   "wg": {
+    "gap_as_280_plus_guide": 0,
+    "net_reward_there": -0.0,
+    "most_lost_there": 0.0,
+    "no_way": 0,
+    "gap": 0,
+    "gap_on_the_way_to_the_door": 0,
+    "constant": 0,
+    "nearer": 0,
+    "farther": 0,
+    "way_appears_or_ends": 0,
+    "largest_change_then": 0.0,
+    "distance": [
+     0.0,
+     96.6
+    ]
+   }
+  },
+  "B, view": [
+   {
+    "steps": 184,
+    "outcome": "success",
+    "phi": [
+     32.71,
+     57.79
+    ],
+    "falls": 18,
+    "largest_fall": -0.2,
+    "fall_at": 46,
+    "largest_rise": 3.74,
+    "rise_at": 87,
+    "sum_of_falls": -1.26,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      66.7
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      95.6
+     ]
+    }
+   },
+   {
+    "steps": 168,
+    "outcome": "success",
+    "phi": [
+     32.71,
+     57.92
+    ],
+    "falls": 15,
+    "largest_fall": -0.42,
+    "fall_at": 150,
+    "largest_rise": 3.74,
+    "rise_at": 69,
+    "sum_of_falls": -1.83,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      66.7
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      1.0,
+      95.6
+     ]
+    }
+   },
+   {
+    "steps": 194,
+    "outcome": "success",
+    "phi": [
+     32.71,
+     57.77
+    ],
+    "falls": 23,
+    "largest_fall": -0.22,
+    "fall_at": 186,
+    "largest_rise": 3.74,
+    "rise_at": 102,
+    "sum_of_falls": -2.09,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      66.7
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      95.6
+     ]
+    }
+   },
+   {
+    "steps": 230,
+    "outcome": "success",
+    "phi": [
+     32.71,
+     57.92
+    ],
+    "falls": 32,
+    "largest_fall": -0.22,
+    "fall_at": 185,
+    "largest_rise": 3.79,
+    "rise_at": 93,
+    "sum_of_falls": -2.69,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      66.7
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      96.6
+     ]
+    }
+   },
+   {
+    "steps": 342,
+    "outcome": "success",
+    "phi": [
+     32.71,
+     57.75
+    ],
+    "falls": 30,
+    "largest_fall": -1.03,
+    "fall_at": 28,
+    "largest_rise": 3.74,
+    "rise_at": 246,
+    "sum_of_falls": -3.93,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      66.7
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      95.6
+     ]
+    }
+   },
+   {
+    "steps": 184,
+    "outcome": "success",
+    "phi": [
+     32.71,
+     57.97
+    ],
+    "falls": 19,
+    "largest_fall": -0.77,
+    "fall_at": 24,
+    "largest_rise": 3.74,
+    "rise_at": 83,
+    "sum_of_falls": -2.48,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      66.7
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      95.6
+     ]
+    }
+   },
+   {
+    "steps": 215,
+    "outcome": "success",
+    "phi": [
+     32.71,
+     57.89
+    ],
+    "falls": 30,
+    "largest_fall": -0.2,
+    "fall_at": 75,
+    "largest_rise": 3.74,
+    "rise_at": 83,
+    "sum_of_falls": -2.08,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      66.7
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      95.6
+     ]
+    }
+   },
+   {
+    "steps": 152,
+    "outcome": "success",
+    "phi": [
+     32.71,
+     57.98
+    ],
+    "falls": 6,
+    "largest_fall": -0.21,
+    "fall_at": 44,
+    "largest_rise": 3.74,
+    "rise_at": 64,
+    "sum_of_falls": -0.48,
+    "fb": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      66.7
+     ]
+    },
+    "wg": {
+     "gap_as_280_plus_guide": 0,
+     "net_reward_there": -0.0,
+     "most_lost_there": 0.0,
+     "no_way": 0,
+     "gap": 0,
+     "gap_on_the_way_to_the_door": 0,
+     "constant": 0,
+     "nearer": 0,
+     "farther": 0,
+     "way_appears_or_ends": 0,
+     "largest_change_then": 0.0,
+     "distance": [
+      0.0,
+      95.6
+     ]
+    }
+   }
+  ]
+ }
+}

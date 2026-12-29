@@ -81,6 +81,44 @@ class Stage05Kernel(unittest.TestCase):
             self.assertTrue((fb[first:] > 0).all())
         self.run_env(4, fn)
 
+    def test_a_lever_pulled_out_of_sight_of_its_platform_is_done(self):
+        """Level 15: Fireboy passes the platforms of group 51 and then pulls their lever, more than 6 tiles away from them. Its
+        waypoint must move on in the step in which the lever turns, as without the mask. (theta = B: test_teacher_v3.py, and below for the kernel.)"""
+        async def fn(env):
+            lever = next(i for i, d in enumerate(env.devices) if d["g"] == 51 and d["trig"])
+            fog = s5.scenario(15, "fog", 0)[1]
+            for cc in (fog, s5.scenario(15, "mech1", 0)[1]):
+                acts = env.ref["actions"][:60]
+                masked, clear = await env.play(None, [{"seed": 0, "actions": acts, "conflict": c.to_js_config()} for c in (cc, s5.lift(cc))],
+                                               comm=False, protocol=None)
+                self.assertTrue(np.array_equal(masked["states"], clear["states"]))
+                turns = [t for t, _f, i, _v in masked["events"] if i == lever]
+                self.assertTrue(turns, "the reference run pulls the lever early")
+                t = turns[0] + 1
+                self.assertGreater(np.hypot(*(masked["states"][t, :2] - (624, 848))), 192)
+                own = lambda ep: ep["obs"][t:t + 4, 0, 374:377]  # noqa: E731
+                np.testing.assert_allclose(own(masked), own(clear), atol=1e-6)
+                self.assertGreater(float(np.abs(clear["obs"][t, 0, 374] - clear["obs"][t - 2, 0, 374])), 0.1)
+        self.run_env(15, fn)
+
+    def test_memory_of_the_kernel_equals_the_python_one(self):
+        """sawTriggers() and teacher_obs._saw_triggers() on the same random sights."""
+        async def fn(env):
+            rng = np.random.default_rng(1)
+            for _ in range(20):
+                sights, py, want, initial = [], {"on": {}, "recv": {}}, [], {g: bool(rng.integers(2)) for g in range(3)}
+                for step in range(60):
+                    now, doors = ({int(g): int(rng.integers(2)) for g in rng.permutation(3)[:rng.integers(3)]} for _ in range(2))
+                    sights.append([*({str(g): v for g, v in d.items()} for d in (now, doors)), step == 0])
+                    py["recv"].update(doors)
+                    to._saw_triggers(py, now, doors, initial, step == 0)
+                    want.append([{str(g): int(v) if k == "recv" else list(v) for g, v in py[k].items()} for k in ("recv", "turns", "was")])
+                got = await env.pool.pages[0].evaluate("""([initial, sights]) => { const m = {on: {}, recv: {}}; return sights.map(([now, doors, start]) => {
+                    Object.assign(m.recv, doors); window.__semaBatchRollout.sawTriggers(m, now, doors, initial, start);
+                    return JSON.parse(JSON.stringify([m.recv, m.turns, m.was])); }); }""", [{str(g): int(v) for g, v in initial.items()}, sights])
+                self.assertEqual(got, want)
+        self.run_env(3, fn)
+
     def test_strict_v3_protocol_mech1_freeze_and_silent_control(self):
         """Level 4 (Mech I, tau=80 on fb): frozen fb cannot emit NEED, can emit proactive HOLD, 0% orphans.
         Level 3 (silent control): strict-v3 commMask is NONE-only and emits 0 messages."""
@@ -288,6 +326,35 @@ class Stage05Kernel(unittest.TestCase):
         async def fn(env):
             self.assertEqual(await env.pool.pages[0].evaluate(js, env.ref["actions"]), ["success", env.ref["steps"]])
         self.run_env(12, fn)
+
+
+@unittest.skipUnless(READY, "needs the browser kernel")
+class TestMemoryOnTheWay(unittest.TestCase):
+    def test_a_start_on_the_way_carries_the_memory(self):
+        async def run():
+            async with s5.LevelEnv(11) as env:
+                fog = s5.scenario(11, "fog", 0)[1]
+                acts, js, kw = env.ref["actions"], fog.to_js_config(), {"comm": False, "protocol": None}
+                whole = (await env.play(None, [{"seed": 0, "actions": acts, "conflict": js}], **kw))[0]["memory"]
+                part = lambda k: {"seed": 0, "from": env.starts[k]["key"], "t0": env.starts[k]["t0"], "conflict": js,  # noqa: E731
+                                  "actions": acts[env.starts[k]["t0"]:]}
+                ks = range(0, len(env.starts), 5)
+                for e in await env.play(None, [dict(part(k), known=env.known(k, fog)) for k in ks], **kw):
+                    self.assertEqual(e["memory"], whole)
+                with self.assertRaisesRegex(Exception, "known.memory"):     # not taken for the start of the level
+                    await env.play(None, [part(0)], **kw)
+        asyncio.run(run())
+
+
+class TestOldWaypointWeights(unittest.TestCase):
+    def test_families_of_the_old_kernel_are_refused(self):
+        for fam in s5.FAMILIES:
+            for meta in ({}, {"memory_rule": None}, {"memory_rule": "own-sight-v1"}, {"memory_rule": "own-sight-v2"}, {"memory_rule": "own-sight-v3"}):
+                with self.assertRaises(ValueError):
+                    s5.require_current(meta, fam, 15)
+            s5.require_current({"memory_rule": s5.MEMORY_RULE}, fam, 15)
+        for fam in ("skill", s5.VIEW):                      # they saw no mask
+            s5.require_current({}, fam, 15)
 
 
 if __name__ == "__main__":

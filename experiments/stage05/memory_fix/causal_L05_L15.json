@@ -1,0 +1,62 @@
+{
+ "L5 no_comm_mlp mech1": {
+  "as trained": 0.9336,
+  "version 1": 0.0,
+  "version 3.1": 0.0
+ },
+ "L5 no_comm_gru mech1": {
+  "as trained": 0.9453,
+  "version 1": 0.0,
+  "version 3.1": 0.0
+ },
+ "L5 oracle_comm mech1": {
+  "as trained": 0.8984,
+  "version 1": 0.0039,
+  "version 3.1": 0.0039
+ },
+ "L5 oracle_comm_gru mech1": {
+  "as trained": 0.9102,
+  "version 1": 0.0,
+  "version 3.1": 0.0
+ },
+ "L15 no_comm_mlp mech1": {
+  "as trained": 0.0,
+  "version 1": 0.0,
+  "version 3.1": 0.0
+ },
+ "L15 no_comm_mlp mech2": {
+  "as trained": 0.0,
+  "version 1": 0.0,
+  "version 3.1": 0.0
+ },
+ "L15 no_comm_gru mech1": {
+  "as trained": 0.7969,
+  "version 1": 0.082,
+  "version 3.1": 0.2578
+ },
+ "L15 no_comm_gru mech2": {
+  "as trained": 0.9336,
+  "version 1": 0.5469,
+  "version 3.1": 0.5586
+ },
+ "L15 oracle_comm mech1": {
+  "as trained": 0.0,
+  "version 1": 0.0,
+  "version 3.1": 0.0
+ },
+ "L15 oracle_comm mech2": {
+  "as trained": 0.0,
+  "version 1": 0.0,
+  "version 3.1": 0.0
+ },
+ "L15 oracle_comm_gru mech1": {
+  "as trained": 0.1172,
+  "version 1": 0.0156,
+  "version 3.1": 0.0234
+ },
+ "L15 oracle_comm_gru mech2": {
+  "as trained": 0.4453,
+  "version 1": 0.1406,
+  "version 3.1": 0.2695
+ }
+}

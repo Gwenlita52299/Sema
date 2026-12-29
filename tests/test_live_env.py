@@ -20,6 +20,7 @@ import live_env as le  # noqa: E402
 import prompt_contract as pc  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
+import stage05_train as s5  # noqa: E402
 import strict_v3 as sv  # noqa: E402
 
 try:
@@ -354,6 +355,13 @@ class SameAsTraining(unittest.TestCase):
         env.load_snapshot("m")
         self.assertEqual(env._seen, seen)
         self.assertEqual(look(0), first)
+        self.assertEqual(set(env._seen["fb"]), {"on", "recv", "turns", "was"})
+        # Joined on the way without what was seen before: refused under a mask, and nothing to refuse without one.
+        env._seen = {}
+        with self.assertRaisesRegex(ValueError, "under a mask"):
+            look(1)
+        env.conflict = None
+        look(1)
 
     def test_teacher_with_a_memory_goes_back_with_the_game(self):
         """oracle_comm_gru: watched while somebody else plays, rewound, asked twice, and never asked out of turn."""
@@ -364,7 +372,7 @@ class SameAsTraining(unittest.TestCase):
         lv = 5
         torch.manual_seed(0)
         policy = tt.TeacherPolicy(tt.OracleCommGRUActor(), mode="oracle_comm_gru",
-                                  metadata={"horizon": 450, "protocol": sv.PROTOCOL})
+                                  metadata={"horizon": 450, "protocol": sv.PROTOCOL, "memory_rule": s5.MEMORY_RULE})
         with tempfile.TemporaryDirectory() as tmp:         # through the loader that DAgger, data generation and VoI use
             make = gtd.load_teacher(policy.save_checkpoint(Path(tmp) / "level_05.pt"), levels=(5,))
             policy.metadata["level"] = 5
@@ -488,7 +496,7 @@ class EntryPoints(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 ckpt = Path(tmp) / "teacher.pt"
                 policy = tt.TeacherPolicy.from_v8_blob(br.random_weights_v2(0))
-                policy.metadata["protocol"] = sv.PROTOCOL
+                policy.metadata.update(protocol=sv.PROTOCOL, memory_rule=s5.MEMORY_RULE)
                 policy.save_checkpoint(ckpt, export_blob=False)
                 out = Path(tmp) / "out"
                 args = ["--teacher-ckpt", str(ckpt), "--base-url", f"http://127.0.0.1:{srv.server_port}/v1", "--levels", "6",

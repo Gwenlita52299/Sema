@@ -161,6 +161,11 @@ def test_teachers_of_the_old_rules_make_no_data(tmp_path):
         p = tt.TeacherPolicy(tt.OracleCommMLPActor(), None, mode="oracle_comm", device="cpu", metadata={"level": 5, **meta})
         with pytest.raises(SystemExit, match="only for replays"):
             gtd.load_teacher(p.save_checkpoint(tmp_path / "a.pt", export_blob=False), levels=[5])
+    for rule in (None, "own-sight-v3"):                    # the messages of today, but waypoints from before the memory rule
+        p = tt.TeacherPolicy(tt.OracleCommMLPActor(), None, mode="oracle_comm", device="cpu",
+                             metadata={"level": 5, "family": "oracle_comm", "protocol": sv.PROTOCOL, "memory_rule": rule})
+        with pytest.raises(SystemExit, match="memory rule"):
+            gtd.load_teacher(p.save_checkpoint(tmp_path / "a.pt", export_blob=False), levels=[5])
     with pytest.raises(ValueError, match="unknown message protocol"):
         sv.kernel_config(5, "strict-v4")
     assert sv.kernel_config(5, None) == {} and "rules" not in sv.kernel_config(5, sv.OLD_PROTOCOL)

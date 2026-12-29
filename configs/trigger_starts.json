@@ -1,0 +1,128 @@
+{"source": "tools/make_trigger_starts.py: every training level as loaded, first playable frame, before anybody moves",
+"levels": {
+ "1": [
+  {"device": 0, "type": "pusher", "group": 5, "x": 992, "y": 352, "on": 0},
+  {"device": 1, "type": "pusher", "group": 5, "x": 352, "y": 480, "on": 0},
+  {"device": 2, "type": "lever", "group": 4, "x": 304, "y": 640, "on": 0}
+ ],
+ "2": [
+  {"device": 0, "type": "pusher", "group": 0, "x": 1040, "y": 640, "on": 0},
+  {"device": 1, "type": "pusher", "group": 0, "x": 192, "y": 640, "on": 0},
+  {"device": 2, "type": "pusher", "group": 2, "x": 320, "y": 160, "on": 0},
+  {"device": 3, "type": "pusher", "group": 2, "x": 912, "y": 160, "on": 0}
+ ],
+ "3": [
+
+ ],
+ "4": [
+  {"device": 0, "type": "lever", "group": 4, "x": 144, "y": 128, "on": 0},
+  {"device": 1, "type": "pusher", "group": 5, "x": 1040, "y": 448, "on": 0}
+ ],
+ "5": [
+  {"device": 1, "type": "lever", "group": 0, "x": 424, "y": 320, "on": 0},
+  {"device": 2, "type": "lever", "group": 3, "x": 424, "y": 702, "on": 0},
+  {"device": 5, "type": "lever", "group": 2, "x": 816, "y": 514, "on": 0}
+ ],
+ "6": [
+
+ ],
+ "7": [
+  {"device": 5, "type": "pusher", "group": 5, "x": 256, "y": 800, "on": 0},
+  {"device": 6, "type": "pusher", "group": 2, "x": 352, "y": 800, "on": 0},
+  {"device": 7, "type": "pusher", "group": 1, "x": 672, "y": 704, "on": 0},
+  {"device": 8, "type": "pusher", "group": 3, "x": 896, "y": 320, "on": 0},
+  {"device": 9, "type": "lever", "group": 0, "x": 512, "y": 800, "on": 0}
+ ],
+ "8": [
+  {"device": 0, "type": "pusher", "group": 5, "x": 1184, "y": 896, "on": 0},
+  {"device": 1, "type": "pusher", "group": 0, "x": 1088, "y": 896, "on": 0},
+  {"device": 2, "type": "lever", "group": 1, "x": 448, "y": 896, "on": 0},
+  {"device": 3, "type": "lever", "group": 2, "x": 192, "y": 896, "on": 0}
+ ],
+ "9": [
+  {"device": 1, "type": "lever", "group": 4, "x": 208, "y": 608, "on": 1}
+ ],
+ "11": [
+  {"device": 0, "type": "lever", "group": 3, "x": 800, "y": 672, "on": 0},
+  {"device": 1, "type": "lever", "group": 2, "x": 96, "y": 896, "on": 0},
+  {"device": 2, "type": "pusher", "group": 5, "x": 512, "y": 544, "on": 0}
+ ],
+ "12": [
+
+ ],
+ "15": [
+  {"device": 9, "type": "pusher", "group": 5, "x": 928, "y": 128, "on": 0},
+  {"device": 10, "type": "pusher", "group": 1, "x": 960, "y": 512, "on": 0},
+  {"device": 11, "type": "pusher", "group": 1, "x": 544, "y": 640, "on": 0},
+  {"device": 12, "type": "pusher", "group": 3, "x": 96, "y": 640, "on": 0},
+  {"device": 13, "type": "lever", "group": 4, "x": 352, "y": 384, "on": 0},
+  {"device": 14, "type": "lever", "group": 0, "x": 96, "y": 768, "on": 0},
+  {"device": 15, "type": "lever", "group": 2, "x": 96, "y": 896, "on": 0},
+  {"device": 16, "type": "lever", "group": 51, "x": 1152, "y": 896, "on": 0}
+ ],
+ "16": [
+  {"device": 0, "type": "lever", "group": 4, "x": 512, "y": 576, "on": 0},
+  {"device": 1, "type": "lever", "group": 3, "x": 720, "y": 608, "on": 0}
+ ],
+ "17": [
+  {"device": 0, "type": "lever", "group": 5, "x": 608, "y": 192, "on": 0},
+  {"device": 1, "type": "lever", "group": 2, "x": 736, "y": 160, "on": 0},
+  {"device": 2, "type": "lever", "group": 0, "x": 896, "y": 192, "on": 0},
+  {"device": 3, "type": "lever", "group": 3, "x": 320, "y": 256, "on": 0},
+  {"device": 4, "type": "lever", "group": 1, "x": 1152, "y": 640, "on": 0}
+ ],
+ "19": [
+  {"device": 1, "type": "pusher", "group": 1, "x": 160, "y": 576, "on": 0},
+  {"device": 2, "type": "pusher", "group": 5, "x": 576, "y": 128, "on": 0},
+  {"device": 3, "type": "pusher", "group": 5, "x": 1152, "y": 896, "on": 0},
+  {"device": 9, "type": "pusher", "group": 2, "x": 64, "y": 896, "on": 0}
+ ],
+ "20": [
+  {"device": 0, "type": "pusher", "group": 1, "x": 352, "y": 896, "on": 0},
+  {"device": 3, "type": "pusher", "group": 4, "x": 1024, "y": 544, "on": 0},
+  {"device": 6, "type": "pusher", "group": 31, "x": 272, "y": 544, "on": 0},
+  {"device": 7, "type": "pusher", "group": 3, "x": 192, "y": 896, "on": 0},
+  {"device": 11, "type": "lever", "group": 0, "x": 896, "y": 544, "on": 0},
+  {"device": 13, "type": "pusher", "group": 5, "x": 928, "y": 416, "on": 0},
+  {"device": 14, "type": "pusher", "group": 2, "x": 768, "y": 896, "on": 0},
+  {"device": 15, "type": "lever", "group": 21, "x": 512, "y": 544, "on": 0}
+ ],
+ "21": [
+  {"device": 1, "type": "lever", "group": 1, "x": 960, "y": 896, "on": 0},
+  {"device": 2, "type": "lever", "group": 3, "x": 384, "y": 896, "on": 1},
+  {"device": 3, "type": "lever", "group": 4, "x": 352, "y": 672, "on": 1}
+ ],
+ "23": [
+  {"device": 3, "type": "pusher", "group": 5, "x": 208, "y": 544, "on": 0},
+  {"device": 4, "type": "pusher", "group": 2, "x": 560, "y": 896, "on": 0},
+  {"device": 5, "type": "lever", "group": 0, "x": 656, "y": 448, "on": 0}
+ ],
+ "24": [
+  {"device": 2, "type": "pusher", "group": 3, "x": 1152, "y": 512, "on": 0}
+ ],
+ "26": [
+
+ ],
+ "27": [
+  {"device": 4, "type": "lever", "group": 0, "x": 1152, "y": 192, "on": 0},
+  {"device": 6, "type": "pusher", "group": 3, "x": 672, "y": 672, "on": 0},
+  {"device": 8, "type": "lever", "group": 4, "x": 1040, "y": 448, "on": 0}
+ ],
+ "28": [
+  {"device": 2, "type": "lever", "group": 1, "x": 448, "y": 896, "on": 1},
+  {"device": 3, "type": "lever", "group": 4, "x": 1152, "y": 736, "on": 1},
+  {"device": 4, "type": "lever", "group": 3, "x": 512, "y": 384, "on": 0},
+  {"device": 5, "type": "lever", "group": 0, "x": 112, "y": 512, "on": 0}
+ ],
+ "30": [
+  {"device": 2, "type": "lever", "group": 3, "x": 1152, "y": 832, "on": 0},
+  {"device": 3, "type": "pusher", "group": 0, "x": 480, "y": 416, "on": 0},
+  {"device": 4, "type": "pusher", "group": 1, "x": 592, "y": 480, "on": 0}
+ ],
+ "31": [
+  {"device": 0, "type": "pusher", "group": 0, "x": 1184, "y": 896, "on": 0},
+  {"device": 1, "type": "pusher", "group": 0, "x": 640, "y": 896, "on": 0},
+  {"device": 2, "type": "lever", "group": 1, "x": 992, "y": 768, "on": 0},
+  {"device": 3, "type": "lever", "group": 3, "x": 96, "y": 512, "on": 0}
+ ]
+}}

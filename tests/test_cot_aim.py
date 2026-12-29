@@ -1,6 +1,7 @@
 """The aim of the CoT is the cell the character gets into next, and never on the other side than its action."""
 import itertools
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -17,6 +18,7 @@ import gen_teacher_data as gtd  # noqa: E402
 import route_plan as rp  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
+import teacher_obs as tobs  # noqa: E402
 
 
 def seen(at, goal):
@@ -110,19 +112,21 @@ def test_every_text_passes_the_check():
 def test_a_button_that_a_ball_presses_leads_to_the_ball(monkeypatch):
     button, ball, at = (1184.0, 896.0), (992.0, 352.0), (800.0, 380.0)
     devices = [d["id"] for d in se.load_sidecar(8)["devices"]]
-    obs = seen(at, button)
-    assert ca.goal_seen(obs) == button and ca.end_of_way(8, obs) == ball                       # out of sight: as on the map
+    obs = seen(at, ball)                                   # on level 8 the goal is the ball itself, where it starts
+    assert ca.goal_seen(obs) == ball and ca.end_of_way(8, obs) == ball                         # out of sight: as on the map
     i = 218 + 7 * devices.index("ball@992,352")
     obs[i:i + 3] = 7.0, (1040.0 - at[0]) / ca.MAP_W, (400.0 - at[1]) / ca.MAP_H                # in sight: where it is now
     assert ca.end_of_way(8, obs) == pytest.approx((1040.0, 400.0), abs=0.01)
-    other = seen(at, button)
+    other = seen(at, ball)
     j = 218 + 7 * devices.index("ball@1088,160")
     other[j:j + 3] = 7.0, 0.1, 0.1                         # another ball in sight says nothing about this one
     assert ca.end_of_way(8, other) == ball
     assert ca.end_of_way(8, seen(at, (448.0, 896.0))) == (448.0, 896.0)                        # a lever stays the goal
     assert ca.end_of_way(1, seen(at, (992.0, 352.0))) == (992.0, 352.0)
     monkeypatch.setitem(ca.PRESSED_BY, 8, {})
-    assert ca.end_of_way(8, obs) == button
+    assert ca.end_of_way(8, obs) == ball
+    monkeypatch.setitem(ca.PRESSED_BY, 8, {"pusher@1184,896": ("ball@992,352",)})              # and where the goal is the button (19, 20, 30)
+    assert ca.end_of_way(8, seen(at, button)) == ball
 
 
 def test_a_box_counts_like_a_ball_and_the_nearest_of_several_is_taken(monkeypatch):
@@ -144,7 +148,15 @@ def test_the_table_of_balls_names_devices_of_training_levels():
         assert level in cs.TRAIN_LEVELS
         role = {d["id"]: (d["type"], d["role"]) for d in se.load_sidecar(level)["devices"]}
         for button, things in pairs.items():
-            assert role[button] == ("pusher", "trigger") and things and all(role[t][0] in ("ball", "box") for t in things)
+            assert (role[button] == ("pusher", "trigger") or things == (button,)) and things and all(role[t][0] in ("ball", "box") for t in things)
+
+
+def test_the_table_of_balls_has_the_goals_that_the_kernel_gives():
+    """What the kernel sends a character to is in its table of nodes; a goal that is not there would leave the ball unused."""
+    for level, pairs in ca.PRESSED_BY.items():
+        goals = {tuple(n["trig_xy"]) for n in tobs.dag_nodes(level) if n["trig_xy"]}
+        for target in pairs:
+            assert min(math.dist(ca._place(target), g) for g in goals) < 1, (level, target)
 
 
 def test_links_only_where_the_graph_has_no_way(monkeypatch):

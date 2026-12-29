@@ -19,6 +19,7 @@ import gen_teacher_data as gtd  # noqa: E402
 import pack_sft as ps  # noqa: E402
 import prompt_contract as pc  # noqa: E402
 import sema_format as sf  # noqa: E402
+import stage05_train as s5  # noqa: E402
 import strict_v3 as sv  # noqa: E402
 import train_sft as ts  # noqa: E402
 import voi_offline as vo  # noqa: E402
@@ -48,7 +49,6 @@ def _episode(tmp_path, teacher, seed=1, steps=40, **kw):
 def test_the_probabilities_are_those_of_the_training_kernel():
     """The kernel divides the weights by the temperature, masks what is illegal and draws from the softmax."""
     torch = pytest.importorskip("torch")
-    import stage05_train as s5
     import train_teacher as tt
 
     torch.manual_seed(0)
@@ -193,6 +193,10 @@ def test_old_and_new_pictures_do_not_mix(tmp_path):
         ts.prompt_of_rows(ps.pack_trajectories(far), ts.DEFAULTS)
     with pytest.raises(ValueError, match="different versions"):
         ps.pack_trajectories(rows[:2] + far[2:])
+    before = [{**r, "cot_version": "next-cell"} for r in rows]                                  # the way to a goal of the old memory rule
+    with pytest.raises(pc.PromptMismatch, match="cot"):
+        ts.prompt_of_rows(ps.pack_trajectories(before), ts.DEFAULTS)
+    assert cot_aim.VERSION.endswith(s5.MEMORY_RULE)
     (tmp_path / pc.FILE).write_text(json.dumps({k: v for k, v in pc.V31.items() if k != "images"}))
     with pytest.raises(pc.PromptMismatch, match="images"):                        # a model trained before
         pc.check_checkpoint(tmp_path, pc.V31, unchecked=True)

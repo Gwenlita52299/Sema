@@ -1,0 +1,27 @@
+diff --git a/tools/recorder/batch_rollout.js b/tools/recorder/batch_rollout.js
+index faf8c3e..d317620 100644
+--- a/tools/recorder/batch_rollout.js
++++ b/tools/recorder/batch_rollout.js
+@@ -824,12 +824,13 @@
+     var stageFrac = 0;
+     if (dagNodes && dagNodes.length) {
+       var visOn = memory ? memory.on : {}, visRecv = memory ? memory.recv : {}, cleared = {}, totalMs = 0, clearedMs = 0;
+-      var trigOn = {}, nSeen = {}, trigNow = {}, recvNow = {};
++      var sight = [], trigOn = {}, nSeen = {}, trigNow = {}, recvNow = {};
+       for (var di = 0; di < lv.devices.length; di++) {
+         var dv = lv.devices[di];
+         if (dv.groupInt === null) continue;
+         var dvb = dv.body, dvx = dvb ? -dvb.m_xf.p.x * TILE : dv.x, dvy = dvb ? -dvb.m_xf.p.y * TILE : dv.y;
+         if (maskRemote && Math.hypot(dvx - px, dvy - py) > fogR) continue;
++        sight.push(di, +dv.o.state ? 1 : 0);
+         if (dv.o.signal == null) { visRecv[dv.groupInt] = +dv.o.state ? 1 : 0; recvNow[dv.groupInt] = visRecv[dv.groupInt]; }
+         else {
+           trigOn[dv.groupInt] = trigOn[dv.groupInt] || (+dv.o.state ? 1 : 0);
+@@ -838,6 +839,7 @@
+       }
+       for (var sg in trigOn) if (trigOn[sg] || nSeen[sg] === lv.groups[sg].triggers.length) trigNow[sg] = trigOn[sg];
+       if (memory && maskRemote) sawTriggers(memory, trigNow, recvNow, triggerStarts(lv), step === 0);
++      if (memory && maskRemote) (memory.log = memory.log || []).push([sight, Object.assign({}, memory.recv)]);
+       for (var tg in trigOn) visOn[tg] = trigOn[tg];       // one group can have several buttons
+       for (var vg in visRecv) visOn[vg] = visRecv[vg];     // what is open counts, not the position of its lever
+       for (var ni = 0; ni < dagNodes.length; ni++) {

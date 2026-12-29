@@ -22,6 +22,7 @@ import live_env as le  # noqa: E402
 import route_plan as rp  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
+import stage05_train as s5  # noqa: E402
 import strict_v3 as sv  # noqa: E402
 import train_teacher as tt  # noqa: E402
 import voi_estimator as ve  # noqa: E402
@@ -363,7 +364,7 @@ def teacher(mode, seed=0, **meta):
 
 def save(root, fam, level, best, *, seed=0, done=True, mode=None, **meta):
     p = root / fam / f"level_{level:02d}.pt"
-    teacher(mode or fam, seed, level=level, family=fam, horizon=300 + level, temperature=0.5, **{"comm": True, "protocol": sv.PROTOCOL, **meta}).save_checkpoint(p, export_blob=False)
+    teacher(mode or fam, seed, level=level, family=fam, horizon=300 + level, temperature=0.5, **{"comm": True, "protocol": sv.PROTOCOL, "memory_rule": s5.MEMORY_RULE, **meta}).save_checkpoint(p, export_blob=False)
     p.with_suffix(".json").write_text(json.dumps({"best": best}))
     if done:
         p.with_suffix(".done").write_text("{}")

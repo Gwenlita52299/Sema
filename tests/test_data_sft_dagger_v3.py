@@ -400,6 +400,8 @@ def test_stage05_and_conflict_wiring(tmp_path):
     assert wp is not None and len(wp) == 2 and kind is not None
     obs = gtd.build_teacher_actor_obs(5, "fb", rec, step=0, conflict_cfg=ccfg)
     assert obs.shape == (tobs.ACTOR_OBS_DIM,)
+    with pytest.raises(ValueError, match="under a mask"):
+        gtd.build_teacher_actor_obs(5, "fb", rec, step=1, conflict_cfg=ccfg)
     mask = gtd.compute_teacher_safety_mask(5, "fb", rec)
     assert len(mask) == 10 and any(mask)
 

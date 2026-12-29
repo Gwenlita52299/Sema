@@ -21,14 +21,15 @@ import sema_format as sf
 import sidecar_events as se
 
 MAP_W, MAP_H = 1248.0, 928.0                               # what observations are scaled by
-VERSION = "next-cell"                                      # prompt_contract.COT
+VERSION = "next-cell/own-sight-v3.1"                       # prompt_contract.COT: the rule of this file / the memory rule behind the goal
 SIDE = {a: -1 if a in (1, 3, 6, 8) else 1 if a else 0 for a in (0, 1, 2, 3, 4, 6, 7, 8, 9)} | {5: 0}      # CCG-10: left -1, right 1
 STILL = 0.005                                              # of obs[2], the speed: 0.3 px in a step. The same on all levels
 
 
 def goal_seen(obs: Sequence[float]) -> tuple[float, float]:
     """The goal in a teacher's observation. observeV2 works it out from the map, the character's own place and the mechanisms as it
-    sees them, or saw them last (never seen: as on the map), so neither a hidden device nor theta gets into it."""
+    sees them, or as its memory has them (what it saw last, and what triggers in sight tell about a door out of sight; never seen: as on
+    the map), so neither a hidden device nor theta gets into it."""
     return round((obs[0] + obs[374]) * MAP_W, 1), round((obs[1] + obs[375]) * MAP_H, 1)
 
 
@@ -37,13 +38,14 @@ def standing(obs: Sequence[float]) -> bool:
     return obs[4] > 0 and abs(obs[2]) < STILL
 
 
-# Buttons that only a ball or a box presses: level -> {button: what presses it}, by their ids on the map. The goal in the observation is the
-# button, but the character has to get to the object: there the way of the aim ends. From played episodes (experiments/stage05/waypoints on
+# Buttons that only a ball or a box presses: level -> {goal: what presses it}, by their ids on the map. The goal in the observation is the
+# button (on level 8, since the retraining, the place where the ball starts), but the character has to get to the object, wherever that is
+# by now: there the way of the aim ends. From played episodes (experiments/stage05/waypoints on
 # claude/stage05-memory-fix) and of the teachers. Not here: level 24 group 3, level 27 group 3 and level 30 group 0, on which a character steps as well; level 7,
 # where the balls take each other's place: teachers press groups 1 and 2 with other balls than the reference, and group 5 never.
 # With several objects for a button, the way ends at the one nearest to the character.
 PRESSED_BY: dict[int, dict[str, tuple[str, ...]]] = {
-    8: {"pusher@1184,896": ("ball@992,352",), "pusher@1088,896": ("ball@1088,160",)},
+    8: {"ball@992,352": ("ball@992,352",), "ball@1088,160": ("ball@1088,160",)},
     19: {"pusher@64,896": ("ball@160,416",)},
     20: {"pusher@352,896": ("ball@384,672",), "pusher@768,896": ("ball@96,608",), "pusher@192,896": ("ball@480,672",)},
     30: {"pusher@592,480": ("box@336,544",)},
@@ -60,7 +62,7 @@ def end_of_way(level: int, obs: Sequence[float]) -> tuple[float, float]:
     """The goal in the observation, or the ball or box that has to press it: where it is now if the character sees it (the observation
     leaves out what is out of its sight), otherwise where the map has it at the start. Never where it really is unseen."""
     goal = goal_seen(obs)
-    things = next((t for button, t in PRESSED_BY.get(level, {}).items() if math.dist(_place(button), goal) < 1), ())
+    things = next((t for target, t in PRESSED_BY.get(level, {}).items() if math.dist(_place(target), goal) < 1), ())
     ids, places = [d["id"] for d in se.load_sidecar(level)["devices"]], []
     for thing in things:
         i = _SLOTS + _SLOT * ids.index(thing)

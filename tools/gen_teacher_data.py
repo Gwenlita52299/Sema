@@ -363,12 +363,15 @@ def build_teacher_actor_obs(
     task_queue: tobs.TeacherTaskQueue | None = None,
     conflict_cfg: cs.ConflictConfig | None = None,
     comm_enabled: bool = True,
-    dag_pbrs_obj: dp.DAGPBRS | None = None,
+    group_memory: dict[str, dict[int, Any]] | None = None,
 ):
-    """Build information-shielded actor obs `s_t^i` via `tools/teacher_obs.py` (0 partner coord leakage)."""
+    """Build information-shielded actor obs `s_t^i` via `tools/teacher_obs.py` (0 partner coord leakage).
+
+    `group_memory`: one dict per role and episode, first `{}` at step 0. Under a mask it is needed at every later step."""
     lv = assert_train_level(level)
+    if step > 0 and not group_memory and conflict_cfg is not None and conflict_cfg.masks_remote_signals:
+        raise ValueError(f"{role} at step {step} of an episode under a mask: what it saw before is missing (group_memory)")
     mech = mv.as_open(step_rec.get("mechanisms") or {})
-    dag = dag_pbrs_obj if dag_pbrs_obj is not None else dp.get_dag_pbrs(lv)
     return tobs.build_actor_obs(
         lv,
         role,
@@ -378,7 +381,7 @@ def build_teacher_actor_obs(
         task_queue=task_queue,
         conflict_cfg=conflict_cfg,
         comm_enabled=comm_enabled,
-        dag_pbrs_obj=dag,
+        group_memory=group_memory,
     )
 
 
@@ -582,7 +585,6 @@ def make_teacher_policy_fn(
     The clock runs over the horizon in the checkpoint; `max_steps` only counts for a teacher without one.
     """
     lv = assert_train_level(level)
-    dag = dp.get_dag_pbrs(lv)
     comm_enabled = bool(getattr(teacher_policy, "comm_enabled", True))
     max_steps = teacher_horizon(teacher_policy, max_steps)
     recurrent = getattr(teacher_policy, "recurrent", False)
@@ -630,15 +632,19 @@ def make_teacher_policy_fn(
     if recurrent:
         raise ValueError(f"a {teacher_policy.mode} teacher has a memory, which is saved with the snapshots of a live environment: pass env")
 
+    seen: dict[str, dict] = {"fb": {}, "wg": {}}
+
     def _fn(role: str, step_rec: dict[str, Any], q: sf.TaskQueue, t: int) -> Any:
         comm.step = t
+        if t == 0:
+            seen[role] = {}
         obs_i = build_teacher_actor_obs(
             lv, role, step_rec,
             step=t, max_steps=max_steps,
             task_queue=comm.queue(q) if comm_enabled else None,
             conflict_cfg=conflict_cfg,
             comm_enabled=comm_enabled,
-            dag_pbrs_obj=dag,
+            group_memory=seen[role],
         )
         smask = compute_teacher_safety_mask(lv, role, step_rec) if use_safety_mask else None
         return spoken(role, teacher_policy.act(obs_i, greedy=True, safety_mask=smask,
@@ -1889,6 +1895,7 @@ def load_teacher(ckpt: str | Path, *, device: str = "cpu", max_steps: int = 300,
     """
     import hashlib
 
+    import stage05_train as s5
     import torch
     import train_teacher as tt
 
@@ -1908,12 +1915,14 @@ def load_teacher(ckpt: str | Path, *, device: str = "cpu", max_steps: int = 300,
         if meta.get("protocol") != sv.PROTOCOL:
             raise SystemExit(f"{path} was trained with the messages of {meta.get('protocol')}, not of {sv.PROTOCOL}: such weights are only "
                              "for replays in the kernel with that protocol, not for data")
+        if meta.get("memory_rule") != s5.MEMORY_RULE:
+            raise SystemExit(f"{path} was trained with the memory rule {meta.get('memory_rule')}, not {s5.MEMORY_RULE}: its waypoints were others")
         if level is not None and int(meta.get("level", level)) != level:
             raise SystemExit(f"{path} was trained on level {meta['level']}, not on level {level}")
         policies[level] = policy
         manifest["all" if level is None else str(level)] = {
             "path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()[:16], "mode": policy.mode,
-            "selection": scores, "temperature": meta.get("temperature"), "protocol": meta["protocol"], "horizon": teacher_horizon(policy, max_steps)}
+            "selection": scores, "temperature": meta.get("temperature"), "protocol": meta["protocol"], "memory_rule": meta["memory_rule"], "horizon": teacher_horizon(policy, max_steps)}
 
     if root.is_dir():
         if not levels:
