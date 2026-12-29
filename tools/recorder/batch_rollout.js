@@ -768,6 +768,26 @@
     return lv.triggerStarts;
   }
 
+  // DIAGNOSIS ONLY (branch claude/stage05-diagnose-nocomm; off unless an episode has conflict.diag, and never used for training).
+  // diag.show = [{device index: mode}, {...}] per character: what it is told of a device instead of the truth. mode 0 / 1 = as if at
+  // rest in state 0 / 1; "flip" = the other state, on the mirrored place of its way; "hide" = as if out of sight.
+  // diag.poses = {device index: [[x, y, travel, angle] in state 0, the same in state 1]}. The game itself is not changed.
+  // diag.no_door = [bool, bool]: this character is told nothing of the other one's door.
+  // diag.flip_at, diag.flip_groups: these groups answer the other way round from that step on.
+  function shownDevice(diag, role, n, d) {                 // null = nothing to change
+    var m = diag && diag.show && diag.show[role] ? diag.show[role][n] : undefined;
+    if (m === undefined) return null;
+    if (m === "hide") return { x: Infinity, y: Infinity, state: 0, travel: 0, angle: 0 };
+    var P = diag.poses[n], st = +d.o.state ? 1 : 0;
+    if (!P || (m === "flip" && !(P[0] && P[1])) || (m !== "flip" && !P[m])) throw new Error("[SemaRollout] diag: no pose of device " + n);
+    if (m !== "flip") return { x: P[m][0], y: P[m][1], state: d.o.state === undefined ? 0 : m, travel: P[m][2], angle: P[m][3] };
+    var b = d.body, now = [b ? -b.m_xf.p.x * TILE : d.x, b ? -b.m_xf.p.y * TILE : d.y,
+      d.travelKind === 1 ? (d.p2.m_xf.p.y - d.p1.m_xf.p.y) * TILE / 928 : d.travelKind === 2 ? d.joint.GetJointTranslation() : 0,
+      b ? b.m_sweep.a / Math.PI : 0];
+    var o = now.map(function (v, k) { return P[0][k] + P[1][k] - v; });
+    return { x: o[0], y: o[1], state: 1 - st, travel: o[2], angle: o[3] };
+  }
+
   function observeV2(x, lv, role, step, maxSteps, q, conflict, commEnabled, dagNodes, memory) {
     // memory = {on, recv, turns, was}: groups as this character last saw them, kept by the caller for one episode and one character.
     // Without it a lever pulled a moment ago counts as not pulled as soon as the fog hides it. on = whether its triggers are
@@ -782,12 +802,23 @@
       fogTypes = {};
       for (var ft = 0; ft < conflict.fog_dynamic_types.length; ft++) fogTypes[conflict.fog_dynamic_types[ft]] = 1;
     }
+    var diag = (conflict && conflict.diag) || null, shown = {};
+    if (diag && diag.no_door && diag.no_door[role]) { x[17] = 0; x[18] = 0; x[19] = 0; }
+    if (diag && diag.show) for (var sn = 0; sn < lv.devices.length; sn++) {
+      var sv = shownDevice(diag, role, sn, lv.devices[sn]);
+      if (!sv) continue;
+      shown[sn] = sv;
+      var so = 218 + 7 * sn;
+      if (sv.x === Infinity) { for (var sz = 0; sz < 7; sz++) x[so + sz] = 0; continue; }
+      x[so + 1] = (sv.x - px) / 1248; x[so + 2] = (sv.y - py) / 928; x[so + 3] = sv.state; x[so + 4] = sv.travel; x[so + 5] = sv.angle;
+    }
     // Mech I remote masking & Mech II fog masking: zero out remote dynamic devices and remote other door beyond fogR
     if (maskRemote) {
       var other = lv.doors[1 - role];
       if (Math.hypot(other.d.sprite.x - px, other.d.sprite.y - py) > fogR) { x[17] = 0; x[18] = 0; x[19] = 0; }
       for (var n = 0, oi = 218; n < lv.devices.length; n++, oi += 7) {
         var d = lv.devices[n], db = d.body, dx = db ? -db.m_xf.p.x * TILE : d.x, dy = db ? -db.m_xf.p.y * TILE : d.y;
+        if (shown[n]) { dx = shown[n].x; dy = shown[n].y; }
         if ((!fogTypes || fogTypes[d.typeName]) && Math.hypot(dx - px, dy - py) > fogR) {
           for (var z = 0; z < 7; z++) x[oi + z] = 0;
         }
@@ -829,10 +860,12 @@
         var dv = lv.devices[di];
         if (dv.groupInt === null) continue;
         var dvb = dv.body, dvx = dvb ? -dvb.m_xf.p.x * TILE : dv.x, dvy = dvb ? -dvb.m_xf.p.y * TILE : dv.y;
+        var dvs = +dv.o.state ? 1 : 0;
+        if (shown[di]) { dvx = shown[di].x; dvy = shown[di].y; dvs = shown[di].state; if (dvx === Infinity) continue; }
         if (maskRemote && Math.hypot(dvx - px, dvy - py) > fogR) continue;
-        if (dv.o.signal == null) { visRecv[dv.groupInt] = +dv.o.state ? 1 : 0; recvNow[dv.groupInt] = visRecv[dv.groupInt]; }
+        if (dv.o.signal == null) { visRecv[dv.groupInt] = dvs; recvNow[dv.groupInt] = visRecv[dv.groupInt]; }
         else {
-          trigOn[dv.groupInt] = trigOn[dv.groupInt] || (+dv.o.state ? 1 : 0);
+          trigOn[dv.groupInt] = trigOn[dv.groupInt] || dvs;
           nSeen[dv.groupInt] = (nSeen[dv.groupInt] || 0) + 1;
         }
       }
@@ -1681,6 +1714,7 @@
           }
           if (T - lastNew > ep.stall) break;
         }
+        if (conflict && conflict.diag && conflict.diag.flip_at === T + t0) window.__semaInvertGroups(lv.s, conflict.diag.flip_groups);   // diagnosis only
         if (q && commMode) (strictV3 ? strictV3Deliver : queueDeliver)(q, T + t0);
         if (n || wantObs || strictV3) {
           if (obsVer === 2) {
