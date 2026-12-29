@@ -9,6 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import compare_action_rules as car  # noqa: E402
+import conflict_scenarios as cs  # noqa: E402
 import gen_teacher_data as gtd  # noqa: E402
 
 PROBS = [0.0, 0.5, 0.3, 0.12, 0.08, 0, 0, 0, 0, 0]
@@ -46,3 +47,8 @@ def test_the_report_compares_the_same_episodes():
     assert r["advantage"]["only_this_rule_won"] == 0 and "floor" not in r
     lo, hi = t["win_95"]
     assert 0.09 < lo < 0.1 and 0.9 < hi < 0.91
+
+
+def test_the_seeds_are_for_diagnosis_only():
+    seeds = {car.episode_seed(lv, m, n, s) for lv in cs.TRAIN_LEVELS for m in car.MECHANISMS for n in (0, 31, 999) for s in (0, 9)}
+    assert len(seeds) == len(cs.TRAIN_LEVELS) * 2 * 3 * 2 and 7_000_000 <= min(seeds) and max(seeds) < 8_000_000 < 1_300_000_000

@@ -43,6 +43,7 @@ import softlock as sl  # noqa: E402
 RULES = ("temperature", "advantage", "floor")
 FLOOR = 0.05
 MECHANISMS = ("mech1", "mech2")
+SEED0 = 7_000_000                                          # diagnosis only: apart from selection (1_300_000_000) and the final test (1_500_000_000)
 PLAYING = threading.local()                                # .rule and .temperature of the episode that this thread plays
 NOW = gtd.select_safe_action
 
@@ -68,10 +69,17 @@ def select(probs: Sequence[float], advantages: Any = None, **kw: Any) -> tuple[i
     return kw["rng"].choices(range(len(p)), p)[0], best, [i for i, x in enumerate(p) if x > 0]
 
 
+def episode_seed(level: int, mechanism: str, n: int, seed: int) -> int:
+    """The same for every family and rule. Never drawn: a number below 2**31 could lie among the seeds of the selection or of the test."""
+    assert 0 <= n < 1000 and 0 <= seed < 10
+    return SEED0 + 100_000 * seed + 2000 * level + 1000 * MECHANISMS.index(mechanism) + n
+
+
 def play(pool: le.LivePool, page: int, make: Any, level: int, family: str, mechanism: str, rule: str, n: int, seed: int) -> dict[str, Any]:
     cfg = gtd.DataGenConfig(levels=(level,), seed=seed, max_steps_per_ep=make.horizon(level))
-    rng = random.Random(f"{seed}/{level}/{mechanism}/{n}")
-    conflict = gtd.sample_conflict_config(level, cfg, rng, mechanism=mechanism)
+    rng, own = random.Random(f"{seed}/{level}/{mechanism}/{n}"), episode_seed(level, mechanism, n, seed)
+    conflict = cs.build_conflict_scenario(level, mechanism=mechanism, tau_priv=rng.choice(cfg.tau_priv_choices), theta=rng.choice(cfg.theta_choices),
+                                          fog_radius_tiles=cfg.fog_radius_tiles, occlude_partner=True, seed=own)      # as sample_conflict_config
     env = pool.open(page, level, br.level_seed(level), conflict=conflict,
                     jitter_px=tuple(rng.uniform(-cfg.jitter_px, cfg.jitter_px) for _ in range(2)))
     env.capture_dual_frames = lambda role: (b"", b"")
@@ -90,7 +98,7 @@ def play(pool: le.LivePool, page: int, make: Any, level: int, family: str, mecha
     try:
         with tempfile.TemporaryDirectory() as tmp:
             r = gtd.collect_episode_from_env(env, teacher, episode=f"L{level}_{n}", sidecar=se.load_sidecar(level), frames_dir=Path(tmp),
-                                             cfg=replace(cfg), seed=rng.randrange(2**31), conflict=gtd.conflict_meta(conflict),
+                                             cfg=replace(cfg), seed=own, conflict=gtd.conflict_meta(conflict),
                                              comm_header_fn=header, max_twins_per_ep=0)
     finally:
         PLAYING.rule = "advantage"
