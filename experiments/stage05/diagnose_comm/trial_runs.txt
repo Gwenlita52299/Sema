@@ -1,0 +1,42 @@
+14:48:21 20 runs to do
+14:48:21 start ('no_comm_gru', 15, 1)
+14:48:21 start ('no_comm_gru', 15, 2)
+14:48:21 start ('oracle_comm_gru', 15, 1)
+14:48:21 start ('oracle_comm_gru', 15, 2)
+16:20:21 end ('no_comm_gru', 15, 2) exit 0
+16:20:21 start ('oracle_comm', 15, 1)
+16:22:51 end ('no_comm_gru', 15, 1) exit 0
+16:22:51 start ('oracle_comm', 15, 2)
+16:23:21 end ('oracle_comm_gru', 15, 1) exit 0
+16:23:21 start ('no_comm_mlp', 15, 1)
+16:24:36 end ('oracle_comm_gru', 15, 2) exit 0
+16:24:36 start ('no_comm_mlp', 15, 2)
+17:18:47 end ('no_comm_mlp', 15, 1) exit 0
+17:18:47 start ('N', 15, 1)
+17:21:02 end ('oracle_comm', 15, 1) exit 0
+17:21:02 start ('C', 15, 1)
+17:21:17 end ('no_comm_mlp', 15, 2) exit 0
+17:21:17 start ('D', 15, 1)
+17:24:22 end ('oracle_comm', 15, 2) exit 0
+17:24:22 start ('N', 15, 2)
+18:01:37 end ('N', 15, 1) exit 0
+18:01:37 start ('C', 15, 2)
+18:03:57 end ('D', 15, 1) exit 0
+18:03:57 start ('D', 15, 2)
+18:04:07 end ('C', 15, 1) exit 0
+18:04:07 start ('N', 24, 1)
+18:05:42 end ('N', 15, 2) exit 0
+18:05:42 start ('C', 24, 1)
+18:34:37 end ('N', 24, 1) exit 0
+18:34:37 start ('D', 24, 1)
+18:38:22 end ('C', 24, 1) exit 0
+18:38:22 start ('N', 24, 2)
+18:43:48 end ('C', 15, 2) exit 0
+18:43:48 start ('C', 24, 2)
+18:47:33 end ('D', 15, 2) exit 0
+18:47:33 start ('D', 24, 2)
+19:08:03 end ('D', 24, 1) exit 0
+19:09:18 end ('N', 24, 2) exit 0
+19:18:18 end ('C', 24, 2) exit 0
+19:19:28 end ('D', 24, 2) exit 0
+19:19:28 all ended, failed: []
