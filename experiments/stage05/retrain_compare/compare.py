@@ -23,7 +23,7 @@ def run(f: Path) -> dict:
 
 
 def cell(w: dict, digits: int = 2) -> str:
-    return "/".join(f"{w[m]:.{digits}f}".lstrip("0") if w[m] < 1 else "1.0" for m in SCENARIOS if m in w).replace(".00", "0")
+    return "/".join("0" if w[m] == 0 else "1" if w[m] == 1 else f"{w[m]:.{digits}f}".lstrip("0") for m in SCENARIOS if m in w)
 
 
 def main() -> None:
