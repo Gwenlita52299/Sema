@@ -1,0 +1,1113 @@
+{
+ "devices": [
+  {
+   "g": null,
+   "type": "box",
+   "trig": false,
+   "x": 495,
+   "y": 288,
+   "start": 0
+  },
+  {
+   "g": 1,
+   "type": "lever",
+   "trig": true,
+   "x": 960,
+   "y": 896,
+   "start": 0
+  },
+  {
+   "g": 3,
+   "type": "lever",
+   "trig": true,
+   "x": 384,
+   "y": 896,
+   "start": 1
+  },
+  {
+   "g": 4,
+   "type": "lever",
+   "trig": true,
+   "x": 352,
+   "y": 672,
+   "start": 1
+  },
+  {
+   "g": 1,
+   "type": "wind",
+   "trig": false,
+   "x": 208,
+   "y": 496,
+   "start": 0
+  },
+  {
+   "g": 3,
+   "type": "wind",
+   "trig": false,
+   "x": 952,
+   "y": 304,
+   "start": 1
+  },
+  {
+   "g": 4,
+   "type": "wind",
+   "trig": false,
+   "x": 1168,
+   "y": 592,
+   "start": 1
+  },
+  {
+   "g": null,
+   "type": "pulley",
+   "trig": false,
+   "x": 592,
+   "y": 480,
+   "start": 0
+  }
+ ],
+ "no_comm_gru | as it is": {
+  "0": {
+   "won": 0.97,
+   "outcomes": {
+    "success": 62,
+    "death": 0,
+    "timeout": 2
+   },
+   "lost_end_fb_wg": [
+    784.0,
+    861.0,
+    144.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     62,
+     0,
+     2
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 103.5
+  },
+  "80": {
+   "won": 0.88,
+   "outcomes": {
+    "success": 56,
+    "death": 0,
+    "timeout": 8
+   },
+   "lost_end_fb_wg": [
+    784.0,
+    861.0,
+    121.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     56,
+     0,
+     8
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 104.0
+  }
+ },
+ "no_comm_gru | fb: 3+4 hidden": {
+  "0": {
+   "won": 0.98,
+   "outcomes": {
+    "success": 64,
+    "death": 0,
+    "timeout": 0
+   },
+   "lost_end_fb_wg": [
+    512.0,
+    196.0,
+    128.0,
+    900.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     64,
+     0,
+     0
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 102.0
+  },
+  "80": {
+   "won": 0.97,
+   "outcomes": {
+    "success": 63,
+    "death": 0,
+    "timeout": 1
+   },
+   "lost_end_fb_wg": [
+    524.0,
+    176.0,
+    259.0,
+    880.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     64,
+     0,
+     0
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 103.0
+  }
+ },
+ "no_comm_gru | fb: 3+4 start": {
+  "0": {
+   "won": 0.0,
+   "outcomes": {
+    "success": 0,
+    "death": 0,
+    "timeout": 64
+   },
+   "lost_end_fb_wg": [
+    816.0,
+    405.0,
+    137.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     0,
+     0,
+     64
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 300.0
+  },
+  "80": {
+   "won": 0.0,
+   "outcomes": {
+    "success": 0,
+    "death": 0,
+    "timeout": 64
+   },
+   "lost_end_fb_wg": [
+    816.0,
+    405.0,
+    131.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     0,
+     0,
+     64
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 220.0
+  }
+ },
+ "no_comm_gru | fb: 3 start": {
+  "0": {
+   "won": 0.0,
+   "outcomes": {
+    "success": 0,
+    "death": 0,
+    "timeout": 64
+   },
+   "lost_end_fb_wg": [
+    816.0,
+    405.0,
+    133.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     0,
+     0,
+     64
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 300.0
+  },
+  "80": {
+   "won": 0.0,
+   "outcomes": {
+    "success": 0,
+    "death": 0,
+    "timeout": 64
+   },
+   "lost_end_fb_wg": [
+    816.0,
+    405.0,
+    133.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     0,
+     0,
+     64
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 220.0
+  }
+ },
+ "no_comm_gru | fb: 4 start": {
+  "0": {
+   "won": 0.94,
+   "outcomes": {
+    "success": 60,
+    "death": 0,
+    "timeout": 4
+   },
+   "lost_end_fb_wg": [
+    784.0,
+    861.0,
+    125.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     60,
+     0,
+     4
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 101.5
+  },
+  "80": {
+   "won": 0.89,
+   "outcomes": {
+    "success": 58,
+    "death": 0,
+    "timeout": 6
+   },
+   "lost_end_fb_wg": [
+    784.0,
+    861.0,
+    138.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     58,
+     0,
+     6
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 103.5
+  }
+ },
+ "no_comm_gru | wg: 1 hidden": {
+  "0": {
+   "won": 0.95,
+   "outcomes": {
+    "success": 61,
+    "death": 0,
+    "timeout": 3
+   },
+   "lost_end_fb_wg": [
+    784.0,
+    861.0,
+    127.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     62,
+     0,
+     2
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 104.0
+  },
+  "80": {
+   "won": 0.86,
+   "outcomes": {
+    "success": 55,
+    "death": 0,
+    "timeout": 9
+   },
+   "lost_end_fb_wg": [
+    784.0,
+    861.0,
+    138.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     55,
+     0,
+     9
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 105.0
+  }
+ },
+ "no_comm_gru | wg: 1 start": {
+  "0": {
+   "won": 0.94,
+   "outcomes": {
+    "success": 60,
+    "death": 0,
+    "timeout": 4
+   },
+   "lost_end_fb_wg": [
+    784.0,
+    861.0,
+    139.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     61,
+     0,
+     3
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 103.5
+  },
+  "80": {
+   "won": 0.88,
+   "outcomes": {
+    "success": 56,
+    "death": 0,
+    "timeout": 8
+   },
+   "lost_end_fb_wg": [
+    784.0,
+    861.0,
+    147.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     57,
+     0,
+     7
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 104.0
+  }
+ },
+ "no_comm_gru | all three hidden from the other": {
+  "0": {
+   "won": 0.97,
+   "outcomes": {
+    "success": 62,
+    "death": 0,
+    "timeout": 2
+   },
+   "lost_end_fb_wg": [
+    511.0,
+    157.0,
+    390.0,
+    860.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     64,
+     0,
+     0
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 103.0
+  },
+  "80": {
+   "won": 0.97,
+   "outcomes": {
+    "success": 62,
+    "death": 0,
+    "timeout": 2
+   },
+   "lost_end_fb_wg": [
+    527.0,
+    157.0,
+    390.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     64,
+     0,
+     0
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 102.0
+  }
+ },
+ "no_comm_gru | all three start": {
+  "0": {
+   "won": 0.0,
+   "outcomes": {
+    "success": 0,
+    "death": 0,
+    "timeout": 64
+   },
+   "lost_end_fb_wg": [
+    816.0,
+    405.0,
+    133.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     0,
+     0,
+     64
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 300.0
+  },
+  "80": {
+   "won": 0.0,
+   "outcomes": {
+    "success": 0,
+    "death": 0,
+    "timeout": 64
+   },
+   "lost_end_fb_wg": [
+    816.0,
+    405.0,
+    134.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     0,
+     0,
+     64
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 220.0
+  }
+ },
+ "no_comm_mlp | as it is": {
+  "0": {
+   "won": 1.0,
+   "outcomes": {
+    "success": 64,
+    "death": 0,
+    "timeout": 0
+   },
+   "lost_end_fb_wg": null,
+   "waypoint_kind_last": [
+    [
+     0,
+     64,
+     0,
+     0
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 102.0
+  },
+  "80": {
+   "won": 1.0,
+   "outcomes": {
+    "success": 64,
+    "death": 0,
+    "timeout": 0
+   },
+   "lost_end_fb_wg": null,
+   "waypoint_kind_last": [
+    [
+     0,
+     64,
+     0,
+     0
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 98.5
+  }
+ },
+ "no_comm_mlp | fb: 3+4 hidden": {
+  "0": {
+   "won": 0.95,
+   "outcomes": {
+    "success": 61,
+    "death": 2,
+    "timeout": 1
+   },
+   "lost_end_fb_wg": [
+    719.0,
+    424.0,
+    361.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     64,
+     0,
+     0
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 99.0
+  },
+  "80": {
+   "won": 0.97,
+   "outcomes": {
+    "success": 62,
+    "death": 1,
+    "timeout": 1
+   },
+   "lost_end_fb_wg": [
+    742.0,
+    620.0,
+    233.0,
+    824.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     64,
+     0,
+     0
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 100.0
+  }
+ },
+ "no_comm_mlp | fb: 3+4 start": {
+  "0": {
+   "won": 0.09,
+   "outcomes": {
+    "success": 6,
+    "death": 1,
+    "timeout": 57
+   },
+   "lost_end_fb_wg": [
+    848.0,
+    405.0,
+    105.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     0,
+     0,
+     64
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 300.0
+  },
+  "80": {
+   "won": 0.0,
+   "outcomes": {
+    "success": 2,
+    "death": 0,
+    "timeout": 62
+   },
+   "lost_end_fb_wg": [
+    848.0,
+    405.0,
+    106.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     0,
+     0,
+     64
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 220.0
+  }
+ },
+ "no_comm_mlp | fb: 3 start": {
+  "0": {
+   "won": 0.06,
+   "outcomes": {
+    "success": 5,
+    "death": 4,
+    "timeout": 55
+   },
+   "lost_end_fb_wg": [
+    848.0,
+    405.0,
+    108.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     0,
+     0,
+     64
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 300.0
+  },
+  "80": {
+   "won": 0.02,
+   "outcomes": {
+    "success": 3,
+    "death": 1,
+    "timeout": 60
+   },
+   "lost_end_fb_wg": [
+    848.0,
+    405.0,
+    106.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     0,
+     0,
+     64
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 220.0
+  }
+ },
+ "no_comm_mlp | fb: 4 start": {
+  "0": {
+   "won": 1.0,
+   "outcomes": {
+    "success": 64,
+    "death": 0,
+    "timeout": 0
+   },
+   "lost_end_fb_wg": null,
+   "waypoint_kind_last": [
+    [
+     0,
+     64,
+     0,
+     0
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 101.5
+  },
+  "80": {
+   "won": 1.0,
+   "outcomes": {
+    "success": 64,
+    "death": 0,
+    "timeout": 0
+   },
+   "lost_end_fb_wg": null,
+   "waypoint_kind_last": [
+    [
+     0,
+     64,
+     0,
+     0
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 100.0
+  }
+ },
+ "no_comm_mlp | wg: 1 hidden": {
+  "0": {
+   "won": 1.0,
+   "outcomes": {
+    "success": 64,
+    "death": 0,
+    "timeout": 0
+   },
+   "lost_end_fb_wg": null,
+   "waypoint_kind_last": [
+    [
+     0,
+     64,
+     0,
+     0
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 101.0
+  },
+  "80": {
+   "won": 0.98,
+   "outcomes": {
+    "success": 63,
+    "death": 0,
+    "timeout": 1
+   },
+   "lost_end_fb_wg": [
+    787.0,
+    861.0,
+    111.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     63,
+     0,
+     1
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 100.0
+  }
+ },
+ "no_comm_mlp | wg: 1 start": {
+  "0": {
+   "won": 1.0,
+   "outcomes": {
+    "success": 64,
+    "death": 0,
+    "timeout": 0
+   },
+   "lost_end_fb_wg": null,
+   "waypoint_kind_last": [
+    [
+     0,
+     64,
+     0,
+     0
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 100.0
+  },
+  "80": {
+   "won": 1.0,
+   "outcomes": {
+    "success": 64,
+    "death": 0,
+    "timeout": 0
+   },
+   "lost_end_fb_wg": null,
+   "waypoint_kind_last": [
+    [
+     0,
+     64,
+     0,
+     0
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 99.0
+  }
+ },
+ "no_comm_mlp | all three hidden from the other": {
+  "0": {
+   "won": 0.97,
+   "outcomes": {
+    "success": 63,
+    "death": 1,
+    "timeout": 0
+   },
+   "lost_end_fb_wg": [
+    611.0,
+    309.0,
+    243.0,
+    845.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     64,
+     0,
+     0
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 99.0
+  },
+  "80": {
+   "won": 0.97,
+   "outcomes": {
+    "success": 62,
+    "death": 0,
+    "timeout": 2
+   },
+   "lost_end_fb_wg": [
+    801.0,
+    766.0,
+    92.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     64,
+     0,
+     0
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 98.5
+  }
+ },
+ "no_comm_mlp | all three start": {
+  "0": {
+   "won": 0.08,
+   "outcomes": {
+    "success": 5,
+    "death": 4,
+    "timeout": 55
+   },
+   "lost_end_fb_wg": [
+    848.0,
+    405.0,
+    105.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     0,
+     0,
+     64
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 300.0
+  },
+  "80": {
+   "won": 0.02,
+   "outcomes": {
+    "success": 2,
+    "death": 1,
+    "timeout": 61
+   },
+   "lost_end_fb_wg": [
+    848.0,
+    405.0,
+    106.0,
+    861.0
+   ],
+   "waypoint_kind_last": [
+    [
+     0,
+     0,
+     0,
+     64
+    ],
+    [
+     0,
+     64,
+     0,
+     0
+    ]
+   ],
+   "steps_median": 220.0
+  }
+ }
+}
