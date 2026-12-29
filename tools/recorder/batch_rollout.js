@@ -654,6 +654,17 @@
     }
   }
 
+  // Diagnosis only (cfg.shuffle, off by default): a message arrives when it did and from whom it did, but the receiver sees the content of
+  // another one, drawn from cfg.shuffle = {req: [[[comm id, group], ...] of sender 0, ... of sender 1], rep: [[comm id, ...], [...]]}. What
+  // may be said, the open tasks and the log stay true.
+  function decoy(q, lv, pool) { return pool.length ? pool[Math.floor(q.shuffleRand() * pool.length)] : null; }
+  function decoyRequest(q, lv, sender) {
+    var c = decoy(q, lv, q.shuffle.req[sender]);
+    if (!c) return null;
+    var g = c[1] < 0 ? null : c[1], xy = g === null ? [lv.pulleys[0].x, lv.pulleys[0].y] : resolveTriggerCoords(lv, g);
+    return { commId: c[0], group: g, tx: xy[0], ty: xy[1] };
+  }
+
   function strictV3Deliver(q, step) {                        // the messages due now, then the tasks whose time is over
     strictV3Receive(q, step);
     if (!q.rules) return;
@@ -687,6 +698,10 @@
         var tid = q.nextId++;
         q.open.push({ id: tid, sender: m.sender, commId: cid, group: m.group, tx: m.tx, ty: m.ty, acked: false, ready: false, opened: step, zone: m.zone });
         q.lastRecv[recv] = { commId: cid, step: step, group: m.group, tx: m.tx, ty: m.ty };
+        if (q.shuffle) {
+          var fake = decoyRequest(q, q.lv, m.sender);
+          if (fake) { q.open[q.open.length - 1].shown = fake; q.lastRecv[recv].commId = fake.commId; }
+        }
         q.messages.push([step, m.sender, cid, gVal, tid]);
       } else if (cid === 3 || cid === 5) {
         var tk = null;
@@ -695,7 +710,12 @@
         }
         if (!tk) continue;
         if (cid === 3) tk.ready = true; else tk.acked = true;
-        q.lastRecv[recv] = { commId: cid, step: step, group: tk.group, tx: tk.tx, ty: tk.ty };
+        var said = cid;
+        if (q.shuffle) {
+          said = decoy(q, q.lv, q.shuffle.rep[m.sender]) || cid;
+          if (said === 3) tk.shownReady = true; else tk.shownAcked = true;
+        }
+        q.lastRecv[recv] = { commId: said, step: step, group: tk.group, tx: tk.tx, ty: tk.ty };
         q.messages.push([step, m.sender, cid, tk.group === null || tk.group === undefined ? -1 : tk.group, tk.id]);
       } else if (cid === 4) {
         var rIdx = -1;
@@ -806,6 +826,7 @@
         if (q.open[ti].sender !== role && !inc) inc = q.open[ti];
         if (q.open[ti].sender === role && !outT) outT = q.open[ti];
       }
+      if (inc && inc.shown) inc = inc.shown;               // cfg.shuffle
       if (inc) {
         var incTx = inc.tx, incTy = inc.ty;
         var trigXY = resolveTriggerCoords(lv, inc.group, px, py);
@@ -815,7 +836,7 @@
         x[368] = (incTx - px) / 1248; x[369] = (incTy - py) / 928;
       }
       if (outT) {
-        x[370] = 1; x[371] = outT.acked ? 1 : 0; x[372] = outT.ready ? 1 : 0;
+        x[370] = 1; x[371] = (q.shuffle ? outT.shownAcked : outT.acked) ? 1 : 0; x[372] = (q.shuffle ? outT.shownReady : outT.ready) ? 1 : 0;
       }
       x[373] = Math.min(1, q.open.length / 4);
     }
@@ -1649,6 +1670,7 @@
       if (n && n.gru) { n.s0.fill(0); n.s1.fill(0); }
       var q = trackComm ? makeTaskQueue() : null;
       if (q && strictV3) { q.rules = cfg.rules || null; q.expired = []; }
+      if (q && cfg.shuffle) { q.shuffle = cfg.shuffle; q.shuffleRand = rng(seed ^ 0x2d3b9e71); q.lv = lv; }
       var delayFb = conflict ? (conflict.private_delay_fb || 0) : 0;
       var delayWg = conflict ? (conflict.private_delay_wg || 0) : 0;
       var fogR = (conflict && (conflict.fog_enabled || conflict.mask_remote_partner_signals))
