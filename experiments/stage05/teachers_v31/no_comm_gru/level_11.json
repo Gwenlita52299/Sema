@@ -1,0 +1,368 @@
+{
+ "best": 1.6588541666666665,
+ "selection_win": {
+  "none": 1.0,
+  "mech1": 0.484375,
+  "mech2": 0.4921875
+ },
+ "max_steps": 800000,
+ "seed": 0,
+ "active_budget": 248,
+ "t_nom": 223.0,
+ "t_nom_view": 223.0,
+ "budget_delta": 25,
+ "protocol": null,
+ "memory_rule": "own-sight-v3.1",
+ "grad_steps": {
+  "distill": 1806,
+  "ppo": 6731
+ },
+ "history": [
+  {
+   "level": 11,
+   "family": "no_comm_gru",
+   "steps": 5089,
+   "min": 18.8,
+   "win": {
+    "none": 1.0,
+    "mech1": 0.5,
+    "mech2": 0.5
+   },
+   "temp": 0.5,
+   "first": 0.61,
+   "pace": 0.02,
+   "ok": 0.0,
+   "b_snaps": 0,
+   "alpha_listen": 0.0,
+   "alpha_sig": 0.0,
+   "eff_msg_cost": 0.0,
+   "ent": 0.572,
+   "ent_c": 0.0,
+   "vloss": 0.032,
+   "kl": 0.0238,
+   "coma_dv": 0.0,
+   "listen_kl": 0.0,
+   "sig_l1": 0.0,
+   "sec": {
+    "play": 5,
+    "reward": 1,
+    "learn": 8
+   }
+  },
+  {
+   "level": 11,
+   "family": "no_comm_gru",
+   "steps": 203303,
+   "min": 25.5,
+   "win": {
+    "none": 1.0,
+    "mech1": 0.12,
+    "mech2": 0.31
+   },
+   "temp": 0.5,
+   "first": 0.65,
+   "pace": 0.38,
+   "ok": 0.02,
+   "b_snaps": 0,
+   "alpha_listen": 0.0,
+   "alpha_sig": 0.0,
+   "eff_msg_cost": 0.0,
+   "ent": 0.653,
+   "ent_c": 0.0,
+   "vloss": 0.006,
+   "kl": 0.0128,
+   "coma_dv": 0.0,
+   "listen_kl": 0.0,
+   "sig_l1": 0.0,
+   "sec": {
+    "play": 156,
+    "reward": 12,
+    "learn": 208
+   }
+  },
+  {
+   "level": 11,
+   "family": "no_comm_gru",
+   "steps": 401379,
+   "min": 32.8,
+   "win": {
+    "none": 0.97,
+    "mech1": 0.28,
+    "mech2": 0.31
+   },
+   "temp": 0.5,
+   "first": 0.54,
+   "pace": 0.64,
+   "ok": 0.65,
+   "b_snaps": 0,
+   "alpha_listen": 0.0,
+   "alpha_sig": 0.0,
+   "eff_msg_cost": 0.0,
+   "ent": 0.713,
+   "ent_c": 0.0,
+   "vloss": 0.007,
+   "kl": 0.0072,
+   "coma_dv": 0.0,
+   "listen_kl": 0.0,
+   "sig_l1": 0.0,
+   "sec": {
+    "play": 306,
+    "reward": 22,
+    "learn": 453
+   }
+  },
+  {
+   "level": 11,
+   "family": "no_comm_gru",
+   "steps": 601092,
+   "min": 40.0,
+   "win": {
+    "none": 0.97,
+    "mech1": 0.16,
+    "mech2": 0.5
+   },
+   "temp": 1.0,
+   "first": 0.72,
+   "pace": 0.76,
+   "ok": 0.98,
+   "b_snaps": 0,
+   "alpha_listen": 0.0,
+   "alpha_sig": 0.0,
+   "eff_msg_cost": 0.0,
+   "ent": 0.704,
+   "ent_c": 0.0,
+   "vloss": 0.007,
+   "kl": 0.0068,
+   "coma_dv": 0.0,
+   "listen_kl": 0.0,
+   "sig_l1": 0.0,
+   "sec": {
+    "play": 453,
+    "reward": 32,
+    "learn": 695
+   }
+  },
+  {
+   "level": 11,
+   "family": "no_comm_gru",
+   "steps": 802895,
+   "min": 47.6,
+   "win": {
+    "none": 1.0,
+    "mech1": 0.16,
+    "mech2": 0.38
+   },
+   "temp": 1.0,
+   "first": 0.55,
+   "pace": 0.84,
+   "ok": 0.99,
+   "b_snaps": 0,
+   "alpha_listen": 0.0,
+   "alpha_sig": 0.0,
+   "eff_msg_cost": 0.0,
+   "ent": 0.622,
+   "ent_c": 0.0,
+   "vloss": 0.007,
+   "kl": 0.0035,
+   "coma_dv": 0.0,
+   "listen_kl": 0.0,
+   "sig_l1": 0.0,
+   "sec": {
+    "play": 595,
+    "reward": 42,
+    "learn": 968
+   }
+  }
+ ],
+ "selection": {
+  "rule": "structural-confirm-v1",
+  "scenarios": [
+   "none",
+   "mech1",
+   "mech2"
+  ],
+  "screen_seed0": 1000000,
+  "screen_n": {
+   "none": 32,
+   "mech1": 32,
+   "mech2": 32
+  },
+  "confirm_seed0": 1010000,
+  "confirm_n": {
+   "none": 128,
+   "mech1": 128,
+   "mech2": 128
+  },
+  "nominal_floor": 0.9,
+  "screen_floor": 0.8,
+  "steps": 5089,
+  "temperature": 0.5,
+  "candidates": [
+   {
+    "steps": 5089,
+    "temp": 0.0,
+    "win": {
+     "none": 0.9375,
+     "mech1": 0.21875,
+     "mech2": 0.5
+    },
+    "confirm": {
+     "none": 0.859375,
+     "mech1": 0.2421875,
+     "mech2": 0.5
+    }
+   },
+   {
+    "steps": 5089,
+    "temp": 0.5,
+    "win": {
+     "none": 1.0,
+     "mech1": 0.5,
+     "mech2": 0.5
+    },
+    "confirm": {
+     "none": 1.0,
+     "mech1": 0.484375,
+     "mech2": 0.4921875
+    }
+   },
+   {
+    "steps": 5089,
+    "temp": 1.0,
+    "win": {
+     "none": 0.96875,
+     "mech1": 0.40625,
+     "mech2": 0.4375
+    },
+    "confirm": {
+     "none": 0.9765625,
+     "mech1": 0.3984375,
+     "mech2": 0.484375
+    }
+   },
+   {
+    "steps": 203303,
+    "temp": 0.0,
+    "win": {
+     "none": 0.8125,
+     "mech1": 0.0,
+     "mech2": 0.3125
+    }
+   },
+   {
+    "steps": 203303,
+    "temp": 0.5,
+    "win": {
+     "none": 1.0,
+     "mech1": 0.125,
+     "mech2": 0.3125
+    }
+   },
+   {
+    "steps": 203303,
+    "temp": 1.0,
+    "win": {
+     "none": 0.9375,
+     "mech1": 0.125,
+     "mech2": 0.3125
+    }
+   },
+   {
+    "steps": 401379,
+    "temp": 0.0,
+    "win": {
+     "none": 0.625,
+     "mech1": 0.0625,
+     "mech2": 0.15625
+    }
+   },
+   {
+    "steps": 401379,
+    "temp": 0.5,
+    "win": {
+     "none": 0.96875,
+     "mech1": 0.28125,
+     "mech2": 0.3125
+    },
+    "confirm": {
+     "none": 0.984375,
+     "mech1": 0.375,
+     "mech2": 0.3671875
+    }
+   },
+   {
+    "steps": 401379,
+    "temp": 1.0,
+    "win": {
+     "none": 0.96875,
+     "mech1": 0.28125,
+     "mech2": 0.28125
+    }
+   },
+   {
+    "steps": 601092,
+    "temp": 0.0,
+    "win": {
+     "none": 1.0,
+     "mech1": 0.0,
+     "mech2": 0.0
+    }
+   },
+   {
+    "steps": 601092,
+    "temp": 0.5,
+    "win": {
+     "none": 1.0,
+     "mech1": 0.0625,
+     "mech2": 0.4375
+    }
+   },
+   {
+    "steps": 601092,
+    "temp": 1.0,
+    "win": {
+     "none": 0.96875,
+     "mech1": 0.15625,
+     "mech2": 0.5
+    },
+    "confirm": {
+     "none": 0.984375,
+     "mech1": 0.1484375,
+     "mech2": 0.4921875
+    }
+   },
+   {
+    "steps": 802895,
+    "temp": 0.0,
+    "win": {
+     "none": 1.0,
+     "mech1": 0.09375,
+     "mech2": 0.0
+    }
+   },
+   {
+    "steps": 802895,
+    "temp": 0.5,
+    "win": {
+     "none": 0.96875,
+     "mech1": 0.125,
+     "mech2": 0.3125
+    }
+   },
+   {
+    "steps": 802895,
+    "temp": 1.0,
+    "win": {
+     "none": 1.0,
+     "mech1": 0.15625,
+     "mech2": 0.375
+    },
+    "confirm": {
+     "none": 0.9921875,
+     "mech1": 0.2578125,
+     "mech2": 0.421875
+    }
+   }
+  ]
+ }
+}
