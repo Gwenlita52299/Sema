@@ -119,7 +119,7 @@ def main() -> None:
         best = ci([max(x["oracle_comm"], x["oracle_comm_gru"]) - max(x["no_comm_mlp"], x["no_comm_gru"]) for x in w.values()])
         print(f"| {NAME[m]} | {len(w)} | {best} | {ci([x['oracle_comm_gru'] - x['no_comm_gru'] for x in w.values()])} | {ci([x['oracle_comm'] - x['no_comm_mlp'] for x in w.values()])} |")
 
-    print("\n## 4b. 无干扰 90% 的选模下限放弃了什么\n\n进入确认阶段的候选中，冲突局均值比选中者高 10 点以上的（选模种子，128 局/场景）。\n")
+    print("\n## 4b. 冲突局成绩更好却没被选中的候选\n\n进入确认阶段的候选中，冲突局均值比选中者高 10 点以上的（选模种子，128 局/场景）。选模均值含无干扰场景，所以 oracle_comm L31 和 no_comm_mlp L5 没有 90% 下限也不会选中；其余 8 段是下限造成的（见 floor_rules.md）。\n")
     print("| 家族 | 关 | 选中者冲突均值 | 被放弃者冲突均值 | 被放弃者无干扰 | 其步数 |\n|---|---|---|---|---|---|")
     for f in s5.FAMILIES:
         for lv in dp.TRAIN_LEVELS:
