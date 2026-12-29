@@ -672,3 +672,10 @@ export SEMA_CHROMIUM=/opt/pw-browsers/chromium
 | 宝石对照（`gem_leak_retrained.json`） | 48 对 2989 步，画面 0 处不同 |
 
 动作规则比较（`tools/compare_action_rules.py`）的随机种子改为固定的诊断段 7,000,000 起，不再从 0–2³¹ 里抽，以免落进选关段或正式段。
+
+### 9.20 产数的场景种子避开选关段和正式段
+
+原来场景种子和局种子在 0–2³¹ 里抽，数值上可能落进选关段（1,300,000,000 起）或正式测试段（1,500,000,000 起）。现在 `gen_teacher_data`、`measure_message_funnel`、`check_aim`、`dagger_rewind` 都经同一个函数 `gen_teacher_data.draw_scenario_seed` 抽取，范围 [0, 1,299,000,000)。上限再留 100 万，给由它推出来的种子（孪生 `+ t × 31`，DAgger 每段 `+ 1009`）。`voi_offline` 的场景也经 `sample_conflict_config`，因此同样受限。测试：`tests/test_scenario_seeds.py`。
+
+- 同一个 `--seed` 抽到的场景与改之前不同；之前的测量不能逐局重放，但正式数据还没有产过。
+- 没有改、也不需要改：`voi_offline` 的局随机数和分支随机数（ξ）、`eval_sema.request_seed` 的动作采样种子。它们仍可能大于 13 亿，但不是场景种子，不决定开局、延迟或 θ。
