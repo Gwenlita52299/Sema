@@ -138,7 +138,7 @@ async def play_one(env, level: int, family: str, seed: int, pairs: int = PAIRS, 
 
 
 def recorded(level: int, family: str, seed: int):
-    f = tr.RETRAIN / f"eval/mech2_{level:02d}.json"
+    f = tr.RETRAIN / f"{'eval_l21' if level == 21 else 'eval'}/mech2_{level:02d}.json"
     if not f.exists():
         return None
     return [(b, o, n) for b, o, n, _ in json.loads(f.read_text())["players"][f"{family} s{seed} rule"]]
