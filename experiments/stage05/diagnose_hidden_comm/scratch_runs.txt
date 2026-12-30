@@ -8,3 +8,8 @@
 03:44:13 end (31, 'oracle_comm_gru', 1) exit 0
 03:44:43 end (31, 'oracle_comm_gru', 2) exit 0
 03:44:43 ended, failed: []
+03:45:01 8 runs to do
+03:45:01 start (9, 'oracle_comm_gru', 1)
+03:45:01 start (9, 'oracle_comm_gru', 2)
+03:45:01 start (21, 'oracle_comm', 1)
+03:45:01 start (21, 'oracle_comm', 2)
