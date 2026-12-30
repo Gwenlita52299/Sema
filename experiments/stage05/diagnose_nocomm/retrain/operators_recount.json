@@ -1,0 +1,61 @@
+{
+ "rule": "operator-knows-v1",
+ "seed0": 1299503000,
+ "levels": {
+  "16": {
+   "games": 128,
+   "won": 120,
+   "operations_fb_wg_nobody": {
+    "3": [
+     34,
+     196,
+     0
+    ],
+    "4": [
+     192,
+     196,
+     0
+    ]
+   },
+   "hidden_from": {
+    "fb": [
+     3
+    ],
+    "wg": []
+   },
+   "flip_group": [
+    3
+   ]
+  },
+  "19": {
+   "games": 128,
+   "won": 93,
+   "operations_fb_wg_nobody": {
+    "1": [
+     250,
+     0,
+     6
+    ],
+    "2": [
+     0,
+     0,
+     93
+    ],
+    "5": [
+     522,
+     1929,
+     5
+    ]
+   },
+   "hidden_from": {
+    "fb": [],
+    "wg": [
+     1
+    ]
+   },
+   "flip_group": [
+    5
+   ]
+  }
+ }
+}
