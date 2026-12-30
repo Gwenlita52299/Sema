@@ -51,7 +51,10 @@ def used(d: list[float]) -> str:
 
 
 def main() -> None:
-    G = load(Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "trial_games.jsonl.gz")
+    args = [x for x in sys.argv[1:] if not x.startswith("--")]
+    G = load(Path(args[0]) if args else HERE / "trial_games.jsonl.gz")
+    if "--without-L16" in sys.argv:                          # an explanation beside the verdict, never the verdict
+        G = {k: v for k, v in G.items() if k[1] != 16}
     cells = sorted({(k[5], k[1], k[2]) for k in G if k[5] != "none"})
     units = sorted({c[:2] for c in cells})
     name = {"mech1": "I", "mech2": "II"}

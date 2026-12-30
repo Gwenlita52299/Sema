@@ -42,10 +42,10 @@ QUEUE = slice(to.OBS_DIM_V1, to.OBS_DIM_V1 + to.TASK_QUEUE_DIM)
 
 
 def verify_inputs() -> None:
-    for line in (RETRAIN / "inputs.sha256").read_text().splitlines():
+    for line in (RETRAIN / "inputs.sha256").read_text().splitlines() + (HERE / "bases.sha256").read_text().splitlines():
         want, name = line.split()
         if hashlib.sha256((ROOT / name).read_bytes()).hexdigest() != want:
-            raise SystemExit(f"{name} is not the file the hiding rule was trained with")
+            raise SystemExit(f"{name} is not the file fixed before the trial")
 
 
 def patched_kernel() -> str:
