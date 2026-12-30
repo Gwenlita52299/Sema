@@ -1,0 +1,1531 @@
+{
+ "1": {
+  "replay": [
+   "success",
+   227,
+   227
+  ],
+  "route": {
+   "5": {
+    "who": null,
+    "skeleton": "fb",
+    "reference": null,
+    "count": [
+     1,
+     3,
+     0
+    ]
+   },
+   "4": {
+    "who": "fb",
+    "skeleton": "fb",
+    "reference": "fb",
+    "count": [
+     1,
+     0,
+     0
+    ]
+   }
+  },
+  "map": {
+   "4": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 1,
+    "cost": [
+     86.0,
+     89.5
+    ]
+   },
+   "5": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 2,
+    "cost": [
+     111.9,
+     115.4
+    ]
+   }
+  }
+ },
+ "2": {
+  "replay": [
+   "success",
+   233,
+   233
+  ],
+  "route": {
+   "0": {
+    "who": null,
+    "skeleton": "fb",
+    "reference": null,
+    "count": [
+     2,
+     2,
+     0
+    ]
+   },
+   "2": {
+    "who": null,
+    "skeleton": "wg",
+    "reference": null,
+    "count": [
+     2,
+     2,
+     0
+    ]
+   }
+  },
+  "map": {
+   "0": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 1,
+    "cost": [
+     61.199999999999996,
+     65.2
+    ]
+   },
+   "2": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 2,
+    "cost": [
+     182.9,
+     186.9
+    ]
+   }
+  }
+ },
+ "3": {
+  "replay": [
+   "success",
+   194,
+   194
+  ],
+  "route": {},
+  "map": {}
+ },
+ "4": {
+  "replay": [
+   "success",
+   158,
+   158
+  ],
+  "route": {
+   "4": {
+    "who": "fb",
+    "skeleton": "fb",
+    "reference": "fb",
+    "count": [
+     1,
+     0,
+     0
+    ]
+   },
+   "5": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     2,
+     0
+    ]
+   }
+  },
+  "map": {
+   "5": {
+    "who": "wg",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     null,
+     51.3
+    ]
+   },
+   "4": {
+    "who": null,
+    "why": "nobody gets there",
+    "turn": null,
+    "cost": [
+     null,
+     null
+    ]
+   }
+  }
+ },
+ "5": {
+  "replay": [
+   "success",
+   116,
+   116
+  ],
+  "route": {
+   "0": {
+    "who": "fb",
+    "skeleton": "fb",
+    "reference": "fb",
+    "count": [
+     1,
+     0,
+     0
+    ]
+   },
+   "3": {
+    "who": "fb",
+    "skeleton": "fb",
+    "reference": "fb",
+    "count": [
+     1,
+     0,
+     0
+    ]
+   },
+   "2": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     1,
+     0
+    ]
+   }
+  },
+  "map": {
+   "3": {
+    "who": "fb",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     21.4,
+     null
+    ]
+   },
+   "2": {
+    "who": "wg",
+    "why": "only one gets there",
+    "turn": 2,
+    "cost": [
+     null,
+     40.2
+    ]
+   },
+   "0": {
+    "who": null,
+    "why": "nobody gets there",
+    "turn": null,
+    "cost": [
+     null,
+     null
+    ]
+   }
+  }
+ },
+ "6": {
+  "replay": [
+   "success",
+   88,
+   88
+  ],
+  "route": {},
+  "map": {}
+ },
+ "7": {
+  "replay": [
+   "success",
+   281,
+   281
+  ],
+  "route": {
+   "5": {
+    "who": null,
+    "skeleton": null,
+    "reference": null,
+    "count": [
+     0,
+     0,
+     1
+    ]
+   },
+   "2": {
+    "who": null,
+    "skeleton": null,
+    "reference": null,
+    "count": [
+     0,
+     0,
+     1
+    ]
+   },
+   "1": {
+    "who": null,
+    "skeleton": null,
+    "reference": null,
+    "count": [
+     0,
+     0,
+     1
+    ]
+   },
+   "3": {
+    "who": "fb",
+    "skeleton": "fb",
+    "reference": "fb",
+    "count": [
+     2,
+     0,
+     0
+    ]
+   },
+   "0": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     1,
+     0
+    ]
+   }
+  },
+  "map": {
+   "3": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 1,
+    "cost": [
+     49.90000000000001,
+     69.5
+    ]
+   },
+   "0": {
+    "who": null,
+    "why": "nobody gets there",
+    "turn": null,
+    "cost": [
+     null,
+     null
+    ]
+   },
+   "1": {
+    "who": null,
+    "why": "nobody gets there",
+    "turn": null,
+    "cost": [
+     null,
+     null
+    ]
+   },
+   "2": {
+    "who": null,
+    "why": "nobody gets there",
+    "turn": null,
+    "cost": [
+     null,
+     null
+    ]
+   },
+   "5": {
+    "who": null,
+    "why": "nobody gets there",
+    "turn": null,
+    "cost": [
+     null,
+     null
+    ]
+   }
+  }
+ },
+ "8": {
+  "replay": [
+   "success",
+   292,
+   292
+  ],
+  "route": {
+   "5": {
+    "who": null,
+    "skeleton": null,
+    "reference": null,
+    "count": [
+     0,
+     0,
+     1
+    ]
+   },
+   "0": {
+    "who": null,
+    "skeleton": null,
+    "reference": null,
+    "count": [
+     0,
+     0,
+     1
+    ]
+   },
+   "1": {
+    "who": "fb",
+    "skeleton": "fb",
+    "reference": "fb",
+    "count": [
+     1,
+     0,
+     0
+    ]
+   },
+   "2": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     1,
+     0
+    ]
+   }
+  },
+  "map": {
+   "0": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 1,
+    "cost": [
+     52.3,
+     43.099999999999994
+    ]
+   },
+   "5": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 1,
+    "cost": [
+     47.8,
+     38.599999999999994
+    ]
+   },
+   "1": {
+    "who": "fb",
+    "why": "only one gets there",
+    "turn": 2,
+    "cost": [
+     75.4,
+     null
+    ]
+   },
+   "2": {
+    "who": "wg",
+    "why": "only one gets there",
+    "turn": 2,
+    "cost": [
+     null,
+     81.7
+    ]
+   }
+  }
+ },
+ "9": {
+  "replay": [
+   "success",
+   196,
+   196
+  ],
+  "route": {
+   "4": {
+    "who": null,
+    "skeleton": null,
+    "reference": "fb",
+    "count": [
+     1,
+     0,
+     0
+    ]
+   }
+  },
+  "map": {
+   "4": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 1,
+    "cost": [
+     82.60000000000001,
+     74.2
+    ]
+   }
+  }
+ },
+ "11": {
+  "replay": [
+   "success",
+   281,
+   281
+  ],
+  "route": {
+   "3": {
+    "who": "fb",
+    "skeleton": "fb",
+    "reference": "fb",
+    "count": [
+     1,
+     0,
+     0
+    ]
+   },
+   "2": {
+    "who": null,
+    "skeleton": "fb",
+    "reference": null,
+    "count": [
+     0,
+     0,
+     0
+    ]
+   },
+   "5": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     2,
+     0
+    ]
+   }
+  },
+  "map": {
+   "2": {
+    "who": "wg",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     null,
+     20.099999999999998
+    ]
+   },
+   "3": {
+    "who": "wg",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     null,
+     118.10000000000001
+    ]
+   },
+   "5": {
+    "who": "wg",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     null,
+     97.7
+    ]
+   }
+  }
+ },
+ "12": {
+  "replay": [
+   "success",
+   43,
+   43
+  ],
+  "route": {},
+  "map": {}
+ },
+ "15": {
+  "replay": [
+   "success",
+   438,
+   438
+  ],
+  "route": {
+   "5": {
+    "who": null,
+    "skeleton": "fb",
+    "reference": null,
+    "count": [
+     4,
+     4,
+     0
+    ]
+   },
+   "1": {
+    "who": null,
+    "skeleton": "wg",
+    "reference": null,
+    "count": [
+     2,
+     4,
+     0
+    ]
+   },
+   "3": {
+    "who": null,
+    "skeleton": "wg",
+    "reference": null,
+    "count": [
+     6,
+     4,
+     0
+    ]
+   },
+   "4": {
+    "who": "fb",
+    "skeleton": "fb",
+    "reference": "fb",
+    "count": [
+     4,
+     0,
+     0
+    ]
+   },
+   "0": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     1,
+     0
+    ]
+   },
+   "2": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     1,
+     0
+    ]
+   },
+   "51": {
+    "who": "fb",
+    "skeleton": "fb",
+    "reference": "fb",
+    "count": [
+     8,
+     0,
+     0
+    ]
+   }
+  },
+  "map": {
+   "51": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 1,
+    "cost": [
+     23.5,
+     20.5
+    ]
+   },
+   "0": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 2,
+    "cost": [
+     39.9,
+     36.9
+    ]
+   },
+   "2": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 2,
+    "cost": [
+     30.5,
+     27.5
+    ]
+   },
+   "1": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 3,
+    "cost": [
+     28.4,
+     31.4
+    ]
+   },
+   "3": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 3,
+    "cost": [
+     42.4,
+     45.4
+    ]
+   },
+   "4": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 3,
+    "cost": [
+     75.2,
+     78.2
+    ]
+   },
+   "5": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 3,
+    "cost": [
+     124.0,
+     127.0
+    ]
+   }
+  }
+ },
+ "16": {
+  "replay": [
+   "success",
+   413,
+   413
+  ],
+  "route": {
+   "4": {
+    "who": null,
+    "skeleton": "wg",
+    "reference": null,
+    "count": [
+     2,
+     1,
+     0
+    ]
+   },
+   "3": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     1,
+     0
+    ]
+   }
+  },
+  "map": {
+   "3": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 1,
+    "cost": [
+     194.59999999999994,
+     162.19999999999996
+    ]
+   },
+   "4": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 1,
+    "cost": [
+     201.09999999999997,
+     155.99999999999997
+    ]
+   }
+  }
+ },
+ "17": {
+  "replay": [
+   "success",
+   284,
+   284
+  ],
+  "route": {
+   "5": {
+    "who": null,
+    "skeleton": "wg",
+    "reference": "fb",
+    "count": [
+     1,
+     0,
+     0
+    ]
+   },
+   "2": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     1,
+     0
+    ]
+   },
+   "0": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     3,
+     0
+    ]
+   },
+   "3": {
+    "who": "fb",
+    "skeleton": "fb",
+    "reference": "fb",
+    "count": [
+     1,
+     0,
+     0
+    ]
+   },
+   "1": {
+    "who": "fb",
+    "skeleton": "fb",
+    "reference": "fb",
+    "count": [
+     1,
+     0,
+     0
+    ]
+   }
+  },
+  "map": {
+   "0": {
+    "who": "wg",
+    "why": "much nearer",
+    "turn": 1,
+    "cost": [
+     96.4,
+     4.4
+    ]
+   },
+   "1": {
+    "who": "fb",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     49.8,
+     null
+    ]
+   },
+   "2": {
+    "who": "wg",
+    "why": "much nearer",
+    "turn": 1,
+    "cost": [
+     101.9,
+     9.9
+    ]
+   },
+   "3": {
+    "who": "fb",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     67.0,
+     null
+    ]
+   },
+   "5": {
+    "who": "wg",
+    "why": "much nearer",
+    "turn": 1,
+    "cost": [
+     106.10000000000001,
+     14.099999999999998
+    ]
+   }
+  }
+ },
+ "19": {
+  "replay": [
+   "success",
+   311,
+   311
+  ],
+  "route": {
+   "1": {
+    "who": "fb",
+    "skeleton": "fb",
+    "reference": "fb",
+    "count": [
+     4,
+     0,
+     0
+    ]
+   },
+   "5": {
+    "who": null,
+    "skeleton": "fb",
+    "reference": null,
+    "count": [
+     2,
+     6,
+     0
+    ]
+   },
+   "2": {
+    "who": null,
+    "skeleton": null,
+    "reference": null,
+    "count": [
+     0,
+     0,
+     1
+    ]
+   }
+  },
+  "map": {
+   "5": {
+    "who": "fb",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     23.5,
+     null
+    ]
+   },
+   "1": {
+    "who": "wg",
+    "why": "only one gets there",
+    "turn": 2,
+    "cost": [
+     null,
+     102.30000000000001
+    ]
+   },
+   "2": {
+    "who": null,
+    "why": "nobody gets there",
+    "turn": null,
+    "cost": [
+     null,
+     null
+    ]
+   }
+  }
+ },
+ "20": {
+  "replay": [
+   "success",
+   138,
+   138
+  ],
+  "route": {
+   "1": {
+    "who": null,
+    "skeleton": null,
+    "reference": null,
+    "count": [
+     0,
+     0,
+     1
+    ]
+   },
+   "4": {
+    "who": null,
+    "skeleton": "fb",
+    "reference": null,
+    "count": [
+     1,
+     1,
+     0
+    ]
+   },
+   "31": {
+    "who": null,
+    "skeleton": null,
+    "reference": null,
+    "count": [
+     0,
+     0,
+     0
+    ]
+   },
+   "3": {
+    "who": null,
+    "skeleton": null,
+    "reference": null,
+    "count": [
+     0,
+     0,
+     1
+    ]
+   },
+   "0": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     1,
+     0
+    ]
+   },
+   "5": {
+    "who": null,
+    "skeleton": null,
+    "reference": null,
+    "count": [
+     0,
+     0,
+     0
+    ]
+   },
+   "2": {
+    "who": null,
+    "skeleton": null,
+    "reference": null,
+    "count": [
+     0,
+     0,
+     1
+    ]
+   },
+   "21": {
+    "who": null,
+    "skeleton": null,
+    "reference": null,
+    "count": [
+     0,
+     0,
+     0
+    ]
+   }
+  },
+  "map": {
+   "0": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 1,
+    "cost": [
+     29.2,
+     24.2
+    ]
+   },
+   "4": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 1,
+    "cost": [
+     25.2,
+     20.2
+    ]
+   },
+   "31": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 1,
+    "cost": [
+     29.799999999999997,
+     34.8
+    ]
+   },
+   "5": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 2,
+    "cost": [
+     37.1,
+     42.1
+    ]
+   },
+   "21": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 3,
+    "cost": [
+     21.5,
+     26.5
+    ]
+   },
+   "1": {
+    "who": null,
+    "why": "nobody gets there",
+    "turn": null,
+    "cost": [
+     null,
+     null
+    ]
+   },
+   "2": {
+    "who": null,
+    "why": "nobody gets there",
+    "turn": null,
+    "cost": [
+     null,
+     null
+    ]
+   },
+   "3": {
+    "who": null,
+    "why": "nobody gets there",
+    "turn": null,
+    "cost": [
+     null,
+     null
+    ]
+   }
+  }
+ },
+ "21": {
+  "replay": [
+   "success",
+   129,
+   129
+  ],
+  "route": {
+   "1": {
+    "who": "fb",
+    "skeleton": "fb",
+    "reference": "fb",
+    "count": [
+     1,
+     0,
+     0
+    ]
+   },
+   "3": {
+    "who": null,
+    "skeleton": null,
+    "reference": "wg",
+    "count": [
+     0,
+     1,
+     0
+    ]
+   },
+   "4": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     1,
+     0
+    ]
+   }
+  },
+  "map": {
+   "1": {
+    "who": "fb",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     29.8,
+     null
+    ]
+   },
+   "3": {
+    "who": "wg",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     null,
+     32.8
+    ]
+   },
+   "4": {
+    "who": "wg",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     null,
+     21.299999999999997
+    ]
+   }
+  }
+ },
+ "23": {
+  "replay": [
+   "success",
+   414,
+   414
+  ],
+  "route": {
+   "5": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     4,
+     0
+    ]
+   },
+   "2": {
+    "who": "fb",
+    "skeleton": "fb",
+    "reference": "fb",
+    "count": [
+     6,
+     0,
+     0
+    ]
+   },
+   "0": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     1,
+     0
+    ]
+   }
+  },
+  "map": {
+   "2": {
+    "who": "wg",
+    "why": "much nearer",
+    "turn": 1,
+    "cost": [
+     102.7,
+     50.2
+    ]
+   },
+   "5": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 1,
+    "cost": [
+     63.00000000000001,
+     59.300000000000004
+    ]
+   },
+   "0": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 2,
+    "cost": [
+     96.30000000000001,
+     84.5
+    ]
+   }
+  }
+ },
+ "24": {
+  "replay": [
+   "success",
+   247,
+   247
+  ],
+  "route": {
+   "3": {
+    "who": null,
+    "skeleton": "wg",
+    "reference": null,
+    "count": [
+     0,
+     0,
+     1
+    ]
+   }
+  },
+  "map": {
+   "3": {
+    "who": "wg",
+    "why": "the other one needs it held",
+    "turn": 1,
+    "cost": [
+     30.0,
+     28.0
+    ]
+   }
+  }
+ },
+ "26": {
+  "replay": [
+   "success",
+   80,
+   80
+  ],
+  "route": {},
+  "map": {}
+ },
+ "27": {
+  "replay": [
+   "success",
+   237,
+   237
+  ],
+  "route": {
+   "0": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     1,
+     0
+    ]
+   },
+   "3": {
+    "who": null,
+    "skeleton": "fb",
+    "reference": null,
+    "count": [
+     0,
+     0,
+     3
+    ]
+   },
+   "4": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     2,
+     0
+    ]
+   }
+  },
+  "map": {
+   "0": {
+    "who": "wg",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     null,
+     48.7
+    ]
+   },
+   "3": {
+    "who": "fb",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     29.299999999999997,
+     null
+    ]
+   },
+   "4": {
+    "who": "wg",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     null,
+     35.3
+    ]
+   }
+  }
+ },
+ "28": {
+  "replay": [
+   "success",
+   215,
+   215
+  ],
+  "route": {
+   "1": {
+    "who": null,
+    "skeleton": null,
+    "reference": null,
+    "count": [
+     0,
+     0,
+     1
+    ]
+   },
+   "4": {
+    "who": null,
+    "skeleton": null,
+    "reference": "wg",
+    "count": [
+     0,
+     1,
+     0
+    ]
+   },
+   "3": {
+    "who": "fb",
+    "skeleton": "fb",
+    "reference": "fb",
+    "count": [
+     1,
+     0,
+     0
+    ]
+   },
+   "0": {
+    "who": "fb",
+    "skeleton": "fb",
+    "reference": "fb",
+    "count": [
+     1,
+     0,
+     0
+    ]
+   }
+  },
+  "map": {
+   "1": {
+    "who": "wg",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     null,
+     98.99999999999999
+    ]
+   },
+   "3": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 1,
+    "cost": [
+     65.7,
+     58.5
+    ]
+   },
+   "4": {
+    "who": "wg",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     null,
+     68.2
+    ]
+   },
+   "0": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 2,
+    "cost": [
+     97.3,
+     166.2
+    ]
+   }
+  }
+ },
+ "30": {
+  "replay": [
+   "success",
+   207,
+   207
+  ],
+  "route": {
+   "3": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     1,
+     0
+    ]
+   },
+   "0": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     3,
+     1
+    ]
+   },
+   "1": {
+    "who": null,
+    "skeleton": "wg",
+    "reference": null,
+    "count": [
+     0,
+     0,
+     1
+    ]
+   }
+  },
+  "map": {
+   "0": {
+    "who": "wg",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     null,
+     42.3
+    ]
+   },
+   "1": {
+    "who": "wg",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     null,
+     47.9
+    ]
+   },
+   "3": {
+    "who": "wg",
+    "why": "only one gets there",
+    "turn": 2,
+    "cost": [
+     null,
+     78.5
+    ]
+   }
+  }
+ },
+ "31": {
+  "replay": [
+   "success",
+   250,
+   250
+  ],
+  "route": {
+   "0": {
+    "who": null,
+    "skeleton": "wg",
+    "reference": null,
+    "count": [
+     3,
+     3,
+     0
+    ]
+   },
+   "1": {
+    "who": "wg",
+    "skeleton": "wg",
+    "reference": "wg",
+    "count": [
+     0,
+     1,
+     0
+    ]
+   },
+   "3": {
+    "who": "fb",
+    "skeleton": "fb",
+    "reference": "fb",
+    "count": [
+     1,
+     0,
+     0
+    ]
+   }
+  },
+  "map": {
+   "0": {
+    "who": null,
+    "why": "both, neither much nearer",
+    "turn": 1,
+    "cost": [
+     110.00000000000001,
+     108.60000000000002
+    ]
+   },
+   "1": {
+    "who": "wg",
+    "why": "only one gets there",
+    "turn": 1,
+    "cost": [
+     null,
+     46.800000000000004
+    ]
+   },
+   "3": {
+    "who": "fb",
+    "why": "much nearer",
+    "turn": 1,
+    "cost": [
+     42.2,
+     92.9
+    ]
+   }
+  }
+ }
+}
