@@ -87,12 +87,37 @@
 
 - **送达 1 步时五关都是 100%**（一对里至少一局赶得及）。
 - **L17 有两处要留意**：需要多拨的那一局 0%，只能靠另一局报“已开”，沉默就表示“要拨”；若消息延迟 10 步，只剩 33%。其余四关延迟 10 步仍是 100%。
+- 协调会话的决定（2026-12-30，看不到任何训练成绩时）：实际送达就是 1 步，L17 照训，小试的判定标准不变。报告里必须写明：L17 经不起延迟（10 步时只剩 33%），要多拨的那一支只能靠沉默推断。
 - L15 要多拨的那一局 62%，L31 不用拨的那一局 16%：同样有一部分要靠沉默来分辨。
 
 ## 6. 测试
 
 `tests/test_report_trial.py`：每一步的合法性和选组与另写的一份 Python 规则一致；报的状态与真实一致；看不见的、被瞒的不能报；10 步冷却；下一步送达；观测里的读法；两局看起来相同时，能不能报、报什么也相同；开关关掉时与原内核相同；训练侧的各处接法。
 
-改了一条旧测试：`test_diag_nocomm.py` 的“内核只加行”原来与当前文件比，现在只比到 bca582f。因为这次确实改了行（网络尺寸参数化），开关关掉时不变改由上面的逐局比较保证。
+**改了一条旧测试**：`test_diag_nocomm.py::test_switch_only_adds_lines`（“内核只加行”）原来与当前文件比，现在只比到 bca582f。这个改动只留在诊断分支，并入正式代码时要单独再审。
+
+- **哪些行改了**（不是只加）：
+  - 网络载入和前向：`wasmBytes`、`loadGru`、`gruForward` 一类里写死的输入 384、输出 16，改成按网络取（384 / 393，16 / 32）；编译好的模块按输出宽度各存一份。
+  - 冻结标志的读取位置：打开时在 392，关掉时仍是 383。
+  - 合法性函数的返回值多带一项“这次会报哪组”。
+  - 抽取消息时的种类数和观测长度：由常数改为按开关取（6 / 7，384 / 393）。
+- **为什么**：新消息要多 1 个输出、9 个输入，这些尺寸原来是常数，只加行做不到。
+- **关掉时逐位相同由谁保证**：`test_report_trial.py::test_off_and_silent_are_the_kernel_of_before`（L21，与 bca582f 逐局比较全部字段）；五关的完整比较是第 4 节的表。
 
 `retrain/inputs.sha256` 记的是旧内核的指纹，`scripts/diag_retrain*.sh` 因此不能再直接重跑；要重跑请用 bca582f。
+
+## 7. 最短用法
+
+```bash
+export SEMA_CHROMIUM=/opt/pw-browsers/chromium OMP_NUM_THREADS=1
+# 从头训一段（view 蒸馏 18 轮 + 80 万步；隐藏规则、反转组按 report_trial.TRIAL；结果在 DIR/s1/oracle_comm/）
+.venv/bin/python tools/report_train.py --level 21 --family oracle_comm     --seed 1 --out DIR
+.venv/bin/python tools/report_train.py --level 21 --family oracle_comm_gru --seed 1 --out DIR
+```
+
+- **开**：`import report_trial as rt; s5 = rt.install()`，必须在导入 `stage05_train`、`diag_train` 之前。之后 `s5.LevelEnv(...).play(...)` 都带 REPORT，协议用默认值或 `s5.PROTOCOL_STRICT`。评测通信权重也要这样开，否则网络尺寸对不上。
+- **关**：不调用 `install()`。`report_train.py` 对通信家族总是开，对不通信家族总是关。
+- 换组：`rt.use_groups()`；隐藏规则：`rt.rule_of(level)`，配合 `diag_train.with_rule`。
+- 直接调内核：配置里加 `report: true`（需要 `obsVersion: 2`，并且协议是 strict-v3.2 或不通信）；旧权重先过 `rt.pad_blob`。
+
+与上次 L21、L31 通信试验的一个差别：REPORT 打开时，对被瞒的组，靠“看得见门”才合法的 HOLD 也不许说。
