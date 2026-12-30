@@ -1,0 +1,37 @@
+{
+ "which": "new",
+ "family": "no_comm_mlp",
+ "asked": 1280000.0,
+ "batch": 16000,
+ "rounds": 18,
+ "MIX": [
+  [
+   "none",
+   0.5
+  ],
+  [
+   "mech1",
+   0.25
+  ],
+  [
+   "mech2",
+   0.25
+  ]
+ ],
+ "distill": {
+  "mech1_draws": 12,
+  "mech2_draws": 18
+ },
+ "rl": {
+  "mech1_draws": 102,
+  "mech1_games": 102,
+  "mech1_steps": 32661,
+  "mech2_draws": 116,
+  "mech2_games": 130,
+  "mech2_steps": 39159,
+  "none_games": 149,
+  "none_steps": 39282,
+  "start_later_games": 486,
+  "start_later_steps": 31524
+ }
+}

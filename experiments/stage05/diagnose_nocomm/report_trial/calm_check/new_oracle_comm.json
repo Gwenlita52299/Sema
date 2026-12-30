@@ -1,0 +1,37 @@
+{
+ "which": "new",
+ "family": "oracle_comm",
+ "asked": 1280000.0,
+ "batch": 16000,
+ "rounds": 18,
+ "MIX": [
+  [
+   "none",
+   0.5
+  ],
+  [
+   "mech1",
+   0.25
+  ],
+  [
+   "mech2",
+   0.25
+  ]
+ ],
+ "distill": {
+  "mech1_draws": 121,
+  "mech2_draws": 115
+ },
+ "rl": {
+  "mech1_draws": 448,
+  "mech1_games": 64,
+  "mech1_steps": 20508,
+  "mech2_draws": 458,
+  "mech2_games": 84,
+  "mech2_steps": 22377,
+  "none_games": 45,
+  "none_steps": 12317,
+  "start_later_games": 121,
+  "start_later_steps": 7780
+ }
+}
