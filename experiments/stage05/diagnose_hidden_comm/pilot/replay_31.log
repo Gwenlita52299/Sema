@@ -1,0 +1,4 @@
+31 no_comm_mlp 1 True
+31 no_comm_mlp 2 True
+31 no_comm_gru 1 True
+31 no_comm_gru 2 True

@@ -77,9 +77,9 @@ async def rules(level: int) -> dict:
     return out
 
 
-async def replay() -> dict:
+async def replay(levels=(15, 21, 31)) -> dict:
     out = {}
-    for lv in (15, 21, 31):
+    for lv in levels:
         async with s5.LevelEnv(lv, points=1) as env:
             for fam in sc.NOCOMM:
                 for s in (1, 2):
@@ -97,7 +97,8 @@ async def main() -> None:
             print(json.dumps(r))
     else:
         sc.dt.install(sc.RULES)                               # the rule of the retraining, with the new kernel
-        res = await replay()
+        res = await replay([int(x) for x in sys.argv[2:]] or (15, 21, 31))
+        f = f.with_stem("_".join([f.stem, *sys.argv[2:]]))
     f.write_text(json.dumps(res, indent=1))
 
 

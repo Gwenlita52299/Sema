@@ -103,7 +103,6 @@ def with_speech(eps: list[dict], said: dict, other: bool, H: int, pairs: int = P
 
 async def play_one(env, level: int, family: str, seed: int, stem: Path, pairs: int = PAIRS) -> list[dict]:
     comm, lines = family in COMM, []
-    budget, t_nom = tr.sb._load_frozen_budget(level, tr.T)
     pol = tt.TeacherPolicy.from_checkpoint(stem.with_suffix(".pt"), device="cpu")
     players = {"chosen": (pol.actor, float(pol.metadata["temperature"])), "last": tr.end_weights(family, stem, level)}
     real_play, real_page = env.play, env.pool.run_page
@@ -127,7 +126,7 @@ async def play_one(env, level: int, family: str, seed: int, stem: Path, pairs: i
             env.play, env.pool.run_page = play, page
             try:
                 res = (await s5.evaluate(env, players[which][0], comm, {m: pairs if m == "none" else 2 * pairs}, SEED0, players[which][1], cut=cond == "muted",
-                                         active_budget=budget, t_nom=t_nom, protocol=s5.PROTOCOL_STRICT if comm else None))[m]
+                                         protocol=s5.PROTOCOL_STRICT if comm else None))[m]
             finally:
                 env.play, env.pool.run_page = real_play, real_page
             if (which, cond) == ("chosen", "normal"):

@@ -1,0 +1,6 @@
+{
+ "L21 no_comm_mlp s1": true,
+ "L21 no_comm_mlp s2": true,
+ "L21 no_comm_gru s1": true,
+ "L21 no_comm_gru s2": true
+}

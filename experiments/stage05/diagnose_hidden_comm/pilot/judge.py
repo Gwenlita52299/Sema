@@ -1,4 +1,4 @@
-"""Answers of PLAN.md (the pilot on five levels) from games.jsonl.gz. Written before any training of the pilot.
+"""Answers of PLAN.md (the pilot on five levels) from games_comm.jsonl.gz and games_nocomm.jsonl.gz. Written before any training of the pilot.
 
 One line per game: level, family, train_seed, weights (chosen / last), cond, mech (mech2 / none), seed, theta, win.
 """
@@ -29,9 +29,9 @@ def verdict(cells: dict, bet: float = BET) -> dict:
     return {"text": text, "q": q, "mean": mean, "levels": good, "speech": speech, "d": d}
 
 
-def load(path: Path) -> dict:
+def load(*paths: Path) -> dict:
     G = defaultdict(list)
-    for r in map(json.loads, gzip.open(path, "rt")):
+    for r in (json.loads(x) for p in paths for x in gzip.open(p, "rt")):
         G[r["level"], r["train_seed"], r["family"], r["weights"], r["cond"], r["mech"]].append((r["theta"], r["win"]))
     return G
 
@@ -55,10 +55,10 @@ def cell(G, lv, s, w="chosen", calm: float = 0) -> dict | None:
     return out
 
 
-def main(path: Path, levels=LEVELS) -> None:
-    G = load(path)
+def main(*paths: Path, levels=LEVELS) -> None:
+    G = load(*paths)
     C = {(lv, s): cell(G, lv, s) for lv in levels for s in SEEDS}
-    print("# 五关小试：结果表\n\n由 `judge.py` 从 `games.jsonl.gz` 生成。单位为百分点。\n\n## 判定\n\n| 差的算法 | 判定 | 1 平均差 ≥25 | 2 两种子都 ≥10 的关 ≥4 | 3 不通信都 ≤70 | 4 换话 ≥10 | 去掉 L15 的平均差 |\n|" + "---|" * 7)
+    print("# 五关小试：结果表\n\n由 `judge.py` 从 `games_comm.jsonl.gz`、`games_nocomm.jsonl.gz` 生成。单位为百分点。\n\n## 判定\n\n| 差的算法 | 判定 | 1 平均差 ≥25 | 2 两种子都 ≥10 的关 ≥4 | 3 不通信都 ≤70 | 4 换话 ≥10 | 去掉 L15 的平均差 |\n|" + "---|" * 7)
     y = lambda b: "是" if b else "否"  # noqa: E731
     for bet, name in ((BET, "**减 max(不通信较强者, 50)：以此为准**"), (0, "减不通信较强者：只作说明")):
         v = verdict(C, bet)
@@ -94,4 +94,4 @@ def main(path: Path, levels=LEVELS) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "games.jsonl.gz")
+    main(*(map(Path, sys.argv[1:]) if len(sys.argv) > 1 else (HERE / "games_comm.jsonl.gz", HERE / "games_nocomm.jsonl.gz")))
