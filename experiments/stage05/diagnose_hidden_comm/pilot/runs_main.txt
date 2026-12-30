@@ -28,3 +28,5 @@
 14:46:09 start 31:oracle_comm:2
 14:47:40 end 17:oracle_comm:1 exit 0
 14:47:40 start 21:oracle_comm:1
+14:50:54 end 17:oracle_comm:2 exit 0
+14:50:54 start 21:oracle_comm:2
