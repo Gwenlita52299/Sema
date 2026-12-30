@@ -11,14 +11,14 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-LEVELS, SEEDS = (15, 17, 21, 27, 31), (1, 2)
+LEVELS, SEEDS, BET = (15, 17, 21, 27, 31), (1, 2), 50      # BET: always playing for one branch, see PLAN.md, section 3
 COMM, NOCOMM = ("oracle_comm", "oracle_comm_gru"), ("no_comm_mlp", "no_comm_gru")
 NAME = {"oracle_comm": "MLP", "oracle_comm_gru": "GRU", "no_comm_mlp": "MLP", "no_comm_gru": "GRU"}
 CONDS = {"muted": "静音", "shuffled": "打乱内容", "no_report": "丢掉 REPORT", "only_report": "只留 REPORT", "flipped": "REPORT 开关对调",
          "speech_same": "同一分支的话", "speech_other": "另一分支的话"}
 
 
-def verdict(cells: dict, bet: float) -> dict:
+def verdict(cells: dict, bet: float = BET) -> dict:
     """cells: (level, seed) -> comm, nocomm, same, other in percent. bet: what always playing for one branch is worth (0: not counted)."""
     assert set(cells) == {(lv, s) for lv in LEVELS for s in SEEDS}
     d = {k: c["comm"] - max(c["nocomm"], bet) for k, c in cells.items()}
@@ -60,7 +60,7 @@ def main(path: Path, levels=LEVELS) -> None:
     C = {(lv, s): cell(G, lv, s) for lv in levels for s in SEEDS}
     print("# 五关小试：结果表\n\n由 `judge.py` 从 `games.jsonl.gz` 生成。单位为百分点。\n\n## 判定\n\n| 差的算法 | 判定 | 1 平均差 ≥25 | 2 两种子都 ≥10 的关 ≥4 | 3 不通信都 ≤70 | 4 换话 ≥10 | 去掉 L15 的平均差 |\n|" + "---|" * 7)
     y = lambda b: "是" if b else "否"  # noqa: E731
-    for bet, name in ((0, "减不通信较强者"), (50, "减 max(不通信较强者, 50)")):
+    for bet, name in ((BET, "**减 max(不通信较强者, 50)：以此为准**"), (0, "减不通信较强者：只作说明")):
         v = verdict(C, bet)
         rest = np.mean([x for (lv, _), x in v["d"].items() if lv != 15])
         print(f"| {name} | **{v['text']}** | {y(v['q'][1])}（{v['mean']:+.1f}） | {y(v['q'][2])}（{v['levels']} 关） | {y(v['q'][3])}（最高 {max(c['nocomm'] for c in C.values()):.1f}） | "
@@ -74,9 +74,9 @@ def main(path: Path, levels=LEVELS) -> None:
     print("\n## 只算无干扰 ≥90% 的教师\n")
     Q = {k: cell(G, *k, calm=90) for k in C}
     left = [lv for lv in levels if all(Q[lv, s] for s in SEEDS)]
-    for bet in (0, 50):
+    for bet in (BET, 0):
         d = [Q[lv, s]["comm"] - max(Q[lv, s]["nocomm"], bet) for lv in left for s in SEEDS]
-        print(f"- {'基准至少 50' if bet else '原算法'}：两个种子都还在的有 {len(left)} 关（{'、'.join(f'L{x}' for x in left) or '无'}），平均差 {f'{np.mean(d):+.1f}' if d else '—'}。")
+        print(f"- {'基准至少 50（以此为准）' if bet else '原算法'}：两个种子都还在的有 {len(left)} 关（{'、'.join(f'L{x}' for x in left) or '无'}），平均差 {f'{np.mean(d):+.1f}' if d else '—'}。")
     print("- 不合格而出局的格：" + ("；".join(f"L{lv} 种子 {s}" for (lv, s), q in Q.items() if not q) or "无") + "。")
     print("\n## 说话：每个通信家族，选中权重（合计，括号内 A / B）\n")
     have = [c for c in CONDS if any(k[4] == c for k in G)]

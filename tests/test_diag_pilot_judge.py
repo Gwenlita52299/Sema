@@ -33,12 +33,12 @@ def cells(change=None, **kw):
     ({}, {"comm": 70}, "分不出"),
     ({}, {"comm": 59}, "不通过")])
 def test_verdict(change, kw, text):
-    assert j.verdict(cells(change, **kw), 0)["text"] == text
+    assert j.verdict(cells(change, **kw))["text"] == text
 
 
 def test_a_level_nobody_plays_without_a_channel_is_no_gain():
     c = cells({(15, 1): {"comm": 50, "nocomm": 0}, (15, 2): {"comm": 50, "nocomm": 0}, (17, 1): {"comm": 50}})
-    assert j.verdict(c, 0)["levels"] == 4 and j.verdict(c, 50)["levels"] == 3
+    assert j.verdict(c, 0)["levels"] == 4 and j.verdict(c)["levels"] == 3
 
 
 def test_report_runs(tmp_path):
