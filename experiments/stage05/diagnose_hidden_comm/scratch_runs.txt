@@ -6,3 +6,5 @@
 03:40:43 end (21, 'oracle_comm_gru', 1) exit 0
 03:41:03 end (21, 'oracle_comm_gru', 2) exit 0
 03:44:13 end (31, 'oracle_comm_gru', 1) exit 0
+03:44:43 end (31, 'oracle_comm_gru', 2) exit 0
+03:44:43 ended, failed: []
