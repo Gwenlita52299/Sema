@@ -16,3 +16,8 @@
 01:41:26 end ('C', 31, 1) exit 0
 01:41:46 end ('C', 31, 2) exit 0
 01:41:46 all ended, failed: []
+01:42:13 8 runs to do
+01:42:13 start ('N', 5, 1)
+01:42:13 start ('C', 5, 1)
+01:42:13 start ('N', 5, 2)
+01:42:13 start ('C', 5, 2)
