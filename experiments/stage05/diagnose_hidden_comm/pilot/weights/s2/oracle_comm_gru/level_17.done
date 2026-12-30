@@ -1,0 +1,1 @@
+{"level": 17, "family": "oracle_comm_gru", "best": 1.9375, "steps": 802032, "win": {"none": 0.94, "mech2": 1.0}, "direct": true, "active_budget": 234, "t_nom": 209.0, "t_nom_view": 209.0}
