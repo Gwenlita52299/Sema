@@ -32,3 +32,5 @@
 02:19:28 end ('N', 9, 1) exit 0
 02:21:48 end ('C', 9, 1) exit 0
 02:22:18 end ('N', 9, 2) exit 0
+02:23:43 end ('C', 9, 2) exit 0
+02:23:43 all ended, failed: []
