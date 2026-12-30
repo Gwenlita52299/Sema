@@ -3,7 +3,8 @@
   .venv/bin/python tools/diag_retrain_eval.py [--units mech1:5 ...] [--out DIR] [--only-formal]
 
 Played by every retrained family (two training seeds), by `view`, and for comparison by the formal weights (training seed 0) with and
-without the rule. No family with a channel is loaded. Stored per game: branch, outcome, steps, and how a game won was won:
+without the rule; and all of them without any interference on the same seeds (128 games, the rule does nothing there). No family with a
+channel is loaded. Stored per game: branch, outcome, steps, and how a game won was won:
   wait    mech1, tau 0: the character that is not held back stays within 96 px for >= 60 steps before anything it can see changes
   body    what tells the blind character the branch first is where it is itself, not a device; within 96 px of something hidden from it.
           pushing = it pressed a key in at least 5 of the 10 steps before
@@ -101,7 +102,12 @@ async def unit(name: str, rules: dict, out: Path, formal_only: bool, pairs: int)
         V = await games(env, weights(dn.TEACHERS / s5.VIEW / f"level_{lv:02d}.pt"), [s5.lift(c) for c in sets], None)
         branch = [c.phase_theta if mech == "mech2" else tau(c) for c in sets]
         d = {"level": lv, "mech": mech, "seed0": SEED0, "pairs": pairs, "budget": budget, "horizon": env.H,
-             "players": {"view": [[b, e["outcome"], e["steps"], won(e, c)] for b, e, c in zip(branch, V, sets)]}, "how": {}}
+             "players": {"view": [[b, e["outcome"], e["steps"], won(e, c)] for b, e, c in zip(branch, V, sets)]}, "how": {}, "none": {}}
+        calm = [c for _, c in s5.eval_set(lv, "none", pairs, SEED0)]
+
+        async def undisturbed(who, w):
+            d["none"][who] = [[e["outcome"], e["steps"]] for e in await games(env, w, calm, None)]
+        await undisturbed("view", weights(dn.TEACHERS / s5.VIEW / f"level_{lv:02d}.pt"))
         todo = {}
         for fam in dt.FAMILIES:
             p = dn.TEACHERS / fam / f"level_{lv:02d}.pt"
@@ -111,6 +117,8 @@ async def unit(name: str, rules: dict, out: Path, formal_only: bool, pairs: int)
                     todo[f"{fam} s{s} rule"] = (D / f"weights/s{s}/{fam}/level_{lv:02d}.pt", rule)
         for who, (p, ru) in todo.items():
             E = await games(env, weights(p), sets, ru)
+            if ru:
+                await undisturbed(who, weights(p))
             d["players"][who] = [[b, e["outcome"], e["steps"], won(e, c)] for b, e, c in zip(branch, E, sets)]
             if ru:
                 d["how"][who] = [how(env, mech, e, E[k ^ 1], c, rule, V[k]["steps"] if won(V[k], c) else None) if won(e, c) else None
