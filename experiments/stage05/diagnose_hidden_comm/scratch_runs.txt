@@ -1,0 +1,6 @@
+03:08:33 4 runs to do
+03:08:33 start (21, 'oracle_comm_gru', 1)
+03:08:33 start (21, 'oracle_comm_gru', 2)
+03:08:33 start (31, 'oracle_comm_gru', 1)
+03:08:33 start (31, 'oracle_comm_gru', 2)
+03:40:43 end (21, 'oracle_comm_gru', 1) exit 0
