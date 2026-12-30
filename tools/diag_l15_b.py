@@ -1,4 +1,4 @@
-"""Branch B of level 15 (experiments/stage05/diagnose_nocomm/l15_b/PLAN.md). Replays only.   diag_l15_b.py play | tables"""
+"""Branch B of level 15 (experiments/stage05/diagnose_nocomm/l15_b/PLAN.md). Replays only.   diag_l15_b.py play LEVEL SEED [more] | tables"""
 from __future__ import annotations
 
 import asyncio
@@ -17,6 +17,9 @@ sys.path[:0] = [str(ROOT / "tools"), str(E15 / "diagnose_hidden_comm/pilot")]
 CONDS = {"A": ("A", 1, 1, None, 0), "B": ("B", 1, 1, None, 0), "A_truth": ("A", 1, 1, 1, 0), "B_truth": ("B", 1, 1, 1, 0),
          "A_lie": ("A", 1, 1, 0, 0), "B_lie": ("B", 1, 1, 0, 0), "B_fog": ("B", 1, 0, None, 0),
          "none": ("A", 0, 0, None, 0), "none_fog": ("A", 1, 0, None, 0), "none_hide": ("A", 0, 1, None, 0), "none_far": ("A", 1, 0, None, 1e5)}
+# the supplement of the plan: speech of the game of the next seed, of branch say (None: their own); way: the blind one starts out knowing the group is open
+MORE = {"none_fog": {}, "B_fog": {}, "A_sayA": {"say": "A"}, "A_sayB": {"say": "B"}, "B_sayA": {"say": "A"}, "B_sayB": {"say": "B"}, "B_way": {"way": 1}}
+CONDS.update({k: (k[0], 1, 1, None, 0) for k in MORE if k not in CONDS})
 OLD = "    return out;\n  }\n\n  function strictV3Receive(q, step) {\n"
 TELL = """    if (t.tell && step >= 2 && step % 10 === 2) {
       for (i = 0; i < q.lvB.devices.length; i++) {
@@ -38,12 +41,12 @@ def patch(js: str) -> str:
     return js
 
 
-async def level(lv: int, pol: dict, conds) -> dict:
+async def level(lv: int, pol: dict, conds, extra: bool = False) -> dict:
     import diag_l15 as d1
     import play as pp
     s5, dt, rt = pp.s5, pp.dt, pp.rt
     d1.SEED0 = SEED0
-    g, out = rt.TRIAL[lv], {}
+    g, out, said, trial = rt.TRIAL[lv], {}, {}, True
     async with s5.LevelEnv(lv, points=1) as env:
         C = d1.confs(s5, lv, N)
         show = dt.show_of(env.devices, rt.rule_of(lv)["mech2"])
@@ -58,14 +61,27 @@ async def level(lv: int, pol: dict, conds) -> dict:
         for name, (w, greedy) in pol.items():
             for cond in conds:
                 th, fog, hide, tell, far = CONDS[cond]
+                more = MORE[cond] if extra else None
                 eps = []
                 for c in C[th]:
                     js = (c if fog else s5.lift(c)).to_js_config()
-                    if hide:
-                        js["diag"] = {"show": show, "poses": {}}
+                    if hide or more is not None:           # an empty one keeps the rule of play.install() away as well
+                        js["diag"] = {"show": show if hide else [{}, {}], "poses": {}}
                     if far:
                         js["fog_radius_px"] = far
                     eps.append({"seed": c.seed, "conflict": js, "jitter": s5._jitter_for(lv, c.seed), **({} if tell is None else {"tell": [g, 1 - blind, tell]})})
+                    if more and more.get("way"):
+                        eps[-1]["known"] = {"memory": [{"on": {}, "recv": {str(g): 1} if r == blind else {}, "turns": {}, "was": {}} for r in (0, 1)]}
+                if more and more.get("say"):
+                    pp.SEED0, key = SEED0, lambda x: (x["seed"], pp.tr.branch(x["conflict"]))
+                    if (name, "said") not in said:
+                        said[name, "said"] = {}
+                        for t2 in "AB":
+                            own = [{"seed": c.seed, "conflict": dict(c.to_js_config(), diag={"show": show, "poses": {}}), "jitter": s5._jitter_for(lv, c.seed)} for c in C[t2]]
+                            trial = True
+                            for x, e in zip(own, await d1.play(env, w, own, comm=True, protocol=s5.PROTOCOL_STRICT, greedy=greedy)):
+                                said[name, "said"][key(x)] = (e["commActions"], e["messages"])
+                    eps = pp.with_speech(eps, said[name, "said"], more["say"] != th, env.H, N)
                 trial = True
                 E = await d1.play(env, w, eps, comm=True, protocol=s5.PROTOCOL_STRICT, greedy=greedy)
                 if cond == "B":                            # the patched kernel without any change of what is heard is the kernel
@@ -108,17 +124,18 @@ async def main() -> None:
         t = float(q.metadata["temperature"])
         return s5.at_temperature(q.actor, t), not t
     f = "oracle_comm_gru"
-    a = level(15, {f"{f}_s{s}": pol(E15 / f"diagnose_nocomm/l15_long/weights/s{s}/{f}/level_15.pt") for s in (1, 2)}, CONDS)
-    b = level(17, {f"{f}_s1": pol(E15 / f"diagnose_hidden_comm/pilot/weights/s1/{f}/level_17.pt")}, ("A", "B", "A_truth", "B_truth", "A_lie", "B_lie"))
-    for r in await asyncio.gather(a, b):
-        (O / f"games_{r['level']}.json").write_text(json.dumps(r, separators=(",", ":")))
+    lv, s, extra = int(sys.argv[2]), int(sys.argv[3]), len(sys.argv) > 4
+    base = E15 / ("diagnose_nocomm/l15_long/weights" if lv == 15 else "diagnose_hidden_comm/pilot/weights")
+    r = await level(lv, {f"{f}_s{s}": pol(base / f"s{s}/{f}/level_{lv}.pt")}, MORE if extra else [c for c in CONDS if c not in MORE] if lv == 15 else ("A", "B", "A_truth", "B_truth", "A_lie", "B_lie"), extra)
+    (O / f"games_{lv}_s{s}{'_more' if extra else ''}.json").write_text(json.dumps(r, separators=(",", ":")))
 
 
 def tables() -> None:
     pct = lambda x: f"{100 * np.mean(x):.0f}" if len(x) else "—"  # noqa: E731
     med = lambda x: f"{np.median(x):.0f}" if len(x) else "—"  # noqa: E731
     for lv in (15, 17):
-        d = json.loads((O / f"games_{lv}.json").read_text())
+        D = [json.loads(p.read_text()) for p in sorted(O.glob(f"games_{lv}_s*.json"))]
+        d = dict(D[0], games={k: v for x in D for k, v in x["games"].items()})
         b, who = d["blind"], ("Fireboy", "Watergirl")
         print(f"\n## L{lv}（被瞒的是 {who[b]}，每格 {N} 局）\n\n| 权重 | 条件 | 胜率 | 反转组变过 | 第一次变：步 | 是 {who[b]} | 变了几次 | 结束时开着 | 同伴看得见门：局 | 第几步 | 报过：局 | 第几步 | 第一次变之前听到真话 | 从没变过：局 | 其中胜 | 停在路线 F / W |\n|" + "---|" * 16)
         for k, R in d["games"].items():
