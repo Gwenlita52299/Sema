@@ -57,7 +57,7 @@ def stuck(rows: list[dict], group: int) -> dict:
     gap = lambda k: 100 * (freq["A"][k] / len(by["A"]) - freq["B"][k] / len(by["B"]))  # noqa: E731
     top = max(sorted(kinds), key=lambda k: abs(gap(k)), default=None)
     heard = [r for r in rows if r["heard"]]
-    moved = [len(r["ops"][1]) != len(r["ops"][2]) or (r["ops"][1] and abs(r["ops"][1][0] - r["ops"][2][0]) > 10) for r in heard]
+    moved = [len(r["ops"][1]) != len(r["ops"][2]) or (len(r["ops"][1]) > 0 and abs(r["ops"][1][0] - r["ops"][2][0]) > 10) for r in heard]
     out = {"said": said, "when": {t: float(np.median(v)) if v else None for t, v in when.items()}, "top": None if top is None else (top, gap(top)),
            "heard": 100 * len(heard) / len(rows), "moved": 100 * float(np.mean(moved)) if heard else None,
            "win": {(t, c): 100 * float(np.mean([r["win"][i] for r in v])) for t, v in by.items() for i, c in enumerate(("free", "silent", "told"))}}

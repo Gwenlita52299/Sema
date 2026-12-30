@@ -68,3 +68,8 @@ def test_probe_and_conditions(monkeypatch):
     assert all(r["heard"] == (r["can"] is not None) for r in rows)
     judge.stuck(rows, 3)
     assert {(x["weights"], x["cond"]) for x in lines if x["mech"] == "mech2"} == {("chosen", c) for c in scratch.CONDS} | {("last", "normal")}
+
+
+def test_listener_that_never_operates_is_unmoved():
+    rows = [{"theta": t, "win": [True] * 3, "ops": [[], [], []], "before": 50, "heard": True, "said": []} for t in "AB" * 4]
+    assert judge.stuck(rows, 3)["moved"] == 0
