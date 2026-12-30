@@ -96,3 +96,19 @@
 改了一条旧测试：`test_diag_nocomm.py` 的“内核只加行”原来与当前文件比，现在只比到 bca582f。因为这次确实改了行（网络尺寸参数化），开关关掉时不变改由上面的逐局比较保证。
 
 `retrain/inputs.sha256` 记的是旧内核的指纹，`scripts/diag_retrain*.sh` 因此不能再直接重跑；要重跑请用 bca582f。
+
+## 7. 最短用法
+
+```bash
+export SEMA_CHROMIUM=/opt/pw-browsers/chromium OMP_NUM_THREADS=1
+# 从头训一段（view 蒸馏 18 轮 + 80 万步；隐藏规则、反转组按 report_trial.TRIAL；结果在 DIR/s1/oracle_comm/）
+.venv/bin/python tools/report_train.py --level 21 --family oracle_comm     --seed 1 --out DIR
+.venv/bin/python tools/report_train.py --level 21 --family oracle_comm_gru --seed 1 --out DIR
+```
+
+- **开**：`import report_trial as rt; s5 = rt.install()`，必须在导入 `stage05_train`、`diag_train` 之前。之后 `s5.LevelEnv(...).play(...)` 都带 REPORT，协议用默认值或 `s5.PROTOCOL_STRICT`。评测通信权重也要这样开，否则网络尺寸对不上。
+- **关**：不调用 `install()`。`report_train.py` 对通信家族总是开，对不通信家族总是关。
+- 换组：`rt.use_groups()`；隐藏规则：`rt.rule_of(level)`，配合 `diag_train.with_rule`。
+- 直接调内核：配置里加 `report: true`（需要 `obsVersion: 2`，并且协议是 strict-v3.2 或不通信）；旧权重先过 `rt.pad_blob`。
+
+与上次 L21、L31 通信试验的一个差别：REPORT 打开时，对被瞒的组，靠“看得见门”才合法的 HOLD 也不许说。
