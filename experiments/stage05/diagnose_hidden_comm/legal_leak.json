@@ -1,0 +1,62 @@
+{
+ "L9 mech2 pinned": {
+  "steps": 13600,
+  "differ": 0,
+  "games": 0,
+  "of": 64
+ },
+ "L5 mech1 pinned": {
+  "steps": 11286,
+  "differ": 729,
+  "games": 14,
+  "of": 64
+ },
+ "L31 mech1 pinned": {
+  "steps": 7356,
+  "differ": 32,
+  "games": 3,
+  "of": 64
+ },
+ "L9 mech2 patched": {
+  "steps": 13600,
+  "differ": 0,
+  "games": 0,
+  "of": 64
+ },
+ "L16 mech2 pinned": {
+  "steps": 1138,
+  "differ": 0,
+  "games": 0,
+  "of": 64
+ },
+ "L5 mech1 patched": {
+  "steps": 11286,
+  "differ": 0,
+  "games": 0,
+  "of": 64
+ },
+ "L31 mech1 patched": {
+  "steps": 7356,
+  "differ": 0,
+  "games": 0,
+  "of": 64
+ },
+ "L16 mech2 patched": {
+  "steps": 1138,
+  "differ": 0,
+  "games": 0,
+  "of": 64
+ },
+ "L31 mech2 pinned": {
+  "steps": 7010,
+  "differ": 0,
+  "games": 0,
+  "of": 64
+ },
+ "L31 mech2 patched": {
+  "steps": 7010,
+  "differ": 0,
+  "games": 0,
+  "of": 64
+ }
+}

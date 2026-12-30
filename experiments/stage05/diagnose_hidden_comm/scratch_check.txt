@@ -1,0 +1,11 @@
+short training of no_comm_mlp: same weights as diag_train.py: True
+short training of no_comm_gru: same weights as diag_train.py: True
+L9 no_comm_mlp seed 1: 256 games as recorded downstream: True
+L9 no_comm_mlp seed 2: 256 games as recorded downstream: True
+L9 no_comm_gru seed 1: 256 games as recorded downstream: True
+L9 no_comm_gru seed 2: 256 games as recorded downstream: True
+L31 no_comm_mlp seed 1: 256 games as recorded downstream: True
+L31 no_comm_mlp seed 2: 256 games as recorded downstream: True
+L31 no_comm_gru seed 1: 256 games as recorded downstream: True
+L31 no_comm_gru seed 2: 256 games as recorded downstream: True
+PASSED
