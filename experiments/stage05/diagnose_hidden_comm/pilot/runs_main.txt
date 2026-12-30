@@ -12,3 +12,5 @@
 13:28:46 start 21:oracle_comm_gru:2
 13:45:25 end 31:oracle_comm_gru:1 exit 0
 13:45:25 start 27:oracle_comm_gru:1
+13:47:30 end 31:oracle_comm_gru:2 exit 0
+13:47:30 start 27:oracle_comm_gru:2
