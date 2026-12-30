@@ -1,0 +1,197 @@
+[
+ {
+  "level": 15,
+  "mech2": {
+   "reports": 1420,
+   "wrong": 0,
+   "unseen": 0,
+   "hidden": 0,
+   "frozen": 0,
+   "moved": 0,
+   "off": 0,
+   "legal_differs": 0,
+   "said_differs": 0,
+   "compared": 81
+  },
+  "mech1": {
+   "reports": 543,
+   "wrong": 0,
+   "unseen": 0,
+   "hidden": 0,
+   "frozen": 0,
+   "moved": 0,
+   "off": 0,
+   "legal_differs": 0,
+   "said_differs": 0,
+   "compared": 118
+  },
+  "none": {
+   "reports": 744,
+   "wrong": 0,
+   "unseen": 0,
+   "hidden": 0,
+   "frozen": 0,
+   "moved": 0,
+   "off": 0,
+   "legal_differs": 0,
+   "said_differs": 0,
+   "compared": 0
+  }
+ },
+ {
+  "level": 17,
+  "mech2": {
+   "reports": 584,
+   "wrong": 0,
+   "unseen": 0,
+   "hidden": 0,
+   "frozen": 0,
+   "moved": 0,
+   "off": 0,
+   "legal_differs": 0,
+   "said_differs": 0,
+   "compared": 828
+  },
+  "mech1": {
+   "reports": 90,
+   "wrong": 0,
+   "unseen": 0,
+   "hidden": 0,
+   "frozen": 0,
+   "moved": 0,
+   "off": 0,
+   "legal_differs": 0,
+   "said_differs": 0,
+   "compared": 120
+  },
+  "none": {
+   "reports": 303,
+   "wrong": 0,
+   "unseen": 0,
+   "hidden": 0,
+   "frozen": 0,
+   "moved": 0,
+   "off": 0,
+   "legal_differs": 0,
+   "said_differs": 0,
+   "compared": 0
+  }
+ },
+ {
+  "level": 21,
+  "mech2": {
+   "reports": 181,
+   "wrong": 0,
+   "unseen": 0,
+   "hidden": 0,
+   "frozen": 0,
+   "moved": 0,
+   "off": 0,
+   "legal_differs": 0,
+   "said_differs": 0,
+   "compared": 90
+  },
+  "mech1": {
+   "reports": 0,
+   "wrong": 0,
+   "unseen": 0,
+   "hidden": 0,
+   "frozen": 0,
+   "moved": 0,
+   "off": 0,
+   "legal_differs": 0,
+   "said_differs": 0,
+   "compared": 904
+  },
+  "none": {
+   "reports": 121,
+   "wrong": 0,
+   "unseen": 0,
+   "hidden": 0,
+   "frozen": 0,
+   "moved": 0,
+   "off": 0,
+   "legal_differs": 0,
+   "said_differs": 0,
+   "compared": 0
+  }
+ },
+ {
+  "level": 27,
+  "mech2": {
+   "reports": 169,
+   "wrong": 0,
+   "unseen": 0,
+   "hidden": 0,
+   "frozen": 0,
+   "moved": 0,
+   "off": 0,
+   "legal_differs": 0,
+   "said_differs": 0,
+   "compared": 15
+  },
+  "mech1": {
+   "reports": 37,
+   "wrong": 0,
+   "unseen": 0,
+   "hidden": 0,
+   "frozen": 0,
+   "moved": 0,
+   "off": 0,
+   "legal_differs": 0,
+   "said_differs": 0,
+   "compared": 761
+  },
+  "none": {
+   "reports": 106,
+   "wrong": 0,
+   "unseen": 0,
+   "hidden": 0,
+   "frozen": 0,
+   "moved": 0,
+   "off": 0,
+   "legal_differs": 0,
+   "said_differs": 0,
+   "compared": 0
+  }
+ },
+ {
+  "level": 31,
+  "mech2": {
+   "reports": 88,
+   "wrong": 0,
+   "unseen": 0,
+   "hidden": 0,
+   "frozen": 0,
+   "moved": 0,
+   "off": 0,
+   "legal_differs": 0,
+   "said_differs": 0,
+   "compared": 339
+  },
+  "mech1": {
+   "reports": 46,
+   "wrong": 0,
+   "unseen": 0,
+   "hidden": 0,
+   "frozen": 0,
+   "moved": 0,
+   "off": 0,
+   "legal_differs": 0,
+   "said_differs": 0,
+   "compared": 762
+  },
+  "none": {
+   "reports": 54,
+   "wrong": 0,
+   "unseen": 0,
+   "hidden": 0,
+   "frozen": 0,
+   "moved": 0,
+   "off": 0,
+   "legal_differs": 0,
+   "said_differs": 0,
+   "compared": 0
+  }
+ }
+]

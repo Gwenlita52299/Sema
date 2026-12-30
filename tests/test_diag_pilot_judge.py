@@ -4,6 +4,8 @@ import gzip
 import importlib.util
 import io
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -56,3 +58,9 @@ def test_report_runs(tmp_path):
     with contextlib.redirect_stdout(out):
         j.main(p)
     assert out.getvalue().count("**通过**") == 2 and "有 5 关" in out.getvalue()
+
+
+@pytest.mark.parametrize("level", [27, 31])
+def test_the_switches_of_the_evaluation(level, tmp_path):
+    r = subprocess.run([sys.executable, str(HERE / "check_play.py"), str(tmp_path), str(level)], capture_output=True, text=True)
+    assert r.returncode == 0 and "fine" in r.stdout, r.stderr[-2000:]
