@@ -4,6 +4,7 @@ a channel. Present weights: `view` (plays without a mask) and the stronger famil
 
   .venv/bin/python tools/diag_message.py --out DIR          games (seeds SEED0 ...), one row per game
   .venv/bin/python tools/diag_message.py --report DIR       tables
+A unit mech2:LEVEL:GROUP flips that group instead of the level's own one (as in diag_hideable.py).
 
 Every game is replayed twice from its key presses: without a mask (where everything is) and under the mask and the rule (what each one
 sees). Step t is the t-th observation; a message said at t is read at t + 1 (strict-v3.2), so it is in time if t + 1 <= the deadline.
@@ -26,6 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
+import diag_hideable as dh
 import diag_nocomm as dn
 import diag_retrain_eval as de
 import diag_train as dt
@@ -87,18 +89,20 @@ def blank_ops(env, S, rows, full, recv) -> None:
                 break
 
 
-async def unit(name: str, rules: dict, out: Path) -> None:
-    mech, lv = name.split(":")
-    lv, f = int(lv), out / f"{name.replace(':', '_')}.json"
+async def unit(name: str, rules: dict, out: Path, seed0: int = SEED0) -> None:
+    mech, lv, *alt = name.split(":")
+    lv, alt, f = int(lv), int(alt[0]) if alt else None, out / f"{name.replace(':', '_')}.json"
     if f.exists():
         return
-    rule = rules[str(lv)]
+    rule = dh.rule_for(lv, mech, alt, rules)
     async with s5.LevelEnv(lv, points=1) as env:
-        S = [c for _, c in s5.eval_set(lv, mech, 2 * PAIRS, SEED0)]
+        S = [c for _, c in s5.eval_set(lv, mech, 2 * PAIRS, seed0)]
+        if alt is not None:
+            S = [dh.flipped(c, alt) for c in S]
         tau = lambda c: max(c.private_delay_fb, c.private_delay_wg)  # noqa: E731
         budget, _ = dn.sb._load_frozen_budget(lv, dn.TEACHERS)
         fam = dn.strong_family(mech, lv)
-        res = {"level": lv, "mech": mech, "family": fam, "budget": budget, "horizon": env.H, "seed0": SEED0, "rows": {}}
+        res = {"level": lv, "mech": mech, "family": fam, "budget": budget, "horizon": env.H, "seed0": seed0, "group": alt, "rows": {}}
         recv = {}
         for i, d in enumerate(env.devices):
             if d["g"] is not None and not d["trig"]:
@@ -209,6 +213,7 @@ async def main() -> None:
     ap.add_argument("--out", type=Path)
     ap.add_argument("--report", type=Path)
     ap.add_argument("--units", nargs="+", default=UNITS)
+    ap.add_argument("--seed0", type=int, default=SEED0)
     a = ap.parse_args()
     if a.report:
         return report(a.report)
@@ -217,7 +222,7 @@ async def main() -> None:
 
     async def one(u):
         async with sem:
-            await unit(u, rules, a.out)
+            await unit(u, rules, a.out, a.seed0)
     await asyncio.gather(*map(one, a.units))
 
 

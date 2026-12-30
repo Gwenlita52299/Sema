@@ -4,7 +4,8 @@
 
 Played by every retrained family (two training seeds), by `view`, and for comparison by the formal weights (training seed 0) with and
 without the rule; and all of them without any interference on the same seeds (128 games, the rule does nothing there). No family with a
-channel is loaded. Stored per game: branch, outcome, steps, and how a game won was won:
+channel is loaded. --last: the weights at the end of training (`.last.pt`, at the temperature of the last screening) instead of the chosen
+ones, only `view` beside them; takes no part in any verdict. Stored per game: branch, outcome, steps, and how a game won was won:
   wait    mech1, tau 0: the character that is not held back stays within 96 px for >= 60 steps before anything it can see changes
   body    what tells the blind character the branch first is where it is itself, not a device; within 96 px of something hidden from it.
           pushing = it pressed a key in at least 5 of the 10 steps before
@@ -34,6 +35,16 @@ UNITS = ("mech1:5", "mech1:15", "mech1:31", "mech2:9", "mech2:15", "mech2:16", "
 def weights(path: Path):
     pol = s5.tt.TeacherPolicy.from_checkpoint(path, device="cpu")
     t = float(pol.metadata.get("temperature", 0.0))
+    return s5.at_temperature(pol.actor, t), not t
+
+
+def last_weights(path: Path):
+    """The actor of X.last.pt in the shell of X.pt, at the temperature that the last screening chose"""
+    pol = s5.tt.TeacherPolicy.from_checkpoint(path, device="cpu")
+    learner = s5.Learner(path.parent.name)       # .last.pt holds the weights for scaled inputs: folded in below
+    learner.load(path.with_suffix(".last.pt"))
+    pol.actor = learner.policy().actor
+    t = float(json.loads(path.with_suffix(".json").read_text())["history"][-1]["temp"])
     return s5.at_temperature(pol.actor, t), not t
 
 
@@ -87,7 +98,7 @@ def how(env, mech, e, x, c, rule, view_steps) -> dict:
     return out
 
 
-async def unit(name: str, rules: dict, out: Path, formal_only: bool, pairs: int) -> None:
+async def unit(name: str, rules: dict, out: Path, formal_only: bool, pairs: int, last: bool = False) -> None:
     mech, lv = name.split(":")
     lv, f = int(lv), out / f"{mech}_{int(lv):02d}.json"
     if f.exists():
@@ -111,14 +122,18 @@ async def unit(name: str, rules: dict, out: Path, formal_only: bool, pairs: int)
         todo = {}
         for fam in dt.FAMILIES:
             p = dn.TEACHERS / fam / f"level_{lv:02d}.pt"
+            if last:
+                todo.update({f"{fam} s{s} last": (D / f"weights/s{s}/{fam}/level_{lv:02d}.pt", rule) for s in (1, 2)})
+                continue
             todo[f"{fam} s0 old"], todo[f"{fam} s0 rule"] = (p, None), (p, rule)
             if not formal_only:
                 for s in (1, 2):
                     todo[f"{fam} s{s} rule"] = (D / f"weights/s{s}/{fam}/level_{lv:02d}.pt", rule)
         for who, (p, ru) in todo.items():
-            E = await games(env, weights(p), sets, ru)
+            load = last_weights if last else weights
+            E = await games(env, load(p), sets, ru)
             if ru:
-                await undisturbed(who, weights(p))
+                await undisturbed(who, load(p))
             d["players"][who] = [[b, e["outcome"], e["steps"], won(e, c)] for b, e, c in zip(branch, E, sets)]
             if ru:
                 d["how"][who] = [how(env, mech, e, E[k ^ 1], c, rule, V[k]["steps"] if won(V[k], c) else None) if won(e, c) else None
@@ -134,6 +149,7 @@ async def main() -> None:
     ap.add_argument("--only-formal", action="store_true", help="trial of this tool: no retrained weights")
     ap.add_argument("--pairs", type=int, default=PAIRS)
     ap.add_argument("--seed0", type=int, default=SEED0)
+    ap.add_argument("--last", action="store_true")
     a = ap.parse_args()
     globals()["SEED0"] = a.seed0
     a.out.mkdir(parents=True, exist_ok=True)
@@ -141,7 +157,7 @@ async def main() -> None:
 
     async def one(u):
         async with sem:
-            await unit(u, rules, a.out, a.only_formal, a.pairs)
+            await unit(u, rules, a.out, a.only_formal, a.pairs, a.last)
     await asyncio.gather(*map(one, a.units))
 
 
