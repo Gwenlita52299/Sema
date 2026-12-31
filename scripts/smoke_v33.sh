@@ -26,7 +26,7 @@ teachers)                       # 小试权重不在本分支，从公开成绩�
     done
   done ;;
 stage1)                         # L15 的小试教师没练成，几乎每局都超时：不在这里，见 stage1_keep
-  $PY tools/gen_teacher_data.py $TRIAL --levels 17 21 27 31 --target-steps 6000 --target-twins 40 --pages 3 --seed 11 --out $RUN/stage1 ;;
+  $PY tools/gen_teacher_data.py $TRIAL --levels 17 21 27 31 --target-steps 4000 --target-twins 25 --pages 3 --seed 11 --out $RUN/stage1 ;;
 stage1_keep)                    # 只查 L15 的画面、文本：连失败的局也留下
   $PY tools/gen_teacher_data.py $TRIAL --levels 15 --keep-failed --max-steps 150 --target-steps 300 --target-twins 0 --pages 2 --seed 12 --out $RUN/stage1_L15 ;;
 check)
@@ -40,7 +40,7 @@ speed)                          # 每次都是同样的头几局；机器上不�
 stage2)
   $PY tools/smoke_v33.py setup --run $RUN --model $MODEL
   step --name pack -- $PY tools/pack_sft.py $RUN/stage1 --pack-chunks --allow-smoke-data --chunk-size 4 --all-modes --prompt-style v3 --no-tar
-  step --name check --after pack -- $PY tools/train_sft.py --config $RUN/configs/check.json --check
+  step --name check --after pack -- env OMP_NUM_THREADS=1 $PY tools/train_sft.py --config $RUN/configs/check.json --check
   step --name batch --after pack -- $PY tools/smoke_v33.py batch --run $RUN
   step --name sft_real --after batch -- $PY tools/train_sft.py --config $RUN/configs/sft_real.json
   step --name tiny_model -- $PY tools/smoke_models.py tiny-vlm --base $MODEL --out $RUN/tiny_model
@@ -55,7 +55,7 @@ dagger)                         # 学生是极小模型：它必然卡住，教�
     --merge-shards $RUN/stage1/stage1_twins.jsonl $RUN/dagger/dagger_r1.jsonl --out $RUN/merged
   step --name pack_merged --after merge -- $PY tools/pack_sft.py $RUN/merged --pack-chunks --allow-smoke-data --input-jsonl $RUN/merged/merged_r1.jsonl \
     --chunk-size 4 --prompt-style v3 --no-tar
-  step --name check_merged --after pack_merged -- $PY tools/train_sft.py --config $RUN/configs/check_merged.json --check ;;
+  step --name check_merged --after pack_merged -- env OMP_NUM_THREADS=1 $PY tools/train_sft.py --config $RUN/configs/check_merged.json --check ;;
 voi)
   step --name voi -- $PY tools/voi_offline.py $TRIAL --levels 17 21 27 31 --episodes 4 --k 2 --max-events 4 --out $RUN/voi ;;
 rl)

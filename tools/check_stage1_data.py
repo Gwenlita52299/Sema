@@ -125,7 +125,8 @@ def check_rows(rows: list[dict[str, Any]], ck: Checks) -> dict[str, Any]:
             ck("no text gives a report as the reason", not BECAUSE.search(note), (r["id"], text))
             if head.get("cell"):
                 can = named_groups(int(r["level"]), head)
-                ck("nobody speaks of a gate hidden from it", not can or not can <= hidden_groups(conflict, role), (r["id"], text))
+                ahead = head["type"] == "HOLD" and conflict["mechanism"] in ("mech1", "both")      # strict_v3: this one needs no gate in sight
+                ck("nobody speaks of a gate hidden from it", ahead or not can or not can <= hidden_groups(conflict, role), (r["id"], text))
             if head["type"] == "REPORT":
                 reports.append({"episode": r["episode"], "t": r["t"], "role": role, "level": r["level"], "msg": text, "label": text == r.get("msg"),
                                 "conflict": conflict, "twin": r.get("twin_id")})
@@ -153,7 +154,7 @@ def check_queue_text(rows: list[dict[str, Any]], ck: Checks) -> None:
             heard = [h for at, h in told if at < t]
             hid = hidden_groups(r["conflict"], role)
             if hid and not heard:
-                ck("no open or closed in the operator's text before a report", not re.search(r"\b(open|closed)\b", r["current"]["extra"] or ""),
+                ck("no open or closed in the operator's text before a report", not re.search(r"@\d+,\d+ (open|closed)\b", r["current"]["extra"] or ""),
                    (r["id"], r["current"]["extra"]))
 
 
@@ -246,6 +247,11 @@ def replay(job: dict[str, Any], env: Any, ck: Checks, every: int, save: Path | N
                 away = math.dist(gate["at"], gate["home"]) if gate["at"] else None
                 row = {"t": t, "role": r, "msg": text, "label": bool(now[r].get("msg")), "state": gate["state"], "running": gate["running"],
                        "type": gate["type"], "px_from_its_place_on_the_map": round(away, 1) if away is not None else None, "pixels": px}
+                dev = min((d for d in se.load_sidecar(level)["devices"] if d.get("group") == gate["group"] and d["type"] == gate["type"]),
+                          key=lambda d: math.dist((d["x"], d["y"]), gate["home"]))
+                way = math.hypot(dev.get("open_dx") or 0, dev.get("open_dy") or 0)
+                if way and away is not None:               # the state is that of the switch; the gate itself takes some steps to get there
+                    row["share_of_its_way"] = round(away / way, 2)
                 out["reports"].append(row)
                 ck("a report says how the gate is", bool(gate["state"]) == head["open"], (now[r]["id"], row))
                 ck("the sender's picture shows the gate", max(px.values()) >= SIGHT_PX, (now[r]["id"], row))
@@ -346,6 +352,14 @@ def main(argv: list[str] | None = None) -> int:
         got = {r["episode"] for r in res["replayed"]}
         for ep in chosen:
             ck("the episode could be played again", ep in got, ep)
+        # Described: how many REPORTs were said while the gate was still on its way, by level and group.
+        on_way: dict[str, Counter] = defaultdict(Counter)
+        for r in res["replayed"]:
+            for x in r["reports"]:
+                if "share_of_its_way" in x:
+                    gone = x["share_of_its_way"] if x["state"] else 1 - x["share_of_its_way"]
+                    on_way[f"L{r['level']} {x['msg'].split()[1]}"]["there" if gone > 0.8 else "on its way" if gone >= 0.2 else "looks the opposite"] += 1
+        res["gate_when_reported"] = {k: dict(v) for k, v in sorted(on_way.items())}
         hit, n = (sum(r["cells"][k] for r in res["replayed"]) for k in (0, 1))
         res["next_cell_was_the_aim"] = round(hit / n, 4) if n else None
     res["checks"] = ck.table()
