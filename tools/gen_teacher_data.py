@@ -1877,6 +1877,16 @@ def collect_episode_from_env(
 
 # ------------------------------------------------------------------ writer & CLI
 
+def drop_unused_frames(frames_dir: Path, twins: Iterable[Any]) -> int:
+    """The pictures of twins that are not kept. No row names them, and they were a fifth of all pictures."""
+    n = 0
+    for tw in twins:
+        for f in (frames_dir / "twins").glob(f"{tw.twin_id}_*.jpg"):
+            f.unlink()
+            n += 1
+    return n
+
+
 def write_dataset_shards(
     out_dir: Path,
     samples: Sequence[dict[str, Any]],
@@ -2162,6 +2172,7 @@ def generate_dataset(
                 for rows_ in (res["samples"], *(b for tw in twins for b in (tw.samples_a, tw.samples_b))):
                     mark_not_for_training(rows_)
             write_dataset_shards(ep_dir / ep, res["samples"], twins, cfg=cfg)
+            drop_unused_frames(frames / ep, [tw for tw in res["twins"] if not tw.action_diverged])
         else:
             shutil.rmtree(frames / ep, ignore_errors=True)
         return {"episode": ep, "level": lv, "seed": res["seed"], "outcome": res["outcome"], "kept": kept, "n_steps": res["n_steps"],
