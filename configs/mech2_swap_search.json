@@ -1,10 +1,24 @@
 {
- "version": "mech2-swap-search-v1",
- "date": "2026-12-30",
+ "version": "mech2-swap-search-v2",
+ "date": "2026-12-31",
  "what": "Mechanism II, per level and group: can the character that sees the gates pull the lever itself, so that both branches are won without a word? found = pairs of games in which the search found such a play that also passed the replay check.",
- "source": "MEASURED by tools/diag_swap.py on branch claude/stage05-diagnose-nocomm (experiments/stage05/diagnose_nocomm/operator_rule/SWAP_PLAN.md, swap/, swap_check/), seeds from 1299508000 on. No result of a family with a channel was used.",
- "limits": "6 pairs per unit, at most 250000 steps each. found = 0 means: not found within this limit, never: impossible. In levels 15, 17, 23 and 28 (groups 0 and 3) the same search did not find a winning play of the usual operator either (control = 0), so there a 0 says less.",
+ "source": "MEASURED by tools/diag_swap.py on branch claude/stage05-diagnose-nocomm (experiments/stage05/diagnose_nocomm/operator_rule/SWAP_PLAN.md, swap/, swap_check/), seeds from 1299508000 on. No result of a family with a channel was used. Levels 4, 8, 16 and 30 were added on 2026-12-31, before the selection seeds were opened, with the same tool, limits, seeds and verdicts: branch claude/stage05-diagnose-hidden-comm, experiments/stage05/diagnose_hidden_comm/swap_rest/.",
+ "limits": "6 pairs per unit, at most 250000 steps each. found = 0 means: not found within this limit, never: impossible. In levels 4, 15, 17, 23 and 28 (groups 0 and 3) the same search did not find a winning play of the usual operator either (control = 0), so there a 0 says less. Level 30 has no pair at all (view wins no game of theta = B): it could not be searched.",
  "units": {
+  "4": {
+   "4": {
+    "pairs": 6,
+    "found": 0,
+    "control": 0
+   }
+  },
+  "8": {
+   "2": {
+    "pairs": 6,
+    "found": 0,
+    "control": 2
+   }
+  },
   "9": {
    "4": {
     "pairs": 6,
@@ -17,6 +31,13 @@
     "pairs": 6,
     "found": 0,
     "control": 0
+   }
+  },
+  "16": {
+   "3": {
+    "pairs": 6,
+    "found": 1,
+    "control": 2
    }
   },
   "17": {
@@ -62,6 +83,13 @@
     "pairs": 6,
     "found": 0,
     "control": 1
+   }
+  },
+  "30": {
+   "3": {
+    "pairs": 0,
+    "found": 0,
+    "control": 0
    }
   },
   "31": {

@@ -1,0 +1,22 @@
+30:3 done
+16:3 1299508001 {'t_know': 14, 't_touch': 17, 'first_pull': 115, 'n_wins': 48, 'n_strict': 0, 'spent': 24576} [346]
+16:3 1299508002 {'t_know': 13, 't_touch': 17, 'first_pull': 104, 'n_wins': 23, 'n_strict': 15, 'spent': 9216} [346]
+8:2 1299508000 {'t_know': 9, 't_touch': None, 'first_pull': 170, 'n_wins': 0, 'n_strict': 0, 'spent': 127694} []
+4:4 1299508000 {'t_know': 45, 't_touch': 55, 'first_pull': None, 'n_wins': 0, 'n_strict': 0, 'spent': 250017} []
+16:3 1299508003 {'t_know': 14, 't_touch': 17, 'first_pull': 108, 'n_wins': 22, 'n_strict': 0, 'spent': 24576} [369]
+16:3 1299508004 {'t_know': 13, 't_touch': 17, 'first_pull': 107, 'n_wins': 16, 'n_strict': 0, 'spent': 24192} [373]
+8:2 1299508001 {'t_know': 11, 't_touch': None, 'first_pull': 189, 'n_wins': 0, 'n_strict': 0, 'spent': 164966} []
+16:3 1299508005 {'t_know': 13, 't_touch': 19, 'first_pull': 109, 'n_wins': 30, 'n_strict': 0, 'spent': 26891} [373]
+4:4 1299508001 {'t_know': 45, 't_touch': None, 'first_pull': None, 'n_wins': 0, 'n_strict': 0, 'spent': 251109} []
+16:3 1299508006 {'t_know': 13, 't_touch': 17, 'first_pull': 102, 'n_wins': 27, 'n_strict': 0, 'spent': 27648} [386]
+16:3 done
+8:2 1299508002 {'t_know': 9, 't_touch': None, 'first_pull': 159, 'n_wins': 0, 'n_strict': 0, 'spent': 162169} []
+4:4 1299508002 {'t_know': 48, 't_touch': None, 'first_pull': None, 'n_wins': 0, 'n_strict': 0, 'spent': 251499} []
+8:2 1299508003 {'t_know': 11, 't_touch': None, 'first_pull': None, 'n_wins': 0, 'n_strict': 0, 'spent': 251565} []
+8:2 1299508004 {'t_know': 9, 't_touch': None, 'first_pull': 204, 'n_wins': 0, 'n_strict': 0, 'spent': 228960} []
+4:4 1299508003 {'t_know': 50, 't_touch': None, 'first_pull': None, 'n_wins': 0, 'n_strict': 0, 'spent': 250391} []
+8:2 1299508006 {'t_know': 9, 't_touch': None, 'first_pull': 146, 'n_wins': 0, 'n_strict': 0, 'spent': 145278} []
+8:2 done
+4:4 1299508004 {'t_know': 47, 't_touch': None, 'first_pull': None, 'n_wins': 0, 'n_strict': 0, 'spent': 251195} []
+4:4 1299508006 {'t_know': 41, 't_touch': None, 'first_pull': None, 'n_wins': 0, 'n_strict': 0, 'spent': 251413} []
+4:4 done
