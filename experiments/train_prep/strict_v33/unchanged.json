@@ -1,0 +1,1974 @@
+{
+ "seed0": 6000000,
+ "failed": [],
+ "unchanged": {
+  "2": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "4f91d81f67030358",
+     "c935b502de8a5a77",
+     "1765d02b2466e230",
+     "c935b502de8a5a77",
+     "dfcc9429ae40765a",
+     "e619bf2cac8c3bed",
+     "5675ab3cf4b179de",
+     "390347770fb761f9",
+     "a27532a78a291651",
+     "c7dfad6a08ad1c26",
+     "a27532a78a291651",
+     "decfc40eaf9a3b53",
+     "ef5aa892dbc9a153",
+     "1f3faea3d373b2ff"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "f4b2ee8b8bbc2c2e",
+     "d73ad3803e27189a",
+     "a7bf59914a85ddfe",
+     "d73ad3803e27189a",
+     "ad3fe860b41fe97c",
+     "156b6b86879b6c5e",
+     "3890f75bc4e60e26",
+     "acfee96faf7cfb41",
+     "f1efe5cf611a0fb5",
+     "114ae6fbc008b853",
+     "f1efe5cf611a0fb5",
+     "f1b246e48b398b4d",
+     "6ba963780bf4f021",
+     "53f598b7524edd83"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "f4b2ee8b8bbc2c2e",
+     "a99a1d981effdd4a",
+     "8aa8e7d63b7d0c2d",
+     "60ba8cd7a1fd6b8c",
+     "f35a70de26808aa5",
+     "dc76e047afa17148",
+     "3890f75bc4e60e26",
+     "acfee96faf7cfb41",
+     "277266c3b2c10870",
+     "1bc6440b5bec0fee",
+     "cdf38cb458dbb099",
+     "e30d9f018b133c83",
+     "6ba963780bf4f021",
+     "53f598b7524edd83"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "7f8d2c54ac646d89",
+     "18cd518664099008",
+     "07863d0016783495",
+     "3c6e841bf77288d0",
+     "e52e4040c1dacee6",
+     "6853ec7a409950fd",
+     "614fa524a0ec1a58",
+     "97b3d4194efe102b",
+     "882b99907a9bc190",
+     "bd3428edc0bd290f",
+     "3a5462de9f09558e",
+     "ecc8205df073397c",
+     "3283994615644550",
+     "451a2a798ec21f8c"
+    ]
+   }
+  },
+  "3": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "be44238e5d5b3a58",
+     "b2da625a70e4c038",
+     "bfa5601d6c995772",
+     "b2da625a70e4c038",
+     "d463b264b1ad1b5e",
+     "d500a3490a38076d",
+     "d500a3490a38076d",
+     "844441ff4f41979a",
+     "953b0ce71020984d",
+     "844b065f95d59c9d",
+     "953b0ce71020984d",
+     "3049b82c9c97a60d",
+     "18142a69dc7bd520",
+     "18142a69dc7bd520"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "6a49e798cacfbbce",
+     "c394bbf9716d00dc",
+     "201f013aa94c3994",
+     "c394bbf9716d00dc",
+     "913e65faee493365",
+     "9f4cf14c1fe211c9",
+     "9f4cf14c1fe211c9",
+     "c7a7a300bd751cd7",
+     "fc79e7ce36797180",
+     "4ccf44ceeadf69c3",
+     "fc79e7ce36797180",
+     "41a22588c04a662a",
+     "9491939f05ece86f",
+     "9491939f05ece86f"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "6a49e798cacfbbce",
+     "c394bbf9716d00dc",
+     "201f013aa94c3994",
+     "c394bbf9716d00dc",
+     "913e65faee493365",
+     "9f4cf14c1fe211c9",
+     "9f4cf14c1fe211c9",
+     "c7a7a300bd751cd7",
+     "fc79e7ce36797180",
+     "4ccf44ceeadf69c3",
+     "fc79e7ce36797180",
+     "41a22588c04a662a",
+     "9491939f05ece86f",
+     "9491939f05ece86f"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "8239487cabd03191",
+     "322b948cb2587f69",
+     "1984788915f72d3d",
+     "322b948cb2587f69",
+     "ee6977e72af01bd8",
+     "33d6ff53224392b2",
+     "33d6ff53224392b2",
+     "524de4c4c91f051d",
+     "37944386128e7034",
+     "4e26acdfb3ceebec",
+     "37944386128e7034",
+     "c516e6f45567eb6f",
+     "02ea4538dda45511",
+     "02ea4538dda45511"
+    ]
+   }
+  },
+  "1": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "0456ff925d26189c",
+     "2880da86b9e2dbee",
+     "67014f5c41deb195",
+     "2880da86b9e2dbee",
+     "2d61e8be66d7baa3",
+     "abc82ff4bc5e7752",
+     "c98cec18b3ab96a6",
+     "af6641b42150b382",
+     "4219f51a4234cf49",
+     "abff3c6f895cac1c",
+     "4219f51a4234cf49",
+     "55a3b2ab48ab13ca",
+     "631acae33d454bd6",
+     "17e46f3a2aa160ec"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "28625d54d35024f2",
+     "02cd4a58fbfbe1b5",
+     "67dd61d87f0977d7",
+     "02cd4a58fbfbe1b5",
+     "3ea4476f1f3406ed",
+     "64e7609f39a6e4f6",
+     "bf0909f7eba055c2",
+     "9ccc1902dedc9ab5",
+     "d9505018fad86990",
+     "214e1e00619fe7eb",
+     "d9505018fad86990",
+     "16721db237097062",
+     "2b1eec46fc28326f",
+     "92a624c89f8a4448"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "28625d54d35024f2",
+     "e15ce624dd5d7881",
+     "1e547d06f8ac2427",
+     "435d174a899c88b0",
+     "9f0e02123e5becb4",
+     "64e7609f39a6e4f6",
+     "a3e6163478d32cac",
+     "9ccc1902dedc9ab5",
+     "8098eba4c5b3bdd6",
+     "55ca9b1a424bdf42",
+     "367c6dd818c51064",
+     "be094ac5ec3eace7",
+     "2b1eec46fc28326f",
+     "70997b5816a26255"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "71996041be6714fd",
+     "0b507f2e062cc03e",
+     "dce520067d3fdcda",
+     "e0892d2257f0ede0",
+     "1ae803772d22cdf3",
+     "779de6039d5ca6c0",
+     "282dd4e2336aa631",
+     "527a37ddfcaefe56",
+     "005563046f6cc801",
+     "5329ddd7ae1d53c0",
+     "ce638620bd5f84e5",
+     "2f1b924b9df2b133",
+     "4ce11b528eee9b9c",
+     "33c046c4f596527f"
+    ]
+   }
+  },
+  "6": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "4e6596c32a4e6eb5",
+     "4e6596c32a4e6eb5",
+     "9f07afd527dfa876",
+     "4e6596c32a4e6eb5",
+     "5580ca53dd994009",
+     "ddc70407de16b320",
+     "ddc70407de16b320",
+     "eda02f8481fe57a7",
+     "eda02f8481fe57a7",
+     "a1a226f61776a0f2",
+     "eda02f8481fe57a7",
+     "67a0859cc14e8449",
+     "bc7a767e2bb54475",
+     "bc7a767e2bb54475"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "dddd823763de6585",
+     "dddd823763de6585",
+     "629e139d499d0b95",
+     "dddd823763de6585",
+     "dcfafcc875b01285",
+     "9036b3543fcac9eb",
+     "9036b3543fcac9eb",
+     "565f208ed966b863",
+     "565f208ed966b863",
+     "f035131cf976569f",
+     "565f208ed966b863",
+     "4ee84e487060e436",
+     "83b3c23531874a76",
+     "83b3c23531874a76"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "dddd823763de6585",
+     "dddd823763de6585",
+     "629e139d499d0b95",
+     "dddd823763de6585",
+     "dcfafcc875b01285",
+     "9036b3543fcac9eb",
+     "9036b3543fcac9eb",
+     "565f208ed966b863",
+     "565f208ed966b863",
+     "f035131cf976569f",
+     "565f208ed966b863",
+     "4ee84e487060e436",
+     "83b3c23531874a76",
+     "83b3c23531874a76"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "acda8935cb42b2f7",
+     "acda8935cb42b2f7",
+     "838798b9a35aee92",
+     "acda8935cb42b2f7",
+     "b87909be72fe8c51",
+     "0c210a5d1ae80f82",
+     "0c210a5d1ae80f82",
+     "d9f33d725fc975c8",
+     "d9f33d725fc975c8",
+     "975f4ad22136049a",
+     "d9f33d725fc975c8",
+     "9f38e10082eb472b",
+     "bd616814d724219c",
+     "bd616814d724219c"
+    ]
+   }
+  },
+  "4": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "beda129a49456345",
+     "6935b447b17c0487",
+     "139cfed60dcd4ef0",
+     "6935b447b17c0487",
+     "27b2556a508ee046",
+     "e614ebe40a20ce67",
+     "28c590b42a6c4c22",
+     "73bf822c823cdf6f",
+     "4f87ed8c4cca6e72",
+     "fd1402ad075c1603",
+     "4f87ed8c4cca6e72",
+     "410d6df6d5cb685a",
+     "81de09b78d4d0f51",
+     "8f1036bb7049374f"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "19c2bca1bf0875cd",
+     "20732230d6c033eb",
+     "c09657a74c46fbad",
+     "20732230d6c033eb",
+     "909afbbe0497732c",
+     "a87384faef3daee1",
+     "1e35188d7a90c268",
+     "1a2322a7dc9b69df",
+     "3818e173f912989c",
+     "0a930fe354265527",
+     "3818e173f912989c",
+     "e33af8db64ddf093",
+     "11d205cad08a5169",
+     "659b97429e5f82c4"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "48bfc8299857198e",
+     "a250da14cb6ab174",
+     "03857c6012858760",
+     "39d3d35f982e7756",
+     "dd1954481e2ea22d",
+     "a87384faef3daee1",
+     "1e35188d7a90c268",
+     "e65d6595762ae0c8",
+     "3396de5dfaf55bc0",
+     "c69f2740044383b8",
+     "ad064f1f781c4153",
+     "95f014f9b6ed9fb9",
+     "11d205cad08a5169",
+     "c72f38efff5c9c60"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "c5567b77c7a39d1f",
+     "839cd93d198a3542",
+     "957ede20b178faa6",
+     "30a8c808c74696d2",
+     "ece83471d1ade47a",
+     "9fbf6e197224a59e",
+     "ca26d1b8baa24e96",
+     "e87bba110b1634ea",
+     "e81ecd1bb3d784b8",
+     "1c02ea221cc818d4",
+     "807d153e93d2696d",
+     "9624a873601644dc",
+     "11d6a63d33b0d901",
+     "9468bf87f0dd297c"
+    ]
+   }
+  },
+  "7": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "0916cc388685fa3b",
+     "4261b6103f146d62",
+     "6ce5ee9880f79d93",
+     "4261b6103f146d62",
+     "05200d9cdc531bb6",
+     "04599354f245ffb5",
+     "90ded00c3509bb5c",
+     "47ad402084305251",
+     "1942182c3499e3c6",
+     "0d20011f7f9928c2",
+     "1942182c3499e3c6",
+     "d5e32b4d6a67f830",
+     "84b7e12d78c760ff",
+     "4f2d82ba88a5ede8"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "9700b6b5eca4ca2f",
+     "c7be8e5591777c38",
+     "385f60ef8b22ea94",
+     "c7be8e5591777c38",
+     "b3f50d55a9c3f95d",
+     "843eaae58260ad6c",
+     "2886a742bb68589a",
+     "cba23114b8c5fe66",
+     "ecc7a10f032ba673",
+     "6c28788e6b3b1c02",
+     "ecc7a10f032ba673",
+     "909de2e722b7cbbc",
+     "4f486b666513d28a",
+     "6db3460812a8722d"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "9700b6b5eca4ca2f",
+     "62a1313b1f397213",
+     "127366846c5b0de3",
+     "0cfd315464063178",
+     "73be5cfcc8253a42",
+     "843eaae58260ad6c",
+     "2886a742bb68589a",
+     "cba23114b8c5fe66",
+     "f4150f1d5c36d621",
+     "6ba4680b1720f59a",
+     "a1b3e6fee2fab9d4",
+     "fc8584ab4a48e9c6",
+     "4f486b666513d28a",
+     "6db3460812a8722d"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "c62f1b2a42f8da45",
+     "25120f8e6081a582",
+     "7bf404dadae1a262",
+     "ed0d6774642092e9",
+     "b40e202d0dd0e376",
+     "06fbd7effc8ae943",
+     "e2282129e40d5f01",
+     "c8c1fbdc2ec0ba74",
+     "61c2ce65a29f112e",
+     "20a5497aa7663b57",
+     "5125e1acd9d5a542",
+     "73febf4c7b8821a3",
+     "d7186ad2b5422f20",
+     "f34d506d86a33b02"
+    ]
+   }
+  },
+  "9": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "36821a5853dd17f4",
+     "57f610b6ccb2df45",
+     "1b345a4600e85049",
+     "57f610b6ccb2df45",
+     "9157b72364a62256",
+     "9b081d9082a1d074",
+     "d75b8677833b1562",
+     "13f792e4427af489",
+     "7c466575ce6f1b4c",
+     "946a516204483595",
+     "7c466575ce6f1b4c",
+     "43f587efd3b25652",
+     "b114a006f3df76ed",
+     "edb986f45adc1db8"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "5ec26caa1ea2836a",
+     "96f575888b91b57d",
+     "38ae87042531c2a8",
+     "96f575888b91b57d",
+     "79de8cdc3909bcaa",
+     "495e8c6eb777f905",
+     "39cfce6004bd6f47",
+     "f97763c7a0f1233a",
+     "9cfe69ea2a68be58",
+     "d8edcdc5169c321c",
+     "9cfe69ea2a68be58",
+     "67f51e17d10ff8d6",
+     "1759bb9ffb0ecfab",
+     "4679f28edb61998a"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "5ec26caa1ea2836a",
+     "96f575888b91b57d",
+     "38ae87042531c2a8",
+     "96f575888b91b57d",
+     "79de8cdc3909bcaa",
+     "495e8c6eb777f905",
+     "39cfce6004bd6f47",
+     "f97763c7a0f1233a",
+     "9cfe69ea2a68be58",
+     "d8edcdc5169c321c",
+     "9cfe69ea2a68be58",
+     "67f51e17d10ff8d6",
+     "1759bb9ffb0ecfab",
+     "4679f28edb61998a"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "bb03c8662c597039",
+     "cd727d83c5a55448",
+     "75de733c3b35a7a3",
+     "cd727d83c5a55448",
+     "d68754c71e10f069",
+     "77e7d133954fe1b6",
+     "bee8536e6c279ecf",
+     "3f45bc668a05695e",
+     "8e947de1ea2f781d",
+     "115eb1d9710a1804",
+     "8e947de1ea2f781d",
+     "6b59d618a495a32d",
+     "8acf8af1cbc15f48",
+     "f2cc7d5a74f7d36e"
+    ]
+   }
+  },
+  "5": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "cf205487abcbf84e",
+     "e877f955b2f6499f",
+     "79e5dd8ebf27fb8c",
+     "e877f955b2f6499f",
+     "5a89e07f5aaf34c0",
+     "07ec692a47e36a8d",
+     "07ec692a47e36a8d",
+     "dc8fab57bb6bbb23",
+     "911cab1383704e25",
+     "2a416d6c7a09d9b7",
+     "911cab1383704e25",
+     "c68e4518d49a94b9",
+     "df1e18d318e6709d",
+     "df1e18d318e6709d"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "9510f819a72dc273",
+     "f0e3f2c7d4545d8f",
+     "cffbece67cbb1573",
+     "f0e3f2c7d4545d8f",
+     "913e6d85762360fc",
+     "4d0a57437ea26204",
+     "4d0a57437ea26204",
+     "dcd34e96e778d131",
+     "3a62dc142b18c0b6",
+     "bf533300a3b5220f",
+     "3a62dc142b18c0b6",
+     "1ec623e6e12df8b8",
+     "f6792f787624a316",
+     "f6792f787624a316"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "213d89787d882920",
+     "a844f1c3757ed609",
+     "9feabb23ee8532e8",
+     "106e1badc7142506",
+     "03493c1c3c0d2a83",
+     "10dc37a084b557c2",
+     "c71479b9ed184630",
+     "e1a75f7899c0081f",
+     "28c36baa85981fff",
+     "ceea1a507308e16a",
+     "9ea6d4ba241b0360",
+     "cf3341d2bf5f378a",
+     "7a961c6f1c044bd1",
+     "01aa8308774b1896"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "e3cdd6609a1fd196",
+     "fc72b4c09bb6d173",
+     "8e8d62ec2c9dd410",
+     "54509f563e31540b",
+     "073a7f00a65aeff6",
+     "17c6014617365e2c",
+     "1a10383de0c68e4f",
+     "fa7e0376cc2697aa",
+     "0c8f2fc35265d750",
+     "9095d8cfb6ed8979",
+     "908fce6560ff0274",
+     "3e54d74434adca6e",
+     "e443e6f74393e46c",
+     "44c58df71e827f41"
+    ]
+   }
+  },
+  "11": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "d1c0dd5889ffe661",
+     "a3e9228d4f195243",
+     "90add4e957fc2d17",
+     "a3e9228d4f195243",
+     "caf80112f9e9f7c6",
+     "48e79a07027d0a47",
+     "64e609138e9728a9",
+     "fbe02a4acd05d33a",
+     "657ad398bc199c76",
+     "48cb7de4c3aeb85f",
+     "657ad398bc199c76",
+     "62bc53aabf3835f3",
+     "2be8a728a3676f0b",
+     "dfe1c9826272dfbd"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "1dd5b3960771345b",
+     "ad48af1a7f414683",
+     "87d719fe276f80e3",
+     "ad48af1a7f414683",
+     "47cb0b2a60be0059",
+     "f5948157fadfb792",
+     "49abe55a170356fc",
+     "9b056b09e96352e5",
+     "5c0f968ae641daaf",
+     "8a0a503e8c8f3799",
+     "5c0f968ae641daaf",
+     "8d2ea177196adf91",
+     "dd2532fec702c33e",
+     "e74141945535798b"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "230c43b456f5f6ad",
+     "25f04747a186b63a",
+     "428e4f9aec1e5d28",
+     "a693ae04a0947b10",
+     "f8ab70b5af950933",
+     "24c2e67e5a1c5b67",
+     "24d757aa6850bcc8",
+     "6254a89b9313384e",
+     "a203663d94f1a74f",
+     "43ddb18bceca7650",
+     "3a2deadb33246463",
+     "3cfef3a27a960ba2",
+     "03461d3c97ee9d0e",
+     "66b3b8d720053c24"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "13e8938e4e603849",
+     "3d944d67170a56f7",
+     "4c2c8003ae9a36a1",
+     "a760d46920914163",
+     "197fe4582114e689",
+     "275be99c0a1e2dce",
+     "e8b27c207754f9d3",
+     "7ccc5a54d959266e",
+     "e54b4854af966cf6",
+     "4230abbd30dc112a",
+     "260e3a596ac85b97",
+     "5fd37ceee9f74075",
+     "49850f8e2e7c6d10",
+     "3f008efab1333e73"
+    ]
+   }
+  },
+  "8": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "131fffd2259e06a7",
+     "4f08d0bff885bb44",
+     "8516b9bb6d48cbea",
+     "4f08d0bff885bb44",
+     "45f79764d2eec3d6",
+     "4c1939a7d9130241",
+     "839bad0bfec8df7d",
+     "a745c1c370972293",
+     "809f20bd043e5b34",
+     "91fbb4b7e50830d0",
+     "809f20bd043e5b34",
+     "82420325f7942d98",
+     "358cc31d71826535",
+     "34e3e4f6399ddd10"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "7fb8511def08cefd",
+     "e44fd5392137688a",
+     "6aa49413a15b3f2b",
+     "e44fd5392137688a",
+     "31dcbd59d375ba49",
+     "d1d3331f48d8b38f",
+     "c2faee43befcde39",
+     "db0e87740a8c683f",
+     "0e1cb625863a356c",
+     "9c9651897fb298d9",
+     "0e1cb625863a356c",
+     "c6d8e2df3d1443ce",
+     "b4fa2b0377df1831",
+     "7c872e2997036471"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "7fb8511def08cefd",
+     "461fcb57dd72c50f",
+     "bd42db5596349678",
+     "0a28f0c4fb56819d",
+     "da95ebcac343634c",
+     "f74b035bab847fa8",
+     "4969af5ba846136f",
+     "db0e87740a8c683f",
+     "3c53dd10f0a95ee1",
+     "47709a709853d58f",
+     "c039d340eb09727b",
+     "b8b056ce4791d122",
+     "392c89b2d03bf755",
+     "7c872e2997036471"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "8cdcbbc951f2b7a9",
+     "b8b69243925021b9",
+     "320175eee53c8c93",
+     "181cbfc3d6ba525b",
+     "3c0e52345084c55d",
+     "98819f1c728ab20f",
+     "f44ff66c7cfb8ea0",
+     "b8cbefe18227125c",
+     "5930aa0b61988657",
+     "af10a09633ff162c",
+     "269af18ff61cc525",
+     "50a70ce65abc87fd",
+     "3ecf47511d3b2a37",
+     "99f277827b4522ee"
+    ]
+   }
+  },
+  "12": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "75a4b67ae03b7e13",
+     "978e3ffa8a5d5333",
+     "2f61cc546ab02b2a",
+     "978e3ffa8a5d5333",
+     "3151a0b2579eb313",
+     "0d99c5226fc8eb6a",
+     "0d99c5226fc8eb6a",
+     "7e08b925e6d22b2b",
+     "35754909607b962e",
+     "bf0c3feb35589f6a",
+     "35754909607b962e",
+     "df977bd59e0f049b",
+     "5121a015ad338b42",
+     "5121a015ad338b42"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "916ba534cd8474da",
+     "83bad77130e6436f",
+     "a7cd66296e3ff81f",
+     "83bad77130e6436f",
+     "e9c3df88f5a20b62",
+     "74c73926bd3a75c2",
+     "74c73926bd3a75c2",
+     "46fd69f8cdfb3866",
+     "057137169884281f",
+     "7ebd984fc46b6ea0",
+     "057137169884281f",
+     "20fc8253167f89eb",
+     "ecf66bf2e1e6c350",
+     "ecf66bf2e1e6c350"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "916ba534cd8474da",
+     "83bad77130e6436f",
+     "a7cd66296e3ff81f",
+     "83bad77130e6436f",
+     "e9c3df88f5a20b62",
+     "74c73926bd3a75c2",
+     "74c73926bd3a75c2",
+     "46fd69f8cdfb3866",
+     "057137169884281f",
+     "7ebd984fc46b6ea0",
+     "057137169884281f",
+     "20fc8253167f89eb",
+     "ecf66bf2e1e6c350",
+     "ecf66bf2e1e6c350"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "c372af2cc3902fbb",
+     "74742f7facd4da9d",
+     "3f71d6c5f40042fc",
+     "74742f7facd4da9d",
+     "f406446adc12f28b",
+     "69aa463508e73f7a",
+     "69aa463508e73f7a",
+     "0411863e371ddc3a",
+     "ddab3f67b88f0e25",
+     "924e27c226f45998",
+     "ddab3f67b88f0e25",
+     "d7973089d8ff1b79",
+     "9483012499daabbf",
+     "9483012499daabbf"
+    ]
+   }
+  },
+  "19": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "df30d83c3f27db2b",
+     "6701eb58f4d19cee",
+     "9fbeeb737e883bf7",
+     "6701eb58f4d19cee",
+     "1964efb7cdba932d",
+     "bfa82bb28216a5a3",
+     "c918c93ac03d574f",
+     "8b5b025ce555d75c",
+     "76aa0be72f5c09c2",
+     "d5a31e4fe2b28dca",
+     "76aa0be72f5c09c2",
+     "834a74e8a330da03",
+     "ae20900ff657414b",
+     "ba6ed6c611b6994e"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "41a29979a1535e0b",
+     "6f1cdb07c16de2eb",
+     "e70d3e66a1b83b71",
+     "6f1cdb07c16de2eb",
+     "49f8ce4a84cad605",
+     "53fe4e01d3472317",
+     "89be4ec9db2dc678",
+     "36b3c8f4b7b4782b",
+     "4545f7d49d1f9721",
+     "16bc8fd5f814a0a3",
+     "4545f7d49d1f9721",
+     "8b10e011b7c4772e",
+     "f4a802120deb6b0e",
+     "996525654d70d125"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "060c81cb4f5ae6d5",
+     "92ade9d26076b33f",
+     "02785f13cf3a1698",
+     "328740113781f373",
+     "4144b6c6af25570e",
+     "df7c6aafcf0c8ff6",
+     "4884d0ffbded1fbe",
+     "36b3c8f4b7b4782b",
+     "6e7250a734fed012",
+     "22b0185daf9f73ef",
+     "b46a159e71b99896",
+     "d89bd8cf4236312e",
+     "f4a802120deb6b0e",
+     "996525654d70d125"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "6c011ea9935e0179",
+     "6b10bfa7fed30168",
+     "b093f1ef7a0183c2",
+     "c5cd2a57b3caaf8b",
+     "25cbdc6070f79365",
+     "d88091347d69e85e",
+     "d2c1e8c7728cc560",
+     "3fb09ef721efc8d6",
+     "b415f722b363210f",
+     "427cd46878f2440d",
+     "3131f2acc84b9f73",
+     "658b0eb21f524a84",
+     "dea25b5ca31f5be2",
+     "1e1e9c7472b2802b"
+    ]
+   }
+  },
+  "15": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "0c27205f417de835",
+     "279d81c6f6c5debf",
+     "1b0fdd68bfe98979",
+     "279d81c6f6c5debf",
+     "69373f338188c17a",
+     "fd54443f9116bde6",
+     "be1b9b42140387b0",
+     "23ffcea47b3c8244",
+     "11f14bdb855cf32a",
+     "65fdff1f1db817c9",
+     "11f14bdb855cf32a",
+     "7f64e113fb5db118",
+     "46853eed1efa8582",
+     "812cb75dbde29d0e"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "c027c7bb51533853",
+     "00cb1824cd0a019b",
+     "0bc63966d87a76f9",
+     "00cb1824cd0a019b",
+     "1ffa066ac9d6d9f8",
+     "cd415deb02535f89",
+     "4c54f1fc684bf44a",
+     "612ba4bf55340d18",
+     "0fdbbab70e93cdd9",
+     "763071fe38fa21c8",
+     "0fdbbab70e93cdd9",
+     "2fb08c99911caeea",
+     "769eb532dc700a26",
+     "d72a28157b25f7e8"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "b800f2e0c339a1e4",
+     "033281d622f82e44",
+     "2b8dd963496bd534",
+     "ebe83c320e631fb4",
+     "cde405bcef867e8d",
+     "c84e9fc521a23c94",
+     "db14e89fbd5011d6",
+     "ff9b04c145da1d56",
+     "0201acc23c4ef32a",
+     "dc7f9e79773cde38",
+     "0d2ac594b1bd7dd3",
+     "32ebb1ba9fb7f036",
+     "20ac27b0d88c1338",
+     "d557690e02c99993"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "d529d2ca6b604ab5",
+     "34f788ac35bc6f15",
+     "c3d560436f0a3556",
+     "8d55611a5276e886",
+     "72cf031363fbc045",
+     "6f091cd2e9444f7b",
+     "5e1d375afb0ecd3b",
+     "ef248c62f6b3e042",
+     "c75b08a592af81fe",
+     "6cf8ed7ca5c223a1",
+     "85c9d09f2b55b4b3",
+     "234c7bbdc8d834ce",
+     "391f4c18e05146bf",
+     "c2335792d7ec1c13"
+    ]
+   }
+  },
+  "17": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "b1b296d28ee633db",
+     "cdfa42e20ae2ec5d",
+     "8f43c692f6b2bd28",
+     "cdfa42e20ae2ec5d",
+     "f20a6ce75da3d888",
+     "7768ef1e3560d838",
+     "7d8167208504492f",
+     "91209e510b98e723",
+     "cd57d9729fa582d7",
+     "40a51961c1d1f24f",
+     "cd57d9729fa582d7",
+     "6b6c57f731a7f7e0",
+     "12a0b34b52027dc2",
+     "d01ae3ec7d3536c9"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "ad7488b2f08b424f",
+     "488889b4388bc4d7",
+     "7ff1c9b8596fc2dd",
+     "488889b4388bc4d7",
+     "5dcff6350c39cf70",
+     "b5476eeba495e4e4",
+     "5a386b274f10d590",
+     "be9fa7733435e66f",
+     "9deb77b45ffa352f",
+     "e722b4307c652a3e",
+     "9deb77b45ffa352f",
+     "6748df616d3a2874",
+     "0335b187468207c5",
+     "52f8cca224519c01"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "317f590c1a621bb2",
+     "18bef9407305bc75",
+     "eb54e511f0d95d95",
+     "2d837e61bceb4601",
+     "b270cc5a644276da",
+     "da9f02b97faa7baa",
+     "44aba1aaafcee6b2",
+     "15dbaec94aacc2b2",
+     "bd107a91ea93b938",
+     "7033bf182ee3c5ec",
+     "e32579ead255aa48",
+     "b4731727089689da",
+     "e03368bbd2afadd6",
+     "83a87ed263e681a6"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "6a12b9a214f33c92",
+     "f1eca1a5c95a2dcf",
+     "e01d609996befaf0",
+     "275713cf0cc47e9f",
+     "d8d69e98b155779d",
+     "03642a9466497f35",
+     "4bd4aa18092b8e5e",
+     "50fc8b2df1f9a14f",
+     "5d5d26da5f0ea09e",
+     "5f0b7370c79aa619",
+     "685546c368564760",
+     "8620a70b58d82800",
+     "ed6ba6414fb42e56",
+     "021ebe6ed97e30d6"
+    ]
+   }
+  },
+  "20": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "9e4617e40f27edcd",
+     "9c9578437c9eb6ac",
+     "9d3f1b4875da389d",
+     "9c9578437c9eb6ac",
+     "a74a06b2f6140419",
+     "24c7b541fa3b3296",
+     "e35580e2a58dee98",
+     "00c81c9b251879bd",
+     "ef8fc0e5b15d2e11",
+     "e07a14af6ff101bf",
+     "ef8fc0e5b15d2e11",
+     "6ce0c4d9586656ef",
+     "13a9ad43df5f1b52",
+     "e329c809edeba2d7"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "0d0a3d8de9314e4a",
+     "31caf3ac199c9128",
+     "a100cea1368edf62",
+     "31caf3ac199c9128",
+     "7d09ec7dd7d7714e",
+     "7676e313bafe49fd",
+     "2645862d4c5f5648",
+     "4d51c289e8203e2e",
+     "5dc1a4585ea60ff9",
+     "eb0198c351d24eb6",
+     "5dc1a4585ea60ff9",
+     "1ebe5a22b92d2130",
+     "2f06f25e1b883dec",
+     "14d97904e98d0f7e"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "fc43e18e3079878c",
+     "9a92b72f45fa4f56",
+     "e75daa92101cf8b8",
+     "15bb40ab2d8d3245",
+     "d0fb28509099db0d",
+     "8a78a5603c4903d5",
+     "ca8cc5a6486ee0e0",
+     "70f90acde65a34cf",
+     "7b49da91b81ce9a7",
+     "0473422a26877044",
+     "c931a44651083c72",
+     "02c5bae5ce7ead06",
+     "e06c693c53d2a32d",
+     "0afc7dcf476461a3"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "8e5b096c65154fd1",
+     "3ec37b6ddd4c46af",
+     "e1edd9e89b56ef0c",
+     "6e982fa5d3aa78ac",
+     "902dfdf8e8786cfb",
+     "e92dbf5c319a98f3",
+     "26c906f6017a78e6",
+     "1a59c5b22ad8a000",
+     "bf154171e80fb8c3",
+     "5414586340ac2474",
+     "1e842170e8dce321",
+     "b7c1b156f6a5bd58",
+     "7e471d4618e027f8",
+     "20dc56aa5a3b8867"
+    ]
+   }
+  },
+  "16": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "8dd0c70033768004",
+     "5cea3d824fac72e1",
+     "66d883c9a0da150b",
+     "5cea3d824fac72e1",
+     "4b350f3b0b946020",
+     "611a8c0a8cbc3cfd",
+     "0b887cf133c5bcf6",
+     "0f6300d9d0900f91",
+     "22cbf716e0e63d22",
+     "fc760454f315ebbf",
+     "22cbf716e0e63d22",
+     "475391ccf5f480ad",
+     "0dde22252ecb6576",
+     "1508b93ce4805d86"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "ccf7abc756f7a6bd",
+     "be101e2d5880170e",
+     "cd84fc9b94128148",
+     "be101e2d5880170e",
+     "1399206fc8a8f5f6",
+     "2d98a9f69402dc68",
+     "12aabe8a1abdf962",
+     "cfde0b0f7123cd24",
+     "41edb3b3e8bafea2",
+     "870936d9db71b36d",
+     "41edb3b3e8bafea2",
+     "2d31e0d9164a97e2",
+     "bc00c96ae36aea89",
+     "61f37a868b410a56"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "8fec19e8a5b48a59",
+     "1c462f47a7a30628",
+     "6fd0abfe3a8843ac",
+     "5bc8a68af0e7a919",
+     "4478e8525ab33303",
+     "c6cf57c9100d5cec",
+     "8b0c275815099a76",
+     "2561501a3b2916eb",
+     "722cd8454db81576",
+     "ba134e0926c232b7",
+     "cb6ed7c7654b3000",
+     "298920c9bf4b3246",
+     "554de9ceb3d12bed",
+     "c7a4c2e9e7be13d6"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "41e1b77b356fbbd7",
+     "90135fc8e44d71ec",
+     "b7966bd7d42e5e67",
+     "bff16d8dba46cc1c",
+     "bce31ec7dba09170",
+     "d44e507dd9994921",
+     "33963a3838218b11",
+     "3438c546cd8463ec",
+     "c495330c05cf4fcd",
+     "62b12e3defe55a4f",
+     "af469fb24f8ab76f",
+     "079bf5ea3c851ac3",
+     "9f95a4d342b585a2",
+     "3682e2beb1f7be07"
+    ]
+   }
+  },
+  "23": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "82774a9bf3c61afd",
+     "4562bab000470d40",
+     "29a4e28fd1277aad",
+     "4562bab000470d40",
+     "9338b133744deddd",
+     "eb60824ca931371d",
+     "ba7ba75546c7de0a",
+     "9ccfcb2fea556dc2",
+     "75ebc82841b3d218",
+     "4981302f2faf3c17",
+     "75ebc82841b3d218",
+     "3df00931621596ea",
+     "666d4d467565180b",
+     "26bbc4735567b301"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "2b3a3e90d5ac4c8a",
+     "2ccf3fe60771c9a4",
+     "dbd13f7e4af783b5",
+     "2ccf3fe60771c9a4",
+     "1b9e949c82fdf504",
+     "9768da755882ba59",
+     "b479eaa7cf25584f",
+     "1b43a887275f208a",
+     "838f14d5ed7a6f92",
+     "c0e6b32f3ab9dc3a",
+     "838f14d5ed7a6f92",
+     "6c153bf0fc71b970",
+     "58eb84f5703afac9",
+     "9e715622c79c612d"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "2b3a3e90d5ac4c8a",
+     "2b3751901be5350b",
+     "3458e918ab356e02",
+     "066389242fa2301e",
+     "55f61e65be69d344",
+     "9768da755882ba59",
+     "b479eaa7cf25584f",
+     "1b43a887275f208a",
+     "5832fe1abce7122f",
+     "1afe88de6c060fb6",
+     "20057501990a720f",
+     "f86a155552586fdd",
+     "58eb84f5703afac9",
+     "9e715622c79c612d"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "2984d47e4cb77ea2",
+     "1fb2bb24911d8bb3",
+     "a6661e8def34cb97",
+     "43e8d0faa1c8d0f2",
+     "bfccd62cd117567f",
+     "3dd61bf9cb502e7c",
+     "cbe491c4f8d02e24",
+     "f6767a22c7535598",
+     "3c026978f2d96e2f",
+     "1a78fe59d0f56778",
+     "68be59d456db802d",
+     "530ee53fe4c5eafd",
+     "8cb6cbd219ce42d3",
+     "99669b923bdb6f41"
+    ]
+   }
+  },
+  "26": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "6e5b6461bc9727a9",
+     "aef57fe60f4a6662",
+     "c805af0a60c82445",
+     "aef57fe60f4a6662",
+     "de5de29e2f9e3184",
+     "289565d4068b0ab4",
+     "289565d4068b0ab4",
+     "44b7973cfd3219f6",
+     "501e537f3b6d46fe",
+     "0feab898c75b5e86",
+     "501e537f3b6d46fe",
+     "08f73444961ac5a2",
+     "5d17a53cb8d542d3",
+     "5d17a53cb8d542d3"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "17d408a27f9c1de4",
+     "54d6b8347e855565",
+     "ad1873f953ebf5e0",
+     "54d6b8347e855565",
+     "1b7c4ba322f08183",
+     "95fcd5a1076d1042",
+     "95fcd5a1076d1042",
+     "c9c2f6857f142bee",
+     "254ffcd4db63c54c",
+     "662a16ec8b991446",
+     "254ffcd4db63c54c",
+     "9b2e254bcbf15826",
+     "f7e1533e65f0aecf",
+     "f7e1533e65f0aecf"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "17d408a27f9c1de4",
+     "54d6b8347e855565",
+     "ad1873f953ebf5e0",
+     "54d6b8347e855565",
+     "1b7c4ba322f08183",
+     "95fcd5a1076d1042",
+     "95fcd5a1076d1042",
+     "c9c2f6857f142bee",
+     "254ffcd4db63c54c",
+     "662a16ec8b991446",
+     "254ffcd4db63c54c",
+     "9b2e254bcbf15826",
+     "f7e1533e65f0aecf",
+     "f7e1533e65f0aecf"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "2f9e44ab79fecfd1",
+     "2bb422315381a5d0",
+     "7c1baff7e7661086",
+     "2bb422315381a5d0",
+     "da70f5efe8ce9f25",
+     "83fb07e67553d601",
+     "83fb07e67553d601",
+     "0fd23ab69840b14b",
+     "1afe6dcf030819f9",
+     "d5de11fa8e6bb84d",
+     "1afe6dcf030819f9",
+     "b8377435c049fd9f",
+     "3f67b4f4c6bac88b",
+     "3f67b4f4c6bac88b"
+    ]
+   }
+  },
+  "28": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "2215c7659e678c96",
+     "f1a5ce852ed4b74b",
+     "d12ee3956afe00d7",
+     "f1a5ce852ed4b74b",
+     "798a1c546199b29c",
+     "cbfd4336e097aabb",
+     "9bdb5d7af0a9a2d6",
+     "2eec8a26c70e5808",
+     "9fb299da08410b82",
+     "67666c21812ecce1",
+     "9fb299da08410b82",
+     "a12c1c950c95ee08",
+     "f7953b5f9c28043a",
+     "a3a55c2a946c7fc8"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "e7af5f0d2a36dba4",
+     "8ecdf4cbfca3ec9a",
+     "85211df673425835",
+     "8ecdf4cbfca3ec9a",
+     "6003522d721c3105",
+     "2a307fa2b44b1c45",
+     "caa7b384a076ae50",
+     "a45857743d3e2e62",
+     "7a20663a2bb710c1",
+     "1590d513f224ed86",
+     "7a20663a2bb710c1",
+     "ef7440c418fb6c47",
+     "f372a67ab0ec1a6e",
+     "8eb0ca389297768d"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "e7af5f0d2a36dba4",
+     "8ecdf4cbfca3ec9a",
+     "6f5dabe786b52c54",
+     "8ecdf4cbfca3ec9a",
+     "6003522d721c3105",
+     "2a307fa2b44b1c45",
+     "caa7b384a076ae50",
+     "a45857743d3e2e62",
+     "ae0466515e5aae9c",
+     "d2da465b17cfdd7b",
+     "dd72d3b6565c0483",
+     "25e2c38add877995",
+     "8dc7299de9952702",
+     "8f23954cca1c6b93"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "be2a361f54008598",
+     "ae88fedaec61d13c",
+     "29c1df9e08f48a90",
+     "ae88fedaec61d13c",
+     "fd7d821981d27a35",
+     "4bb1ed6a4ea37031",
+     "30ae1a2dd31f72c6",
+     "1809e9aea3c90234",
+     "680dc028571f5945",
+     "5639692f85aa3340",
+     "a79b2f41981f9b89",
+     "f31bc618d1de7d95",
+     "e3e1dcaba9b11056",
+     "513ba3d9d1045e21"
+    ]
+   }
+  },
+  "21": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "edb0d0524e458050",
+     "9091a1d52f6cb37e",
+     "174e818e77273f2c",
+     "9091a1d52f6cb37e",
+     "2eb1f142bb28d5ed",
+     "8ba68249d48ff6dc",
+     "b2afb858d5840094",
+     "1807b44e67f27f2c",
+     "e7b470b078d37de5",
+     "18ffa84390061e10",
+     "e7b470b078d37de5",
+     "54908165b2baabda",
+     "e57395aec19774d3",
+     "1d2e4f530cd36b49"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "5e121b9d0b3bdf81",
+     "381044e50482817a",
+     "0d729beab390d950",
+     "381044e50482817a",
+     "a8bf549f68cf6a7f",
+     "d93c2eef289acf09",
+     "54f50c331318b57b",
+     "0c05d7eb67077b13",
+     "79f3f434bd7d3050",
+     "c5584f175d0f7a47",
+     "79f3f434bd7d3050",
+     "6f628eaa4af7778d",
+     "fd40e2576d76c9b2",
+     "a6f56936ec38efc0"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "2204cc651e4b16d4",
+     "aeb040346331749f",
+     "0853139b3a3064ce",
+     "c67cc0c8bf358b48",
+     "bbed722bb7176295",
+     "7d8ce26611787e14",
+     "44dfe03c01d37a0c",
+     "3888a5ae1c0c9860",
+     "37027297c1fdc36a",
+     "0d26178a56a5fb34",
+     "ff3518dad623208f",
+     "cc0ceea5cbd070fe",
+     "ea49fc3a61597cbd",
+     "66b45e68aa9e0f16"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "f76e0dc9adce7a70",
+     "a51f8d18244ef409",
+     "f0d98ed3572a7892",
+     "376900961e04d588",
+     "afb8b1d34e0f5e62",
+     "1d97be5a37e80162",
+     "bf6d0b67de9baf5d",
+     "0e70a4f1ae9eeec8",
+     "6355fdb51463fb61",
+     "e4233a72ae6aee78",
+     "0d66b7327ea9788f",
+     "7dd99ddf580d8696",
+     "5472130610427d94",
+     "1f6c1184f5582d22"
+    ]
+   }
+  },
+  "30": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "f5b43dd331cbd36a",
+     "6d207908614b0e1d",
+     "4f26507762428816",
+     "6d207908614b0e1d",
+     "42d9ec639ad2f515",
+     "0ca2d35754ce10c4",
+     "51437c4adac61dfb",
+     "3faa01f64634d1a4",
+     "6391afe099ba4b50",
+     "57499ff7493493f0",
+     "6391afe099ba4b50",
+     "b219f96a12d8bb91",
+     "c5e1fd8abb931054",
+     "c5726d50b3a94072"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "46388d7d510754e1",
+     "97bfcf555d4c6d27",
+     "4e1780375fd5f1b4",
+     "97bfcf555d4c6d27",
+     "f7d311e110bd38be",
+     "697a95c1a8089ee5",
+     "186453ee185018ed",
+     "5efd9bb07ec6e448",
+     "f6ef149c08fcb6b9",
+     "714481a8619e49d3",
+     "f6ef149c08fcb6b9",
+     "f12ae5da7694653c",
+     "8e203c979ee2e8dc",
+     "86a13cf811c6b49d"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "46388d7d510754e1",
+     "c097500226308ab6",
+     "cb4061dc93a55d1f",
+     "1109761456f20183",
+     "1f43e18f0838ab8b",
+     "697a95c1a8089ee5",
+     "186453ee185018ed",
+     "5efd9bb07ec6e448",
+     "4861535ac041a02c",
+     "de10823c82ce9e6d",
+     "e2d74594dce56572",
+     "94faf5fd71251241",
+     "8e203c979ee2e8dc",
+     "86a13cf811c6b49d"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "854bacf41a8e1c17",
+     "02c6489eb65edfc4",
+     "546ffcde6cd9adf4",
+     "64c446cc0dad0952",
+     "3cdd39a3f6ceb32c",
+     "cc4065cf3d874e03",
+     "34a7e8e44cc93d0a",
+     "0910ec6a4d3a5b9b",
+     "8f7f08ab51758bc1",
+     "1412ca35c36b153d",
+     "4fd74965edfe2218",
+     "1ce4d8b0d222903c",
+     "7e9edf9a86b398fb",
+     "fd9ad2900dbebb1e"
+    ]
+   }
+  },
+  "27": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "0093929eff533e62",
+     "167f75fd38209d66",
+     "3192bde071dde28b",
+     "167f75fd38209d66",
+     "8783ad88ee48b54b",
+     "f829f8fda51eb3d8",
+     "6fbea1cbd0351d44",
+     "bb490d0741e2cae9",
+     "3b9140ae99702b56",
+     "7beefe7dbf7b1a40",
+     "3b9140ae99702b56",
+     "b93ab68338e12462",
+     "aa17f6d87c0c2b4e",
+     "6d9cd01acc8bb64c"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "1a8faf80cb634ca5",
+     "702cdd8423dec32b",
+     "0fa2dd34b9f074ae",
+     "702cdd8423dec32b",
+     "a2a92b0a31b683bf",
+     "cdc9424e43264f2d",
+     "2a8ee6fb846577ab",
+     "2f3c25186c20fdf0",
+     "65302993d35cf990",
+     "4dd8f459b632e7f7",
+     "65302993d35cf990",
+     "0e25c86d952d25cb",
+     "bbd07b2cd1e90e64",
+     "8d205cd0b380e19f"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "55ba238c787e0cb8",
+     "9324eee14c73bf60",
+     "b7497af12252a768",
+     "8e0061f992c11cec",
+     "0eaa145eb7e6bbac",
+     "ae0287582b49afc8",
+     "4993c69f5059be02",
+     "dc2e74d2853f9d79",
+     "79ffc55309cd7599",
+     "ef6b8e1217a06966",
+     "e7d3a13e296076e2",
+     "1594ce9f415a8957",
+     "30a6eae002f66100",
+     "7220e1a8d1a2171d"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "b790a4cfc57353c4",
+     "79ecce43a4a2ba5b",
+     "f41b77b45a47aadb",
+     "8998226bcc1eab09",
+     "625935f3c26c76be",
+     "276bf6630cd4f980",
+     "edac10e8f3afb92b",
+     "fbd9652f000d761c",
+     "036ded3d6ca04d48",
+     "7758ed5c1e827c08",
+     "73b3ada4f621be62",
+     "0ac98a7c31bcc18d",
+     "2adc50af76b1a89a",
+     "4357a02c6d9b6af7"
+    ]
+   }
+  },
+  "24": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "cfe3d0ac8e5c70cc",
+     "e8dbf64f8a17c088",
+     "e5e2b57a37ec302e",
+     "e8dbf64f8a17c088",
+     "36c9658d1d14c20c",
+     "1f9b224ccb45c63a",
+     "b9809c80f3f9428f",
+     "999e1b0de3a247af",
+     "77db1916b13025cb",
+     "e0415132ab59724e",
+     "77db1916b13025cb",
+     "75fdae5367afc9b8",
+     "6226b92313a3941c",
+     "85c91c5f93db4bbd"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "4013256b895fa90e",
+     "7fcbd079c3e34352",
+     "62445fc0d7c2b59e",
+     "7fcbd079c3e34352",
+     "d96cb47ce3d747a5",
+     "a9a39667c3e6e593",
+     "e49a406515496835",
+     "59c1e124eedde732",
+     "d8476d7af19dfe16",
+     "d58739a6fa7b6ca6",
+     "d8476d7af19dfe16",
+     "9cd296ba83509030",
+     "b2356f8cde2d91f0",
+     "0260df26ab5374e2"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "d4d80e267ea350f5",
+     "15aa4c317577dd75",
+     "ab62f04ddab3f575",
+     "f23c3ce835abdbc0",
+     "954a54f4f3817929",
+     "9e3022db119d2c95",
+     "6123316b55b4a756",
+     "4ca26bf3e40ce7a4",
+     "c4985c8afb139050",
+     "038e7503f7855ebd",
+     "3acfea0702c936de",
+     "bf6b565fe7e69701",
+     "685734dc760a14c7",
+     "36011608764b3582"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "185933b78afe62ba",
+     "e96f90a46c23d5f4",
+     "347638e3fcff28f3",
+     "994817fbc34c1012",
+     "24a8466e961d04e8",
+     "324431210ac414f2",
+     "df56bfd5eafab2fc",
+     "3ccec2b5f8ae9dd0",
+     "8a236503530debd8",
+     "668469c13a98ec4e",
+     "5017f180cf3602f8",
+     "bb88523bf7fd9ad2",
+     "685a0c62e87315d2",
+     "db2792ad3d108bdc"
+    ]
+   }
+  },
+  "31": {
+   "view and no_comm in training": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "1d77abede05392b8",
+     "41f5780a47573f0d",
+     "479b3282f6de1fff",
+     "41f5780a47573f0d",
+     "2e1d8eeb01bfc236",
+     "bf72c2124dbca488",
+     "72e341c9e39e5891",
+     "3b2ba416aed5697a",
+     "f9afbb4adeb828a7",
+     "b16412dfdfeec101",
+     "f9afbb4adeb828a7",
+     "5c30b73dda90e7bb",
+     "1bf78eea95f97619",
+     "2bfc9f26325d7b21"
+    ]
+   },
+   "no_comm with the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "296447863f255c50",
+     "cfb813d7b07c43f4",
+     "85333514ee5be65a",
+     "cfb813d7b07c43f4",
+     "7500b30ca78d045b",
+     "fc1e267412ed25b8",
+     "f4c9af99d1d6fb86",
+     "9e7ab28c94c35764",
+     "c0093e61bfe90fcb",
+     "0f6e7892f4b196e4",
+     "c0093e61bfe90fcb",
+     "6d0a6affadef8f39",
+     "8394d870a8aaa772",
+     "7efb45ad3f3b2700"
+    ]
+   },
+   "messages of the old protocol": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "efa9e56b02776b98",
+     "ea66cdfc1a9133dc",
+     "6c85db6807dc2736",
+     "69fa3df6fd7af1c1",
+     "02555dea2449081f",
+     "37dd86c7e799b3d4",
+     "9e3fbd8446b2d744",
+     "0af26a2569272d85",
+     "a59d218e42f200a3",
+     "3a98b1087c4ea63c",
+     "384d6ccb733b6036",
+     "65b7fa41bec81d07",
+     "5b417447e1735ca4",
+     "012eadadefdff368"
+    ]
+   },
+   "messages of strict-v3.2": {
+    "episodes": 14,
+    "identical": 14,
+    "digests": [
+     "fe7e1b6b35952df0",
+     "5be8ff8d12e5ab73",
+     "37208bf1585dac40",
+     "bfd804387e443e1e",
+     "636c6d05c8524c5c",
+     "2cd4f1d613b97acc",
+     "7deadc634e2f16d7",
+     "0bfad08c4d3ca9bb",
+     "56caeac1f57bfd2b",
+     "75091646387d7dd6",
+     "e4c67289faa56820",
+     "d09c11411de9e9a8",
+     "1c5ef1bc6358fe22",
+     "cb3aad8d14e51c78"
+    ]
+   }
+  }
+ }
+}

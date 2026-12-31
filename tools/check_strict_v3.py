@@ -192,7 +192,10 @@ def check_orphans(env: le.LiveGameEnv, teachers: Path) -> dict[str, Any]:
             groups = {}
             for t, s, cid, g, tid, *is_open in d["messages"]:
                 r[NAMES[cid]] += 1
-                r["about_a_hidden_group"] += int(cid in (sv.NEED, sv.HOLD, sv.REPORT) and g in c.hidden_gates(le.ROLES[s]))
+                # The HOLD of Mechanism I asks for a button to be held and needs no gate in sight: allowed, counted on its own.
+                unseen, mech1 = g in c.hidden_gates(le.ROLES[s]), c.mechanism == "mech1"
+                r["about_a_hidden_group"] += int(unseen and (cid in (sv.NEED, sv.REPORT) or (cid == sv.HOLD and not mech1)))
+                r["mech1_HOLD_of_a_hidden_group"] += int(unseen and cid == sv.HOLD and mech1)
                 if cid == sv.REPORT:                        # heard as it was said, by the other one alone
                     r["report_not_in_observation"] += int(t < d["steps"] and sorted(np.abs(d["obs"][t, 1 - s, to.REPORT_AT:to.REPORT_AT + to.REPORT_SLOTS])) != [0.0] * (to.REPORT_SLOTS - 1) + [1.0])
                     continue

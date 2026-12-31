@@ -42,7 +42,7 @@ import sidecar_events as se  # noqa: E402
 import strict_v3 as sv  # noqa: E402
 
 REPLAY_TOL = 1e-5                           # largest difference of a probability on identical observations (float32, JS and torch)
-OBS_TOL = 1e-4                              # of the observation from the queue on (358..383); before that nothing may differ
+OBS_TOL = 1e-4                              # of the observation from the queue on (358..392); before that nothing may differ
 LIVE_TOL = 1e-3                             # what that may do to a probability
 PROTOCOL = sv.PROTOCOL
 JITTER = (7, -11)

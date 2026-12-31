@@ -9,6 +9,10 @@ Every oracle plays one greedy episode per level from the start, without conflict
     python tools/measure_teacher_messages.py --rev ddbd74e --rev c53d81d --out experiments/train_prep/teacher_messages.json
 
 --rev takes the checkpoints below experiments/stage05/teachers from that commit. Training levels only.
+
+History: it measured the teachers of before strict-v3.2. The live game gives 393 numbers since strict-v3.3, which those networks (384) do not
+read, so `downstream` works only in a checkout of before; `kernel` and `silent` still replay them. For teachers of now: check_strict_v3.py
+and measure_message_funnel.py.
 """
 from __future__ import annotations
 

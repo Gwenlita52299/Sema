@@ -44,7 +44,7 @@ def test_holdout_levels_are_refused_before_anything_is_opened(tmp_path, level):
 
 
 def test_the_final_evaluation_has_its_flag_and_every_baseline_a_checkpoint(tmp_path):
-    f = config(tmp_path, levels=list(cs.HOLDOUT_LEVELS), seeds=[0, 1, 2], mechanisms=["mech1", "mech2"], teacher=None)
+    f = config(tmp_path, levels=list(cs.HOLDOUT_LEVELS), seeds=[0, 1, 2], mechanisms=["mech1", "mech2"], teacher=None, hiding=cs.PLAIN_FOG)
     assert mr.load_config(f, allow_holdout=True)["levels"] == list(cs.HOLDOUT_LEVELS)       # read only, nothing is played
     with pytest.raises(SystemExit, match="no checkpoint"):
         mr.load_config(config(tmp_path, models={"sema": "m"}), allow_holdout=False)
@@ -55,7 +55,7 @@ def test_the_teacher_is_asked_for_on_training_levels_and_refused_on_holdout_leve
     with pytest.raises(SystemExit, match="oracle_comm"):
         mr.load_config(config(tmp_path, teacher=None), allow_holdout=False)
     with pytest.raises(SystemExit, match="not played on holdout"):
-        mr.load_config(config(tmp_path, levels=[10]), allow_holdout=True)
+        mr.load_config(config(tmp_path, levels=[10], hiding=cs.PLAIN_FOG), allow_holdout=True)
     with pytest.raises(SystemExit, match="training and holdout levels in one matrix"):
         mr.load_config(config(tmp_path, levels=[5, 10], teacher=None), allow_holdout=True)
 
