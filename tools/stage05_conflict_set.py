@@ -9,7 +9,8 @@ Rule `conflict-set-v2` (2026-12-31). Candidates are the 19 fog-separated trainin
   c. the group that is turned round has a single operator (configs/mech2_groups.json),
   d. the search has not found the other character operating it instead (configs/mech2_swap_search.json), and
   e. the other character can say in time how the group stands: in >= 90% of the pairs, in at least one game of the pair, a REPORT that is
-     under way for one step is heard before the operator does what it does in only one of the two games.
+     under way for one step is heard before the operator does what it does in only one of the two games. Only pairs that `view` wins and in
+     which the operator does something in one game alone can be compared; with fewer than MIN_COMPARABLE there is no conclusion and the level is out.
 Wins count within the fixed horizon. No level is taken out by name. A level that only lacks the search of d. stops the choice: search first.
 
 Mechanism I has no list and no acceptance any more; stage05_bench.py still describes it.
@@ -18,6 +19,7 @@ Mechanism I has no list and no acceptance any more; stage05_bench.py still descr
 that represents the channel is fixed by a separate function in a separate step and does not touch the list.
 
 LOCKED: the selection seeds are played once, and only with a committed `APPROVAL` file that names this rule and these seeds.
+Before the first game `OPENED` is written; with it there only `--resume` goes on, on the same commit with the same weights. Commit it.
 """
 from __future__ import annotations
 
@@ -27,6 +29,7 @@ import hashlib
 import json
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -45,8 +48,11 @@ OLD_SET_SEED0 = 1_300_000_000    # of conflict-set-v1, played once: not again
 SET_PAIRS = 128
 VIEW_MIN, NO_COMM_MAX, IN_TIME_MIN, MIN_LEVELS = 0.90, 0.70, 0.90, 4
 RULE = "conflict-set-v2"
+MIN_COMPARABLE = 29              # pairs `share_in_time` needs: with a true share of 90%, 29 of 29 in time has a chance below 5% (0.9 ** 29); with fewer
+                                 # even a perfect count does not show 90%. The five pilot levels give 55-63 of 64, so 128 pairs are enough
 MECH = "mech2"
 APPROVAL = s5.ROOT / "experiments" / "stage05" / "selection_approved.json"      # {"rule", "seed0", "pairs", "approved"}: written when the user says so
+OPENED = s5.ROOT / "experiments" / "stage05" / "selection_seeds_opened.json"      # written before the first game: they are played once
 SWAP_FILE = s5.ROOT / "configs" / "mech2_swap_search.json"
 SAME_OP, REACH = 10, 96.0        # steps within which two operations of a pair are the same one; px from which a character operates a device
 
@@ -86,12 +92,14 @@ def choose_level(view: tuple[float, float], no_comm_mlp: tuple[float, float], no
         reasons.append(f"{strong} manages without a channel ({totals[strong]:.3f} > {NO_COMM_MAX})")
     if operator not in ("fb", "wg"):
         reasons.append(f"no single operator ({operator})")
-    elif share is None or share < IN_TIME_MIN:
-        reasons.append(f"来不及: a REPORT is heard before the decision in {'no comparable pair' if share is None else f'{share:.3f} < {IN_TIME_MIN}'}")
+    elif len(timing) < MIN_COMPARABLE:
+        reasons.append(f"来得及不下结论: only {len(timing)} comparable pairs, {MIN_COMPARABLE} needed")
+    elif share < IN_TIME_MIN:
+        reasons.append(f"来不及: a REPORT is heard before the decision in {share:.3f} < {IN_TIME_MIN} of {len(timing)} pairs")
     if swap is not None and swap["found"]:
         reasons.append(f"the other character can operate the group itself ({swap['found']} of {swap['pairs']} pairs)")
     return {"view": list(view), "no_comm": totals, "branches": {"no_comm_mlp": list(no_comm_mlp), "no_comm_gru": list(no_comm_gru)},
-            "strong_no_comm": strong, "operator": operator, "swap": swap, "timing": timing, "in_time": share,
+            "strong_no_comm": strong, "operator": operator, "swap": swap, "timing": timing, "in_time": share, "in_time_pairs": len(timing),
             "in_set": not reasons and swap is not None, "unchecked": not reasons and swap is None, "why_not": reasons}
 
 
@@ -217,7 +225,7 @@ def check_frozen(path: Path, teachers: Path, root: Path = s5.ROOT) -> dict[str, 
     rel, d = committed(path, root), json.loads(path.read_text())
     if d["rule"] != RULE or d["seed0"] != SET_SEED0 or d["pairs"] != SET_PAIRS or not d["complete"]:
         raise RuntimeError(f"{rel} was not made by the registered rule on all levels")
-    if (d["view_min"], d["no_comm_max"], d["in_time_min"], d["min_levels"]) != (VIEW_MIN, NO_COMM_MAX, IN_TIME_MIN, MIN_LEVELS):
+    if (d["view_min"], d["no_comm_max"], d["in_time_min"], d["min_comparable"], d["min_levels"]) != (VIEW_MIN, NO_COMM_MAX, IN_TIME_MIN, MIN_COMPARABLE, MIN_LEVELS):
         raise RuntimeError(f"{rel} has other thresholds than the registered ones")
     if d["scenario_rule"] != s5.SCENARIO_RULE or d["swap_search"] != json.loads(SWAP_FILE.read_text())["version"]:
         raise RuntimeError(f"{rel} was made with other lists of groups")
@@ -238,6 +246,10 @@ def check_frozen(path: Path, teachers: Path, root: Path = s5.ROOT) -> dict[str, 
     wrong = [f for f, h in d["weights_sha256"].items() if not (teachers / f).exists() or sha256(teachers / f) != h]
     if wrong:
         raise RuntimeError(f"weights differ from those the set was frozen with: {wrong[:5]}")
+    record = root / OPENED.relative_to(s5.ROOT)
+    seen = json.loads(record.read_text()) if record.exists() and committed(record, root) else {}
+    if not seen.get("finished") or seen["out_sha256"] != sha256(path):
+        raise RuntimeError(f"{record.name} is not the committed record of the run that made {rel}")
     return d
 
 
@@ -248,6 +260,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--levels", type=int, nargs="*", default=candidates(), help="fewer than all candidates: only with --dev")
     ap.add_argument("--pairs", type=int, default=SET_PAIRS)
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--resume", action="store_true", help="go on with a run that was cut short: same commit, same weights")
     ap.add_argument("--dev", action="store_true", help="trial on the seeds of stage05_bench.py --dev; the file cannot be used for the final test")
     a = ap.parse_args(argv)
     for lv in a.levels:
@@ -268,6 +281,13 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(f"all runs have to be finished first; missing: {gone[:6]}")
     if a.out.exists() and json.loads(a.out.read_text()).get("complete"):
         ap.error(f"{a.out} is frozen already")
+    weights = {str(p.relative_to(a.teachers)): sha256(p) for p in need}
+    if not a.dev:
+        try:
+            sb.check_trained_alike(a.teachers, trained)
+            opened = sb.open_once(OPENED, {"rule": RULE, "seed0": SET_SEED0, "pairs": SET_PAIRS, "weights_sha256": weights}, a.resume)
+        except (RuntimeError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
+            ap.error(f"the selection seeds stay closed: {e}")
 
     seed0 = sb.DEV_SEED0 if a.dev else SET_SEED0
     blind = asyncio.run(run_all(a.levels, a.teachers, a.pairs, a.jobs, (s5.VIEW, "no_comm_mlp", "no_comm_gru"), seed0))
@@ -278,12 +298,14 @@ def main(argv: list[str] | None = None) -> int:
     open_ = [int(lv) for lv, r in levels.items() if r["unchecked"]]
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps({
-        "rule": RULE, "view_min": VIEW_MIN, "no_comm_max": NO_COMM_MAX, "in_time_min": IN_TIME_MIN, "min_levels": MIN_LEVELS, "seed0": seed0, "pairs": a.pairs,
+        "rule": RULE, "view_min": VIEW_MIN, "no_comm_max": NO_COMM_MAX, "in_time_min": IN_TIME_MIN, "min_comparable": MIN_COMPARABLE, "min_levels": MIN_LEVELS, "seed0": seed0, "pairs": a.pairs,
         "scenario_rule": s5.SCENARIO_RULE, "swap_search": json.loads(SWAP_FILE.read_text())["version"], "complete": not a.dev,
         "chosen": {MECH: chosen}, "levels": {MECH: levels}, "channel_family": {MECH: channel},
-        "weights_sha256": {str(p.relative_to(a.teachers)): sha256(p) for p in need},
+        "weights_sha256": weights,
     }, indent=1) + "\n")
-    print(json.dumps({"chosen": chosen, "unchecked": open_, "why_not": {lv: r["why_not"] for lv, r in levels.items() if r["why_not"]}}, ensure_ascii=False, indent=1))
+    if not a.dev:
+        OPENED.write_text(json.dumps(dict(opened, finished=datetime.now(timezone.utc).isoformat(timespec="seconds"), out_sha256=sha256(a.out)), indent=1) + "\n")
+    print(json.dumps({"chosen": chosen, "unchecked": open_, "pairs_compared_for_in_time": {lv: r["in_time_pairs"] for lv, r in levels.items()}, "why_not": {lv: r["why_not"] for lv, r in levels.items() if r["why_not"]}}, ensure_ascii=False, indent=1))
     if open_:
         print(f"levels {open_} pass all but the search for a swap, which has not been done: the list is not usable before it is", file=sys.stderr)
     return 0

@@ -894,7 +894,7 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         self.assertEqual(s5b.level_gain(*half, 0.5), 0.0)
         self.assertLess(s5b.bootstrap_gain([half], 0.5)[1], 1e-9)
 
-    OK = dict(view=(0.95, 0.92), no_comm_mlp=(0.5, 0.6), no_comm_gru=(0.7, 0.7), operator="fb", swap={"found": 0, "pairs": 6}, timing=[[50, 20, None]])
+    OK = dict(view=(0.95, 0.92), no_comm_mlp=(0.5, 0.6), no_comm_gru=(0.7, 0.7), operator="fb", swap={"found": 0, "pairs": 6}, timing=[[50, 20, None]] * 29)
 
     def test_choice_of_real_conflict_levels(self):
         ok = cset.choose_level(**self.OK)
@@ -903,7 +903,7 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         self.assertTrue(cset.choose_level(**{**self.OK, "view": (0.9, 0.9)})["in_set"])
         for change, why in ((dict(view=(1.0, 0.89)), "未解出"), (dict(no_comm_mlp=(1.0, 0.5)), "without a channel"), (dict(operator="both"), "single operator"),
                             (dict(operator=None), "single operator"), (dict(swap={"found": 1, "pairs": 6}), "other character"),
-                            (dict(timing=[[50, None, None]]), "来不及"), (dict(timing=[]), "来不及")):
+                            (dict(timing=[[50, None, None]] * 29), "来不及"), (dict(timing=[]), "不下结论"), (dict(timing=[[50, 20, None]] * 28), "不下结论")):
             r = cset.choose_level(**{**self.OK, **change})
             self.assertFalse(r["in_set"] or r["unchecked"])
             self.assertEqual(len(r["why_not"]), 1)
@@ -924,18 +924,18 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         self.assertEqual(cset.decision([[100], [111]]), (0, 100))
         self.assertEqual(cset.decision([[], [70]]), (1, 70))
         self.assertIsNone(cset.decision([[100], [110]]))
-        nine = [[50, 10, None]] * 9
-        self.assertTrue(cset.choose_level(**{**self.OK, "timing": nine + [[50, None, None]]})["in_set"])                   # 90% exactly
-        self.assertFalse(cset.choose_level(**{**self.OK, "timing": nine[1:] + [[50, None, None]]})["in_set"])
+        nine = [[50, 10, None]] * 27
+        self.assertTrue(cset.choose_level(**{**self.OK, "timing": nine + [[50, None, None]] * 3})["in_set"])                   # 90% exactly
+        self.assertFalse(cset.choose_level(**{**self.OK, "timing": nine[1:] + [[50, None, None]] * 3})["in_set"])
 
     def test_no_level_is_taken_out_by_name(self):
         """Level 28 falls by the search for a swap, not by its number; levels 9 and 23 pass everything that is written down beforehand."""
-        good = dict(view=(1.0, 1.0), no_comm_mlp=(0.5, 0.5), no_comm_gru=(0.5, 0.5), timing=[[50, 10, 10]])
+        good = dict(view=(1.0, 1.0), no_comm_mlp=(0.5, 0.5), no_comm_gru=(0.5, 0.5), timing=[[50, 10, 10]] * 29)
         got = {lv: cset.judge(lv, good) for lv in cset.candidates()}
         self.assertEqual([lv for lv, r in got.items() if r["in_set"]], [9, 15, 17, 21, 23, 27, 31])
         self.assertIn("other character", got[28]["why_not"][0])
         for lv in (9, 23):
-            self.assertIn("来不及", cset.judge(lv, {**good, "timing": [[50, 60, None]]})["why_not"][0])
+            self.assertIn("来不及", cset.judge(lv, {**good, "timing": [[50, 60, None]] * 29})["why_not"][0])
         self.assertFalse(re.search(r"\blevel\s*(==|in|not in)\s*[({\[\d]", inspect.getsource(cset)))
 
     def test_selection_seeds_are_locked(self):
@@ -961,6 +961,87 @@ class TestStage05BenchAndAudit(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "not an approval"):
                     cset.check_approved(f, root)
 
+    def test_selection_seeds_open_once(self):
+        """Another --out, a deleted output or a run that was cut short does not open them again."""
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as away:
+            root, rec, t = Path(tmp), Path(tmp) / "opened.json", Path(away)
+            for lv in dp.TRAIN_LEVELS:
+                for f in (s5.VIEW, *s5.FAMILIES):
+                    w = cset.weights_file(t, f, lv)
+                    w.parent.mkdir(parents=True, exist_ok=True)
+                    w.write_bytes(b"w")
+            self._git(root, "init", "-q")
+            (root / "code.py").write_text("1")
+            self._commit(root)
+            real, played = s5b.open_once, []
+
+            async def run_all(levels, _t, _p, _j, families, _s):
+                self.assertTrue(rec.exists())              # written down before the first game
+                played.append(families)
+                if len(played) == 1:
+                    raise KeyboardInterrupt
+                return {lv: {**{f: (1.0, 1.0) for f in families}, "timing": [[50, 20, None]] * 29} for lv in levels}
+
+            def go(out, *more):
+                with mock.patch.object(cset, "OPENED", rec), mock.patch.object(cset, "check_approved"), mock.patch.object(cset, "run_all", run_all), \
+                        mock.patch.object(cset.sb, "check_trained_alike"), \
+                        mock.patch.object(cset.sb, "open_once", lambda r, same, resume: real(r, same, resume, root)), \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                    try:
+                        return cset.main(["--teachers", str(t), "--out", str(t / out), *more]), ""
+                    except SystemExit:
+                        return None, err.getvalue()
+            with self.assertRaises(KeyboardInterrupt):
+                go("a.json")
+            self.assertIn("opened at", go("b.json")[1])
+            cset.weights_file(t, s5.VIEW, 1).write_bytes(b"other")
+            self.assertIn("differ from commit", go("a.json", "--resume")[1])
+            cset.weights_file(t, s5.VIEW, 1).write_bytes(b"w")
+            self.assertEqual(len(played), 1)
+            self.assertEqual(go("a.json", "--resume"), (0, ""))
+            d = json.loads(rec.read_text())
+            self.assertEqual((d["out_sha256"], len(d["resumed"])), (cset.sha256(t / "a.json"), 1))
+            (t / "a.json").unlink()
+            self.assertIn("opened at", go("a.json")[1])
+            self.assertIn("is finished", go("a.json", "--resume")[1])
+            self.assertEqual(len(played), 3)
+
+    def test_families_trained_with_other_options_are_not_fair(self):
+        for key, other in (("mix", [["none", 1.0]]), ("distill", [1, 1]), ("b_practice", {"file": "x", "starts": 3}), ("backplay", False)):
+            level = self._make_bench_level(15)
+            self.assertTrue(s5b.verify_family_fairness([level])["fair"])
+            level["families"]["no_comm_gru"][key] = other
+            got = s5b.verify_family_fairness([level])
+            self.assertFalse(got["fair"])
+            self.assertIn(key, got["issues"][0])
+
+    def test_seeds_stay_closed_for_families_trained_with_other_options(self):
+        same = {"mix": [["none", 1.0]], "distill": [18, 10000], "b_practice": None, "backplay": True, "seed": 0, "max_steps": 800000}
+        meta = {f: dict(same) for f in s5.FAMILIES}
+        load = lambda path, device: mock.Mock(metadata=meta[Path(path).parent.name])  # noqa: E731
+        with mock.patch.object(s5.tt.TeacherPolicy, "from_checkpoint", side_effect=load):
+            s5b.check_trained_alike(Path("t"), [15, 17])
+            for key in same:
+                meta["no_comm_gru"] = {**same, key: "other"}
+                with self.assertRaisesRegex(RuntimeError, f"unequal {key}"):
+                    s5b.check_trained_alike(Path("t"), [15])
+
+    def test_the_frozen_list_needs_the_record_of_its_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, f, _ = self._frozen_repo(tmp)
+            self._commit(root)
+            cset.check_frozen(f, root / "t", root)
+            for other in (dict(finished=None), dict(out_sha256="0")):
+                self._record(root, f, **other)
+                self._commit(root)
+                with self.assertRaisesRegex(RuntimeError, "committed record"):
+                    cset.check_frozen(f, root / "t", root)
+
+    def test_the_choice_says_how_many_pairs_it_compared(self):
+        got = cset.choose_level((1.0, 1.0), (0.5, 0.5), (0.5, 0.5), "fb", {"found": 0, "pairs": 6}, [[50, 60, None]] * 30)
+        self.assertEqual(got["in_time_pairs"], 30)
+        self.assertIn("of 30 pairs", got["why_not"][0])
+
     def test_seeds_of_the_choice_are_unused_elsewhere(self):
         lo, hi = cset.SET_SEED0, cset.SET_SEED0 + cset.SET_PAIRS
         self.assertEqual(lo, 1_400_000_000)
@@ -981,17 +1062,24 @@ class TestStage05BenchAndAudit(unittest.TestCase):
                 w.parent.mkdir(parents=True, exist_ok=True)
                 w.write_bytes(f"{f}{lv}".encode())
                 sums[f"{f}/{w.name}"] = cset.sha256(w)
-        played = lambda lv: {"view": (1.0, 0.95), "no_comm_mlp": (0.5, 0.5), "no_comm_gru": (0.9, 0.4 if lv in (15, 17, 21, 23, 27, 31) else 0.9), "timing": [[50, 20, None]]}  # noqa: E731
+        played = lambda lv: {"view": (1.0, 0.95), "no_comm_mlp": (0.5, 0.5), "no_comm_gru": (0.9, 0.4 if lv in (15, 17, 21, 23, 27, 31) else 0.9), "timing": [[50, 20, None]] * 29}  # noqa: E731
         levels = {"mech2": {str(lv): cset.judge(lv, played(lv)) for lv in cset.candidates()}}
-        d = {"rule": cset.RULE, "view_min": 0.9, "no_comm_max": 0.7, "in_time_min": 0.9, "min_levels": 4, "seed0": cset.SET_SEED0, "pairs": cset.SET_PAIRS,
+        d = {"rule": cset.RULE, "view_min": 0.9, "no_comm_max": 0.7, "in_time_min": 0.9, "min_comparable": 29, "min_levels": 4, "seed0": cset.SET_SEED0, "pairs": cset.SET_PAIRS,
              "scenario_rule": s5.SCENARIO_RULE, "swap_search": json.loads(cset.SWAP_FILE.read_text())["version"], "complete": True,
              "chosen": {"mech2": [int(lv) for lv, r in levels["mech2"].items() if r["in_set"]]}, "levels": levels,
              "channel_family": {"mech2": {lv: {"family": "oracle_comm", "wins": {"oracle_comm": 0.9, "oracle_comm_gru": 0.8}} for lv in levels["mech2"]}},
              "weights_sha256": sums}
         f = root / "conflict_set.json"
         f.write_text(json.dumps(d))
+        self._record(root, f)
         self._git(root, "init", "-q")
         return root, f, d
+
+    @staticmethod
+    def _record(root, f, **other):
+        r = root / cset.OPENED.relative_to(s5.ROOT)
+        r.parent.mkdir(parents=True, exist_ok=True)
+        r.write_text(json.dumps({"finished": "now", "out_sha256": cset.sha256(f), **other}))
 
     def _commit(self, root):
         self._git(root, "add", "-A")
@@ -1033,7 +1121,7 @@ class TestStage05BenchAndAudit(unittest.TestCase):
             broken(lambda d: d["chosen"]["mech2"].append(9), "the list does not follow")
             broken(lambda d: d["levels"]["mech2"]["15"].update(in_set=False), "does not follow from its numbers")
             broken(lambda d: d["levels"]["mech2"]["15"].update(view=[0.5, 1.0]), "does not follow from its numbers")
-            broken(lambda d: d["levels"]["mech2"]["15"].update(timing=[[50, 60, None]]), "does not follow from its numbers")
+            broken(lambda d: d["levels"]["mech2"]["15"].update(timing=[[50, 60, None]] * 29), "does not follow from its numbers")
             broken(lambda d: d["levels"]["mech2"]["28"].update(swap={"found": 0, "pairs": 6}), "does not follow from its numbers")
             broken(lambda d: d["levels"]["mech2"].pop("15"), "exactly the candidate levels")
             broken(lambda d: d["levels"].update(mech1={}), "exactly the candidate levels")
@@ -1043,7 +1131,7 @@ class TestStage05BenchAndAudit(unittest.TestCase):
             broken(lambda d: d.update(in_time_min=0.5), "thresholds")
 
             def unsearched(d):                             # level 16 passes the rest and nobody has searched it for a swap
-                d["levels"]["mech2"]["16"] = cset.judge(16, {"view": (1.0, 1.0), "no_comm_mlp": (0.5, 0.5), "no_comm_gru": (0.5, 0.5), "timing": [[50, 20, None]]})
+                d["levels"]["mech2"]["16"] = cset.judge(16, {"view": (1.0, 1.0), "no_comm_mlp": (0.5, 0.5), "no_comm_gru": (0.5, 0.5), "timing": [[50, 20, None]] * 29})
             broken(unsearched, "search for a swap")
             broken(lambda d: d.update(no_comm_max=0.8), "thresholds")
             broken(lambda d: d.update(min_levels=3), "thresholds")

@@ -38,6 +38,7 @@ import argparse
 import asyncio
 import copy
 import dataclasses
+import hashlib
 import gzip
 import json
 import math
@@ -82,7 +83,7 @@ SCENARIO_RULE = f"{cs.HIDING_RULE}/{cs.mech2_groups()['version']}"
 #   Default of the pilot, `--mix`. Mechanism I is no longer judged (docs/ARCHITECTURE_V3.md §4.1); its share is the user's decision.
 MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))
 DISTILL_ROUNDS, DISTILL_BATCH = 18, 10_000
-B_PRACTICE = 0.0                                          # `--b-practice`: of the starts on the way, how many in a game with theta = B
+B_SHARE = 0.5                                             # with `--b-practice`: of the starts on the way, how many in a game with theta=B
 # - View: 50% theta=A (15% none, 30% mech1, 5% open_A; without masks open_A is the very same game as none) / 50% open_B.
 VIEW_MIX = (("none", 0.15), ("mech1", 0.30), ("open_A", 0.05), ("open_B", 0.50))
 VIEW_PAUSE, VIEW_PAUSE_AT_START = 0.70, 0.50              # share of its delayed games with a practice pause; of these, from step 0
@@ -1029,30 +1030,47 @@ class LevelEnv:
             self.b_starts.append(snap)
         return snap
 
-    async def make_b_practice(self, view_path: Path, games: int = 48, seed0: int = 0) -> int:
-        """`--b-practice`: starts on the way in games with theta = B that `view` won, two from each, for the families.
+    async def add_b_practice(self, file: Path) -> None:
+        """Starts on the way with theta=B for the families, as many as there are nominal ones: snapshots of games that `view` won with theta=B.
+        file: {"level", "flip_groups", "games": [{"seed", "jitter", "actions"}]}, see tools/b_practice.py; the same file for all four families.
+        What a character remembers at such a start comes from the same game played once more under the mask, theta=B from its first step, so it holds
+        what this character itself could see and nothing else. No reference snapshot is used, and nothing is turned round afterwards."""
+        d = json.loads(Path(file).read_text())
+        page, games = self.pool.pages[0], []
+        for g in d["games"]:
+            js, cc = scenario(self.level, "open_B", g["seed"])
+            fog = cs.build_conflict_scenario(self.level, "mech2", theta="B", seed=g["seed"])
+            if d["level"] != self.level or list(cc.flip_groups) != d["flip_groups"] or list(fog.flip_groups) != d["flip_groups"] or js["jitter"] != g["jitter"]:
+                raise ValueError(f"{file} was made for other games than those of level {self.level}")
+            games.append((cc, fog, {"seed": 0, "conflict": cc.to_js_config(), "jitter": g["jitter"], "actions": g["actions"]}))
+        eps = await self.play(None, [e for _, _, e in games], comm=False, protocol=None)
+        if any(ep["outcome"] != "success" or ep["steps"] != len(e["actions"]) for ep, (_, _, e) in zip(eps, games)):
+            raise RuntimeError(f"{file}: a game of `view` no longer wins")
+        new: list[tuple[dict, dict]] = []
+        total = sum(ep["steps"] for ep in eps)
+        for i, (ep, (cc, fog, e)) in enumerate(zip(eps, games)):
+            tr, n = self.shape.trace(ep, None, cc), max(1, round(len(self.starts) * ep["steps"] / total))
+            for t in np.unique(np.linspace(self.every, ep["steps"] - 4, n).astype(int)).tolist():
+                await page.evaluate(SAVE_CONFLICT_JS, [dict(e, actions=e["actions"][:t]), self.H, f"b{i}_{t}"])
+                new.append(({"key": f"b{i}_{t}", "t0": t, "row": ep["states"][t - 1].copy(), "cleared": tr["cleared"][t], "b_left": tr["b_left"][t],
+                             "cc": cc, "fog": fog, "left": ep["steps"] - t}, dict(e, conflict=fog.to_js_config(), actions=e["actions"][:t])))
+        for k in range(0, len(new), 24):
+            seen = await self.play(None, [e for _, e in new[k:k + 24]], comm=False, protocol=None)
+            for (st, _), ep in zip(new[k:k + 24], seen):
+                st["memory"] = ep["memory"]
+        self.b_starts = [st for st, _ in new]
+        if not self.b_starts:
+            raise ValueError(f"{file} gives no start on the way: practice from games with theta=B would do nothing")
 
-        All four families of a level get the same ones: same games of the same `view`, made before their own play. What the characters
-        remember at such a start is what they would have seen on that way under the masks of the scenario; nothing was said."""
-        view = Learner(VIEW)
-        view.load(view_path)
-        sets = [paired_scenario(self.level, "mech2", seed0 + k)[1] for k in range(games)] if is_mech2_spatial_conflict(self.level) else []
-        played = await self.play(view.weights(), [dict(e, conflict=lift(c).to_js_config()) for e, c in sets], comm=False, greedy=True,
-                                 protocol=None) if sets else []
-        rng = np.random.default_rng([self.level, seed0])
-        for (e, cc), ep in zip(sets, played):
-            T = int(ep["steps"])
-            if ep["outcome"] != "success" or T < 24 or len(self.b_starts) >= self._b_cap:
-                continue
-            tr = self.shape.trace(ep, None, cc)
-            for lo, hi in ((T // 6, T // 2), (T // 2, 5 * T // 6)):
-                t = max(8, int(rng.integers(lo, hi)))
-                snap = await self.save_b_snapshot(ep, tr, cc, e["jitter"], t)
-                if snap:
-                    seen = await self.play(None, [{"seed": 0, "actions": ep["actions"][:t].tolist(), "conflict": cc.to_js_config(),
-                                                   "jitter": e["jitter"]}], comm=False, protocol=None)
-                    snap["memory"] = seen[0]["memory"]
-        return len(self.b_starts)
+    def b_practice(self, rng: np.random.Generator, s: int, masked: bool, late: int, max_len: int | None) -> tuple[dict, dict, cs.ConflictConfig]:
+        """One game from a start of add_b_practice: (config, start, conflict). max_len None: the lengths of the nominal ones in RL."""
+        st = self.b_starts[int(rng.integers(len(self.b_starts)))]
+        cc, t0, left = st["fog"] if masked else st["cc"], st["t0"], st["left"]
+        t0 += int(rng.integers(0, late if max_len else max(1, min(late, self.H - t0 - left - 20))))
+        if max_len is None:
+            max_len = SHORT if rng.random() < 0.8 else int(1.3 * left) + 30
+        return ({"seed": s, "from": st["key"], "t0": t0, "maxLen": max_len, "conflict": _no_double_flip_js_conflict(cc),
+                 "known": {"memory": st["memory"]} if masked else {}}, st, cc)
 
     def known(self, k: int, conflict) -> dict:
         """What characters have seen before nominal start k (no synthetic `heard` messages), without what `conflict` hides from them."""
@@ -1120,6 +1138,13 @@ def _no_double_flip_js_conflict(cc: cs.ConflictConfig) -> dict[str, Any]:
     out["flip_groups"] = []
     out["group_phase_overrides"] = {}
     return out
+
+
+def practice_of(file: Path | None, starts: int) -> dict[str, Any] | None:
+    """What the metadata of a run say about its practice from games with theta=B; None without it."""
+    if file is None:
+        return None
+    return {"file": Path(file).name, "sha256": hashlib.sha256(Path(file).read_bytes()).hexdigest(), "starts": starts, "share": B_SHARE}
 
 
 def _jitter_for(level: int, seed: int) -> list[int]:
@@ -1805,7 +1830,10 @@ async def distill(
                 ep_cfg, cc = scenario(env.level, "none", s % EVAL_SEED0)
                 pair_groups.append(([dict(ep_cfg, seed=s, stall=stall_steps(cc))], [(None, cc)]))
             # Nominal A-branch backplay snippets (never apply theta=B onto theta=A ref snapshots)
-            if env.starts:
+            if env.b_starts and rng.random() < B_SHARE:    # only with b_practice: half of them from games won with theta=B
+                cfg_bp, st_b, cc_b = env.b_practice(rng, s, True, 40, SHORT)
+                pair_groups.append(([cfg_bp], [(st_b, cc_b)]))
+            elif env.starts:
                 k = int(rng.integers(len(env.starts)))
                 cc_fog = scenario(env.level, "fog", int(rng.integers(EVAL_SEED0)))[1]
                 cfg_bp = {
@@ -1922,7 +1950,7 @@ async def train(
     rounds: int = DISTILL_ROUNDS,
     distill_batch: int = DISTILL_BATCH,
     mix: tuple[tuple[str, float], ...] = MIX,
-    b_practice: float = B_PRACTICE,
+    b_practice: Path | None = None,
     msg_cost: float = DEFAULT_MSG_COST,
     beta_coma: float = DEFAULT_BETA_COMA,
     alpha_listen: float = DEFAULT_ALPHA_LISTEN,
@@ -1936,8 +1964,8 @@ async def train(
     tune = family != SKILL
     if [m for m, _ in mix] != [m for m, _ in MIX] or min(p for _, p in mix) < 0 or abs(sum(p for _, p in mix) - 1) > 1e-9:
         raise ValueError(f"the mix needs shares of {[m for m, _ in MIX]} that add up to 1, got {mix}")
-    if b_practice and (family not in FAMILIES or not backplay or not init or not 0 < b_practice <= 1):
-        raise ValueError("practice in the middle of games with theta = B is for the four families, with backplay and with a `view` to start from")
+    if b_practice is not None and (family not in FAMILIES or not backplay):
+        raise ValueError("b_practice is for the families, with backplay; `view` makes its own starts with theta=B")
     family_mix = mix
     learner, t_start = Learner(family, seed, lr=3e-4 if tune else 5e-4), time.time()
     mix, n_eval = (
@@ -1994,10 +2022,10 @@ async def train(
         cands: list[dict[str, Any]] = []                   # families: every checkpoint x temperature
         b_win_ema = 0.0
 
+        if b_practice is not None:
+            await env.add_b_practice(b_practice)
         if family in FAMILIES and init:
             await distill(learner, env, init, rng, rounds, distill_batch, alpha_sig=alpha_sig, mix=family_mix)
-            if b_practice:
-                await env.make_b_practice(init)
 
         next_eval, eval_every, clock = (0 if family in FAMILIES and init else VIEW_EVAL_EVERY if family == VIEW else 200_000), VIEW_EVAL_EVERY if family == VIEW else 200_000, np.zeros(3)
         protocol = PROTOCOL_STRICT if learner.comm else None
@@ -2019,7 +2047,7 @@ async def train(
                 "protocol": protocol,
                 "memory_rule": MEMORY_RULE,
                 **({"scenario_rule": SCENARIO_RULE, "mix": [list(m) for m in family_mix], "distill": [int(rounds), int(distill_batch)],
-                    "b_practice": float(b_practice)} if family in FAMILIES else {}),
+                    "b_practice": practice_of(b_practice, len(env.b_starts))} if family in FAMILIES else {}),
                 "msg_cost": float(msg_cost) if learner.comm else 0.0,
                 "beta_coma": float(beta_coma) if learner.comm else 0.0,
                 "alpha_sig": float(alpha_sig) if learner.comm else 0.0,
@@ -2075,18 +2103,11 @@ async def train(
                         info.append((None, None, cc, e.get("jitter"), None))
                 else:
                     # Backplay: NEVER put theta=B onto theta=A `ref` snapshots!
-                    use_b_snap = (family == VIEW and len(env.b_starts) > 0 and rng.random() < 0.5)
-                    if b_practice and env.b_starts and rng.random() < b_practice:
-                        bs = env.b_starts[int(rng.integers(len(env.b_starts)))]
-                        cfgs.append({
-                            "seed": s,
-                            "from": bs["key"],
-                            "t0": bs["t0"],
-                            "maxLen": SHORT if rng.random() < 0.8 else 2 * SHORT,
-                            "known": {"memory": bs["memory"]},
-                            "conflict": _no_double_flip_js_conflict(bs["cc"]),
-                        })
-                        info.append((bs, None, bs["cc"], None, None))
+                    use_b_snap = (len(env.b_starts) > 0 and rng.random() < B_SHARE)      # families: only with b_practice
+                    if use_b_snap and family in FAMILIES:
+                        e, bs, cc = env.b_practice(rng, s, bool(rng.random() < 0.5), 80, None)
+                        cfgs.append(e)
+                        info.append((bs, None, cc, None, None))
                     elif use_b_snap:
                         bs = env.b_starts[int(rng.integers(len(env.b_starts)))]
                         left = max(SHORT, env.H - bs["t0"])
@@ -2450,7 +2471,7 @@ def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
                 "--msg-cost", str(args.msg_cost), "--beta-coma", str(args.beta_coma),
                 "--alpha-listen", str(args.alpha_listen), "--alpha-sig", str(args.alpha_sig),
                 "--rounds", str(args.rounds), "--distill-batch", str(args.distill_batch), "--mix", *map(str, args.mix),
-                *(["--b-practice", str(args.b_practice)] if fam in FAMILIES else []),
+                *(["--b-practice", str(args.b_practice)] if args.b_practice and fam in FAMILIES and is_mech2_spatial_conflict(lv) else []),
             ]
             if fam == SKILL and raw(j).exists():
                 cmd += ["--init", str(raw(j))]
@@ -2492,8 +2513,8 @@ def main() -> int:
     ap.add_argument("--distill-batch", type=int, default=DISTILL_BATCH, help="decision steps per distillation round")
     ap.add_argument("--mix", type=float, nargs=3, default=[p for _, p in MIX], metavar=("NONE", "MECH1", "MECH2"),
                     help="shares of the scenarios in distillation and training of the families")
-    ap.add_argument("--b-practice", type=float, default=B_PRACTICE,
-                    help="families: share of the starts on the way that lie in a game with theta = B won by `view` (0: none)")
+    ap.add_argument("--b-practice", type=Path, metavar="DIR",
+                    help="families: half of the starts on the way lie in games with theta=B, from DIR/level_XX.json (tools/b_practice.py); default: none")
     ap.add_argument("--msg-cost", type=float, default=DEFAULT_MSG_COST, help="sparse cost per emitted non-NONE message")
     ap.add_argument("--beta-coma", type=float, default=DEFAULT_BETA_COMA, help="weight on COMA counterfactual Delta V_comm")
     ap.add_argument("--alpha-listen", type=float, default=DEFAULT_ALPHA_LISTEN, help="initial annealed listener-sensitivity weight")
@@ -2521,7 +2542,7 @@ def main() -> int:
         rounds=a.rounds,
         distill_batch=a.distill_batch,
         mix=tuple((m, p) for (m, _), p in zip(MIX, a.mix)),
-        b_practice=a.b_practice,
+        b_practice=a.b_practice and a.b_practice / f"level_{a.level:02d}.json",
         msg_cost=a.msg_cost,
         beta_coma=a.beta_coma,
         alpha_listen=a.alpha_listen,

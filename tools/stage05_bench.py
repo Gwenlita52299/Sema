@@ -176,6 +176,7 @@ async def run_level(
                 "steps": steps_trained,
                 "grad_steps": sel.get("grad_steps"),
                 "selection_rule": pol.metadata.get("selection_rule"),
+                **{k: pol.metadata.get(k) for k in TRAINING_OPTIONS},
                 "selected_steps": int(pol.metadata.get("steps", 0)),
                 "max_steps": int(sel.get("max_steps", pol.metadata.get("max_steps", 0))),
                 "seed": int(sel.get("seed", pol.metadata.get("seed", 0))),
@@ -282,6 +283,9 @@ def bootstrap(diffs: list[np.ndarray], n: int = 4000, seed: int = 0) -> tuple[fl
     return (float(lo), float(hi))
 
 
+TRAINING_OPTIONS = ("mix", "distill", "b_practice", "backplay")      # of a run, in the metadata of its weights
+
+
 def verify_family_fairness(levels: list[dict[str, Any]]) -> dict[str, Any]:
     """Verify equal training budgets, seeds, active budgets, and protocol across all 4 families."""
     issues: list[str] = []
@@ -303,6 +307,10 @@ def verify_family_fairness(levels: list[dict[str, Any]]) -> dict[str, Any]:
         rules = {fams[f].get("selection_rule") for f in fams}
         if len(rules) > 1:
             issues.append(f"L{lv}: unequal selection rules {rules}")
+        for key in TRAINING_OPTIONS:
+            got = {f: fams[f].get(key) for f in fams}
+            if any(v != got[s5.FAMILIES[0]] for v in got.values()):
+                issues.append(f"L{lv}: unequal {key} {got}")
         act_b = {f: fams[f].get("active_budget") for f in fams if fams[f].get("active_budget")}
         if len(set(act_b.values())) > 1:
             issues.append(f"L{lv}: unequal active_budget {act_b}")
@@ -318,25 +326,34 @@ def verify_family_fairness(levels: list[dict[str, Any]]) -> dict[str, Any]:
     return {"fair": len(issues) == 0, "issues": issues, "ppo_grad_steps": grads}
 
 
-def open_test_seeds(conflict_set: Path, resume: bool = False, record: Path = OPENED, root: Path = s5.ROOT) -> dict[str, Any]:
-    """Write down that the final test seeds are opened, before the first game. They are opened once.
+def check_trained_alike(teachers: Path, levels: list[int]) -> None:
+    """The four families of every level with the same options, read from the weights. Before seeds that are played once are opened."""
+    for lv in levels:
+        got = {f: s5.tt.TeacherPolicy.from_checkpoint(teachers / f / f"level_{lv:02d}.pt", device="cpu").metadata for f in s5.FAMILIES}
+        for key in (*TRAINING_OPTIONS, "seed", "max_steps"):
+            if any(m.get(key) != got[s5.FAMILIES[0]].get(key) for m in got.values()):
+                raise RuntimeError(f"level {lv}: the families were trained with unequal {key}: { {f: m.get(key) for f, m in got.items()} }")
+
+
+def open_once(record: Path, same: dict[str, Any], resume: bool = False, root: Path = s5.ROOT) -> dict[str, Any]:
+    """Write down that seeds which are played once are opened, before the first game.
 
     With a record there, only a run that was cut short may go on (`resume`): same commit (nothing but the record itself
-    differs from it), same frozen set and so the same weights. Games are seeded, so such a run repeats the same games.
+    differs from it) and everything in `same` as before. Games are seeded, so such a run repeats the same games.
     """
     def git(*a: str) -> str:
         return subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, text=True).stdout.strip()
 
-    rel = str(record.resolve().relative_to(root.resolve()))
-    frozen, now = hashlib.sha256(conflict_set.read_bytes()).hexdigest(), datetime.now(timezone.utc).isoformat(timespec="seconds")
+    rel, now = str(record.resolve().relative_to(root.resolve())), datetime.now(timezone.utc).isoformat(timespec="seconds")
     if record.exists():
         d = json.loads(record.read_text())
         if not resume:
             raise RuntimeError(f"they were opened at {d['opened']} ({rel}); --resume continues a run that was cut short")
         if d.get("finished"):
             raise RuntimeError(f"the run opened at {d['opened']} is finished")
-        if d["conflict_set_sha256"] != frozen or git("diff", "--name-only", d["commit"], "--", ".", f":(exclude){rel}"):
-            raise RuntimeError(f"code, weights or frozen set differ from commit {d['commit']}, with which they were opened")
+        other = [k for k, v in same.items() if d.get(k) != v]
+        if other or git("diff", "--name-only", d["commit"], "--", ".", f":(exclude){rel}"):
+            raise RuntimeError(f"code or {', '.join(same)} differ from commit {d['commit']}, with which they were opened")
         d["resumed"].append(now)
     else:
         if resume:
@@ -345,10 +362,15 @@ def open_test_seeds(conflict_set: Path, resume: bool = False, record: Path = OPE
             raise RuntimeError(f"{rel} was committed before and is gone")
         if git("status", "--porcelain"):
             raise RuntimeError("the repository has uncommitted changes")
-        d = {"opened": now, "commit": git("rev-parse", "HEAD"), "conflict_set_sha256": frozen, "seed0": TEST_SEED0,
-             "pairs": TEST_PAIRS, "resumed": [], "finished": None}
+        d = {"opened": now, "commit": git("rev-parse", "HEAD"), **same, "resumed": [], "finished": None}
     record.write_text(json.dumps(d, indent=1) + "\n")
     return d
+
+
+def open_test_seeds(conflict_set: Path, resume: bool = False, record: Path = OPENED, root: Path = s5.ROOT) -> dict[str, Any]:
+    """Open the final test seeds, once. The frozen set names the weights, so the same set means the same weights."""
+    same = {"conflict_set_sha256": hashlib.sha256(conflict_set.read_bytes()).hexdigest(), "seed0": TEST_SEED0, "pairs": TEST_PAIRS}
+    return open_once(record, same, resume, root)
 
 
 NO_COMM_FLOOR = 0.5              # a family without a channel is taken to win half the games of a pair, whatever it really wins
@@ -738,6 +760,7 @@ def main() -> int:
             ap.error("the final test seeds are opened once, for all levels together")
         try:
             chosen = cset.check_frozen(a.conflict_set, a.teachers)
+            check_trained_alike(a.teachers, a.levels)
             opened = open_test_seeds(a.conflict_set, a.resume)
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
             ap.error(f"the final test seeds stay closed: {e}")
