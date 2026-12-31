@@ -961,50 +961,78 @@ class TestStage05BenchAndAudit(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "not an approval"):
                     cset.check_approved(f, root)
 
-    def test_selection_seeds_open_once(self):
-        """Another --out, a deleted output or a run that was cut short does not open them again."""
-        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as away:
-            root, rec, t = Path(tmp), Path(tmp) / "opened.json", Path(away)
+    def test_selection_seeds_open_once_in_two_steps(self):
+        """First the list, without a family with a channel; these play when the list is committed and pushed, and cannot change it. Another
+        --out, a deleted output or a run that was cut short opens neither step again."""
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as away, tempfile.TemporaryDirectory() as far:
+            root, t = Path(tmp), Path(away)
+            rec, rec2, out = root / "opened.json", root / "opened2.json", root / "a.json"
             for lv in dp.TRAIN_LEVELS:
                 for f in (s5.VIEW, *s5.FAMILIES):
                     w = cset.weights_file(t, f, lv)
                     w.parent.mkdir(parents=True, exist_ok=True)
                     w.write_bytes(b"w")
-            self._git(root, "init", "-q")
+            self._git(Path(far), "init", "-q", "--bare")
+            self._git(root, "init", "-q", "-b", "work")
+            self._git(root, "remote", "add", "origin", far)
             (root / "code.py").write_text("1")
             self._commit(root)
-            real, played = s5b.open_once, []
+            real, played, stop = s5b.open_once, [], [True]
 
             async def run_all(levels, _t, _p, _j, families, _s):
-                self.assertTrue(rec.exists())              # written down before the first game
+                self.assertTrue((rec2 if set(families) & set(s5.COMM) else rec).exists())          # written down before the first game
                 played.append(families)
-                if len(played) == 1:
+                if stop[0]:
                     raise KeyboardInterrupt
-                return {lv: {**{f: (1.0, 1.0) for f in families}, "timing": [[50, 20, None]] * 29} for lv in levels}
+                return {lv: {**{f: (1.0, 1.0 if f != "oracle_comm" else 0.5) for f in families}, "timing": [[50, 20, None]] * 29} for lv in levels}
 
-            def go(out, *more):
-                with mock.patch.object(cset, "OPENED", rec), mock.patch.object(cset, "check_approved"), mock.patch.object(cset, "run_all", run_all), \
-                        mock.patch.object(cset.sb, "check_trained_alike"), \
+            def go(*more, out=out):
+                with mock.patch.object(cset, "OPENED", rec), mock.patch.object(cset, "CHANNEL_OPENED", rec2), mock.patch.object(cset, "run_all", run_all), \
+                        mock.patch.object(cset, "check_approved"), mock.patch.object(cset.sb, "check_trained_alike"), mock.patch.object(s5, "ROOT", root), \
                         mock.patch.object(cset.sb, "open_once", lambda r, same, resume: real(r, same, resume, root)), \
-                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
-                    try:
-                        return cset.main(["--teachers", str(t), "--out", str(t / out), *more]), ""
-                    except SystemExit:
-                        return None, err.getvalue()
+                        contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()) as err:
+                    check, push = cset.check_list, cset.pushed
+                    with mock.patch.object(cset, "check_list", lambda f, w: check(f, w, root)), mock.patch.object(cset, "pushed", lambda f, _r: push(f, root)):
+                        try:
+                            return cset.main(["--teachers", str(t), "--out", str(out), *more]), said.getvalue()
+                        except SystemExit:
+                            return None, err.getvalue()
+            self.assertIsNone(go("--channel")[0])          # there is no list yet
             with self.assertRaises(KeyboardInterrupt):
-                go("a.json")
-            self.assertIn("opened at", go("b.json")[1])
+                go()
+            stop[0] = False
+            self.assertIn("opened at", go(out=root / "b.json")[1])
             cset.weights_file(t, s5.VIEW, 1).write_bytes(b"other")
-            self.assertIn("differ from commit", go("a.json", "--resume")[1])
+            self.assertIn("differ from commit", go("--resume")[1])
             cset.weights_file(t, s5.VIEW, 1).write_bytes(b"w")
             self.assertEqual(len(played), 1)
-            self.assertEqual(go("a.json", "--resume"), (0, ""))
-            d = json.loads(rec.read_text())
-            self.assertEqual((d["out_sha256"], len(d["resumed"])), (cset.sha256(t / "a.json"), 1))
-            (t / "a.json").unlink()
-            self.assertIn("opened at", go("a.json")[1])
-            self.assertIn("is finished", go("a.json", "--resume")[1])
-            self.assertEqual(len(played), 3)
+            self.assertEqual(go("--resume")[0], 0)
+            self.assertEqual(played, [(s5.VIEW, "no_comm_mlp", "no_comm_gru")] * 2)
+            d, text = json.loads(rec.read_text()), out.read_text()
+            self.assertEqual((d["out_sha256"], len(d["resumed"])), (cset.sha256(out), 1))
+            self.assertFalse(set(s5.COMM) & set(re.findall(r"\w+", text.split('"weights_sha256"')[0])))
+
+            self.assertIn("not committed", go("--channel")[1])
+            self._commit(root)
+            self.assertIn("has not been pushed", go("--channel")[1])
+            self._git(root, "push", "-q", "origin", "work")
+            stop[0] = True
+            with self.assertRaises(KeyboardInterrupt):
+                go("--channel")
+            stop[0] = False
+            self.assertIn("opened at", go("--channel")[1])
+            code, said = go("--channel", "--resume")
+            self.assertEqual((code, played[2:]), (0, [s5.COMM] * 2))
+            self.assertIn("oracle_comm_gru", said)
+            self.assertNotRegex(said, r"\d\.\d")           # families, no win rates
+            self.assertEqual(out.read_text(), text)
+            self._commit(root)
+            with mock.patch.object(cset, "OPENED", s5.ROOT / "opened.json"), mock.patch.object(cset, "CHANNEL_OPENED", s5.ROOT / "opened2.json"):
+                self.assertEqual({r["family"] for r in cset.check_frozen(out, t, root)["channel_family"]["mech2"].values()}, {"oracle_comm_gru"})
+            out.unlink()
+            self.assertIn("opened at", go()[1])
+            self.assertIsNone(go("--channel", "--resume")[0])
+            self.assertEqual(len(played), 4)
 
     def test_families_trained_with_other_options_are_not_fair(self):
         for key, other in (("mix", [["none", 1.0]]), ("distill", [1, 1]), ("b_practice", {"file": "x", "starts": 3}), ("backplay", False)):
@@ -1037,6 +1065,38 @@ class TestStage05BenchAndAudit(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "committed record"):
                     cset.check_frozen(f, root / "t", root)
 
+    def test_the_channel_families_belong_to_the_frozen_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, f, d = self._frozen_repo(tmp)
+            self._commit(root)
+            lv = d["levels"]["mech2"]
+            self.assertEqual(cset.check_frozen(f, root / "t", root)["channel_family"]["mech2"]["15"]["family"], "oracle_comm")
+            wins = {"oracle_comm": 0.9, "oracle_comm_gru": 0.8}
+            for other, why in ((dict(list_sha256="0"), "was not made after"), (dict(complete=False), "was not made after"),
+                               (dict(channel_family={"mech2": {"15": {"family": "oracle_comm", "wins": wins}}}), "exactly the candidate levels"),
+                               (dict(channel_family={"mech2": {x: {"family": "oracle_comm_gru", "wins": wins} for x in lv}}), "another family")):
+                self._channel(root, f, lv, **other)
+                self._commit(root)
+                with self.assertRaisesRegex(RuntimeError, why):
+                    cset.check_frozen(f, root / "t", root)
+            self._channel(root, f, lv)
+            self._record(root, cset.channel_file(f), cset.CHANNEL_OPENED, finished=None)
+            self._commit(root)
+            with self.assertRaisesRegex(RuntimeError, "committed record"):
+                cset.check_frozen(f, root / "t", root)
+
+    def test_teachers_that_lose_undisturbed_games_are_named_and_listed_apart(self):
+        levels, ids = [self._make_bench_level(lv) for lv in dp.TRAIN_LEVELS], cset.candidates()[:5]
+        rep = s5b.summarise(levels, conflict_set=self._conflict_set(ids))
+        self.assertEqual((rep["not_for_production"], rep["real_conflict"]["mech2"]["qualified"]["levels"]), ({}, ids))
+        weak = next(L for L in levels if L["level"] == ids[0])
+        weak["families"]["oracle_comm_gru"]["episodes"]["none"][0]["win"] = False                  # 7 of 8
+        rep = s5b.summarise(levels, conflict_set=self._conflict_set(ids))
+        r = rep["real_conflict"]["mech2"]
+        self.assertEqual(rep["not_for_production"], {ids[0]: {"oracle_comm_gru": 0.875}})
+        self.assertEqual((r["levels"], r["result"], r["qualified"]["levels"]), (ids, "PASS", ids[1:]))      # the verdict counts every level
+        self.assertIn("oracle_comm_gru 0.875", s5b.markdown(rep))
+
     def test_the_choice_says_how_many_pairs_it_compared(self):
         got = cset.choose_level((1.0, 1.0), (0.5, 0.5), (0.5, 0.5), "fb", {"found": 0, "pairs": 6}, [[50, 60, None]] * 30)
         self.assertEqual(got["in_time_pairs"], 30)
@@ -1067,17 +1127,25 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         d = {"rule": cset.RULE, "view_min": 0.9, "no_comm_max": 0.7, "in_time_min": 0.9, "min_comparable": 29, "min_levels": 4, "seed0": cset.SET_SEED0, "pairs": cset.SET_PAIRS,
              "scenario_rule": s5.SCENARIO_RULE, "swap_search": json.loads(cset.SWAP_FILE.read_text())["version"], "complete": True,
              "chosen": {"mech2": [int(lv) for lv, r in levels["mech2"].items() if r["in_set"]]}, "levels": levels,
-             "channel_family": {"mech2": {lv: {"family": "oracle_comm", "wins": {"oracle_comm": 0.9, "oracle_comm_gru": 0.8}} for lv in levels["mech2"]}},
              "weights_sha256": sums}
         f = root / "conflict_set.json"
         f.write_text(json.dumps(d))
         self._record(root, f)
+        self._channel(root, f, levels["mech2"])
         self._git(root, "init", "-q")
         return root, f, d
 
+    def _channel(self, root, f, levels, **other):
+        """The file of the second step for the list as it is now, with its record."""
+        g = cset.channel_file(f)
+        g.write_text(json.dumps({"rule": cset.RULE, "seed0": cset.SET_SEED0, "pairs": cset.SET_PAIRS, "complete": True, "list_sha256": cset.sha256(f),
+                                 "channel_family": {"mech2": {lv: {"family": "oracle_comm", "wins": {"oracle_comm": 0.9, "oracle_comm_gru": 0.8}} for lv in levels}},
+                                 **other}))
+        self._record(root, g, cset.CHANNEL_OPENED)
+
     @staticmethod
-    def _record(root, f, **other):
-        r = root / cset.OPENED.relative_to(s5.ROOT)
+    def _record(root, f, record=cset.OPENED, **other):
+        r = root / record.relative_to(s5.ROOT)
         r.parent.mkdir(parents=True, exist_ok=True)
         r.write_text(json.dumps({"finished": "now", "out_sha256": cset.sha256(f), **other}))
 
@@ -1092,7 +1160,7 @@ class TestStage05BenchAndAudit(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "not committed"):
                 check()
             self._commit(root)
-            self.assertEqual(check(), json.loads(json.dumps(good)))
+            self.assertEqual({k: v for k, v in check().items() if k != "channel_family"}, json.loads(json.dumps(good)))
             w = root / "t" / "view" / "level_01.pt"
             old = w.read_bytes()
             w.write_bytes(b"other weights")
@@ -1125,7 +1193,7 @@ class TestStage05BenchAndAudit(unittest.TestCase):
             broken(lambda d: d["levels"]["mech2"]["28"].update(swap={"found": 0, "pairs": 6}), "does not follow from its numbers")
             broken(lambda d: d["levels"]["mech2"].pop("15"), "exactly the candidate levels")
             broken(lambda d: d["levels"].update(mech1={}), "exactly the candidate levels")
-            broken(lambda d: d["channel_family"]["mech2"]["15"].update(family="oracle_comm_gru"), "another family")
+            broken(lambda d: d.update(channel_family={}), "exactly the candidate levels")
             broken(lambda d: d.update(scenario_rule="other"), "other lists of groups")
             broken(lambda d: d.update(rule="conflict-set-v1"), "registered rule")
             broken(lambda d: d.update(in_time_min=0.5), "thresholds")

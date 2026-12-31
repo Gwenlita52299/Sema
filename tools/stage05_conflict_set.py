@@ -1,6 +1,7 @@
 """Choose, before the final test seeds are opened, the levels on which Mechanism II is a real conflict (ARCHITECTURE_V3.md §4.1).
 
   .venv/bin/python tools/stage05_conflict_set.py --teachers DIR --out experiments/stage05/conflict_set.json
+  .venv/bin/python tools/stage05_conflict_set.py --teachers DIR --out experiments/stage05/conflict_set.json --channel       second step
   .venv/bin/python tools/stage05_conflict_set.py --teachers DIR --out FILE --dev --levels 15 21      trial on other seeds, never usable later
 
 Rule `conflict-set-v2` (2026-12-31). Candidates are the 19 fog-separated training levels. A level is in if
@@ -16,7 +17,8 @@ Wins count within the fixed horizon. No level is taken out by name. A level that
 Mechanism I has no list and no acceptance any more; stage05_bench.py still describes it.
 
 `choose_level` gets no result of a family with a channel: its input has no place for one; e. is measured on the games of `view`. The family
-that represents the channel is fixed by a separate function in a separate step and does not touch the list.
+that represents the channel is fixed by a second run of this program (`--channel`, same seeds), which starts only when the list of the first one is
+committed and pushed, reads it and writes another file. No family with a channel plays in the first run.
 
 LOCKED: the selection seeds are played once, and only with a committed `APPROVAL` file that names this rule and these seeds.
 Before the first game `OPENED` is written; with it there only `--resume` goes on, on the same commit with the same weights. Commit it.
@@ -53,6 +55,7 @@ MIN_COMPARABLE = 29              # agreed by the user on 2026-12-31, set after t
 MECH = "mech2"
 APPROVAL = s5.ROOT / "experiments" / "stage05" / "selection_approved.json"      # {"rule", "seed0", "pairs", "approved"}: written when the user says so
 OPENED = s5.ROOT / "experiments" / "stage05" / "selection_seeds_opened.json"      # written before the first game: they are played once
+CHANNEL_OPENED = OPENED.with_name("selection_channel_opened.json")                 # the same for the second step
 SWAP_FILE = s5.ROOT / "configs" / "mech2_swap_search.json"
 SAME_OP, REACH = 10, 96.0        # steps within which two operations of a pair are the same one; px from which a character operates a device
 
@@ -220,8 +223,43 @@ def check_approved(path: Path = APPROVAL, root: Path = s5.ROOT) -> dict[str, Any
     return d
 
 
+def pushed(path: Path, root: Path) -> None:
+    """Raises unless the last commit of the file is on a branch of the remote."""
+    git = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True).stdout.strip()  # noqa: E731
+    last = git("log", "-1", "--format=%H", "--", str(path.resolve().relative_to(root.resolve())))
+    if not last or not git("branch", "-r", "--contains", last):
+        raise RuntimeError(f"{path.name} has not been pushed")
+
+
+def check_record(record: Path, made: Path, root: Path) -> None:
+    record = root / record.relative_to(s5.ROOT)
+    seen = json.loads(record.read_text()) if record.exists() and committed(record, root) else {}
+    if not seen.get("finished") or seen["out_sha256"] != sha256(made):
+        raise RuntimeError(f"{record.name} is not the committed record of the run that made {made.name}")
+
+
+def channel_file(path: Path) -> Path:
+    """Where the second step writes, next to the list of the first one."""
+    return path.with_name(path.stem + "_channel.json")
+
+
 def check_frozen(path: Path, teachers: Path, root: Path = s5.ROOT) -> dict[str, Any]:
-    """The frozen file, if it is committed unchanged and every weights file is the one it was made with. Raises otherwise."""
+    """The list of the first step and the families of the second one, if both are committed unchanged. Raises otherwise."""
+    d, f = check_list(path, teachers, root), channel_file(path)
+    rel, c = committed(f, root), json.loads(f.read_text())
+    if (c["rule"], c["seed0"], c["pairs"], c["complete"], c["list_sha256"]) != (RULE, SET_SEED0, SET_PAIRS, True, sha256(path)):
+        raise RuntimeError(f"{rel} was not made after {path.name} by the registered rule")
+    if set(c["channel_family"][MECH]) != set(d["levels"][MECH]):
+        raise RuntimeError(f"{rel} does not cover exactly the candidate levels")
+    for lv, r in c["channel_family"][MECH].items():
+        if choose_channel_family(r["wins"]) != r["family"]:
+            raise RuntimeError(f"{rel}: level {lv} names another family for the channel than its win rates")
+    check_record(CHANNEL_OPENED, f, root)
+    return {**d, "channel_family": c["channel_family"]}
+
+
+def check_list(path: Path, teachers: Path, root: Path = s5.ROOT) -> dict[str, Any]:
+    """The frozen list, if it is committed unchanged and every weights file is the one it was made with. Raises otherwise."""
     rel, d = committed(path, root), json.loads(path.read_text())
     if d["rule"] != RULE or d["seed0"] != SET_SEED0 or d["pairs"] != SET_PAIRS or not d["complete"]:
         raise RuntimeError(f"{rel} was not made by the registered rule on all levels")
@@ -229,13 +267,11 @@ def check_frozen(path: Path, teachers: Path, root: Path = s5.ROOT) -> dict[str, 
         raise RuntimeError(f"{rel} has other thresholds than the registered ones")
     if d["scenario_rule"] != s5.SCENARIO_RULE or d["swap_search"] != json.loads(SWAP_FILE.read_text())["version"]:
         raise RuntimeError(f"{rel} was made with other lists of groups")
-    if set(d["levels"]) != {MECH} or sorted(int(lv) for lv in d["levels"][MECH]) != candidates() or set(d["channel_family"][MECH]) != set(d["levels"][MECH]):
+    if set(d["levels"]) != {MECH} or sorted(int(lv) for lv in d["levels"][MECH]) != candidates() or "channel_family" in d:
         raise RuntimeError(f"{rel} does not cover exactly the candidate levels")
     for lv, r in d["levels"][MECH].items():                # the list has to follow from the numbers next to it
         if judge(int(lv), {s5.VIEW: r["view"], **r["branches"], "timing": r["timing"]}) != r:
             raise RuntimeError(f"{rel}: level {lv} does not follow from its numbers")
-        if choose_channel_family(d["channel_family"][MECH][lv]["wins"]) != d["channel_family"][MECH][lv]["family"]:
-            raise RuntimeError(f"{rel}: level {lv} names another family for the channel than its win rates")
         if r["unchecked"]:
             raise RuntimeError(f"{rel}: level {lv} passes all but the search for a swap, which has not been done")
     if [int(lv) for lv, r in d["levels"][MECH].items() if r["in_set"]] != d["chosen"][MECH]:
@@ -246,10 +282,7 @@ def check_frozen(path: Path, teachers: Path, root: Path = s5.ROOT) -> dict[str, 
     wrong = [f for f, h in d["weights_sha256"].items() if not (teachers / f).exists() or sha256(teachers / f) != h]
     if wrong:
         raise RuntimeError(f"weights differ from those the set was frozen with: {wrong[:5]}")
-    record = root / OPENED.relative_to(s5.ROOT)
-    seen = json.loads(record.read_text()) if record.exists() and committed(record, root) else {}
-    if not seen.get("finished") or seen["out_sha256"] != sha256(path):
-        raise RuntimeError(f"{record.name} is not the committed record of the run that made {rel}")
+    check_record(OPENED, path, root)
     return d
 
 
@@ -260,6 +293,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--levels", type=int, nargs="*", default=candidates(), help="fewer than all candidates: only with --dev")
     ap.add_argument("--pairs", type=int, default=SET_PAIRS)
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--channel", action="store_true", help="second step: --out is the frozen list, committed and pushed; it is only read")
     ap.add_argument("--resume", action="store_true", help="go on with a run that was cut short: same commit, same weights")
     ap.add_argument("--dev", action="store_true", help="trial on the seeds of stage05_bench.py --dev; the file cannot be used for the final test")
     a = ap.parse_args(argv)
@@ -279,33 +313,47 @@ def main(argv: list[str] | None = None) -> int:
     gone = [str(p.relative_to(a.teachers)) for p in need if not p.exists()]
     if gone:
         ap.error(f"all runs have to be finished first; missing: {gone[:6]}")
-    if a.out.exists() and json.loads(a.out.read_text()).get("complete"):
-        ap.error(f"{a.out} is frozen already")
     weights = {str(p.relative_to(a.teachers)): sha256(p) for p in need}
-    if not a.dev:
-        try:
-            sb.check_trained_alike(a.teachers, trained)
-            opened = sb.open_once(OPENED, {"rule": RULE, "seed0": SET_SEED0, "pairs": SET_PAIRS, "weights_sha256": weights}, a.resume)
-        except (RuntimeError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
-            ap.error(f"the selection seeds stay closed: {e}")
-
     seed0 = sb.DEV_SEED0 if a.dev else SET_SEED0
+    made = channel_file(a.out) if a.channel else a.out
+    if made.exists() and json.loads(made.read_text()).get("complete"):
+        ap.error(f"{made} is frozen already")
+    same = {"rule": RULE, "seed0": SET_SEED0, "pairs": SET_PAIRS, "weights_sha256": weights}
+    record, opened = CHANNEL_OPENED if a.channel else OPENED, {}
+    try:
+        if a.channel and not a.dev:
+            check_list(a.out, a.teachers)
+            pushed(a.out, s5.ROOT)
+        if a.channel:
+            same["list_sha256"] = sha256(a.out)
+        if not a.dev:
+            sb.check_trained_alike(a.teachers, trained)
+            opened = sb.open_once(record, same, a.resume)
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
+        ap.error(f"the selection seeds stay closed: {e}")
+
+    def write(d: dict[str, Any]) -> None:
+        made.parent.mkdir(parents=True, exist_ok=True)
+        made.write_text(json.dumps({"rule": RULE, "seed0": seed0, "pairs": a.pairs, "complete": not a.dev, **d}, indent=1) + "\n")
+        if not a.dev:
+            record.write_text(json.dumps(dict(opened, finished=datetime.now(timezone.utc).isoformat(timespec="seconds"), out_sha256=sha256(made)), indent=1) + "\n")
+
+    if a.channel:                                          # the list is fixed by now and nothing here can change it
+        heard = asyncio.run(run_all(a.levels, a.teachers, a.pairs, a.jobs, s5.COMM, seed0))
+        channel = {str(lv): {"family": choose_channel_family(t), "wins": t} for lv, r in heard.items() for t in ({f: float(np.mean(r[f])) for f in s5.COMM},)}
+        write({"list_sha256": same["list_sha256"], "channel_family": {MECH: channel}})
+        print(json.dumps({"channel_family": {lv: r["family"] for lv, r in channel.items()}}, indent=1))       # not how often they win
+        return 0
+
     blind = asyncio.run(run_all(a.levels, a.teachers, a.pairs, a.jobs, (s5.VIEW, "no_comm_mlp", "no_comm_gru"), seed0))
     levels = {str(lv): judge(lv, r) for lv, r in blind.items()}
-    heard = asyncio.run(run_all(a.levels, a.teachers, a.pairs, a.jobs, s5.COMM, seed0))     # only now, for the representative
-    channel = {str(lv): {"family": choose_channel_family(t), "wins": t} for lv, r in heard.items() for t in ({f: float(np.mean(r[f])) for f in s5.COMM},)}
     chosen = [int(lv) for lv, r in levels.items() if r["in_set"]]
     open_ = [int(lv) for lv, r in levels.items() if r["unchecked"]]
-    a.out.parent.mkdir(parents=True, exist_ok=True)
-    a.out.write_text(json.dumps({
-        "rule": RULE, "view_min": VIEW_MIN, "no_comm_max": NO_COMM_MAX, "in_time_min": IN_TIME_MIN, "min_comparable": MIN_COMPARABLE, "min_levels": MIN_LEVELS, "seed0": seed0, "pairs": a.pairs,
-        "scenario_rule": s5.SCENARIO_RULE, "swap_search": json.loads(SWAP_FILE.read_text())["version"], "complete": not a.dev,
-        "chosen": {MECH: chosen}, "levels": {MECH: levels}, "channel_family": {MECH: channel},
-        "weights_sha256": weights,
-    }, indent=1) + "\n")
-    if not a.dev:
-        OPENED.write_text(json.dumps(dict(opened, finished=datetime.now(timezone.utc).isoformat(timespec="seconds"), out_sha256=sha256(a.out)), indent=1) + "\n")
-    print(json.dumps({"chosen": chosen, "unchecked": open_, "pairs_compared_for_in_time": {lv: r["in_time_pairs"] for lv, r in levels.items()}, "why_not": {lv: r["why_not"] for lv, r in levels.items() if r["why_not"]}}, ensure_ascii=False, indent=1))
+    write({"view_min": VIEW_MIN, "no_comm_max": NO_COMM_MAX, "in_time_min": IN_TIME_MIN, "min_comparable": MIN_COMPARABLE, "min_levels": MIN_LEVELS,
+           "scenario_rule": s5.SCENARIO_RULE, "swap_search": json.loads(SWAP_FILE.read_text())["version"], "chosen": {MECH: chosen},
+           "levels": {MECH: levels}, "weights_sha256": weights})
+    print(json.dumps({"chosen": chosen, "unchecked": open_, "pairs_compared_for_in_time": {lv: r["in_time_pairs"] for lv, r in levels.items()},
+                      "why_not": {lv: r["why_not"] for lv, r in levels.items() if r["why_not"]}}, ensure_ascii=False, indent=1))
     if open_:
         print(f"levels {open_} pass all but the search for a swap, which has not been done: the list is not usable before it is", file=sys.stderr)
     return 0

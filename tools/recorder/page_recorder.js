@@ -172,10 +172,36 @@
     try { return fn(); } finally { was.forEach(function (w) { w[0].visible = w[1]; }); }
   }
 
+  // Some gates (platforms) slide into the rock when they open and are then drawn behind it. The teacher knows how they stand and says so, so
+  // the student has to see it: every gate is drawn once more, half transparent, right above the rock and below all that is in front of it.
+  // Where nothing covers a gate this changes nothing but its soft edges. A gate that withMechanismFog hides is not drawn here either.
+  const BURIED_ALPHA = 0.5;
+  function withBuriedGates(s, fn) {
+    const layers = (s.game && s.game.layers) || {}, rock = layers.ground, root = rock && rock.parent;
+    const gates = !root ? [] : s.objects.filter(function (o) {
+      return o && o.options && o.options.type === "platform" && o.sprite && o.sprite.parent === layers.underGround && o.sprite.visible;
+    }).map(function (o) { return o.sprite; });
+    if (!gates.length) return fn();
+    const fade = function (v, by) { v.worldAlpha *= by; (v.children || []).forEach(function (c) { fade(c, by); }); };
+    const over = new window.PIXI.DisplayObjectContainer();
+    over.updateTransform = function () {};                 // it has no place of its own: the gates are drawn where they are
+    ["_renderCanvas", "_renderWebGL"].forEach(function (draw) {
+      over[draw] = function (session, matrix) {
+        gates.forEach(function (v) {
+          fade(v, BURIED_ALPHA);
+          try { v[draw](session, matrix); } finally { fade(v, 1 / BURIED_ALPHA); }
+        });
+      };
+    });
+    const at = root.children.indexOf(rock) + 1;
+    root.children.splice(at, 0, over);                     // not addChildAt: no event, no change to the game's own bookkeeping
+    try { return fn(); } finally { root.children.splice(root.children.indexOf(over), 1); }
+  }
+
   // What the student who plays `egoRole` is shown, apart from the partner itself.
   function asSeenBy(s, egoRole, fogCfg, fn) {
     withMechanismFog(s, egoRole, fogCfg, function () {
-      withPartnerGems(s, egoRole, function () { withoutHints(s, fn); });
+      withPartnerGems(s, egoRole, function () { withoutHints(s, function () { withBuriedGates(s, fn); }); });
     });
   }
 
@@ -778,7 +804,7 @@
 
   window.__semaRec = {
     version: "0.5-v3.2",
-    images: "partner-gems-no-hints/decider-is-blind-v1",                                // prompt_contract.IMAGES
+    images: "partner-gems-no-hints/decider-is-blind-v1/buried-gates-v1",                                // prompt_contract.IMAGES
     constants: {
       GLOBAL_W: GLOBAL_W,
       GLOBAL_H: GLOBAL_H,

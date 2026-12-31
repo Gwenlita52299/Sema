@@ -368,8 +368,10 @@ def open_once(record: Path, same: dict[str, Any], resume: bool = False, root: Pa
 
 
 def open_test_seeds(conflict_set: Path, resume: bool = False, record: Path = OPENED, root: Path = s5.ROOT) -> dict[str, Any]:
-    """Open the final test seeds, once. The frozen set names the weights, so the same set means the same weights."""
-    same = {"conflict_set_sha256": hashlib.sha256(conflict_set.read_bytes()).hexdigest(), "seed0": TEST_SEED0, "pairs": TEST_PAIRS}
+    """Open the final test seeds, once. The frozen set names the weights, so the same set means the same weights; the families that stand for the channel are in the file next to it."""
+    channel = conflict_set.with_name(conflict_set.stem + "_channel.json")
+    same = {"conflict_set_sha256": hashlib.sha256(conflict_set.read_bytes()).hexdigest(),
+            "channel_sha256": hashlib.sha256(channel.read_bytes()).hexdigest(), "seed0": TEST_SEED0, "pairs": TEST_PAIRS}
     return open_once(record, same, resume, root)
 
 
@@ -395,25 +397,39 @@ def bootstrap_gain(pairs: list[tuple[np.ndarray, np.ndarray]], floor: float, n: 
     return tuple(float(x) for x in np.percentile(out, [2.5, 97.5]))
 
 
+QUALIFIED = 0.9                  # of the undisturbed games; a teacher below is not used to produce data (retrain_v33/PLAN.md §4)
+
+
+def unfit_teachers(level: dict[str, Any]) -> dict[str, float]:
+    """The families whose teacher of this level wins less than QUALIFIED of the undisturbed games, with their win rates."""
+    wins = {f: float(np.mean([e["win"] for e in x["episodes"]["none"]])) for f, x in level["families"].items() if x["episodes"].get("none")}
+    return {f: w for f, w in wins.items() if w < QUALIFIED}
+
+
 def real_conflict_result(levels: list[dict[str, Any]], conflict_set: dict[str, Any], mech: str = "mech2") -> dict[str, Any]:
     """Acceptance on the levels frozen in conflict_set.json, with the two families fixed there (tools/stage05_conflict_set.py).
 
     Per level: stronger family with a channel - max(stronger family without one, 50%). PASS needs at least `min_levels` levels, a mean of 25
     points or more and a paired hierarchical bootstrap interval above 0. Too few levels is INSUFFICIENT_SCENARIOS, never a pass. No level
     is taken out for its result. `plain` is the computation used before 2026-12-31, without the floor: reported next to it, decides nothing.
+    `qualified` is the same over the levels on which both judged teachers win at least 90% of the undisturbed games; it decides nothing either.
     """
     by_id = {int(L["level"]): L for L in levels}
     ids = [int(lv) for lv in conflict_set["chosen"][mech]]
     out: dict[str, Any] = {"levels": ids, "min_levels": conflict_set["min_levels"], "floor": NO_COMM_FLOOR, "per_level": {}}
-    pairs = []
+    pairs, fit = [], {}
     for lv in ids:
         orc = conflict_set["channel_family"][mech][str(lv)]["family"]
         nc = conflict_set["levels"][mech][str(lv)]["strong_no_comm"]
         c, b = (episode_metric(by_id[lv], f, mech).reshape(-1, 2).mean(axis=1) for f in (orc, nc))
         pairs.append((c, b))
-        out["per_level"][lv] = {"oracle": orc, "strong_no_comm": nc, "comm_wins": float(c.mean()), "no_comm_wins": float(b.mean()),
+        fit[lv] = not {orc, nc} & set(unfit_teachers(by_id[lv]))
+        out["per_level"][lv] = {"qualified": fit[lv], "oracle": orc, "strong_no_comm": nc, "comm_wins": float(c.mean()), "no_comm_wins": float(b.mean()),
                                 "delta": level_gain(c, b, NO_COMM_FLOOR), "plain_delta": level_gain(c, b, 0.0)}
     enough = len(ids) >= int(conflict_set["min_levels"])
+    some = [p for lv, p in zip(ids, pairs) if fit[lv]]
+    out["qualified"] = {"levels": [lv for lv in ids if fit[lv]], **({"delta": float(np.mean([level_gain(c, b, NO_COMM_FLOOR) for c, b in some])),
+                                                                     "ci95": list(bootstrap_gain(some, NO_COMM_FLOOR))} if some else {})}
     verdict = lambda d, ci: "INSUFFICIENT_SCENARIOS" if not enough else "PASS" if d >= DELTA_MIN and ci[0] > 0.0 else "FAIL"  # noqa: E731
     if ids:
         for key, floor in (("", NO_COMM_FLOOR), ("plain", 0.0)):
@@ -598,6 +614,7 @@ def summarise(
     }
     return {
         "real_conflict": real,
+        "not_for_production": {int(L["level"]): x for L in levels for x in (unfit_teachers(L),) if x},
         "rows": rows,
         "summary": summary,
         "solved_nominal": solved,
@@ -637,6 +654,11 @@ def markdown(rep: dict[str, Any]) -> str:
             o += ["", "| level | with channel | without | delta J | plain |", "|--:|---|---|--:|--:|"]
             o += [f"| {lv} | {x['oracle']} {x['comm_wins']:.3f} | {x['strong_no_comm']} {x['no_comm_wins']:.3f} | {x['delta']:+.3f} | {x['plain_delta']:+.3f} |"
                   for lv, x in r["per_level"].items()]
+            q = r["qualified"]
+            o += ["", f"Only levels on which both teachers win >= 90% of the undisturbed games, decides nothing: {len(q['levels'])} {q['levels']}"
+                  + (f", delta J {q['delta']:+.3f} [{q['ci95'][0]:+.3f}, {q['ci95'][1]:+.3f}]" if q["levels"] else "") + "."]
+        o += ["", "Not to be used to produce data (undisturbed games won < 90%): "
+              + ("; ".join(f"L{lv} " + ", ".join(f"{f} {w:.3f}" for f, w in x.items()) for lv, x in rep["not_for_production"].items()) or "none") + "."]
 
     oa = rep["orphan_audit"]
     fair = rep["fairness"]
@@ -754,7 +776,8 @@ def main() -> int:
         cs.assert_not_holdout(lv)
     import stage05_conflict_set as cset  # it imports this module
     if a.dev:
-        chosen = json.loads(a.conflict_set.read_text()) if a.conflict_set.exists() else None
+        both = [a.conflict_set, cset.channel_file(a.conflict_set)]
+        chosen = {**json.loads(both[0].read_text()), "channel_family": json.loads(both[1].read_text())["channel_family"]} if all(f.exists() for f in both) else None
     else:
         if set(a.levels) != set(dp.TRAIN_LEVELS):
             ap.error("the final test seeds are opened once, for all levels together")

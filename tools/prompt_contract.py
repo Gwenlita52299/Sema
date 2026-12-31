@@ -18,7 +18,8 @@ import strict_v3 as sv
 # the gems the partner took stay visible, and the texts with which the game explains itself (level 1) are never drawn. "partner-gems", for
 # some hours before, still had the texts. Before that the gems vanished; rows and checkpoints without a mark are from then. None of them mix.
 # "/decider-is-blind-v1", from 2026-12-31 on: masked games also leave out what conflict_scenarios.hidden_by_rule names, however near it is.
-IMAGES = "partner-gems-no-hints/decider-is-blind-v1"
+# "/buried-gates-v1", from later that day on: gates behind the rock are drawn half transparent above it (withBuriedGates in page_recorder.js).
+IMAGES = "partner-gems-no-hints/decider-is-blind-v1/buried-gates-v1"
 OLD_IMAGES = "gems-vanish"
 # What the aim of a CoT is (cot_aim.VERSION). "next-cell", from 2026-12-28 on: the coarse cell the character gets into next, never on the other
 # side than its action. "next-cell/own-sight-v3.1", from 2026-12-29 on: the same, on the way to the goal of the new memory rule

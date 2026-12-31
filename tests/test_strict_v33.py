@@ -282,3 +282,28 @@ def test_in_the_game_the_operator_is_near_the_gate_and_not_told():
     with le.LivePool(3) as pool:
         assert not pool.run(list(LISTED), lambda page, lv: check(pool, page, lv), lambda _j, r: rows.append(r) and False)
     assert len(rows) == 5 and all(n["partner"] > 0 for _, n in rows) and sum(n["operator"] for _, n in rows) > 0, rows
+
+
+def test_a_gate_in_the_rock_is_in_the_picture_of_who_may_see_it():
+    """The turned groups of L15 and L17 slide into the rock: the partner's picture shows them there, the operator's never does."""
+    import io
+    from PIL import Image
+    px = lambda b: np.asarray(Image.open(io.BytesIO(b)).convert("RGB"), int)  # noqa: E731
+    root = "() => { const s = (window.__fbwg_game || Phaser.GAMES[0]).state.getCurrentState(); return [s.root.children.length, s.game.layers.underGround.worldAlpha]; }"
+    with le.LivePool(1) as pool:
+        for lv, theta, step, role, told in ((15, "B", 7, "fb", True), (15, "B", 24, "wg", False), (17, "B", 24, "wg", True), (17, "A", 240, "fb", False)):
+            conflict = cs.build_conflict_scenario(lv, "mech2", theta=theta, seed=1)
+            env = pool.open(0, lv, ck.br.level_seed(lv), conflict=conflict, jitter_px=(0, 0))
+            for a in ck.REFS[str(lv)]["actions"][:step]:
+                env.step(*a)
+            n = next(k for k, (g, trigger, _) in enumerate(sv.level_of(lv).devices) if g == LISTED[lv] and not trigger)
+            b, was = env.bodies(), env._call(root)
+            assert b["states"][n] and math.dist(b["chars"][role], b["devices"][n]) <= sv.RADIUS_PX        # open, near enough
+            shown = px(env.capture_dual_frames(role)[0])
+            assert env._call(root) == was                  # the game is as it was
+            env._call(ck.TAKE_OUT_JS, [n, True])
+            env._frames = None
+            without = px(env.capture_dual_frames(role)[0])
+            env._call(ck.TAKE_OUT_JS, [n, False])
+            changed = int((np.abs(shown - without).max(2) > 24).sum())
+            assert changed > 100 if told else changed == 0, (lv, role, changed)
