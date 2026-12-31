@@ -1016,6 +1016,46 @@ class LevelEnv:
             self.b_starts.append(snap)
         return snap
 
+    async def add_b_practice(self, file: Path) -> None:
+        """Starts on the way with theta=B for the families, as many as there are nominal ones: snapshots of games that `view` won with theta=B.
+        file: {"level", "flip_groups", "games": [{"seed", "jitter", "actions"}]}, see tools/b_practice.py; the same file for all four families.
+        What a character remembers at such a start comes from the same game played once more under the mask, theta=B from its first step, so it holds
+        what this character itself could see and nothing else. No reference snapshot is used, and nothing is turned round afterwards."""
+        d = json.loads(Path(file).read_text())
+        page, games = self.pool.pages[0], []
+        for g in d["games"]:
+            js, cc = scenario(self.level, "open_B", g["seed"])
+            fog = cs.build_conflict_scenario(self.level, "mech2", theta="B", seed=g["seed"])
+            if d["level"] != self.level or list(cc.flip_groups) != d["flip_groups"] or list(fog.flip_groups) != d["flip_groups"] or js["jitter"] != g["jitter"]:
+                raise ValueError(f"{file} was made for other games than those of level {self.level}")
+            games.append((cc, fog, {"seed": 0, "conflict": cc.to_js_config(), "jitter": g["jitter"], "actions": g["actions"]}))
+        eps = await self.play(None, [e for _, _, e in games], comm=False, protocol=None)
+        if any(ep["outcome"] != "success" or ep["steps"] != len(e["actions"]) for ep, (_, _, e) in zip(eps, games)):
+            raise RuntimeError(f"{file}: a game of `view` no longer wins")
+        new: list[tuple[dict, dict]] = []
+        total = sum(ep["steps"] for ep in eps)
+        for i, (ep, (cc, fog, e)) in enumerate(zip(eps, games)):
+            tr, n = self.shape.trace(ep, None, cc), max(1, round(len(self.starts) * ep["steps"] / total))
+            for t in np.unique(np.linspace(self.every, ep["steps"] - 4, n).astype(int)).tolist():
+                await page.evaluate(SAVE_CONFLICT_JS, [dict(e, actions=e["actions"][:t]), self.H, f"b{i}_{t}"])
+                new.append(({"key": f"b{i}_{t}", "t0": t, "row": ep["states"][t - 1].copy(), "cleared": tr["cleared"][t], "b_left": tr["b_left"][t],
+                             "cc": cc, "fog": fog, "left": ep["steps"] - t}, dict(e, conflict=fog.to_js_config(), actions=e["actions"][:t])))
+        for k in range(0, len(new), 24):
+            seen = await self.play(None, [e for _, e in new[k:k + 24]], comm=False, protocol=None)
+            for (st, _), ep in zip(new[k:k + 24], seen):
+                st["memory"] = ep["memory"]
+        self.b_starts = [st for st, _ in new]
+
+    def b_practice(self, rng: np.random.Generator, s: int, masked: bool, late: int, max_len: int | None) -> tuple[dict, dict, cs.ConflictConfig]:
+        """One game from a start of add_b_practice: (config, start, conflict). max_len None: the lengths of the nominal ones in RL."""
+        st = self.b_starts[int(rng.integers(len(self.b_starts)))]
+        cc, t0, left = st["fog"] if masked else st["cc"], st["t0"], st["left"]
+        t0 += int(rng.integers(0, late if max_len else max(1, min(late, self.H - t0 - left - 20))))
+        if max_len is None:
+            max_len = SHORT if rng.random() < 0.8 else int(1.3 * left) + 30
+        return ({"seed": s, "from": st["key"], "t0": t0, "maxLen": max_len, "conflict": _no_double_flip_js_conflict(cc),
+                 "known": {"memory": st["memory"]} if masked else {}}, st, cc)
+
     def known(self, k: int, conflict) -> dict:
         """What characters have seen before nominal start k (no synthetic `heard` messages)."""
         st = self.starts[k]
@@ -1761,7 +1801,10 @@ async def distill(
                 ep_cfg, cc = scenario(env.level, "none", s % EVAL_SEED0)
                 pair_groups.append(([dict(ep_cfg, seed=s, stall=stall_steps(cc))], [(None, cc)]))
             # Nominal A-branch backplay snippets (never apply theta=B onto theta=A ref snapshots)
-            if env.starts:
+            if env.b_starts and rng.random() < 0.5:        # only with b_practice: half of them from games won with theta=B
+                cfg_bp, st_b, cc_b = env.b_practice(rng, s, True, 40, SHORT)
+                pair_groups.append(([cfg_bp], [(st_b, cc_b)]))
+            elif env.starts:
                 k = int(rng.integers(len(env.starts)))
                 cc_fog = scenario(env.level, "fog", int(rng.integers(EVAL_SEED0)))[1]
                 cfg_bp = {
@@ -1882,8 +1925,10 @@ async def train(
     alpha_sig: float = DEFAULT_ALPHA_SIG,
     active_budget: int | None = None,
     t_nom: float | None = None,
+    b_practice: Path | None = None,
     log=print,
 ) -> dict:
+    """b_practice: a file of tools/b_practice.py; half of the games that start on the way then start in theta=B, for the families. Off: nothing changes."""
     torch.set_num_threads(1)
     rng = np.random.default_rng([seed, level])
     tune = family != SKILL
@@ -1942,6 +1987,10 @@ async def train(
         cands: list[dict[str, Any]] = []                   # families: every checkpoint x temperature
         b_win_ema = 0.0
 
+        if b_practice is not None:
+            if family not in FAMILIES or not backplay:
+                raise ValueError("b_practice is for the families, `view` makes its own starts with theta=B")
+            await env.add_b_practice(b_practice)
         if family in FAMILIES and init:
             await distill(learner, env, init, rng, rounds, alpha_sig=alpha_sig)
 
@@ -1969,6 +2018,7 @@ async def train(
                 "alpha_sig": float(alpha_sig) if learner.comm else 0.0,
                 "seed": int(seed),
                 "backplay": bool(backplay),
+                **({"b_practice": {"file": Path(b_practice).name, "starts": len(env.b_starts)}} if b_practice is not None else {}),
             }
 
         def raw_state(st_: dict) -> dict:
@@ -2019,8 +2069,12 @@ async def train(
                         info.append((None, None, cc, e.get("jitter"), None))
                 else:
                     # Backplay: NEVER put theta=B onto theta=A `ref` snapshots!
-                    use_b_snap = (family == VIEW and len(env.b_starts) > 0 and rng.random() < 0.5)
-                    if use_b_snap:
+                    use_b_snap = (len(env.b_starts) > 0 and rng.random() < 0.5)      # families: only with b_practice
+                    if use_b_snap and family in FAMILIES:
+                        e, bs, cc = env.b_practice(rng, s, bool(rng.random() < 0.5), 80, None)
+                        cfgs.append(e)
+                        info.append((bs, None, cc, None, None))
+                    elif use_b_snap:
                         bs = env.b_starts[int(rng.integers(len(env.b_starts)))]
                         left = max(SHORT, env.H - bs["t0"])
                         cfgs.append({

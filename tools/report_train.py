@@ -25,6 +25,7 @@ def main() -> None:
     ap.add_argument("--steps", type=float, default=8e5)
     ap.add_argument("--rounds", type=int, default=18)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--b-practice", type=Path, help="starts on the way with theta=B for half of them, see tools/b_practice.py; default: none")
     a = ap.parse_args()
     assert "teachers_v31" not in str(a.out.resolve())
     out = a.out / f"s{a.seed}"
@@ -43,7 +44,7 @@ def main() -> None:
         if a.family in COMM:
             rt.pad_state(init, Path(tmp) / init.name)
             init = Path(tmp) / init.name
-        res = asyncio.run(s5.train(a.level, a.family, out, max_steps=a.steps, seed=a.seed, batch=4000, rounds=a.rounds, init=init,
+        res = asyncio.run(s5.train(a.level, a.family, out, max_steps=a.steps, seed=a.seed, batch=4000, rounds=a.rounds, init=init, b_practice=a.b_practice,
                                    log=lambda s: print(s, flush=True)))
     done.write_text(json.dumps(res))
 
