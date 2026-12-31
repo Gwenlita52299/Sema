@@ -101,9 +101,10 @@ def choose_level(view: tuple[float, float], no_comm_mlp: tuple[float, float], no
         reasons.append(f"来不及: a REPORT is heard before the decision in {share:.3f} < {IN_TIME_MIN} of {len(timing)} pairs")
     if swap is not None and swap["found"]:
         reasons.append(f"the other character can operate the group itself ({swap['found']} of {swap['pairs']} pairs)")
+    searched = swap is not None and swap["pairs"] > 0      # 0 pairs: none could be searched, which says nothing about a swap
     return {"view": list(view), "no_comm": totals, "branches": {"no_comm_mlp": list(no_comm_mlp), "no_comm_gru": list(no_comm_gru)},
             "strong_no_comm": strong, "operator": operator, "swap": swap, "timing": timing, "in_time": share, "in_time_pairs": len(timing),
-            "in_set": not reasons and swap is not None, "unchecked": not reasons and swap is None, "why_not": reasons}
+            "in_set": not reasons and searched, "unchecked": not reasons and not searched, "why_not": reasons}
 
 
 def choose_channel_family(totals: dict[str, float]) -> str:

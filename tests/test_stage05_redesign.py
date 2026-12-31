@@ -910,6 +910,10 @@ class TestStage05BenchAndAudit(unittest.TestCase):
             self.assertIn(why, r["why_not"][0])
         blank = cset.choose_level(**{**self.OK, "swap": None})                             # never searched: neither in nor out
         self.assertEqual((blank["in_set"], blank["unchecked"], blank["why_not"]), (False, True, []))
+        args = dict(view=(1.0, 1.0), no_comm_mlp=(0.5, 0.5), no_comm_gru=(0.5, 0.5), operator="fb", timing=[[50, 20, None]] * 29)
+        for pairs, told in ((0, (False, True)), (1, (True, False)), (6, (True, False))):       # no pair searched is not "nothing found"
+            r = cset.choose_level(**args, swap={"pairs": pairs, "found": 0, "control": 0})
+            self.assertEqual((r["in_set"], r["unchecked"]), told)
         # nothing about a family with a channel can be passed to the rule
         self.assertEqual(list(inspect.signature(cset.choose_level).parameters), ["view", "no_comm_mlp", "no_comm_gru", "operator", "swap", "timing"])
         rows = [{"theta": h, "win": w} for h, w in (("A", True), ("B", False))]
