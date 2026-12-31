@@ -19,6 +19,7 @@ from typing import Any, Sequence
 import route_plan as rp
 import sema_format as sf
 import sidecar_events as se
+import teacher_obs as to
 
 MAP_W, MAP_H = 1248.0, 928.0                               # what observations are scaled by
 VERSION = "next-cell/own-sight-v3.1"                       # prompt_contract.COT: the rule of this file / the memory rule behind the goal
@@ -30,7 +31,9 @@ def goal_seen(obs: Sequence[float]) -> tuple[float, float]:
     """The goal in a teacher's observation. observeV2 works it out from the map, the character's own place and the mechanisms as it
     sees them, or as its memory has them (what it saw last, and what triggers in sight tell about a door out of sight; never seen: as on
     the map), so neither a hidden device nor theta gets into it."""
-    return round((obs[0] + obs[374]) * MAP_W, 1), round((obs[1] + obs[375]) * MAP_H, 1)
+    if len(obs) != to.OBS_DIM_V3:                          # the waypoint stood elsewhere before strict-v3.3
+        raise ValueError(f"an observation of {len(obs)} numbers, not of {to.OBS_DIM_V3}")
+    return round((obs[0] + obs[to.WAYPOINT_AT]) * MAP_W, 1), round((obs[1] + obs[to.WAYPOINT_AT + 1]) * MAP_H, 1)
 
 
 def standing(obs: Sequence[float]) -> bool:
@@ -214,7 +217,7 @@ def why_against(level: int, role: str, at: tuple[float, float], action: int, obs
         return "in the air"
     if obs[365] > 0:                                       # an open request of the partner
         task = list(obs)
-        task[374], task[375] = obs[368], obs[369]
+        task[to.WAYPOINT_AT], task[to.WAYPOINT_AT + 1] = obs[368], obs[369]
         place = next_place(level, role, task)
         if place and fits(sf.cell_clamped(*at), sf.cell_clamped(*place), action):
             return "on the way to what the partner asked for"

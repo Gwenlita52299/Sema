@@ -43,6 +43,7 @@ import mech_validator as mv  # noqa: E402
 import prompt_contract as pc  # noqa: E402
 import record_demo as rd  # noqa: E402
 import sema_format as sf  # noqa: E402
+import strict_v3 as sv  # noqa: E402
 
 REF_ACTIONS = ROOT / "configs" / "stage0" / "ref_actions.json"
 ROLES = ("fb", "wg")
@@ -165,7 +166,7 @@ class LiveGameEnv:
     # ---------------------------------------------------------------- what the privileged teacher needs
 
     def teacher_obs(self, role: str, step: int, queue: dict[str, Any], dag_nodes: list[dict], max_steps: int = 300) -> list[float]:
-        """The 384 numbers the Stage 0.5 teacher was trained on, from the same code (observeV2 in batch_rollout.js).
+        """The 393 numbers the Stage 0.5 teacher was trained on, from the same code (observeV2 in batch_rollout.js).
 
         teacher_obs.build_actor_obs() does not give the same numbers for the same state, so a teacher trained in the
         page must not be fed from it. Under fog the numbers also hold what `role` saw earlier, so ask at every step.
@@ -173,7 +174,7 @@ class LiveGameEnv:
         """
         if step > 0 and role not in self._seen and self.conflict is not None and self.conflict.masks_remote_signals:
             raise ValueError(f"{role} is asked for the first time at step {step} of an episode under a mask: what it saw before is missing")
-        opts = {"step": int(step), "maxSteps": int(max_steps), "queue": queue, "comm": True, "dagNodes": dag_nodes,
+        opts = {"version": sv.OBS_VERSION, "step": int(step), "maxSteps": int(max_steps), "queue": queue, "comm": True, "dagNodes": dag_nodes,
                 "conflict": self.conflict.to_js_config() if self.conflict is not None else None,
                 "memory": self._seen.get(role) or {"on": {}, "recv": {}, "turns": {}, "was": {}}}
         obs, memory = self._call("([r, o]) => [window.__semaBatchRollout.observeV2(r, o), o.memory]", [ROLES.index(role), opts])
@@ -434,7 +435,8 @@ _PLACES_JS = """() => { const g = window.__fbwg_game || Phaser.GAMES[0], s = g.s
     return j.m_bodyB && j.m_bodyB.m_type !== 0 ? j.m_bodyB : j.m_bodyA && j.m_bodyA.m_type !== 0 ? j.m_bodyA : null; };
   const at = b => [-b.m_xf.p.x * 32, -b.m_xf.p.y * 32];
   return { chars: { fb: at(s.pers1.body.data), wg: at(s.pers2.body.data) },
-           devices: s.objects.map(o => { if (!o || !o.options) return null; const b = bodyOf(o); return b ? at(b) : [o.options.x, o.options.y]; }) }; }"""
+           devices: s.objects.map(o => { if (!o || !o.options) return null; const b = bodyOf(o); return b ? at(b) : [o.options.x, o.options.y]; }),
+           states: s.objects.map(o => o && +o.state ? 1 : 0) }; }"""
 
 
 def ref_action_teacher(level: int) -> Callable[[str, dict[str, Any], sf.TaskQueue, int], dict[str, Any]]:

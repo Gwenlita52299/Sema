@@ -7,7 +7,11 @@ Implements the two runtime conflict mechanisms without modifying original Forest
                  visible only to the delayed role (keeping `phase_theta="A"` unflipped).
   - Mechanism II (Spatial Aggregation Conflict): render-layer fog-of-war masking remote dynamic
                  mechanisms beyond `R = 6` tiles (`192 px`) from ego + fog-region initial door/group
-                 phase flip `theta in {"A", "B"}` on a single pure-sidecar fog-separated group `g*`.
+                 phase flip `theta in {"A", "B"}` on a single fog-separated group `g*`.
+
+Since 2026-12-31 a masked character is also not told what its decision depends on, however near it is (`hidden_by_rule`, rule
+`decider-is-blind-v1`). This takes one measured list per training level, configs/mech2_groups.json: who operates which group, and on five
+levels which group is turned round. The holdout levels have none, so a masked game there has to ask for `plain-fog` explicitly.
 
 Also enforces the strict 8-level zero-touch holdout split `{10, 13, 14, 18, 22, 25, 29, 32}`,
 tags the 4 zero-conflict independent silent controls `(3, 6, 12, 26)`, and provides the
@@ -20,6 +24,7 @@ import json
 import math
 import random
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -42,6 +47,8 @@ MECH1_TEMPORAL_DEVICE_TYPES: tuple[str, ...] = ("pusher", "pulley")
 MECH1_DETOUR_VARIANTS: tuple[str | None, ...] = (None, "detour_left", "detour_right", "detour_gem")
 MECH2_FOG_RADIUS_TILES: int = 6
 MECH2_THETA_CHOICES: tuple[str, ...] = ("A", "B")
+GROUPS_FILE: Path = Path(__file__).resolve().parents[1] / "configs" / "mech2_groups.json"
+HIDING_RULE, PLAIN_FOG = "decider-is-blind-v1", "plain-fog"  # what a character is not told under a mask, besides what is far away
 TILE_PX: int = 32
 DEFAULT_FOG_DYNAMIC_TYPES: tuple[str, ...] = (
     "platform",
@@ -204,7 +211,70 @@ def _receivers_outside_spawn_fog(
     )
 
 
+@lru_cache(maxsize=1)
+def mech2_groups() -> dict[str, Any]:
+    """configs/mech2_groups.json: the versioned list of flip groups and of measured operators. Training levels only."""
+    d = json.loads(GROUPS_FILE.read_text(encoding="utf-8"))
+    if d["rule"] != HIDING_RULE or HOLDOUT_SET & {int(lv) for part in ("flip_groups", "operators") for lv in d[part]}:
+        raise ValueError(f"{GROUPS_FILE.name}: not the list of {HIDING_RULE}, or it names a holdout level")
+    return d
+
+
+def operator_of(level: int, group: int) -> str | None:
+    """Who operates a group: the character with at least 80 % of its operations in the games of `view`, "both" if neither has,
+    None if (almost) nobody touches it. Measured, not derived from the map; a holdout level has no such list."""
+    d = mech2_groups()
+    if str(int(level)) not in d["operators"]:
+        raise ValueError(f"level {level} has no list of operators ({d['version']}): {HIDING_RULE} cannot be applied to it")
+    fb, wg, _ = d["operators"][str(int(level))].get(str(int(group)), (0, 0, 0))
+    if fb + wg < d["operator_least"]:
+        return None
+    return "fb" if fb >= d["operator_share"] * (fb + wg) else "wg" if wg >= d["operator_share"] * (fb + wg) else "both"
+
+
+def hidden_by_rule(level: int, mechanism: str, target_groups: Sequence[int]) -> dict[str, dict[str, list[int]]]:
+    """Rule `decider-is-blind-v1`: the character whose decision depends on the state of a group is not told it, the other one is.
+
+    mech2 (and both)  The decision is whether to operate the group that may be turned round: its operator is not told where its gates
+                      are, however near it is; it still sees its button. No single operator: nobody could tell, nothing is hidden.
+    mech1             The decision is when the partner may go: of a group with one operator the other character is told nothing. Of a
+                      group that both operate neither is told where the gates are.
+    The same for theta = A and B. `{role: {"all": groups, "gates": groups}}`: of "all" nothing is told, of "gates" not what the group moves.
+    """
+    out: dict[str, dict[str, list[int]]] = {r: {"all": [], "gates": []} for r in ("fb", "wg")}
+    other = {"fb": "wg", "wg": "fb"}
+    if mechanism in ("mech2", "both"):
+        for g in target_groups:
+            who = operator_of(level, g)
+            if who in other:
+                out[who]["gates"].append(int(g))
+    elif mechanism == "mech1":
+        for g in sorted(int(x) for x in mech2_groups()["operators"].get(str(int(level)), ())):
+            who = operator_of(level, g)
+            if who in other:
+                out[other[who]]["all"].append(g)
+            elif who == "both":
+                for r in out:
+                    out[r]["gates"].append(g)
+    return out
+
+
 def select_mech2_flip_group(
+    level: int,
+    fog_radius_tiles: int = MECH2_FOG_RADIUS_TILES,
+    *,
+    allow_holdout: bool = False,
+) -> tuple[int, ...]:
+    """The group that Mechanism II turns round, `(g*,)` or `()`: that of configs/mech2_groups.json where the level is listed, otherwise that
+    of the sidecar (`sidecar_flip_group`)."""
+    assert_not_holdout(level, allow_holdout=allow_holdout)
+    listed = mech2_groups()["flip_groups"].get(str(int(level)))
+    if listed is None or int(fog_radius_tiles) != MECH2_FOG_RADIUS_TILES:
+        return sidecar_flip_group(level, fog_radius_tiles, allow_holdout=allow_holdout)
+    return (int(listed),)
+
+
+def sidecar_flip_group(
     level: int,
     fog_radius_tiles: int = MECH2_FOG_RADIUS_TILES,
     *,
@@ -288,6 +358,9 @@ class ConflictConfig:
     flip_groups: tuple[int, ...] = ()
     group_phase_overrides: dict[str, int] = field(default_factory=dict)
     fog_dynamic_types: tuple[str, ...] = DEFAULT_FOG_DYNAMIC_TYPES
+    # What each character is not told under a mask, however near it is (`hidden_by_rule`), and the rule that says so
+    hiding_rule: str = PLAIN_FOG
+    hidden: dict[str, dict[str, list[int]]] = field(default_factory=dict)
     # Metadata & holdout guard
     seed: int | None = None
     allow_holdout: bool = False
@@ -306,6 +379,8 @@ class ConflictConfig:
             raise ValueError(f"fog_radius_tiles must be > 0, got {self.fog_radius_tiles}")
         if self.phase_theta not in MECH2_THETA_CHOICES:
             raise ValueError(f"phase_theta must be one of {MECH2_THETA_CHOICES}, got {self.phase_theta!r}")
+        if self.hiding_rule not in (HIDING_RULE, PLAIN_FOG) or (self.hidden and self.hiding_rule == PLAIN_FOG):
+            raise ValueError(f"hidden groups need the rule {HIDING_RULE!r}, got {self.hiding_rule!r}")
 
     @property
     def fog_radius_px(self) -> float:
@@ -336,6 +411,27 @@ class ConflictConfig:
         if not self.masks_remote_signals:
             return True
         return math.hypot(float(ego_xy[0]) - float(device_xy[0]), float(ego_xy[1]) - float(device_xy[1])) <= self.fog_radius_px
+
+    def hides(self, role: str, group: int | None, is_trigger: bool = False) -> bool:
+        """Is `role` told nothing about this device of `group`, however near it is? As `hiddenFrom` in batch_rollout.js."""
+        h = self.hidden.get(role) if self.hidden and self.masks_remote_signals and group is not None else None
+        return bool(h) and (int(group) in h["all"] or (not is_trigger and int(group) in h["gates"]))
+
+    def hidden_gates(self, role: str) -> frozenset[int]:
+        """The groups whose gates `role` is not told about: it may not say anything that takes seeing them."""
+        h = self.hidden.get(role) if self.hidden and self.masks_remote_signals else None
+        return frozenset(h["all"]) | frozenset(h["gates"]) if h else frozenset()
+
+    def forget(self, role: str, memory: dict[str, dict]) -> dict[str, dict]:
+        """`memory` of what a character saw ({on, recv, turns, was}, keys str or int) without what it is not told: for games that start
+        on the way with a memory made under other rules."""
+        h = self.hidden.get(role) if self.hidden and self.masks_remote_signals else None
+        if not h:
+            return memory
+        gone = {part: set(h["all"]) | (set(h["gates"]) if part == "recv" else set()) for part in memory}
+        # `on` follows the gate once that has been seen, so it goes with it; `turns` and `was` say what the buttons did.
+        gone["on"] = set(h["all"]) | {g for g in h["gates"] if g in memory["recv"] or str(g) in memory["recv"]}
+        return {part: {g: v for g, v in d.items() if int(g) not in gone[part]} for part, d in memory.items()}
 
     def private_state_signature(self) -> tuple[Any, ...]:
         """Hashable tuple summarizing the hidden private state `theta` for axiom checks."""
@@ -371,6 +467,8 @@ class ConflictConfig:
             "flip_groups": [int(g) for g in self.flip_groups],
             "group_phase_overrides": {str(k): int(v) for k, v in self.group_phase_overrides.items()},
             "fog_dynamic_types": list(self.fog_dynamic_types),
+            "hiding_rule": self.hiding_rule,
+            "hidden": {r: {k: list(v) for k, v in h.items()} for r, h in self.hidden.items()} or None,
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -396,6 +494,8 @@ class ConflictConfig:
             flip_groups=tuple(int(g) for g in (d.get("flip_groups") or ())),
             group_phase_overrides={str(k): int(v) for k, v in (d.get("group_phase_overrides") or {}).items()},
             fog_dynamic_types=tuple(d.get("fog_dynamic_types") or DEFAULT_FOG_DYNAMIC_TYPES),
+            hiding_rule=str(d.get("hiding_rule") or PLAIN_FOG),
+            hidden={r: {k: list(v) for k, v in h.items()} for r, h in (d.get("hidden") or {}).items()},
             seed=d.get("seed"),
             allow_holdout=bool(d.get("allow_holdout", False)),
         )
@@ -420,6 +520,8 @@ def to_js_config(cfg: ConflictConfig | None) -> dict[str, Any]:
             "flip_groups": [],
             "group_phase_overrides": {},
             "fog_dynamic_types": list(DEFAULT_FOG_DYNAMIC_TYPES),
+            "hiding_rule": PLAIN_FOG,
+            "hidden": None,
         }
     return cfg.to_js_config()
 
@@ -438,6 +540,7 @@ def build_conflict_scenario(
     occlude_partner: bool = True,
     seed: int | None = None,
     allow_holdout: bool = False,
+    hiding: str = HIDING_RULE,
 ) -> ConflictConfig:
     """Build a deterministic `ConflictConfig` for a given level and conflict mechanism.
 
@@ -456,6 +559,8 @@ def build_conflict_scenario(
         occlude_partner: Whether partner sprite is hidden from each agent's frames (default True).
         seed: Optional RNG seed for reproducible sampling of `tau_priv`, `delayed_role`, and `theta`.
         allow_holdout: Must be False everywhere except Stage 4 final evaluation.
+        hiding: `decider-is-blind-v1`, or `plain-fog` for the fog alone. A masked game of a holdout level needs `plain-fog` said
+            explicitly: there is no list of operators for it, and how students are tested there is not decided. The config carries the name.
     """
     assert_not_holdout(level, allow_holdout=allow_holdout)
     if mechanism not in MECHANISMS:
@@ -487,10 +592,17 @@ def build_conflict_scenario(
         else (mechanism in ("mech1", "both"))
     )
 
+    if hiding not in (HIDING_RULE, PLAIN_FOG):
+        raise ValueError(f"hiding must be {HIDING_RULE!r} or {PLAIN_FOG!r}, got {hiding!r}")
+    if hiding == HIDING_RULE and int(level) in HOLDOUT_SET and mechanism != "none":
+        raise ValueError(f"level {level} is a holdout level without a measured list of operators: {HIDING_RULE} cannot be applied. How it is "
+                         f"tested is not decided; hiding={PLAIN_FOG!r} plays it with the fog alone and marks the scenario so")
+
     fog_enabled = mechanism in ("mech2", "both")
     eff_theta = "A"
     eff_flip_groups: tuple[int, ...] = ()
     group_overrides: dict[str, int] = {}
+    target_groups: tuple[int, ...] = ()
     if fog_enabled:
         eff_theta = theta if theta is not None else rng.choice(MECH2_THETA_CHOICES)
         if eff_theta not in MECH2_THETA_CHOICES:
@@ -508,6 +620,9 @@ def build_conflict_scenario(
             eff_flip_groups = ()
             group_overrides = {str(g): 0 for g in target_groups}
 
+    hidden = hidden_by_rule(level, mechanism, target_groups) if hiding == HIDING_RULE and (fog_enabled or eff_mask_remote) else {}
+    if not any(v for h in hidden.values() for v in h.values()):
+        hidden = {}
     return ConflictConfig(
         level=int(level),
         mechanism=mechanism,
@@ -522,6 +637,8 @@ def build_conflict_scenario(
         phase_theta=eff_theta,
         flip_groups=eff_flip_groups,
         group_phase_overrides=group_overrides,
+        hiding_rule=hiding,
+        hidden=hidden,
         seed=seed,
         allow_holdout=allow_holdout,
     )
@@ -538,6 +655,7 @@ def paired_conflict_configs(
     flip_groups: Sequence[int] | None = None,
     seed: int = 0,
     allow_holdout: bool = False,
+    hiding: str = HIDING_RULE,
 ) -> tuple[ConflictConfig, ConflictConfig]:
     """Construct a matched conflict pair (theta_1, theta_2) for counterfactual / Delta J_oracle tests."""
     if mechanism == "mech1":
@@ -550,6 +668,7 @@ def paired_conflict_configs(
             fog_radius_tiles=fog_radius_tiles,
             seed=seed,
             allow_holdout=allow_holdout,
+            hiding=hiding,
         )
         c2 = build_conflict_scenario(
             level,
@@ -560,6 +679,7 @@ def paired_conflict_configs(
             fog_radius_tiles=fog_radius_tiles,
             seed=seed,
             allow_holdout=allow_holdout,
+            hiding=hiding,
         )
         return c1, c2
     if mechanism == "mech2":
@@ -572,6 +692,7 @@ def paired_conflict_configs(
             flip_groups=flip_groups,
             seed=seed,
             allow_holdout=allow_holdout,
+            hiding=hiding,
         )
         c2 = build_conflict_scenario(
             level,
@@ -582,6 +703,7 @@ def paired_conflict_configs(
             flip_groups=flip_groups,
             seed=seed,
             allow_holdout=allow_holdout,
+            hiding=hiding,
         )
         return c1, c2
     if mechanism == "both":
@@ -596,6 +718,7 @@ def paired_conflict_configs(
             flip_groups=flip_groups,
             seed=seed,
             allow_holdout=allow_holdout,
+            hiding=hiding,
         )
         c2 = build_conflict_scenario(
             level,
@@ -608,6 +731,7 @@ def paired_conflict_configs(
             flip_groups=flip_groups,
             seed=seed,
             allow_holdout=allow_holdout,
+            hiding=hiding,
         )
         return c1, c2
     raise ValueError(f"paired_conflict_configs requires mechanism in ('mech1', 'mech2', 'both'), got {mechanism!r}")

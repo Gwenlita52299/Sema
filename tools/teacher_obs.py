@@ -1,17 +1,19 @@
 """SEMA v3.1 Stage 0.5 Information-Shielded Teacher Observations, Centralized Critic State & Safety Mask.
 
 Implements `docs/ARCHITECTURE_V3.md` §5.2 & §6.1:
-  1. **Information-Shielded Decentralized Actor Observation `s_t^i`** (`OBS_DIM_V2 = 384`, float32):
+  1. **Information-Shielded Decentralized Actor Observation `s_t^i`** (`OBS_DIM_V3 = 393`, float32):
      - `0..11`   (12): Own exact physics `(x, y, vx, vy, grounded, prohibitJump, runForce, onLiquid, onIce, isFb, facing, timeLeft)`
      - `12..19`  (8):  Own door `(dx, dy, open, up, prog)` + other door `(open, up, prog)` (fog-masked when Mech II hides other door)
      - `20..217` (198): `11x9` static Tiled terrain/hazard patch centered on self (99 solid + 99 liquid)
      - `218..357`(140): Up to 20 visible devices x 7 (respecting Mech II fog radius `R=6` tiles when enabled)
      - `358..373`(16): `TaskQueue` state `q_t^i` (zeroed when `comm_enabled=False`)
-     - `374..383`(10): Current DAG stage waypoint & ego context (strictly partner-pos-free!)
+     - `374..382`(9):  the REPORT heard last: per group of the level +1 open / -1 closed / 0, then how fresh it is (zeroed likewise)
+     - `383..392`(10): Current DAG stage waypoint & ego context (strictly partner-pos-free!)
+     Without the 9 numbers of the report it is version 2 (`OBS_DIM_V2 = 384`), which only replays weights of before strict-v3.3.
      STRICTLY SHIELDS occluded partner's uncommunicated private coordinates `(x_{-i}, y_{-i}, vx_{-i}, vy_{-i}, ...)`!
 
-  2. **Centralized 64-dim Joint Critic State `s_t^full`** (`CRITIC_STATE_DIM = 64`, float32):
-     - Both players' exact physics, doors, mechanism states, joint DAG progress, TaskQueue, and conflict state.
+  2. **Centralized 80-dim Joint Critic State `s_t^full`** (`CRITIC_STATE_DIM = 80`, float32):
+     - Both players' exact physics, doors, mechanism states, joint DAG progress, TaskQueue, conflict state, and the REPORT each heard last.
 
   3. **2-Step `snapshot.js` Safety Mask Helper**:
      - Browser-exact 2-step lookahead via `window.__semaSnapshot` + `window.__semaBatchRollout`
@@ -46,18 +48,34 @@ import strict_v3 as sv  # noqa: E402
 
 # ------------------------------------------------------------------ Dimensions & Constants
 
-COMM_PRIMITIVES: tuple[str, ...] = ("NONE", "NEED", "HOLD", "READY", "RELEASE", "ACK")
+COMM_PRIMITIVES: tuple[str, ...] = sv.NAMES
 COMM_ID_BY_NAME: dict[str, int] = {name: i for i, name in enumerate(COMM_PRIMITIVES)}
 N_ACTIONS: int = 10
 N_COMM: int = len(COMM_PRIMITIVES)
-OUT_DIM: int = N_ACTIONS + N_COMM  # 16
+OUT_DIM: int = N_ACTIONS + N_COMM  # 17
 
 OBS_DIM_V1: int = 358
 TASK_QUEUE_DIM: int = 16
 DAG_WAYPOINT_DIM: int = 10
 OBS_DIM_V2: int = OBS_DIM_V1 + TASK_QUEUE_DIM + DAG_WAYPOINT_DIM  # 384
-ACTOR_OBS_DIM: int = OBS_DIM_V2
-CRITIC_STATE_DIM: int = 64
+REPORT_SLOTS: int = 8                                      # one per group of the level, in the order of their numbers
+REPORT_DIM: int = REPORT_SLOTS + 1                         # and how fresh the report is
+REPORT_AT: int = OBS_DIM_V1 + TASK_QUEUE_DIM               # 374, right behind the TaskQueue
+OBS_DIM_V3: int = OBS_DIM_V2 + REPORT_DIM                  # 393
+WAYPOINT_AT: int = REPORT_AT + REPORT_DIM                  # 383: x and y of the waypoint, from the character
+ACTOR_OBS_DIM: int = OBS_DIM_V3
+CRITIC_STATE_DIM_V2: int = 64
+CRITIC_STATE_DIM: int = CRITIC_STATE_DIM_V2 + 2 * REPORT_SLOTS  # 80
+
+
+def heard_slice(obs_dim: int) -> slice:
+    """The part of an observation that holds everything its character has heard: TaskQueue and, in version 3, the last report."""
+    return slice(OBS_DIM_V1, REPORT_AT + (REPORT_DIM if obs_dim == OBS_DIM_V3 else 0))
+
+
+def n_comm_of(obs_dim: int) -> int:
+    """How many message primitives a network with this input has: 7, or the 6 of before strict-v3.3."""
+    return N_COMM if obs_dim == OBS_DIM_V3 else N_COMM - 1
 HIDDEN_DIM: int = 240
 MAX_DEVICES: int = 20
 
@@ -113,7 +131,7 @@ def load_tile_arrays(level: int) -> tuple[np.ndarray, np.ndarray]:
     return solid, liquid
 
 
-# ------------------------------------------------------------------ Teacher TaskQueue (6 primitives)
+# ------------------------------------------------------------------ Teacher TaskQueue (7 primitives)
 
 @dataclass
 class QueueTask:
@@ -132,9 +150,9 @@ class QueueTask:
 
 @dataclass
 class TeacherTaskQueue:
-    """Asynchronous 1-step-delay TaskQueue over the 6 SEMA v3.1 comm primitives.
+    """Asynchronous 1-step-delay TaskQueue over the 7 SEMA comm primitives.
 
-    Primitives: 0:NONE, 1:NEED, 2:HOLD, 3:READY, 4:RELEASE, 5:ACK.
+    Primitives: 0:NONE, 1:NEED, 2:HOLD, 3:READY, 4:RELEASE, 5:ACK, 6:REPORT (no task).
     The rules are those of `strict_v3`, as in the kernel (`tools/recorder/batch_rollout.js`) and `sema_format.TaskQueue`.
     """
 
@@ -147,6 +165,8 @@ class TeacherTaskQueue:
     log: list[dict[str, Any]] = field(default_factory=list)
     protocol: str = sv.PROTOCOL
     expired: list[dict[str, Any]] = field(default_factory=list)      # tasks that ended without a RELEASE; not messages
+    said: dict[str, dict[int, tuple[bool, int]]] = field(default_factory=lambda: {"fb": {}, "wg": {}})  # own last report: group -> (open, step)
+    heard: dict[str, dict[str, Any] | None] = field(default_factory=lambda: {"fb": None, "wg": None})   # the last report heard: {group, open, step}
 
     def send_primitive(
         self,
@@ -158,12 +178,17 @@ class TeacherTaskQueue:
         target_xy: tuple[float, float] | None = None,
         ref_id: int | None = None,
         zone: dict[str, Any] | None = None,
+        is_open: bool | None = None,
     ) -> None:
         """`zone`: that of the request (`strict_v3.Request.zone`). Whether a RELEASE may be said is up to the caller's mask."""
         cid = int(comm_id)
         if cid <= 0 or cid >= N_COMM:
             return
-        if cid > sv.HOLD and ref_id is None:               # what it refers to is settled when it is said, as in strictV3Send()
+        if cid == sv.REPORT:
+            if group is None or is_open is None:
+                raise ValueError("a REPORT says which group and whether it is open")
+            self.said[sender] = {**self.said[sender], int(group): (bool(is_open), int(step))}
+        elif cid > sv.HOLD and ref_id is None:               # what it refers to is settled when it is said, as in strictV3Send()
             ref_id = next((n for n, tk in sorted(self.open_tasks.items()) if (tk.sender == sender) == (cid == sv.RELEASE)), None)
         self.pending.append(
             {
@@ -175,6 +200,7 @@ class TeacherTaskQueue:
                 "ref_id": ref_id,
                 "sent_step": int(step),
                 "zone": zone,
+                "open": is_open,
             }
         )
 
@@ -198,6 +224,12 @@ class TeacherTaskQueue:
                 "target_xy": m["target_xy"],
                 "ref_id": ref,
             }
+            if cid == sv.REPORT:                           # no task, and the last of the other messages stays what it was
+                rec.update(event="report", open=bool(m["open"]))
+                self.heard[receiver] = {"group": int(m["group"]), "open": bool(m["open"]), "step": t}
+                self.log.append(rec)
+                delivered.append(rec)
+                continue
             if cid in (sv.NEED, sv.HOLD):
                 rec["event"] = {"ok": "enqueued"}.get(verdict, f"rejected_{verdict}")
                 if verdict == "ok":
@@ -251,6 +283,7 @@ class TeacherTaskQueue:
             "outgoing_acked": bool(out is not None and out.acked),
             "outgoing_ready": bool(out is not None and out.ready),
             "open_count": len(self.open_tasks),
+            "report": self.heard.get(role),
         }
 
     def active_help_requests(self) -> tuple[dp.HelpRequest, ...]:
@@ -276,13 +309,14 @@ class TeacherTaskQueue:
         target_xy: tuple[float, float] | None = None,
         ref_id: int = 1,
         sidecar: dict[str, Any] | None = None,
+        is_open: bool | None = None,
     ) -> str | None:
-        """Render a discrete primitive `0..5` to a v3.1 SEMA message string parseable by `mech_validator`."""
+        """Render a discrete primitive `0..6` to a v3.1 SEMA message string parseable by `mech_validator`."""
         cid = int(comm_id)
         if cid == 0:
             return None
         name = COMM_PRIMITIVES[cid]
-        if name in ("NEED", "HOLD"):
+        if name in ("NEED", "HOLD", "REPORT"):
             color = se.group_color(group) if group is not None else "any"
             obj = "platform"
             cx, cy = (0, 0)
@@ -299,7 +333,7 @@ class TeacherTaskQueue:
                         cx, cy = int(float(dev["x"]) // 128), int(float(dev["y"]) // 128)
             cx = max(0, min(9, cx))
             cy = max(0, min(7, cy))
-            return f"{name} {color} {obj} @{cx},{cy}"
+            return f"{name} {color} {obj} @{cx},{cy}" + ("" if name != "REPORT" else " open" if is_open else " closed")
         return f"{name} #{max(1, int(ref_id))}"
 
 
@@ -316,7 +350,7 @@ def encode_task_queue(
     if not comm_enabled or not queue_summary:
         return vec
     cid = int(queue_summary.get("last_comm_id", 0))
-    if 0 <= cid < N_COMM:
+    if 0 <= cid < sv.REPORT:
         vec[cid] = 1.0
     age = float(queue_summary.get("last_age", 999))
     vec[6] = max(0.0, 1.0 - age / 60.0) if cid > 0 else 0.0
@@ -335,6 +369,20 @@ def encode_task_queue(
     return vec
 
 
+def report_slots(level: int, heard: dict[str, Any] | None) -> np.ndarray:
+    """The 8 slots of the report heard last: 1 open, -1 closed, at the place of its group among those of the level; else 0."""
+    vec = np.zeros(REPORT_SLOTS, dtype=np.float32)
+    if heard:
+        vec[sorted(sv.level_of(level).groups).index(int(heard["group"]))] = 1.0 if heard["open"] else -1.0
+    return vec
+
+
+def encode_report(level: int, heard: dict[str, Any] | None, step: int) -> np.ndarray:
+    """Numbers 374..382 of the observation, as `withReport` in batch_rollout.js."""
+    fresh = max(0.0, 1.0 - max(0, int(step) - int(heard["step"])) / 60.0) if heard else 0.0
+    return np.append(report_slots(level, heard), np.float32(fresh))
+
+
 def resolve_group_trigger_xy(
     level: int,
     group: int | None,
@@ -348,7 +396,7 @@ def resolve_group_trigger_xy(
 
 
 def comm_mask_to_bool(mask_bits: int | np.ndarray) -> np.ndarray:
-    """Convert uint8/int 6-bit `commMask` bitmask(s) into a `(..., 6)` boolean legality array."""
+    """Convert uint8/int 7-bit `commMask` bitmask(s) into a `(..., 7)` boolean legality array."""
     arr = np.asarray(mask_bits, dtype=np.uint8)
     bits = np.uint8(1) << np.arange(N_COMM, dtype=np.uint8)
     return (arr[..., None] & bits) != 0
@@ -357,7 +405,7 @@ def comm_mask_to_bool(mask_bits: int | np.ndarray) -> np.ndarray:
 def apply_comm_mask_logits(logits: np.ndarray, mask_bits: int | np.ndarray) -> np.ndarray:
     """Mask illegal communication primitive logits to -1e9 (exact match to JS `strict-v3`)."""
     arr = np.asarray(logits, dtype=np.float32).copy()
-    legal = comm_mask_to_bool(mask_bits)
+    legal = comm_mask_to_bool(mask_bits)[..., : arr.shape[-1]]                 # 6 outputs: weights of before strict-v3.3
     if legal.shape != arr.shape:
         raise ValueError(f"comm mask shape {legal.shape} != logits shape {arr.shape}")
     arr[~legal] = -1e9
@@ -376,7 +424,7 @@ def compute_strict_v3_comm_mask(
     cooldown_sent: dict[str, int] | None = None,
     dag_nodes: Sequence[dict[str, Any]] | None = None,
 ) -> tuple[int, dict[str, Any]]:
-    """`strict_v3.legal` on a recorder snapshot: `(bitmask, details)`, where bit `c` is 1 iff primitive `c in 0..5` is legal.
+    """`strict_v3.legal` on a recorder snapshot: `(bitmask, details)`, where bit `c` is 1 iff primitive `c in 0..6` is legal.
 
     For tests and offline use. The recorder rounds positions to 0.1 px and gives the sprite's, not the body's; in the game
     `gen_teacher_data.TeacherComm.legal` uses the exact ones. NEVER reads partner coordinates or partner freeze delay.
@@ -384,17 +432,18 @@ def compute_strict_v3_comm_mask(
     if role not in ("fb", "wg"):
         raise ValueError(f"role must be 'fb' or 'wg', got {role!r}")
     if not comm_enabled or task_queue is None:
-        return 1, {"need": None, "hold": None, "inc": None, "out": None}
+        return 1, {"need": None, "hold": None, "inc": None, "out": None, "report": None}
     lv = sv.level_of(level)
     own = (mech.get("chars") or {}).get(role) or {}
     pos = (own["x"], own["y"]) if own.get("x") is not None else se.load_sidecar(level)["spawn"][role]
     tasks = task_queue.open_tasks
     r = sv.legal(lv, role, (float(pos[0]), float(pos[1])), sv.gates_seen(lv, mech),
                  [(n, tk.sender, tk.acked, tk.ready, tk.zone) for n, tk in sorted(tasks.items())], cooldown_sent or {}, int(step),
-                 protocol=task_queue.protocol,
+                 protocol=task_queue.protocol, said=task_queue.said[role],
                  dag_groups=[nd.get("group") for nd in dag_nodes or ()], **sv.rules_for(conflict_cfg, role, int(step)))
     need, hold = ({"group": q.group, "target_xy": q.xy, "cooldown_key": q.key, "zone": q.zone} if q else None for q in (r.need, r.hold))
-    return r.mask, {"need": need, "hold": hold, "inc": tasks.get(r.incoming), "out": tasks.get(r.outgoing)}
+    return r.mask, {"need": need, "hold": hold, "inc": tasks.get(r.incoming), "out": tasks.get(r.outgoing),
+                    "report": {"group": r.report[0], "is_open": r.report[1]} if r.report else None}
 
 
 def audit_messages_orphan_rate(messages: Sequence[Sequence[int]]) -> dict[str, Any]:
@@ -410,6 +459,11 @@ def audit_messages_orphan_rate(messages: Sequence[Sequence[int]]) -> dict[str, A
         if len(msg) < 5 or msg[4] is None:
             orphans += 1
             errors.append(f"msg[{idx}] missing taskId: {msg}")
+            continue
+        if int(msg[2]) == sv.REPORT:                       # [step, sender, 6, group, -1, open]: no task
+            if msg[4] != -1 or len(msg) != 6 or msg[5] not in (0, 1):
+                orphans += 1
+                errors.append(f"msg[{idx}] malformed REPORT: {msg}")
             continue
         step = int(msg[0])
         sender = int(msg[1])
@@ -550,13 +604,14 @@ def _visible_groups_from_mech(
     memory: dict[str, dict[int, bool]] | None = None,
     level: int | None = None,
     start: bool = False,
+    role: str | None = None,
 ) -> frozenset[int]:
     """Return active mechanism group IDs that are observable from `own_pos` (respects Mech I & II remote masking).
 
     `memory` (start with `{}`; one per character and episode) keeps every group as this character last saw it. Without it a
     lever pulled a moment ago counts as not pulled as soon as the fog hides it. `observeV2` in the kernel does the same.
     What the triggers in sight tell about a door out of sight: `_saw_triggers`. `start`: the first step of the level.
-    Without `level` (made-up devices in tests) no trigger is pressed at the start.
+    Without `level` (made-up devices in tests) no trigger is pressed at the start. `role`: who looks; the scenario may hide more from it.
     """
     if conflict_cfg is None or not conflict_cfg.masks_remote_signals:
         on = {int(g): int(v) != 0 for g, v in (mech.get("groups") or {}).items()}    # whether a trigger is pressed
@@ -570,7 +625,8 @@ def _visible_groups_from_mech(
     for dev in mech.get("devices") or ():
         if dev.get("g") is None:
             continue
-        if conflict_cfg.is_device_visible(own_pos, _device_xy(dev, level)):
+        if conflict_cfg.is_device_visible(own_pos, _device_xy(dev, level)) and not (
+                role and conflict_cfg.hides(role, int(dev["g"]), bool(dev.get("trig")))):
             on = int(dev.get("state", 0)) != 0
             if not dev.get("trig") and "state" in dev:
                 recv[int(dev["g"])] = on
@@ -596,7 +652,7 @@ def build_actor_obs(
     comm_enabled: bool = True,
     dag_pbrs_obj: dp.DAGPBRS | None = None,
     visible_cleared: frozenset[str] | None = None,
-    version: int = 2,
+    version: int = 3,
     group_memory: dict[str, dict[int, bool]] | None = None,
 ) -> np.ndarray:
     """Build Information-Shielded Decentralized Actor Observation `s_t^i`.
@@ -617,14 +673,14 @@ def build_actor_obs(
         comm_enabled: If False (`strong_no_comm`), TaskQueue features are strictly zeroed.
         dag_pbrs_obj: Not used any more: the waypoint comes from the kernel's own table (`waypoint`).
         visible_cleared: Optional set of cleared DAG nodes observable by `role` (partner-pos-free).
-        version: `1` for Stage 0 358-dim layout, `2` (default) for full 384-dim layout.
+        version: `3` (default) for the 393 numbers of strict-v3.3, `2` for the 384 of before it, `1` for the 358 of Stage 0.
         group_memory: Pass the same dict (first `{}`) at every step of an episode for this role: what it last saw of each
             mechanism group under fog. The Stage 0.5 teachers are trained with it.
     """
     if role not in ("fb", "wg"):
         raise ValueError(f"role must be 'fb' or 'wg', got {role!r}")
 
-    dim = OBS_DIM_V1 if version == 1 else OBS_DIM_V2
+    dim = {1: OBS_DIM_V1, 2: OBS_DIM_V2, 3: OBS_DIM_V3}[version]
     x = np.zeros(dim, dtype=np.float32)
 
     sc = se.load_sidecar(level)
@@ -711,8 +767,10 @@ def build_actor_obs(
     for dev in live_devs:
         dtype = str(dev.get("type") or "")
         dx, dy = _device_xy(dev, level)
-        if mask_remote and (not fog_types or dtype in fog_types) and not conflict_cfg.is_device_visible((px, py), (dx, dy)):
-            # Occluded by Mech I remote masking or Mech II fog-of-war -> zero out all 7 fields
+        grp = dev.get("g", dev.get("group"))
+        if mask_remote and (((not fog_types or dtype in fog_types) and not conflict_cfg.is_device_visible((px, py), (dx, dy)))
+                            or conflict_cfg.hides(role, grp, bool(dev.get("trig")))):
+            # Occluded by Mech I remote masking or Mech II fog-of-war, or hidden by the rule -> zero out all 7 fields
             idx += 7
             continue
         x[idx] = float(DEVICE_TYPE_CODE.get(dtype, 0)) / 8.0
@@ -727,7 +785,6 @@ def build_actor_obs(
         # The kernel has the body's angle. A sprite turns with it; the angle of a lever's joint has the other sign.
         angle_rad = math.radians(float(dev["a"])) if dev.get("a") is not None else -float(dev.get("ja") or 0.0)
         x[idx + 5] = angle_rad / math.pi
-        grp = dev.get("g", dev.get("group"))
         x[idx + 6] = (float(grp) / 8.0) if grp is not None else 0.0
         idx += 7
 
@@ -746,9 +803,13 @@ def build_actor_obs(
             q_summary = dict(q_summary)
             q_summary["incoming_target_xy"] = trig_xy
     x[358:374] = encode_task_queue(q_summary, (px, py), comm_enabled=comm_enabled)
+    at = REPORT_AT
+    if version == 3:                                       # 374..382: the report heard last
+        x[at:at + REPORT_DIM] = encode_report(level, q_summary.get("report") if comm_enabled and q_summary else None, step)
+        at += REPORT_DIM
 
-    # 374..383: Current DAG stage waypoint & ego context (strictly partner-pos-free; NEVER overwritten by incoming task!)
-    vis_groups = _visible_groups_from_mech(mech, (px, py), conflict_cfg, group_memory, level, start=step == 0)
+    # The last 10 (374..383, in version 3 383..392): Current DAG stage waypoint & ego context (strictly partner-pos-free; NEVER overwritten by incoming task!)
+    vis_groups = _visible_groups_from_mech(mech, (px, py), conflict_cfg, group_memory, level, start=step == 0, role=role)
     # Held-out levels have no nodes here: the way point is then the own exit.
     nodes = dag_nodes(level) if level in dp.TRAIN_LEVELS else ()
     if visible_cleared is None:
@@ -758,16 +819,16 @@ def build_actor_obs(
     milestones = [n["id"] for n in nodes if n["milestone"]]
     stage_frac = sum(1 for nid in milestones if nid in visible_cleared) / len(milestones) if milestones else 0.0
 
-    x[374] = (wp_x - px) / MAP_PX_W
-    x[375] = (wp_y - py) / MAP_PX_H
-    x[376] = min(2.0, wp_dist / 40.0)
-    x[377] = float(stage_frac)
-    x[378] = 1.0 if wp_kind == "exit" else 0.0
-    x[379] = 1.0 if wp_kind == "trigger" else 0.0
-    x[380] = 1.0 if wp_kind == "hold" else 0.0
-    x[381] = 1.0 if wp_kind == "pulley" else 0.0
-    x[382] = 1.0 if fog_on else 0.0
-    x[383] = 1.0 if (conflict_cfg is not None and conflict_cfg.is_role_frozen(role, step)) else 0.0
+    x[at] = (wp_x - px) / MAP_PX_W
+    x[at + 1] = (wp_y - py) / MAP_PX_H
+    x[at + 2] = min(2.0, wp_dist / 40.0)
+    x[at + 3] = float(stage_frac)
+    x[at + 4] = 1.0 if wp_kind == "exit" else 0.0
+    x[at + 5] = 1.0 if wp_kind == "trigger" else 0.0
+    x[at + 6] = 1.0 if wp_kind == "hold" else 0.0
+    x[at + 7] = 1.0 if wp_kind == "pulley" else 0.0
+    x[at + 8] = 1.0 if fog_on else 0.0
+    x[at + 9] = 1.0 if (conflict_cfg is not None and conflict_cfg.is_role_frozen(role, step)) else 0.0
     return x
 
 
@@ -782,15 +843,16 @@ def build_critic_state(
     task_queue: TeacherTaskQueue | None = None,
     conflict_cfg: cs.ConflictConfig | None = None,
 ) -> np.ndarray:
-    """Build Centralized 64-dim Joint Critic State `s_t^full` (privileged, both players + devices + DAG).
+    """Build Centralized 80-dim Joint Critic State `s_t^full` (privileged, both players + devices + DAG).
 
-    Layout (`CRITIC_STATE_DIM = 64`):
+    Layout (`CRITIC_STATE_DIM = 80`):
       - `0..11`  (12): Fireboy exact physics + own freeze rem + alive
       - `12..23` (12): Watergirl exact physics + own freeze rem + alive
       - `24..29` (6):  Both doors `(d1_open, d1_up, d1_prog, d2_open, d2_up, d2_prog)`
       - `30..45` (16): 8 group signals (`groups 0..7`) + 8 normalized device travel/state values
       - `46..53` (8):  Joint DAG progress `(cleared_frac, d_fb/40, d_wg/40, phi/10, fb_at_exit, wg_at_exit, frontier_frac, time_left)`
       - `54..63` (10): Joint TaskQueue & conflict private state `(open/4, fb_hold, wg_hold, fb_ack, wg_ack, fb_ready, wg_ready, tau_fb/60, tau_wg/60, phase_B)`
+      - `64..79` (16): the slots of the REPORT that Fireboy, then Watergirl, heard last (`report_slots`), without its age
     """
     import door_state as ds
     import mech_validator as mv
@@ -906,6 +968,8 @@ def build_critic_state(
         s[58] = 1.0 if any(tk.sender == "fb" and tk.acked for tk in task_queue.open_tasks.values()) else 0.0
         s[59] = 1.0 if any(tk.sender == "wg" and tk.ready for tk in task_queue.open_tasks.values()) else 0.0
         s[60] = 1.0 if any(tk.sender == "fb" and tk.ready for tk in task_queue.open_tasks.values()) else 0.0
+        for k, role in enumerate(("fb", "wg")):
+            s[64 + REPORT_SLOTS * k:64 + REPORT_SLOTS * (k + 1)] = report_slots(level, task_queue.heard[role])
     if conflict_cfg is not None:
         s[61] = min(1.0, float(conflict_cfg.private_delay_fb) / 60.0)
         s[62] = min(1.0, float(conflict_cfg.private_delay_wg) / 60.0)

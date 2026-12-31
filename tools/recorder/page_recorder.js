@@ -55,6 +55,8 @@
     flip_groups: [],
     group_phase_overrides: {},
     fog_dynamic_types: Array.from(DEFAULT_FOG_TYPES),
+    hiding_rule: "plain-fog",
+    hidden: null,
   };
 
   // ---------------------------------------------------------------- keys
@@ -199,7 +201,8 @@
 
   // Mech I (mask_remote_partner_signals) and Mech II (fog_enabled): a character does not see mechanisms more than R from itself,
   // nor how far its partner's door is open. The same devices disappear as in observeV2() in batch_rollout.js, by the same
-  // distances and the same list of types, so that picture, teacher observation and messages hide the same things.
+  // distances and the same list of types, so that picture, teacher observation and messages hide the same things. So does what the
+  // scenario hides from this character however near it is (cfg.hidden, hiddenFrom() there), of whatever type it is.
   // Zero pixel painting or ghost artifacts: strictly toggles visible (and the lamp in dark levels) and restores in finally.
   function withMechanismFog(s, egoRole, cfg, fn) {
     if (!cfg || !(cfg.fog_enabled || cfg.mask_remote_partner_signals) || !s || !Array.isArray(s.objects)) return fn();
@@ -213,11 +216,17 @@
     const types = new Set(cfg.fog_dynamic_types || DEFAULT_FOG_TYPES);
     const far = function (x, y) { return Math.hypot(x - ex, y - ey) > radiusPx; };
 
+    const h = cfg.hidden ? cfg.hidden[egoRole] : null;
+    const untold = function (o) {
+      const p = o.options.properties || {}, grp = p.group == null ? NaN : parseInt(p.group, 10);
+      return !!h && !Number.isNaN(grp) && (h.all.indexOf(grp) >= 0 || (o.signal == null && h.gates.indexOf(grp) >= 0));
+    };
+
     const hidden = [], lamps = [];
     s.objects.forEach(function (o) {
-      if (!o || !o.options || !types.has(o.options.type)) return;
+      if (!o || !o.options) return;
       const b = bodyOf(o);
-      if (!(b ? far(-b.m_xf.p.x * 32, -b.m_xf.p.y * 32) : far(o.options.x, o.options.y))) return;
+      if (!untold(o) && !(types.has(o.options.type) && (b ? far(-b.m_xf.p.x * 32, -b.m_xf.p.y * 32) : far(o.options.x, o.options.y)))) return;
       drawnParts(o).forEach(function (v) { hidden.push([v, v.visible]); });
       if (typeof o.drawDarkMask === "function") lamps.push([o, o.drawDarkMask, Object.prototype.hasOwnProperty.call(o, "drawDarkMask")]);
     });
@@ -294,6 +303,8 @@
         phase_theta: "A",
         flip_groups: [],
         group_phase_overrides: {},
+        hiding_rule: "plain-fog",
+        hidden: null,
       });
     } else {
       const rTiles = cfg.fog_radius_tiles != null ? Number(cfg.fog_radius_tiles) : 6;
@@ -317,6 +328,8 @@
         fog_dynamic_types: Array.isArray(cfg.fog_dynamic_types) && cfg.fog_dynamic_types.length
           ? cfg.fog_dynamic_types.slice()
           : Array.from(DEFAULT_FOG_TYPES),
+        hiding_rule: cfg.hiding_rule || "plain-fog",
+        hidden: cfg.hidden || null,
       };
     }
     return Object.assign({}, conflictCfg);
@@ -765,7 +778,7 @@
 
   window.__semaRec = {
     version: "0.5-v3.2",
-    images: "partner-gems-no-hints",                                // prompt_contract.IMAGES
+    images: "partner-gems-no-hints/decider-is-blind-v1",                                // prompt_contract.IMAGES
     constants: {
       GLOBAL_W: GLOBAL_W,
       GLOBAL_H: GLOBAL_H,

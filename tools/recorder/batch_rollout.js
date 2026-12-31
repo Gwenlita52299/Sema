@@ -46,10 +46,15 @@
   var N_WEIGHTS = OBS_DIM * HIDDEN + HIDDEN + HIDDEN * HIDDEN + HIDDEN + HIDDEN * OUT + OUT;
   var N_WEIGHTS_V2 = OBS_DIM_V2 * HIDDEN + HIDDEN + HIDDEN * HIDDEN + HIDDEN + HIDDEN * OUT + OUT;
   var COMM_PRIMITIVES = ["NONE", "NEED", "HOLD", "READY", "RELEASE", "ACK"];
+  // Observation version 3 (393 numbers) and "strict-v3.3": a 7th message, 6 = REPORT, "group g is open / closed now" (reportable()).
+  // It is version 2 with REPORT_DIM numbers put in behind the TaskQueue, at 374, so that 374..383 become 383..392: per group of the level, in
+  // the order of their numbers, 1 / -1 if the report heard last was about it and said open / closed, else 0; then how fresh that report
+  // is, as for the other messages (1 - steps / 60). A network has 17 outputs instead of 16.
+  var REPORT = 6, REPORT_AT = 374, REPORT_SLOTS = 8, REPORT_DIM = REPORT_SLOTS + 1, OBS_DIM_V3 = OBS_DIM_V2 + REPORT_DIM, OUT_V3 = OUT + 1;
   var MAP_W = 39, MAP_H = 29, TILE = 32, SLOTS = 6, FRAMES_PER_SLOT = 2;
   var STATE_FIELDS = ["fb_x", "fb_y", "fb_vx", "fb_vy", "wg_x", "wg_y", "wg_vx", "wg_vy", "door1_prog", "door2_prog"];
   var TYPE = { pusher: 1, lever: 2, platform: 3, box: 4, pulley: 5, hanging: 6, ball: 7, wind: 8, roman: 9 };
-  var PROTOCOLS = ["legacy", "strict-v3", "strict-v3.2"];
+  var PROTOCOLS = ["legacy", "strict-v3", "strict-v3.2", "strict-v3.3"];
   var ONLY_SEEN = { pulley: 1, hanging: 1, cover: 1, window: 1 };       // their update() only draws ropes
 
   // CCG-10 (tools/ccg10.py CCG10_SLOTS) as key bits per slot: 1 up, 2 left, 4 right
@@ -59,7 +64,7 @@
 
   // ---------------------------------------------------------------- network (WebAssembly SIMD, assembled here)
 
-  function wasmBytes() {
+  function wasmBytes(OUT) {                              // OUT: outputs of the last layer, a multiple of 16
     var leb = function (n) { var o = []; do { var b = n & 127; n >>>= 7; o.push(n ? b | 128 : b); } while (n); return o; };
     var sec = function (id, body) { return [id].concat(leb(body.length), body); };
     var str = function (s) { return leb(s.length).concat(s.split("").map(function (c) { return c.charCodeAt(0); })); };
@@ -223,33 +228,34 @@
   var GH = 128, GIN = OBS_DIM_V2 + 1;
   var N_WEIGHTS_GRU = GIN * HIDDEN + HIDDEN + HIDDEN * GH + GH + 2 * (GH * 3 * GH + 3 * GH) + GH * N_ACT + N_ACT;
   var N_WEIGHTS_GRU_COMM = N_WEIGHTS_GRU + (GH + 1) * (OUT - N_ACT);
-  var gruNet = null;
-  function loadGru(w) {
-    var n = gruNet;
+  var gruNet = null, gruNetV3 = null;
+  function loadGru(w, report) {
+    var IN = report ? OBS_DIM_V3 : OBS_DIM_V2, GIN = IN + 1, OUT = report ? 32 : 16;
+    var n = report ? gruNetV3 : gruNet;
     if (!n) {
-      if (!wasmMod) wasmMod = new WebAssembly.Module(wasmBytes());
-      var ex = new WebAssembly.Instance(wasmMod).exports, buf = ex.mem.buffer, at = 64;
-      n = gruNet = { gru: true, ex: ex, inDim: OBS_DIM_V2 };
+      var ex = new WebAssembly.Instance(wasmModule(OUT)).exports, buf = ex.mem.buffer, at = 64;
+      n = { gru: true, ex: ex, inDim: IN, gin: GIN, out: OUT };
+      if (report) gruNetV3 = n; else gruNet = n;
       [["w1", GIN * HIDDEN], ["b1", HIDDEN], ["w2", HIDDEN * GH], ["b2", GH], ["wi", GH * 3 * GH], ["bi", 3 * GH],
        ["wh", GH * 3 * GH], ["bh", 3 * GH], ["wo", GH * OUT], ["bo", OUT], ["in0", GIN], ["in1", GIN], ["e1", HIDDEN], ["e2", GH],
        ["gi", 3 * GH], ["gh", 3 * GH], ["s0", GH], ["s1", GH], ["y", OUT], ["yb", OUT]].forEach(function (d) {
         n["p_" + d[0]] = at; n[d[0]] = new Float32Array(buf, at, d[1]); at += Math.ceil(d[1] * 4 / 64) * 64;
       });
-      n.x = n.in0.subarray(0, OBS_DIM_V2); n.x1 = n.in1.subarray(0, OBS_DIM_V2);
+      n.x = n.in0.subarray(0, IN); n.x1 = n.in1.subarray(0, IN);
     }
     var o = 0;
     ["w1", "b1", "w2", "b2", "wi", "bi", "wh", "bh"].forEach(function (k) { n[k].set(w.subarray(o, o + n[k].length)); o += n[k].length; });
-    var nOut = w.length === N_WEIGHTS_GRU ? N_ACT : OUT;
+    var nOut = (w.length - o) / (GH + 1);
     n.wo.fill(0); n.bo.fill(0);
-    for (var i = 0; i < GH; i++, o += nOut) n.wo.set(w.subarray(o, o + nOut), i * OUT);          // padded to 16 outputs
+    for (var i = 0; i < GH; i++, o += nOut) n.wo.set(w.subarray(o, o + nOut), i * OUT);          // padded to 16 (32) outputs
     n.bo.set(w.subarray(o, o + nOut));
     n.s0.fill(0); n.s1.fill(0);
     return n;
   }
   function gruStep(n, inp, pin, s, ps, y, py) {
     var ex = n.ex, gi = n.gi, gh = n.gh;
-    inp[OBS_DIM_V2] = Math.max(0, Math.min(1, 1 - inp[11]));
-    n.e1.set(n.b1); ex.layer(pin, n.p_w1, GIN, n.p_e1, HIDDEN); ex.relu(n.p_e1, HIDDEN);
+    inp[n.inDim] = Math.max(0, Math.min(1, 1 - inp[11]));
+    n.e1.set(n.b1); ex.layer(pin, n.p_w1, n.gin, n.p_e1, HIDDEN); ex.relu(n.p_e1, HIDDEN);
     n.e2.set(n.b2); ex.layer(n.p_e1, n.p_w2, HIDDEN, n.p_e2, GH); ex.relu(n.p_e2, GH);
     gi.set(n.bi); ex.layer(n.p_e2, n.p_wi, GH, n.p_gi, 3 * GH);
     gh.set(n.bh); ex.layer(ps, n.p_wh, GH, n.p_gh, 3 * GH);
@@ -257,44 +263,50 @@
       var r = 1 / (1 + Math.exp(-gi[i] - gh[i])), z = 1 / (1 + Math.exp(-gi[GH + i] - gh[GH + i]));
       s[i] = (1 - z) * Math.tanh(gi[2 * GH + i] + r * gh[2 * GH + i]) + z * s[i];
     }
-    y.set(n.bo); ex.layer(ps, n.p_wo, GH, py, OUT);
+    y.set(n.bo); ex.layer(ps, n.p_wo, GH, py, n.out);
   }
 
   var nets = {};
-  var wasmMod = null;
+  var wasmMods = {};
+  function wasmModule(nOut) { return wasmMods[nOut] || (wasmMods[nOut] = new WebAssembly.Module(wasmBytes(nOut))); }
+  var N_WEIGHTS_V3 = OBS_DIM_V3 * HIDDEN + HIDDEN + HIDDEN * HIDDEN + HIDDEN + HIDDEN * OUT_V3 + OUT_V3;
+  var N_WEIGHTS_GRU_V3 = N_WEIGHTS_GRU + REPORT_DIM * HIDDEN, N_WEIGHTS_GRU_COMM_V3 = N_WEIGHTS_GRU_V3 + (GH + 1) * (OUT_V3 - N_ACT);
   function loadNet(weights) {
-    var w = toFloats(weights), inDim = 0;
+    var w = toFloats(weights), inDim = 0, nOut = OUT, OUT_PAD = 16;
+    if (w.length === N_WEIGHTS_GRU_V3 || w.length === N_WEIGHTS_GRU_COMM_V3) return loadGru(w, true);
     if (w.length === N_WEIGHTS_GRU || w.length === N_WEIGHTS_GRU_COMM) return loadGru(w);
-    if (w.length === N_WEIGHTS) inDim = OBS_DIM;
+    if (w.length === N_WEIGHTS_V3) { inDim = OBS_DIM_V3; nOut = OUT_V3; OUT_PAD = 32; }
+    else if (w.length === N_WEIGHTS) inDim = OBS_DIM;
     else if (w.length === N_WEIGHTS_V2) inDim = OBS_DIM_V2;
     else throw new Error("[SemaRollout] expected " + N_WEIGHTS + " (v1) or " + N_WEIGHTS_V2 + " (v2) or " + N_WEIGHTS_GRU + " (GRU) weights, got " + w.length);
     var n = nets[inDim];
     if (!n) {
-      if (!wasmMod) wasmMod = new WebAssembly.Module(wasmBytes());
-      var ex = new WebAssembly.Instance(wasmMod).exports, buf = ex.mem.buffer, at = 64;
+      var ex = new WebAssembly.Instance(wasmModule(OUT_PAD)).exports, buf = ex.mem.buffer, at = 64;
       var alloc = function (cnt) { var p = at; at += Math.ceil(cnt * 4 / 64) * 64; return p; };
       var view = function (p, cnt) { return new Float32Array(buf, p, cnt); };
-      n = nets[inDim] = { ex: ex, inDim: inDim };
-      [["w1", inDim * HIDDEN], ["b1", HIDDEN], ["w2", HIDDEN * HIDDEN], ["b2", HIDDEN], ["w3", HIDDEN * OUT], ["b3", OUT],
-       ["wp1", inDim * HIDDEN], ["wp2", HIDDEN * HIDDEN], ["wp3", HIDDEN * OUT],
+      n = nets[inDim] = { ex: ex, inDim: inDim, out: OUT_PAD };
+      [["w1", inDim * HIDDEN], ["b1", HIDDEN], ["w2", HIDDEN * HIDDEN], ["b2", HIDDEN], ["w3", HIDDEN * OUT_PAD], ["b3", OUT_PAD],
+       ["wp1", inDim * HIDDEN], ["wp2", HIDDEN * HIDDEN], ["wp3", HIDDEN * OUT_PAD],
        ["nzOff", inDim], ["nzA", inDim], ["nzB", inDim],
-       ["x", inDim], ["x1", inDim], ["h1", HIDDEN], ["h1b", HIDDEN], ["h2", HIDDEN], ["h2b", HIDDEN], ["y", OUT], ["yb", OUT]].forEach(function (d) {
+       ["x", inDim], ["x1", inDim], ["h1", HIDDEN], ["h1b", HIDDEN], ["h2", HIDDEN], ["h2b", HIDDEN], ["y", OUT_PAD], ["yb", OUT_PAD]].forEach(function (d) {
         var p = alloc(d[1]);
         n[d[0]] = view(p, d[1]); n["p_" + d[0]] = p;
       });
     }
     var o = 0;
-    ["w1", "b1", "w2", "b2", "w3", "b3"].forEach(function (k) { n[k].set(w.subarray(o, o + n[k].length)); o += n[k].length; });
+    ["w1", "b1", "w2", "b2"].forEach(function (k) { n[k].set(w.subarray(o, o + n[k].length)); o += n[k].length; });
+    for (var i = 0; i < HIDDEN; i++, o += nOut) n.w3.set(w.subarray(o, o + nOut), i * OUT_PAD);
+    n.b3.set(w.subarray(o, o + nOut));
     packTiles(n.w1, n.wp1, inDim, HIDDEN);
     packTiles(n.w2, n.wp2, HIDDEN, HIDDEN);
-    packTiles(n.w3, n.wp3, HIDDEN, OUT);
+    packTiles(n.w3, n.wp3, HIDDEN, OUT_PAD);
     return n;
   }
 
   function forward(n) {                                    // n.x -> n.y (batch=1)
     n.h1.set(n.b1); n.ex.layer(n.p_x, n.p_w1, n.inDim, n.p_h1, HIDDEN); n.ex.relu(n.p_h1, HIDDEN);
     n.h2.set(n.b2); n.ex.layer(n.p_h1, n.p_w2, HIDDEN, n.p_h2, HIDDEN); n.ex.relu(n.p_h2, HIDDEN);
-    n.y.set(n.b3); n.ex.layer(n.p_h2, n.p_w3, HIDDEN, n.p_y, OUT);
+    n.y.set(n.b3); n.ex.layer(n.p_h2, n.p_w3, HIDDEN, n.p_y, n.out);
     return n.y;
   }
 
@@ -537,7 +549,7 @@
     return { group: bestG, tx: bestX, ty: bestY };
   }
 
-  // Two versions of the grounded #n protocol. "strict-v3.2" (new training) has cfg.rules from tools/strict_v3.py (kernel_rules):
+  // Three versions of the grounded #n protocol. "strict-v3.3" (new training) is "strict-v3.2" with REPORT. Both have cfg.rules from tools/strict_v3.py (kernel_rules):
   // {expiry, margin, gates: {group: [[x, y], ...]}, pulley: [[x, y], ...]}. There RELEASE needs a real passage, and an open task
   // is dropped `expiry` steps after its delivery. "strict-v3" has no rules (q.rules null) and only replays the weights of before.
   // zoneOf and crossedZone are strict_v3.zone_of and crossed: the speaker's own position now and at the request, and the map.
@@ -558,6 +570,45 @@
       : z.side === "below" ? py <= z.y - rules.margin : py >= z.y + rules.margin;
   }
 
+  // Whether the scenario tells `role` nothing about this device, however near it is (conflict.hidden, from conflict_scenarios.py, rule
+  // decider-is-blind-v1): {fb: {all: [groups], gates: [groups]}, wg: {...}}; of "all" nothing is told, of "gates" not what the group moves.
+  // Only under a mask: whoever sees the whole level (`view`) is told everything.
+  function hiddenFrom(conflict, role, d) {
+    if (!conflict || !conflict.hidden || d.groupInt === null || !(conflict.fog_enabled || conflict.mask_remote_partner_signals)) return false;
+    var h = conflict.hidden[role === 0 ? "fb" : "wg"];
+    return h.all.indexOf(d.groupInt) >= 0 || (d.o.signal == null && h.gates.indexOf(d.groupInt) >= 0);
+  }
+
+  // What a REPORT of `role` would say now, or null. Only a gate that this character sees: within the radius of the protocol (as for
+  // NEED) and not hidden from it; and what it says is what the gate is. The same group in the same state only every 10 steps; a new
+  // state at once. Which group: first those it has not reported yet or whose state is no longer the one it reported, then the nearest,
+  // then the smaller number. Nothing here knows which group is turned round or hidden from the other character.
+  function reportable(lv, role, px, py, radius, q, conflict, step) {
+    var seen = {}, best = null;
+    for (var i = 0; i < lv.devices.length; i++) {
+      var d = lv.devices[i], grp = d.groupInt === null ? null : lv.groups[d.groupInt];
+      if (!grp || d.o.signal != null || !grp.triggers.length || hiddenFrom(conflict, role, d)) continue;
+      var db = d.body, dist = Math.hypot((db ? -db.m_xf.p.x * TILE : d.x) - px, (db ? -db.m_xf.p.y * TILE : d.y) - py);
+      if (dist > radius || (seen[d.groupInt] && seen[d.groupInt].dist <= dist)) continue;
+      seen[d.groupInt] = { group: d.groupInt, open: +d.o.state ? 1 : 0, dist: dist };
+    }
+    for (var g in seen) {
+      var c = seen[g], last = q.said[role][g];
+      if (last && last.open === c.open && step - last.step < 10) continue;
+      c.fresh = !last || last.open !== c.open;
+      if (!best || (c.fresh !== best.fresh ? c.fresh : c.dist !== best.dist ? c.dist < best.dist : c.group < best.group)) best = c;
+    }
+    return best;
+  }
+  function withReport(x, lv, q, role, step, commEnabled) {   // x as observeV2 left it, 384 numbers -> 393
+    x.copyWithin(REPORT_AT + REPORT_DIM, REPORT_AT, OBS_DIM_V2);
+    x.fill(0, REPORT_AT, REPORT_AT + REPORT_DIM);
+    var h = commEnabled && q ? q.heard[role] : null;
+    if (!h) return;
+    x[REPORT_AT + lv.groupIds.indexOf(h.group)] = h.open ? 1 : -1;
+    x[REPORT_AT + REPORT_SLOTS] = Math.max(0, 1 - Math.max(0, step - h.step) / 60);
+  }
+
   // strict-v3 grounded #n protocol: 0% orphan messages, masked categorical over legal primitives only
   function strictV3Legal(lv, role, x, q, conflict, dagNodes, step, commEnabled) {
     var mask = 1;                                            // bit 0 (NONE) always legal
@@ -567,7 +618,7 @@
       if (q.open[ti].sender !== role && !inc) inc = q.open[ti];
       if (q.open[ti].sender === role && !outT) outT = q.open[ti];
     }
-    var px = x[0] * 1248, py = x[1] * 928, frozen = x[383] > 0.5;
+    var px = x[0] * 1248, py = x[1] * 928, frozen = x[q.report ? 383 + REPORT_DIM : 383] > 0.5;
     var localR = (conflict && (conflict.fog_radius_px || (conflict.fog_radius_tiles || 6) * TILE)) || (6 * TILE);
     var ownDelay = conflict ? (role === 0 ? (conflict.private_delay_fb || 0) : (conflict.private_delay_wg || 0)) : 0;
     var isMech1 = !!(conflict && (ownDelay > 0 || conflict.mechanism === "mech1" || conflict.mechanism === "both"));
@@ -579,6 +630,7 @@
         for (var i = 0; i < lv.devices.length; i++) {
           var d = lv.devices[i];
           if (d.groupInt === null || d.o.signal != null) continue;
+          if (hiddenFrom(conflict, role, d)) continue;       // no word about a gate that one is not told about
           var grp = lv.groups[d.groupInt];
           if (!grp || !grp.triggers.length) continue;
           var db = d.body, dx = db ? -db.m_xf.p.x * TILE : d.x, dy = db ? -db.m_xf.p.y * TILE : d.y;
@@ -636,7 +688,9 @@
     if (inc && !inc.ready) mask |= (1 << 3);
     if (outT && (!q.rules || crossedZone(q.rules, outT.zone, px, py))) mask |= (1 << 4);
     if (inc && !inc.acked) mask |= (1 << 5);
-    return { mask: mask, need: need, hold: hold, inc: inc, outT: outT };
+    var report = q.report && !frozen ? reportable(lv, role, px, py, localR, q, conflict, step) : null;
+    if (report) mask |= (1 << REPORT);
+    return { mask: mask, need: need, hold: hold, inc: inc, outT: outT, report: report };
   }
 
   function strictV3Send(q, role, cid, legal, step, cut) {
@@ -651,6 +705,9 @@
       if (!cut) q.pending.push({ deliverAt: step + 1, sender: role, commId: cid, group: legal.inc.group, tx: legal.inc.tx, ty: legal.inc.ty, taskId: legal.inc.id });
     } else if (cid === 4 && legal.outT) {
       if (!cut) q.pending.push({ deliverAt: step + 1, sender: role, commId: 4, group: legal.outT.group, tx: legal.outT.tx, ty: legal.outT.ty, taskId: legal.outT.id });
+    } else if (cid === REPORT && legal.report) {
+      q.said[role][legal.report.group] = { open: legal.report.open, step: step };
+      if (!cut) q.pending.push({ deliverAt: step + 1, sender: role, commId: REPORT, group: legal.report.group, open: legal.report.open });
     }
   }
 
@@ -706,6 +763,9 @@
         var closed = q.open.splice(rIdx, 1)[0];
         q.lastRecv[recv] = { commId: 4, step: step, group: closed.group, tx: closed.tx, ty: closed.ty };
         q.messages.push([step, m.sender, 4, closed.group === null || closed.group === undefined ? -1 : closed.group, closed.id]);
+      } else if (cid === REPORT) {                           // opens no task and leaves lastRecv, the last of the other messages, alone
+        q.heard[recv] = { group: m.group, open: m.open, step: step };
+        q.messages.push([step, m.sender, REPORT, m.group, -1, m.open]);
       }
     }
   }
@@ -788,7 +848,7 @@
       if (Math.hypot(other.d.sprite.x - px, other.d.sprite.y - py) > fogR) { x[17] = 0; x[18] = 0; x[19] = 0; }
       for (var n = 0, oi = 218; n < lv.devices.length; n++, oi += 7) {
         var d = lv.devices[n], db = d.body, dx = db ? -db.m_xf.p.x * TILE : d.x, dy = db ? -db.m_xf.p.y * TILE : d.y;
-        if ((!fogTypes || fogTypes[d.typeName]) && Math.hypot(dx - px, dy - py) > fogR) {
+        if (((!fogTypes || fogTypes[d.typeName]) && Math.hypot(dx - px, dy - py) > fogR) || hiddenFrom(conflict, role, d)) {
           for (var z = 0; z < 7; z++) x[oi + z] = 0;
         }
       }
@@ -829,7 +889,7 @@
         var dv = lv.devices[di];
         if (dv.groupInt === null) continue;
         var dvb = dv.body, dvx = dvb ? -dvb.m_xf.p.x * TILE : dv.x, dvy = dvb ? -dvb.m_xf.p.y * TILE : dv.y;
-        if (maskRemote && Math.hypot(dvx - px, dvy - py) > fogR) continue;
+        if (maskRemote && (Math.hypot(dvx - px, dvy - py) > fogR || hiddenFrom(conflict, role, dv))) continue;
         if (dv.o.signal == null) { visRecv[dv.groupInt] = +dv.o.state ? 1 : 0; recvNow[dv.groupInt] = visRecv[dv.groupInt]; }
         else {
           trigOn[dv.groupInt] = trigOn[dv.groupInt] || (+dv.o.state ? 1 : 0);
@@ -1618,8 +1678,8 @@
 
   // v2 / comm / Mech I & II rollout path: hoisted shortcuts/silence/frame, WASM batch=2 forward2, zero per-step allocs.
   function runV2(s, lv, snaps, start, n, cfg, eps, maxSteps, minSteps, obsVer, curObsDim, commMode, trackComm, dagNodes) {
-    var strictV3 = cfg.protocol === "strict-v3" || cfg.protocol === "strict-v3.2";
-    var cutComm = !!cfg.cut;
+    var strictV3 = /^strict-v3/.test(cfg.protocol || "");
+    var cutComm = !!cfg.cut, report = obsVer === 3, nComm = report ? N_COMM + 1 : N_COMM;
     var done = [], total = 0, frames = 0, pick = [0, 0], cPick = [0, 0], NS = STATE_FIELDS.length;
     var actions = new Uint8Array(maxSteps * 2), logp = new Float32Array(maxSteps * 2), states = new Float32Array(maxSteps * NS);
     var commActions = trackComm ? new Uint8Array(maxSteps * 2) : null;
@@ -1649,6 +1709,7 @@
       if (n && n.gru) { n.s0.fill(0); n.s1.fill(0); }
       var q = trackComm ? makeTaskQueue() : null;
       if (q && strictV3) { q.rules = cfg.rules || null; q.expired = []; }
+      if (q && report) { q.report = true; q.said = [{}, {}]; q.heard = [null, null]; }
       var delayFb = conflict ? (conflict.private_delay_fb || 0) : 0;
       var delayWg = conflict ? (conflict.private_delay_wg || 0) : 0;
       var fogR = (conflict && (conflict.fog_enabled || conflict.mask_remote_partner_signals))
@@ -1665,7 +1726,7 @@
         Object.assign(m.on, known.memory[i].on); Object.assign(m.recv, known.memory[i].recv);
         m.turns = JSON.parse(JSON.stringify(known.memory[i].turns)); m.was = JSON.parse(JSON.stringify(known.memory[i].was));
       });
-      if (obsVer === 2 && dagNodes && conflict && (conflict.fog_enabled || conflict.mask_remote_partner_signals)) {
+      if (obsVer >= 2 && dagNodes && conflict && (conflict.fog_enabled || conflict.mask_remote_partner_signals)) {
         if (t0 > 0 && !known.memory) throw new Error("[SemaRollout] an episode under a mask that starts on the way needs known.memory");
         if (t0 === 0) triggerStarts(lv, true);             // only compares, what the characters are told comes from the table
       }
@@ -1683,9 +1744,10 @@
         }
         if (q && commMode) (strictV3 ? strictV3Deliver : queueDeliver)(q, T + t0);
         if (n || wantObs || strictV3) {
-          if (obsVer === 2) {
+          if (obsVer >= 2) {
             observeV2(scratch0, lv, 0, T + t0, maxSteps, q, conflict, commMode, dagNodes, mem0);
             observeV2(scratch1, lv, 1, T + t0, maxSteps, q, conflict, commMode, dagNodes, mem1);
+            if (report) { withReport(scratch0, lv, q, 0, T + t0, commMode); withReport(scratch1, lv, q, 1, T + t0, commMode); }
           } else {
             observe(scratch0, lv, 0, 1 - (T + t0) / maxSteps, true);
             observe(scratch1, lv, 1, 1 - (T + t0) / maxSteps, true);
@@ -1722,7 +1784,7 @@
                 cPick[0] = (legal.mask & (1 << fc)) ? fc : 0;
                 cPick[1] = 0;
               } else if (yOut) {
-                chooseMaskedRange(yOut, N_ACT, N_COMM, legal.mask, greedy, commRand, cPick);
+                chooseMaskedRange(yOut, N_ACT, nComm, legal.mask, greedy, commRand, cPick);
               } else {
                 cPick[0] = 0; cPick[1] = 0;
               }
@@ -1789,7 +1851,7 @@
           rec.messages = q.messages;
           if (q.rules) rec.expired = q.expired;            // [step, who asked, comm id, group, task], not a message
         }
-        if (obsVer === 2) rec.memory = [mem0, mem1];
+        if (obsVer >= 2) rec.memory = [mem0, mem1];
         done.push(rec);
       }
     }
@@ -1801,15 +1863,17 @@
     if (!s || !s.pers1 || !window.__semaClock) throw new Error("[SemaRollout] no level with a fixed clock");
     cfg = cfg || {};
     if (cfg.protocol && PROTOCOLS.indexOf(cfg.protocol) < 0) throw new Error("[SemaRollout] unknown protocol " + cfg.protocol);
-    if ((cfg.protocol === "strict-v3.2") !== !!cfg.rules) throw new Error("[SemaRollout] strict-v3.2, and only it, needs cfg.rules (strict_v3.kernel_config)");
+    if ((cfg.protocol === "strict-v3.2" || cfg.protocol === "strict-v3.3") !== !!cfg.rules) throw new Error("[SemaRollout] strict-v3.2 and strict-v3.3, and only they, need cfg.rules (strict_v3.kernel_config)");
     var maxSteps = cfg.maxSteps || 300, eps = cfg.episodes || [{ seed: 0 }], minSteps = cfg.minSteps || 0;
     layOut(window.box2d);
     var n = weights ? loadNet(weights) : null, lv = prepare(g, s);
-    var obsVer = cfg.obsVersion || (n && n.inDim === OBS_DIM_V2 ? 2 : OBS_VERSION);
-    var curObsDim = obsVer === 2 ? OBS_DIM_V2 : OBS_DIM;
+    var obsVer = cfg.obsVersion || (n && n.inDim === OBS_DIM_V3 ? 3 : n && n.inDim === OBS_DIM_V2 ? 2 : OBS_VERSION);
+    var curObsDim = obsVer === 3 ? OBS_DIM_V3 : obsVer === 2 ? OBS_DIM_V2 : OBS_DIM;
+    if (cfg.protocol ? (cfg.protocol === "strict-v3.3") !== (obsVer === 3) : obsVer === 3 && cfg.comm !== false) throw new Error("[SemaRollout] strict-v3.3 and observation version 3 belong together");
+    if (obsVer === 3 && lv.groupIds.length > REPORT_SLOTS) throw new Error("[SemaRollout] more than " + REPORT_SLOTS + " groups");
     if (n && n.inDim !== curObsDim) throw new Error("[SemaRollout] weights inDim " + n.inDim + " != obsDim " + curObsDim);
-    var commMode = cfg.comm !== undefined ? !!cfg.comm : (obsVer === 2);
-    var trackComm = obsVer === 2 || cfg.comm !== undefined || cfg.protocol === "strict-v3";
+    var commMode = cfg.comm !== undefined ? !!cfg.comm : obsVer >= 2;
+    var trackComm = obsVer >= 2 || cfg.comm !== undefined || cfg.protocol === "strict-v3";
     var dagNodes = cfg.dagNodes || null;
     // Capture start snapshot BEFORE binding quiet stubs so originals are preserved inside start
     var start = cfg.from ? snaps.get(cfg.from) : snaps.capture();
@@ -1838,6 +1902,7 @@
   window.__semaBatchRollout = rollout;
   window.__semaBatchRollout.spec = { obsVersion: OBS_VERSION, obsDim: OBS_DIM, obsDimV2: OBS_DIM_V2, hidden: HIDDEN, out: OUT,
                                      nActions: N_ACT, nComm: N_COMM, commPrimitives: COMM_PRIMITIVES,
+                                     obsDimV3: OBS_DIM_V3, outV3: OUT_V3, commPrimitivesV3: COMM_PRIMITIVES.concat("REPORT"), weightsV3: N_WEIGHTS_V3, weightsGruV3: N_WEIGHTS_GRU_V3,
                                      protocols: PROTOCOLS,
                                      weights: N_WEIGHTS, weightsV2: N_WEIGHTS_V2, weightsGru: N_WEIGHTS_GRU,
                                      stateFields: STATE_FIELDS, framesPerStep: SLOTS * FRAMES_PER_SLOT, actions: ACTIONS };
@@ -1849,9 +1914,10 @@
   };
   window.__semaBatchRollout.observeV2 = function (role, opts) {         // v2 information-shielded observation (Stage 0.5 tests)
     opts = opts || {};
-    var g = gameRef(), x = new Float32Array(OBS_DIM_V2);
-    observeV2(x, prepare(g, g.state.getCurrentState()), role, opts.step || 0, opts.maxSteps || 300,
+    var g = gameRef(), x = new Float32Array(opts.version === 3 ? OBS_DIM_V3 : OBS_DIM_V2), lv = prepare(g, g.state.getCurrentState());
+    observeV2(x, lv, role, opts.step || 0, opts.maxSteps || 300,
               opts.queue || null, opts.conflict || null, opts.comm !== false, opts.dagNodes || null, opts.memory || null);   // memory is updated
+    if (opts.version === 3) withReport(x, lv, opts.queue && opts.queue.heard ? opts.queue : null, role, opts.step || 0, opts.comm !== false);
     return Array.from(x);
   };
   window.__semaBatchRollout.sawTriggers = sawTriggers;                    // for the test that compares it with teacher_obs.py

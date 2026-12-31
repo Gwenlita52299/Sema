@@ -28,13 +28,16 @@ import record_demo as rd  # noqa: E402
 import sidecar_events as se  # noqa: E402
 
 OBS_DIM, HIDDEN, OUT = 358, 240, 16                       # observation version 1, see batch_rollout.js
-OBS_DIM_V2, N_ACT, N_COMM = 384, 10, 6                    # observation version 2 (TaskQueue + DAG waypoint + Mech I/II)
-COMM_PRIMITIVES: tuple[str, ...] = ("NONE", "NEED", "HOLD", "READY", "RELEASE", "ACK")
+OBS_DIM_V2, N_ACT = 384, 10                               # observation version 2 (TaskQueue + DAG waypoint + Mech I/II), 6 messages
+OBS_DIM_V3, N_COMM, OUT_V3 = 393, 7, 17                   # version 3: with the REPORT heard last, 7 messages (strict-v3.3)
+COMM_PRIMITIVES: tuple[str, ...] = ("NONE", "NEED", "HOLD", "READY", "RELEASE", "ACK", "REPORT")
 N_WEIGHTS = OBS_DIM * HIDDEN + HIDDEN + HIDDEN * HIDDEN + HIDDEN + HIDDEN * OUT + OUT
 N_WEIGHTS_V2 = OBS_DIM_V2 * HIDDEN + HIDDEN + HIDDEN * HIDDEN + HIDDEN + HIDDEN * OUT + OUT
-GRU_HIDDEN = 128                                           # no-communication teacher, observation version 2 + elapsed time
+N_WEIGHTS_V3 = OBS_DIM_V3 * HIDDEN + HIDDEN + HIDDEN * HIDDEN + HIDDEN + HIDDEN * OUT_V3 + OUT_V3
+GRU_HIDDEN = 128                                           # no-communication teacher, observation + elapsed time
 N_WEIGHTS_GRU = ((OBS_DIM_V2 + 1) * HIDDEN + HIDDEN + HIDDEN * GRU_HIDDEN + GRU_HIDDEN
                  + 2 * (GRU_HIDDEN * 3 * GRU_HIDDEN + 3 * GRU_HIDDEN) + GRU_HIDDEN * N_ACT + N_ACT)
+N_WEIGHTS_GRU_V3 = N_WEIGHTS_GRU + (OBS_DIM_V3 - OBS_DIM_V2) * HIDDEN
 STEP_FRAMES = 12
 
 
@@ -68,7 +71,7 @@ def random_weights(seed: int = 0, scale: float = 1.0, obs_dim: int = OBS_DIM) ->
     """An untrained policy in the layout of batch_rollout.js (He initialisation, zero biases)."""
     rng = np.random.default_rng(seed)
     parts = []
-    for n_in, n_out in ((obs_dim, HIDDEN), (HIDDEN, HIDDEN), (HIDDEN, OUT)):
+    for n_in, n_out in ((obs_dim, HIDDEN), (HIDDEN, HIDDEN), (HIDDEN, OUT_V3 if obs_dim == OBS_DIM_V3 else OUT)):
         parts += [rng.normal(0, scale * (2 / n_in) ** 0.5, n_in * n_out), np.zeros(n_out)]
     return np.concatenate(parts).astype(np.float32)
 
@@ -76,6 +79,11 @@ def random_weights(seed: int = 0, scale: float = 1.0, obs_dim: int = OBS_DIM) ->
 def random_weights_v2(seed: int = 0, scale: float = 1.0) -> np.ndarray:
     """Untrained v2 (384-dim) policy weights matching batch_rollout.js v2 layout (154,096 float32s)."""
     return random_weights(seed=seed, scale=scale, obs_dim=OBS_DIM_V2)
+
+
+def random_weights_v3(seed: int = 0, scale: float = 1.0) -> np.ndarray:
+    """Untrained weights for observation version 3 and 7 messages."""
+    return random_weights(seed=seed, scale=scale, obs_dim=OBS_DIM_V3)
 
 
 def serialize_dag_nodes(level: int) -> list[dict]:
@@ -113,7 +121,7 @@ def serialize_dag_nodes(level: int) -> list[dict]:
 
 
 def decode(ep: dict, obs_dim: int | None = None) -> dict:
-    """The base64 arrays of one episode as numpy (supports both v1 358-dim and v2 384-dim + comm arrays)."""
+    """The base64 arrays of one episode as numpy (observation version 1, 2 or 3)."""
     def arr(key, dtype, *shape):
         return np.frombuffer(base64.b64decode(ep[key]), dtype=dtype).reshape(ep["steps"], *shape)
     out = dict(ep, actions=arr("actions", np.uint8, 2), logp=arr("logp", np.float32, 2), states=arr("states", np.float32, 10))
