@@ -56,3 +56,5 @@
 {"at": "2026-12-31T19:29:38+00:00", "event": "done", "level": 20, "family": "no_comm_mlp", "exit": 0, "minutes": 26.5}
 {"at": "2026-12-31T19:29:40+00:00", "event": "start", "level": 6, "family": "oracle_comm", "seed": 0, "steps": 1280000, "attempt": 1, "commit": "2a472c5b58063dc424eb31530818ec5e0cb44f6a"}
 {"at": "2026-12-31T19:32:00+00:00", "event": "done", "level": 11, "family": "oracle_comm", "exit": 0, "minutes": 30.4}
+{"at": "2026-12-31T19:32:03+00:00", "event": "start", "level": 21, "family": "no_comm_mlp", "seed": 0, "steps": 1280000, "attempt": 1, "commit": "2a472c5b58063dc424eb31530818ec5e0cb44f6a"}
+{"at": "2026-12-31T19:41:13+00:00", "event": "done", "level": 20, "family": "oracle_comm", "exit": 0, "minutes": 29.6}
