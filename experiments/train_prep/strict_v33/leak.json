@@ -1,0 +1,1182 @@
+{
+ "seed0": 6000000,
+ "failed": [],
+ "leak": {
+  "1": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 453,
+     "of_these_partner_elsewhere": 381,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 3,
+     "device beyond 192 px": 0
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 332,
+     "of_these_partner_elsewhere": 260,
+     "frozen_steps_same_observation": 329,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 288,
+     "of_these_partner_elsewhere": 223,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 334,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 12,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 8
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 673,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "2": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 333,
+     "of_these_partner_elsewhere": 279,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 3,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 6
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 405,
+     "of_these_partner_elsewhere": 281,
+     "frozen_steps_same_observation": 324,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 299,
+     "of_these_partner_elsewhere": 193,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 3,
+     "device beyond 192 px": 0
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 294,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 13,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 6
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 658,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "3": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 1007,
+     "of_these_partner_elsewhere": 956,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 701,
+     "of_these_partner_elsewhere": 631,
+     "frozen_steps_same_observation": 359,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 695,
+     "of_these_partner_elsewhere": 625,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 1007,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 1443,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "4": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 102,
+     "of_these_partner_elsewhere": 80,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in own_physics": 23,
+     "first difference in own_door": 10,
+     "first difference in devices": 16,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 16
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 555,
+     "of_these_partner_elsewhere": 184,
+     "frozen_steps_same_observation": 394,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 9,
+     "device beyond 192 px": 0,
+     "first difference in own_physics": 11,
+     "first difference in own_door": 5,
+     "first difference in waypoint": 9
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 342,
+     "of_these_partner_elsewhere": 123,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 18,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 9,
+     "first difference in own_physics": 10,
+     "first difference in own_door": 4
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 1460,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 1608,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "6": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 257,
+     "of_these_partner_elsewhere": 245,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 275,
+     "of_these_partner_elsewhere": 170,
+     "frozen_steps_same_observation": 275,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 214,
+     "of_these_partner_elsewhere": 114,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 257,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 327,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "5": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 367,
+     "of_these_partner_elsewhere": 221,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in own_physics": 26,
+     "first difference in own_door": 10,
+     "first difference in map": 82,
+     "first difference in devices": 26,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 15
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 1080,
+     "of_these_partner_elsewhere": 929,
+     "frozen_steps_same_observation": 420,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 6,
+     "device beyond 192 px": 0
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 448,
+     "of_these_partner_elsewhere": 356,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 22,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 24
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 1211,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 1800,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "8": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 249,
+     "of_these_partner_elsewhere": 159,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 491,
+     "of_these_partner_elsewhere": 356,
+     "frozen_steps_same_observation": 379,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 249,
+     "of_these_partner_elsewhere": 145,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 75,
+     "of_these_partner_elsewhere": 11,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 18,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 3
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 508,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "7": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 598,
+     "of_these_partner_elsewhere": 516,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 12,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 2
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 1205,
+     "of_these_partner_elsewhere": 1030,
+     "frozen_steps_same_observation": 480,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 6,
+     "device beyond 192 px": 0
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 649,
+     "of_these_partner_elsewhere": 364,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 9,
+     "device beyond 192 px": 0
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 930,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 6,
+     "device beyond 192 px": 0
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 1552,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "9": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 486,
+     "of_these_partner_elsewhere": 162,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 309,
+     "of_these_partner_elsewhere": 46,
+     "frozen_steps_same_observation": 289,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 382,
+     "of_these_partner_elsewhere": 91,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 455,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in own_physics": 3,
+     "first difference in own_door": 1,
+     "first difference in waypoint": 2
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 643,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "12": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 1258,
+     "of_these_partner_elsewhere": 1186,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 1591,
+     "of_these_partner_elsewhere": 1448,
+     "frozen_steps_same_observation": 480,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 1317,
+     "of_these_partner_elsewhere": 1179,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 1400,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 1563,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "11": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 1543,
+     "of_these_partner_elsewhere": 763,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in own_physics": 2,
+     "first difference in own_door": 1,
+     "first difference in waypoint": 2
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 1344,
+     "of_these_partner_elsewhere": 992,
+     "frozen_steps_same_observation": 364,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 1344,
+     "of_these_partner_elsewhere": 992,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 533,
+     "of_these_partner_elsewhere": 401,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 16,
+     "device beyond 192 px": 0
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 1951,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "19": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 226,
+     "of_these_partner_elsewhere": 209,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in own_physics": 4,
+     "first difference in own_door": 2,
+     "first difference in map": 45,
+     "first difference in waypoint": 3
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 375,
+     "of_these_partner_elsewhere": 247,
+     "frozen_steps_same_observation": 330,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 2,
+     "device beyond 192 px": 0
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 197,
+     "of_these_partner_elsewhere": 104,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 11,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 12
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 120,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 12,
+     "device beyond 192 px": 0
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 381,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "16": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 2635,
+     "of_these_partner_elsewhere": 1990,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in own_physics": 4,
+     "first difference in own_door": 2,
+     "first difference in waypoint": 3,
+     "first difference in devices": 6,
+     "device beyond 192 px": 0
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 2387,
+     "of_these_partner_elsewhere": 2278,
+     "frozen_steps_same_observation": 480,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 13,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 1
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 820,
+     "of_these_partner_elsewhere": 755,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 16,
+     "device beyond 192 px": 0
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 100,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 30,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 12,
+     "first difference in own_physics": 14,
+     "first difference in own_door": 6,
+     "first difference in map": 75
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 3900,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "15": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 178,
+     "of_these_partner_elsewhere": 127,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 10,
+     "device beyond 192 px": 0,
+     "first difference in own_physics": 11,
+     "first difference in own_door": 4,
+     "first difference in waypoint": 7,
+     "first difference in map": 71
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 775,
+     "of_these_partner_elsewhere": 585,
+     "frozen_steps_same_observation": 480,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 12,
+     "device beyond 192 px": 0,
+     "first difference in own_physics": 11,
+     "first difference in own_door": 5,
+     "first difference in waypoint": 14
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 241,
+     "of_these_partner_elsewhere": 98,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 22,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 12,
+     "first difference in own_physics": 3,
+     "first difference in own_door": 1
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 1881,
+     "of_these_partner_elsewhere": 156,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 11,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 3
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 4200,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "17": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 1752,
+     "of_these_partner_elsewhere": 1195,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in own_physics": 4,
+     "first difference in own_door": 2,
+     "first difference in waypoint": 10,
+     "first difference in map": 34,
+     "first difference in devices": 7,
+     "device beyond 192 px": 0
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 1649,
+     "of_these_partner_elsewhere": 1437,
+     "frozen_steps_same_observation": 462,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 9,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 18
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 1683,
+     "of_these_partner_elsewhere": 1468,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in own_physics": 2,
+     "first difference in own_door": 1,
+     "first difference in devices": 12,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 10
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 1216,
+     "of_these_partner_elsewhere": 80,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 24,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 3
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 2700,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "23": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 386,
+     "of_these_partner_elsewhere": 265,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 594,
+     "of_these_partner_elsewhere": 309,
+     "frozen_steps_same_observation": 421,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 386,
+     "of_these_partner_elsewhere": 129,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 386,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 617,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "21": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 429,
+     "of_these_partner_elsewhere": 402,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in own_physics": 28,
+     "first difference in own_door": 12,
+     "first difference in waypoint": 18,
+     "first difference in map": 120
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 1728,
+     "of_these_partner_elsewhere": 1384,
+     "frozen_steps_same_observation": 480,
+     "mask_differs_with_same_observation": 0,
+     "first difference in own_physics": 4,
+     "first difference in own_door": 2,
+     "first difference in waypoint": 3
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 472,
+     "of_these_partner_elsewhere": 212,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in own_physics": 16,
+     "first difference in own_door": 7,
+     "first difference in waypoint": 12,
+     "first difference in map": 40,
+     "first difference in devices": 7,
+     "device beyond 192 px": 0
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 537,
+     "of_these_partner_elsewhere": 12,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 3,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 18
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 1800,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "20": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 182,
+     "of_these_partner_elsewhere": 176,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 32,
+     "device beyond 192 px": 0,
+     "first difference in own_physics": 9,
+     "first difference in own_door": 4,
+     "first difference in waypoint": 11
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 1023,
+     "of_these_partner_elsewhere": 809,
+     "frozen_steps_same_observation": 480,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 16,
+     "device beyond 192 px": 0,
+     "first difference in own_physics": 5,
+     "first difference in waypoint": 8,
+     "first difference in own_door": 2
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 185,
+     "of_these_partner_elsewhere": 76,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in own_physics": 12,
+     "first difference in own_door": 5,
+     "first difference in devices": 27,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 12
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 846,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 16,
+     "device beyond 192 px": 0
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 1800,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "26": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 774,
+     "of_these_partner_elsewhere": 768,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 881,
+     "of_these_partner_elsewhere": 759,
+     "frozen_steps_same_observation": 480,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 1800,
+     "of_these_partner_elsewhere": 1678,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 1800,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 774,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "28": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 374,
+     "of_these_partner_elsewhere": 347,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 364,
+     "of_these_partner_elsewhere": 284,
+     "frozen_steps_same_observation": 314,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 280,
+     "of_these_partner_elsewhere": 211,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 262,
+     "of_these_partner_elsewhere": 13,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 5,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 1
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 531,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "24": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 652,
+     "of_these_partner_elsewhere": 496,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in own_physics": 16,
+     "first difference in own_door": 8,
+     "first difference in waypoint": 12,
+     "first difference in map": 16,
+     "first difference in devices": 11,
+     "device beyond 192 px": 0
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 352,
+     "of_these_partner_elsewhere": 240,
+     "frozen_steps_same_observation": 264,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 15,
+     "device beyond 192 px": 0,
+     "first difference in own_physics": 3,
+     "first difference in own_door": 1,
+     "first difference in waypoint": 2
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 617,
+     "of_these_partner_elsewhere": 462,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in own_physics": 12,
+     "first difference in own_door": 6,
+     "first difference in waypoint": 9,
+     "first difference in devices": 11,
+     "device beyond 192 px": 0
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 0,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 6,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 36
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 2400,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "27": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 548,
+     "of_these_partner_elsewhere": 98,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 1273,
+     "of_these_partner_elsewhere": 930,
+     "frozen_steps_same_observation": 313,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 359,
+     "of_these_partner_elsewhere": 211,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in other_door": 2,
+     "other door beyond 200 px": 0
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 270,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 3,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 6,
+     "first difference in own_physics": 6,
+     "first difference in own_door": 2,
+     "first difference in map": 57
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 1647,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "31": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 574,
+     "of_these_partner_elsewhere": 431,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 2,
+     "device beyond 192 px": 0,
+     "first difference in own_physics": 4,
+     "first difference in own_door": 2,
+     "first difference in waypoint": 3
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 768,
+     "of_these_partner_elsewhere": 589,
+     "frozen_steps_same_observation": 480,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 4,
+     "device beyond 192 px": 0
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 587,
+     "of_these_partner_elsewhere": 408,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in own_physics": 7,
+     "first difference in own_door": 4,
+     "first difference in devices": 8,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 10,
+     "first difference in map": 39
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 404,
+     "of_these_partner_elsewhere": 43,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 12,
+     "device beyond 192 px": 0
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 687,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  },
+  "30": {
+   "pairs": {
+    "mech1: partner's delay 0 / 80": {
+     "pairs": 6,
+     "steps_same_observation": 536,
+     "of_these_partner_elsewhere": 530,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in own_physics": 10,
+     "first difference in own_door": 4,
+     "first difference in map": 6,
+     "first difference in devices": 8,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 6
+    },
+    "mech1, ego frozen: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 661,
+     "of_these_partner_elsewhere": 572,
+     "frozen_steps_same_observation": 480,
+     "mask_differs_with_same_observation": 0
+    },
+    "mech2: partner's actions": {
+     "pairs": 6,
+     "steps_same_observation": 453,
+     "of_these_partner_elsewhere": 378,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in own_physics": 2,
+     "first difference in own_door": 1,
+     "first difference in devices": 19,
+     "device beyond 192 px": 0,
+     "first difference in waypoint": 2
+    },
+    "mech2: theta A / B": {
+     "pairs": 6,
+     "steps_same_observation": 1425,
+     "of_these_partner_elsewhere": 153,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0,
+     "first difference in devices": 9,
+     "device beyond 192 px": 0,
+     "first difference in own_physics": 4,
+     "first difference in own_door": 2,
+     "first difference in waypoint": 3
+    },
+    "mech1, cut: partner silent / talking": {
+     "pairs": 6,
+     "steps_same_observation": 749,
+     "of_these_partner_elsewhere": 0,
+     "frozen_steps_same_observation": 0,
+     "mask_differs_with_same_observation": 0
+    }
+   },
+   "leaks": []
+  }
+ }
+}
