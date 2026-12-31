@@ -48,8 +48,8 @@ OLD_SET_SEED0 = 1_300_000_000    # of conflict-set-v1, played once: not again
 SET_PAIRS = 128
 VIEW_MIN, NO_COMM_MAX, IN_TIME_MIN, MIN_LEVELS = 0.90, 0.70, 0.90, 4
 RULE = "conflict-set-v2"
-MIN_COMPARABLE = 29              # pairs `share_in_time` needs: with a true share of 90%, 29 of 29 in time has a chance below 5% (0.9 ** 29); with fewer
-                                 # even a perfect count does not show 90%. The five pilot levels give 55-63 of 64, so 128 pairs are enough
+MIN_COMPARABLE = 29              # PENDING the user's consent. Pairs `share_in_time` needs: with a true share of 90%, 29 of 29 in time has a chance below 5% (0.9 ** 29); with fewer
+                                 # even a perfect count does not show 90%. Levels 15, 17, 21, 27, 31 give 55-63 of 64
 MECH = "mech2"
 APPROVAL = s5.ROOT / "experiments" / "stage05" / "selection_approved.json"      # {"rule", "seed0", "pairs", "approved"}: written when the user says so
 OPENED = s5.ROOT / "experiments" / "stage05" / "selection_seeds_opened.json"      # written before the first game: they are played once
