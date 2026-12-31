@@ -933,11 +933,13 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         self.assertFalse(cset.choose_level(**{**self.OK, "timing": nine[1:] + [[50, None, None]] * 3})["in_set"])
 
     def test_no_level_is_taken_out_by_name(self):
-        """Level 28 falls by the search for a swap, not by its number; levels 9 and 23 pass everything that is written down beforehand."""
+        """Levels 16 and 28 fall by the search for a swap, not by their numbers; levels 9 and 23 pass everything that is written down beforehand."""
         good = dict(view=(1.0, 1.0), no_comm_mlp=(0.5, 0.5), no_comm_gru=(0.5, 0.5), timing=[[50, 10, 10]] * 29)
         got = {lv: cset.judge(lv, good) for lv in cset.candidates()}
-        self.assertEqual([lv for lv, r in got.items() if r["in_set"]], [9, 15, 17, 21, 23, 27, 31])
-        self.assertIn("other character", got[28]["why_not"][0])
+        self.assertEqual([lv for lv, r in got.items() if r["in_set"]], [4, 8, 9, 15, 17, 21, 23, 27, 31])
+        self.assertEqual([lv for lv, r in got.items() if r["unchecked"]], [30])            # there was no pair to search
+        for lv in (16, 28):
+            self.assertIn("other character", got[lv]["why_not"][0])
         for lv in (9, 23):
             self.assertIn("来不及", cset.judge(lv, {**good, "timing": [[50, 60, None]] * 29})["why_not"][0])
         self.assertFalse(re.search(r"\blevel\s*(==|in|not in)\s*[({\[\d]", inspect.getsource(cset)))
