@@ -943,10 +943,14 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         self.assertFalse(re.search(r"\blevel\s*(==|in|not in)\s*[({\[\d]", inspect.getsource(cset)))
 
     def test_selection_seeds_are_locked(self):
-        """No approval in the repository, and none that is uncommitted, of another rule or undated opens them."""
+        """No approval, and none that is uncommitted, of another rule or undated opens them. The one in the repository is for these seeds alone."""
+        real, none = cset.check_approved, s5.ROOT / "experiments" / "stage05" / "there_is_none.json"
         with self.assertRaisesRegex(RuntimeError, "locked"):
-            cset.check_approved()
-        with mock.patch.object(cset, "run_all", side_effect=AssertionError("played")), contextlib.redirect_stderr(io.StringIO()) as err, \
+            real(none)
+        d = json.loads(cset.APPROVAL.read_text())
+        self.assertEqual((d["rule"], d["seed0"], d["pairs"]), (cset.RULE, cset.SET_SEED0, cset.SET_PAIRS))
+        self.assertIn("final test", d["not_approved"])
+        with mock.patch.object(cset, "check_approved", lambda: real(none)), mock.patch.object(cset, "run_all", side_effect=AssertionError("played")), contextlib.redirect_stderr(io.StringIO()) as err, \
                 self.assertRaises(SystemExit):
             cset.main(["--teachers", "/nonexistent", "--out", "/nonexistent/x.json"])
         self.assertIn("locked", err.getvalue())
@@ -1214,8 +1218,8 @@ class TestStage05BenchAndAudit(unittest.TestCase):
             broken(lambda d: d.update(rule="conflict-set-v1"), "registered rule")
             broken(lambda d: d.update(in_time_min=0.5), "thresholds")
 
-            def unsearched(d):                             # level 16 passes the rest and nobody has searched it for a swap
-                d["levels"]["mech2"]["16"] = cset.judge(16, {"view": (1.0, 1.0), "no_comm_mlp": (0.5, 0.5), "no_comm_gru": (0.5, 0.5), "timing": [[50, 20, None]] * 29})
+            def unsearched(d):                             # level 30 passes the rest and there was no pair to search for a swap
+                d["levels"]["mech2"]["30"] = cset.judge(30, {"view": (1.0, 1.0), "no_comm_mlp": (0.5, 0.5), "no_comm_gru": (0.5, 0.5), "timing": [[50, 20, None]] * 29})
             broken(unsearched, "search for a swap")
             broken(lambda d: d.update(no_comm_max=0.8), "thresholds")
             broken(lambda d: d.update(min_levels=3), "thresholds")
