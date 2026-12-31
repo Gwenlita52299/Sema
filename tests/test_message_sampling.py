@@ -60,10 +60,10 @@ def test_the_probabilities_are_those_of_the_training_kernel():
             plain = s5.at_temperature(policy.actor, 0.0)
             head = policy.actor.fc3.weight.numel() + policy.actor.fc3.bias.numel()
             assert np.allclose(np.asarray(flat)[-head:] * temp, np.asarray(plain)[-head:], atol=1e-5)
-            z = np.where([1, 1, 0, 0, 1, 0], out.comm_logits / temp, -np.inf)
+            z = np.where([1, 1, 0, 0, 1, 0, 0], out.comm_logits / temp, -np.inf)
             want = np.exp(z - z.max()) / np.exp(z - z.max()).sum()
             got = gtd.message_probs(out.comm_logits, temp)
-            assert np.allclose(got, want, atol=1e-6) and got[2] == got[3] == got[5] == 0.0
+            assert np.allclose(got, want, atol=1e-6) and got[2] == got[3] == got[5] == got[6] == 0.0
         assert gtd.message_probs(out.comm_logits, 0.0) is None and gtd.message_probs(out.comm_logits, None) is None
 
 
