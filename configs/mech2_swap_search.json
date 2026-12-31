@@ -1,0 +1,75 @@
+{
+ "version": "mech2-swap-search-v1",
+ "date": "2026-12-30",
+ "what": "Mechanism II, per level and group: can the character that sees the gates pull the lever itself, so that both branches are won without a word? found = pairs of games in which the search found such a play that also passed the replay check.",
+ "source": "MEASURED by tools/diag_swap.py on branch claude/stage05-diagnose-nocomm (experiments/stage05/diagnose_nocomm/operator_rule/SWAP_PLAN.md, swap/, swap_check/), seeds from 1299508000 on. No result of a family with a channel was used.",
+ "limits": "6 pairs per unit, at most 250000 steps each. found = 0 means: not found within this limit, never: impossible. In levels 15, 17, 23 and 28 (groups 0 and 3) the same search did not find a winning play of the usual operator either (control = 0), so there a 0 says less.",
+ "units": {
+  "9": {
+   "4": {
+    "pairs": 6,
+    "found": 0,
+    "control": 2
+   }
+  },
+  "15": {
+   "2": {
+    "pairs": 6,
+    "found": 0,
+    "control": 0
+   }
+  },
+  "17": {
+   "1": {
+    "pairs": 6,
+    "found": 0,
+    "control": 0
+   }
+  },
+  "21": {
+   "3": {
+    "pairs": 6,
+    "found": 0,
+    "control": 2
+   }
+  },
+  "23": {
+   "0": {
+    "pairs": 6,
+    "found": 0,
+    "control": 0
+   }
+  },
+  "27": {
+   "0": {
+    "pairs": 6,
+    "found": 0,
+    "control": 1
+   }
+  },
+  "28": {
+   "0": {
+    "pairs": 6,
+    "found": 2,
+    "control": 0
+   },
+   "3": {
+    "pairs": 6,
+    "found": 0,
+    "control": 0
+   },
+   "4": {
+    "pairs": 6,
+    "found": 0,
+    "control": 1
+   }
+  },
+  "31": {
+   "3": {
+    "pairs": 6,
+    "found": 0,
+    "control": 2
+   }
+  }
+ }
+}

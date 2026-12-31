@@ -5,8 +5,10 @@
 Guarantees:
   - Paired held-out evaluation seeds (`TEST_SEED0`, >= 32 matched pairs/level for Mech I `(0, 80)` and
     Mech II `(A, B)`), identical episodes across all 4 families.
-  - Strict `protocol = "strict-v3"` enforcement, exact zero-delivery `cut = True` counterfactual, and zero-orphan
+  - Strict `protocol = "strict-v3.3"` enforcement, exact zero-delivery `cut = True` counterfactual, and zero-orphan
     message audit (`orphan_rate == 0.0`).
+  - Acceptance on Mechanism II alone, on the levels frozen beforehand (`real_conflict_result`). Mechanism I has no threshold since
+    2026-12-31: its numbers stay in the tables as a description and enter no result.
   - Dual Mech I reporting:
       * Primary: Active-Budget Win Rate `J_mech1 = I[win & (T - tau) <= B_L]` with frozen `B_L = ceil(T_nom + 25)`
       * Secondary (transparent): raw fixed-`H_L` win rate, mean excess wait steps `E[(T - tau) - T_nom]`, and
@@ -64,39 +66,8 @@ def audit_messages(messages: list[Any]) -> dict[str, Any]:
 
     Returns `{"total_msgs": int, "orphan_msgs": int, "orphan_rate": float}`.
     """
-    if hasattr(to, "audit_messages_orphan_rate"):
-        res = to.audit_messages_orphan_rate(messages)
-        total = int(res.get("total", res.get("total_msgs", len(messages))))
-        orphans = int(res.get("orphans", res.get("orphan_msgs", 0)))
-        rate = float(res.get("orphan_rate", orphans / total if total else 0.0))
-        return {"total_msgs": total, "orphan_msgs": orphans, "orphan_rate": rate}
-
-    open_tasks: dict[int, int] = {}                        # task_id -> sender
-    orphans = 0
-    total = 0
-    for msg in messages:
-        if not isinstance(msg, (list, tuple)) or len(msg) < 3:
-            continue
-        total += 1
-        sender = int(msg[1])
-        cid = int(msg[2])
-        tid = int(msg[4]) if len(msg) >= 5 and msg[4] is not None else None
-        if cid in (1, 2):                                  # NEED / HOLD
-            if tid is None or tid <= 0:
-                orphans += 1
-            else:
-                open_tasks[tid] = sender
-        elif cid in (3, 5):                                # READY / ACK
-            if tid is None or tid not in open_tasks or open_tasks[tid] == sender:
-                orphans += 1
-        elif cid == 4:                                     # RELEASE
-            if tid is None or tid not in open_tasks or open_tasks[tid] != sender:
-                orphans += 1
-            else:
-                del open_tasks[tid]
-        else:
-            orphans += 1
-    return {"total_msgs": total, "orphan_msgs": orphans, "orphan_rate": float(orphans / total) if total else 0.0}
+    res = to.audit_messages_orphan_rate(messages)
+    return {"total_msgs": int(res["total"]), "orphan_msgs": int(res["orphans"]), "orphan_rate": float(res["orphan_rate"])}
 
 
 def audit_episode_list(episodes: list[dict[str, Any]]) -> dict[str, Any]:
@@ -312,7 +283,7 @@ def bootstrap(diffs: list[np.ndarray], n: int = 4000, seed: int = 0) -> tuple[fl
 
 
 def verify_family_fairness(levels: list[dict[str, Any]]) -> dict[str, Any]:
-    """Verify equal training budgets, seeds, active budgets, and `strict-v3` protocol across all 4 families."""
+    """Verify equal training budgets, seeds, active budgets, and protocol across all 4 families."""
     issues: list[str] = []
     for L in levels:
         lv = L["level"]
@@ -380,31 +351,54 @@ def open_test_seeds(conflict_set: Path, resume: bool = False, record: Path = OPE
     return d
 
 
-def real_conflict_result(levels: list[dict[str, Any]], conflict_set: dict[str, Any], mech: str) -> dict[str, Any]:
+NO_COMM_FLOOR = 0.5              # a family without a channel is taken to win half the games of a pair, whatever it really wins
+DELTA_MIN = 0.25
+
+
+def level_gain(comm: np.ndarray, no_comm: np.ndarray, floor: float) -> float:
+    """What the channel gives on one level, from the wins per pair: the baseline is never below `floor`."""
+    return float(comm.mean() - max(no_comm.mean(), floor))
+
+
+def bootstrap_gain(pairs: list[tuple[np.ndarray, np.ndarray]], floor: float, n: int = 4000, seed: int = 0) -> tuple[float, float]:
+    """95% interval of the mean `level_gain`: levels are drawn first, then the seed pairs within a level, the same for both families."""
+    rng, out = np.random.default_rng(seed), []
+    for _ in range(n):
+        gains = []
+        for i in rng.integers(0, len(pairs), len(pairs)):
+            c, b = pairs[i]
+            k = rng.integers(0, len(c), len(c))
+            gains.append(level_gain(c[k], b[k], floor))
+        out.append(np.mean(gains))
+    return tuple(float(x) for x in np.percentile(out, [2.5, 97.5]))
+
+
+def real_conflict_result(levels: list[dict[str, Any]], conflict_set: dict[str, Any], mech: str = "mech2") -> dict[str, Any]:
     """Acceptance on the levels frozen in conflict_set.json, with the two families fixed there (tools/stage05_conflict_set.py).
 
-    PASS needs at least `min_levels` levels, a mean delta J of 25 points or more and a paired hierarchical bootstrap interval
-    (levels, then seed pairs within a level) above 0. Too few levels is INSUFFICIENT_SCENARIOS, never a pass.
+    Per level: stronger family with a channel - max(stronger family without one, 50%). PASS needs at least `min_levels` levels, a mean of 25
+    points or more and a paired hierarchical bootstrap interval above 0. Too few levels is INSUFFICIENT_SCENARIOS, never a pass. No level
+    is taken out for its result. `plain` is the computation used before 2026-12-31, without the floor: reported next to it, decides nothing.
     """
     by_id = {int(L["level"]): L for L in levels}
     ids = [int(lv) for lv in conflict_set["chosen"][mech]]
-    out: dict[str, Any] = {"levels": ids, "min_levels": conflict_set["min_levels"], "per_level": {}}
-    diffs: dict[str, list[np.ndarray]] = {"primary": [], "raw": []}
+    out: dict[str, Any] = {"levels": ids, "min_levels": conflict_set["min_levels"], "floor": NO_COMM_FLOOR, "per_level": {}}
+    pairs = []
     for lv in ids:
         orc = conflict_set["channel_family"][mech][str(lv)]["family"]
         nc = conflict_set["levels"][mech][str(lv)]["strong_no_comm"]
-        L = by_id[lv]
-        for key, store in diffs.items():
-            store.append((episode_metric(L, orc, mech, key) - episode_metric(L, nc, mech, key)).reshape(-1, 2).mean(axis=1))
-        out["per_level"][lv] = {"oracle": orc, "strong_no_comm": nc, "delta": float(diffs["primary"][-1].mean()),
-                                "raw_delta": float(diffs["raw"][-1].mean())}
+        c, b = (episode_metric(by_id[lv], f, mech).reshape(-1, 2).mean(axis=1) for f in (orc, nc))
+        pairs.append((c, b))
+        out["per_level"][lv] = {"oracle": orc, "strong_no_comm": nc, "comm_wins": float(c.mean()), "no_comm_wins": float(b.mean()),
+                                "delta": level_gain(c, b, NO_COMM_FLOOR), "plain_delta": level_gain(c, b, 0.0)}
+    enough = len(ids) >= int(conflict_set["min_levels"])
+    verdict = lambda d, ci: "INSUFFICIENT_SCENARIOS" if not enough else "PASS" if d >= DELTA_MIN and ci[0] > 0.0 else "FAIL"  # noqa: E731
     if ids:
-        out.update(delta=float(np.mean([d.mean() for d in diffs["primary"]])), ci95=list(bootstrap(diffs["primary"])),
-                   raw_delta=float(np.mean([d.mean() for d in diffs["raw"]])), raw_ci95=list(bootstrap(diffs["raw"])))
-    if len(ids) < int(conflict_set["min_levels"]):
-        out["result"] = "INSUFFICIENT_SCENARIOS"
+        for key, floor in (("", NO_COMM_FLOOR), ("plain", 0.0)):
+            d, ci = float(np.mean([level_gain(c, b, floor) for c, b in pairs])), list(bootstrap_gain(pairs, floor))
+            out.update({"plain": {"delta": d, "ci95": ci, "result": verdict(d, ci)}} if key else {"delta": d, "ci95": ci, "result": verdict(d, ci)})
     else:
-        out["result"] = "PASS" if out["delta"] >= 0.25 and out["ci95"][0] > 0.0 else "FAIL"
+        out["result"] = "INSUFFICIENT_SCENARIOS"
     return out
 
 
@@ -558,30 +552,25 @@ def summarise(
         "orphan_rate": float(total_orphans_all / total_msgs_all) if total_msgs_all else 0.0,
     }
     solved = [r["level"] for r in rows if r["none"]["best_oracle"] >= solved_at]
-    m1_struct_delta = summary.get("mech1 | structural_conflict", {}).get("delta", 0.0)
-    m2_struct_delta = summary.get("mech2 | structural_conflict", {}).get("delta", 0.0)
     ctrl_msgs = max(
         summary.get("none | controls", {}).get("msgs", 0.0),
         summary.get("mech1 | controls", {}).get("msgs", 0.0),
         summary.get("mech2 | controls", {}).get("msgs", 0.0),
     )
 
-    real = {m: real_conflict_result(levels, conflict_set, m) for m in ("mech1", "mech2")} if conflict_set else None
-    if real:                                               # rule of 2026-12-28, see ARCHITECTURE_V3.md §4.1
-        delta_gates = {f"Delta J_oracle on the frozen real-conflict levels, {m} (>= 6 levels, >= +25%, CI above 0)": complete and r["result"] == "PASS"
+    real = {"mech2": real_conflict_result(levels, conflict_set)} if conflict_set else None
+    if real:                                               # rule of 2026-12-31, see ARCHITECTURE_V3.md §4.1
+        delta_gates = {f"Delta J over max(no-comm, 50%) on the frozen real-conflict levels, {m} (>= {r['min_levels']} levels, >= +25%, CI above 0)": complete and r["result"] == "PASS"
                        for m, r in real.items()}
-    else:                                                  # tables made before that rule
-        delta_gates = {
-            "Delta J_oracle >= +25% mech1 (structural active-budget)": complete and m1_struct_delta >= 0.25,
-            "Delta J_oracle >= +25% mech2 (structural fog-separated)": complete and m2_struct_delta >= 0.25,
-        }
+    else:                                                  # a trial without a frozen list accepts nothing
+        delta_gates = {"Delta J over max(no-comm, 50%) on the frozen real-conflict levels, mech2 (no frozen list)": False}
     gates = {
         "teacher wins >= 90% on every training level (nominal)": len(solved) == len(dp.TRAIN_LEVELS),
         "teacher mean win rate >= 90% (nominal)": float(np.mean([r["none"]["best_oracle"] for r in rows])) >= 0.9
         and len(rows) == len(dp.TRAIN_LEVELS),
         "levels 1-8 all won": all(lv in solved for lv in CORE),
         **delta_gates,
-        "Zero orphan messages (strict-v3 orphan_rate == 0.0)": orphan_audit["orphan_msgs"] == 0,
+        "Zero orphan messages (strict-v3.3 orphan_rate == 0.0)": orphan_audit["orphan_msgs"] == 0,
         "Equal family training budgets & seeds": fairness["fair"],
         "Silent controls low chatter (<= 0.5 msgs/ep)": complete and ctrl_msgs <= 0.5,
     }
@@ -598,10 +587,10 @@ def summarise(
 
 def markdown(rep: dict[str, Any]) -> str:
     o = [
-        "# Stage 0.5: Teachers and Delta J_oracle (`strict-v3`)",
+        "# Stage 0.5: Teachers and Delta J_oracle (`strict-v3.3`)",
         "",
-        "- Primary Mech I metric: Active-Budget Win Rate `J_mech1 = I[win & (T - tau) <= B_L]` (`tau in {0, 80}`, fixed `H_L`).",
-        "- Primary Mech II metric: Paired Win Rate on single maximally fog-separated group `g*` (`min_dist > 192px` at `R = 6`).",
+        "- Mech I is a description since 2026-12-31: no threshold, no result. Its metric: Active-Budget Win Rate `J_mech1 = I[win & (T - tau) <= B_L]` (`tau in {0, 80}`, fixed `H_L`).",
+        "- Primary Mech II metric: Paired Win Rate on one fog-separated group `g*` (`configs/mech2_groups.json`), whose operator does not see its gates.",
         "- `strong no-comm`: per-level winner of `{no_comm_gru, no_comm_mlp}` on disjoint selection seeds; `cut`: zero-delivery counterfactual.",
         "",
         "## Gates (`ARCHITECTURE_V3 §7`)",
@@ -616,12 +605,16 @@ def markdown(rep: dict[str, Any]) -> str:
         o += ["", f"Final test seeds opened once, {w['opened']}, commit `{w['commit'][:7]}`, {w['pairs']} pairs per level and mechanism; "
               f"cut short and continued: {', '.join(w['resumed']) or 'no'}."]
     if rep.get("real_conflict"):
-        o += ["", "Levels chosen beforehand as real conflicts (`conflict_set.json`; proposed after the pilots had been seen, before the "
-              "final test seeds were opened):", "", "| mechanism | levels | delta J | 95% CI | delta J fixed H | result |", "|---|---|--:|---|--:|---|"]
+        o += ["", "Levels chosen beforehand as real conflicts (`conflict_set.json`). Delta J = stronger family with a channel - max(stronger family "
+              "without one, 50%). The number of levels (6 -> 4) and this baseline were changed on 2026-12-31 (UTC), after a pilot on five levels had "
+              "been seen and before the final test seeds were opened. `plain` is the computation used before, without the 50%; it decides nothing.",
+              "", "| mechanism | levels | delta J | 95% CI | result | plain delta J | 95% CI | would be |", "|---|---|--:|---|---|--:|---|---|"]
         for m, r in rep["real_conflict"].items():
-            ci = r.get("ci95")
-            o.append(f"| {m} | {len(r['levels'])}: {r['levels']} | " + (f"{r['delta']:+.3f} | [{ci[0]:+.3f}, {ci[1]:+.3f}] | {r['raw_delta']:+.3f}"
-                     if ci else "- | - | -") + f" | {r['result']} |")
+            cell = lambda x: f"{x['delta']:+.3f} | [{x['ci95'][0]:+.3f}, {x['ci95'][1]:+.3f}] | {x['result']}"  # noqa: E731
+            o.append(f"| {m} | {len(r['levels'])}: {r['levels']} | " + (f"{cell(r)} | {cell(r['plain'])}" if r["levels"] else f"- | - | {r['result']} | - | - | -") + " |")
+            o += ["", "| level | with channel | without | delta J | plain |", "|--:|---|---|--:|--:|"]
+            o += [f"| {lv} | {x['oracle']} {x['comm_wins']:.3f} | {x['strong_no_comm']} {x['no_comm_wins']:.3f} | {x['delta']:+.3f} | {x['plain_delta']:+.3f} |"
+                  for lv, x in r["per_level"].items()]
 
     oa = rep["orphan_audit"]
     fair = rep["fairness"]

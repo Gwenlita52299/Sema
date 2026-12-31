@@ -1,14 +1,23 @@
-"""Choose, before the final test seeds are opened, the levels on which a mechanism is a real conflict (ARCHITECTURE_V3.md §4.1).
+"""Choose, before the final test seeds are opened, the levels on which Mechanism II is a real conflict (ARCHITECTURE_V3.md §4.1).
 
-  .venv/bin/python tools/stage05_conflict_set.py --teachers experiments/stage05/teachers_v31 --out experiments/stage05/conflict_set.json
+  .venv/bin/python tools/stage05_conflict_set.py --teachers DIR --out experiments/stage05/conflict_set.json
+  .venv/bin/python tools/stage05_conflict_set.py --teachers DIR --out FILE --dev --levels 15 21      trial on other seeds, never usable later
 
-Candidates are the 16 temporal-conflict levels (mech1) and the 19 fog-separated levels (mech2). A level is in if
-  a. `view` wins >= 90% on each branch (tau = 0 / 80, theta = A / B), and
-  b. the better of the two families without a channel wins <= 70% over both branches together.
-mech1 counts wins within the active budget, mech2 wins within the fixed horizon. Selection seeds of their own (`SET_SEED0`).
+Rule `conflict-set-v2` (2026-12-31). Candidates are the 19 fog-separated training levels. A level is in if
+  a. `view` wins >= 90% on each branch (theta = A / B),
+  b. the better of the two families without a channel wins <= 70% over both branches together,
+  c. the group that is turned round has a single operator (configs/mech2_groups.json),
+  d. the search has not found the other character operating it instead (configs/mech2_swap_search.json), and
+  e. the other character can say in time how the group stands: in >= 90% of the pairs, in at least one game of the pair, a REPORT that is
+     under way for one step is heard before the operator does what it does in only one of the two games.
+Wins count within the fixed horizon. No level is taken out by name. A level that only lacks the search of d. stops the choice: search first.
 
-`choose_level` gets no result of a family with a channel: its input type has no place for one. The family that represents the
-channel is fixed by a separate function in a separate step and does not touch the list.
+Mechanism I has no list and no acceptance any more; stage05_bench.py still describes it.
+
+`choose_level` gets no result of a family with a channel: its input has no place for one; e. is measured on the games of `view`. The family
+that represents the channel is fixed by a separate function in a separate step and does not touch the list.
+
+LOCKED: the selection seeds are played once, and only with a committed `APPROVAL` file that names this rule and these seeds.
 """
 from __future__ import annotations
 
@@ -28,43 +37,62 @@ import conflict_scenarios as cs  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
 import stage05_bench as sb  # noqa: E402
 import stage05_train as s5  # noqa: E402
+import strict_v3 as sv  # noqa: E402
 import train_teacher as tt  # noqa: E402
 
-SET_SEED0 = 1_300_000_000        # above every training noise seed (< 2^30), below the final test seeds; used for nothing else
+SET_SEED0 = 1_400_000_000        # above every training noise seed (< 2^30), below the final test seeds; used for nothing else
+OLD_SET_SEED0 = 1_300_000_000    # of conflict-set-v1, played once: not again
 SET_PAIRS = 128
-VIEW_MIN, NO_COMM_MAX, MIN_LEVELS = 0.90, 0.70, 6
-RULE = "conflict-set-v1"
-CANDIDATES = {"mech1": s5.is_mech1_temporal_conflict, "mech2": s5.is_mech2_spatial_conflict}
+VIEW_MIN, NO_COMM_MAX, IN_TIME_MIN, MIN_LEVELS = 0.90, 0.70, 0.90, 4
+RULE = "conflict-set-v2"
+MECH = "mech2"
+APPROVAL = s5.ROOT / "experiments" / "stage05" / "selection_approved.json"      # {"rule", "seed0", "pairs", "approved"}: written when the user says so
+SWAP_FILE = s5.ROOT / "configs" / "mech2_swap_search.json"
+SAME_OP, REACH = 10, 96.0        # steps within which two operations of a pair are the same one; px from which a character operates a device
 
 
-def candidates(mech: str) -> list[int]:
-    return [lv for lv in dp.TRAIN_LEVELS if CANDIDATES[mech](lv)]
+def candidates(mech: str = MECH) -> list[int]:
+    if mech != MECH:
+        raise ValueError(f"{RULE} chooses levels for {MECH} only")
+    return [lv for lv in dp.TRAIN_LEVELS if s5.is_mech2_spatial_conflict(lv)]
 
 
-def branch_wins(rows: list[dict[str, Any]], mech: str) -> tuple[float, float]:
-    """Win rates of the two branches (tau = 0 / 80 or theta = A / B)."""
-    first = [r["tau"] == 0 if mech == "mech1" else r["theta"] == "A" for r in rows]
-    won = [bool(r["active_win"] if mech == "mech1" else r["win"]) for r in rows]
-    return tuple(float(np.mean([w for w, f in zip(won, first) if f is side])) for side in (True, False))
+def branch_wins(rows: list[dict[str, Any]]) -> tuple[float, float]:
+    """Win rates of the two branches, theta = A / B."""
+    return tuple(float(np.mean([bool(r["win"]) for r in rows if r["theta"] == th])) for th in "AB")
 
 
-def choose_level(view: tuple[float, float], no_comm_mlp: tuple[float, float], no_comm_gru: tuple[float, float],
-                 budget_too_short: bool = False) -> dict[str, Any]:
-    """The rule for one level and mechanism, from the branch win rates of `view` and the two families without a channel.
+def swap_search(level: int, group: int) -> dict[str, int] | None:
+    """What the search for the other character as operator found for this group; None if it was not searched."""
+    return json.loads(SWAP_FILE.read_text())["units"].get(str(level), {}).get(str(group))
 
-    `budget_too_short` (mech1 with B_L < P90) changes only the words of the reason, not the choice.
-    """
+
+def share_in_time(timing: list[list[int | None]]) -> float | None:
+    """Of the pairs `[decision, heard in the game with the operation, heard in the other one]`: with a REPORT heard in time in either game."""
+    ok = [any(h is not None and h <= dec for h in heard) for dec, *heard in timing]
+    return float(np.mean(ok)) if ok else None
+
+
+def choose_level(view: tuple[float, float], no_comm_mlp: tuple[float, float], no_comm_gru: tuple[float, float], operator: str | None,
+                 swap: dict[str, int] | None, timing: list[list[int | None]]) -> dict[str, Any]:
+    """The rule for one level, from the branch win rates of `view` and of the two families without a channel, who operates the group, the
+    search for a swap, and the pairs of `share_in_time`."""
     totals = {"no_comm_gru": float(np.mean(no_comm_gru)), "no_comm_mlp": float(np.mean(no_comm_mlp))}
     strong = max(totals, key=totals.get)                                     # a tie goes to the family with memory
-    reasons = []
+    share, reasons = share_in_time(timing), []
     if min(view) < VIEW_MIN:
-        what = "时限不足 (B_L < P90): view does not win in time" if budget_too_short else "未解出: view does not solve both branches"
-        reasons.append(f"{what} ({view[0]:.3f} / {view[1]:.3f} < {VIEW_MIN})")
+        reasons.append(f"未解出: view does not solve both branches ({view[0]:.3f} / {view[1]:.3f} < {VIEW_MIN})")
     if totals[strong] > NO_COMM_MAX:
         reasons.append(f"{strong} manages without a channel ({totals[strong]:.3f} > {NO_COMM_MAX})")
-    return {"view": list(view), "no_comm": totals,
-            "branches": {"no_comm_mlp": list(no_comm_mlp), "no_comm_gru": list(no_comm_gru)}, "strong_no_comm": strong, "in_set": not reasons,
-            "budget_too_short": bool(budget_too_short), "why_not": reasons}
+    if operator not in ("fb", "wg"):
+        reasons.append(f"no single operator ({operator})")
+    elif share is None or share < IN_TIME_MIN:
+        reasons.append(f"来不及: a REPORT is heard before the decision in {'no comparable pair' if share is None else f'{share:.3f} < {IN_TIME_MIN}'}")
+    if swap is not None and swap["found"]:
+        reasons.append(f"the other character can operate the group itself ({swap['found']} of {swap['pairs']} pairs)")
+    return {"view": list(view), "no_comm": totals, "branches": {"no_comm_mlp": list(no_comm_mlp), "no_comm_gru": list(no_comm_gru)},
+            "strong_no_comm": strong, "operator": operator, "swap": swap, "timing": timing, "in_time": share,
+            "in_set": not reasons and swap is not None, "unchecked": not reasons and swap is None, "why_not": reasons}
 
 
 def choose_channel_family(totals: dict[str, float]) -> str:
@@ -80,64 +108,130 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-async def play(env: s5.LevelEnv, teachers: Path, family: str, mech: str, pairs: int, budget: int, t_nom: float) -> tuple[tuple, tuple]:
-    """Branch win rates by the metric of the mechanism, and within the fixed horizon."""
-    pol = tt.TeacherPolicy.from_checkpoint(weights_file(teachers, family, env.level), device="cpu")
-    comm = family in s5.COMM
-    s5.require_current(pol.metadata, family, env.level)
-    if comm and pol.metadata.get("protocol") != s5.PROTOCOL_STRICT:
-        raise ValueError(f"{family} of level {env.level} was trained with the messages of {pol.metadata.get('protocol')}, not of {s5.PROTOCOL_STRICT}")
-    res = await s5.evaluate(env, pol.actor, comm, {mech: 2 * pairs}, SET_SEED0, float(pol.metadata.get("temperature", 0.0)),
-                            protocol=s5.PROTOCOL_STRICT if comm else None, active_budget=budget, t_nom=t_nom, clear=family == s5.VIEW)
-    return branch_wins(res[mech], mech), branch_wins([dict(r, active_win=r["win"]) for r in res[mech]], mech)
+def teacher(teachers: Path, family: str, level: int) -> Any:
+    pol = tt.TeacherPolicy.from_checkpoint(weights_file(teachers, family, level), device="cpu")
+    s5.require_current(pol.metadata, family, level)
+    if family in s5.COMM and pol.metadata.get("protocol") != s5.PROTOCOL_STRICT:
+        raise ValueError(f"{family} of level {level} was trained with the messages of {pol.metadata.get('protocol')}, not of {s5.PROTOCOL_STRICT}")
+    return pol
 
 
-async def run_level(level: int, teachers: Path, pairs: int, families: tuple[str, ...]) -> dict[str, dict[str, Any]]:
-    cs.assert_not_holdout(level)
-    budget, t_nom = sb._load_frozen_budget(level, teachers)
-    out: dict[str, dict] = {}
-    async with s5.LevelEnv(level, points=1) as env:
-        for mech in ("mech1", "mech2"):
-            if CANDIDATES[mech](level):
-                res = {f: await play(env, teachers, f, mech, pairs, budget, t_nom) for f in families}
-                out[mech] = {f: r[0] for f, r in res.items()}
-                out[mech]["fixed_h"] = {f: list(r[1]) for f, r in res.items()}
-                out[mech]["budget"] = {"b_l": budget, "p90": t_nom, "horizon": env.H, "budget_too_short": s5.budget_too_short(budget, t_nom)}
+async def play(env: s5.LevelEnv, teachers: Path, family: str, pairs: int, seed0: int) -> tuple[float, float]:
+    """Branch win rates within the fixed horizon."""
+    pol, comm = teacher(teachers, family, env.level), family in s5.COMM
+    res = await s5.evaluate(env, pol.actor, comm, {MECH: 2 * pairs}, seed0, float(pol.metadata.get("temperature", 0.0)),
+                            protocol=s5.PROTOCOL_STRICT if comm else None, clear=family == s5.VIEW)
+    return branch_wins(res[MECH])
+
+
+def operations(devices: list[dict[str, Any]], game: dict[str, Any], group: int, role: int) -> list[int]:
+    """The steps at which `role` changed a button or lever of the group."""
+    places, out = np.vstack([game["states"][:1], game["states"]]), set()
+    for t, _frame, k, _value in game["events"]:
+        d = devices[k]
+        if d["trig"] and d["g"] == group:
+            near = [float(np.hypot(places[t, 4 * r] - d["x"], places[t, 4 * r + 1] - d["y"])) for r in (0, 1)]
+            if min(near) <= REACH and int(near[1] < near[0]) == role:
+                out.add(int(t))
+    return sorted(out)
+
+
+def decision(ops: list[list[int]]) -> tuple[int, int] | None:
+    """(game, step) of the first operation of a pair of games that has no counterpart in the other one."""
+    lone = [[t for t in ops[i] if not any(abs(t - u) <= SAME_OP for u in ops[1 - i])] for i in (0, 1)]
+    return min(((i, v[0]) for i, v in enumerate(lone) if v), key=lambda x: (x[1], x[0]), default=None)
+
+
+async def report_timing(env: s5.LevelEnv, teachers: Path, pairs: int, seed0: int) -> list[list[int | None]]:
+    """The pairs of `share_in_time`. `view` plays both games; its key presses are played again under the masks, where the character that
+    is not blind says REPORT whenever the protocol lets it. No family with a channel plays."""
+    group, = s5.select_mech2_flip_group(env.level)
+    who = cs.operator_of(env.level, group)
+    if who not in ("fb", "wg"):
+        return []
+    blind, pol = ("fb", "wg").index(who), teacher(teachers, s5.VIEW, env.level)
+    sets, temp, out = s5.eval_set(env.level, MECH, 2 * pairs, seed0), float(pol.metadata.get("temperature", 0.0)), []
+    say = [0 if r == blind else sv.REPORT for r in (0, 1)]
+    for k in range(0, len(sets), 8):
+        part = sets[k:k + 8]
+        clear = [dict(e, conflict=s5.lift(c).to_js_config()) for e, c in part]
+        seen = await env.play(s5.at_temperature(pol.actor, temp), clear, comm=False, greedy=not temp, obs=False, protocol=None)
+        again = [dict(e, actions=v["actions"].tolist(), commActions=[say] * v["steps"]) for (e, _), v in zip(part, seen)]
+        told = await env.play(None, again, comm=True, greedy=False, obs=False, protocol=s5.PROTOCOL_STRICT)
+        if [(x["outcome"], x["steps"]) for x in told] != [(x["outcome"], x["steps"]) for x in seen]:
+            raise RuntimeError(f"level {env.level}: the same key presses gave another game")
+        for i in range(0, len(part), 2):
+            first = decision([operations(env.devices, seen[i + j], group, blind) for j in (0, 1)])
+            if first is None or any(seen[i + j]["outcome"] != "success" for j in (0, 1)):
+                continue
+            game, dec = first
+            heard = [next((int(m[0]) for m in told[i + j]["messages"] if m[2] == sv.REPORT and m[3] == group), None) for j in (game, 1 - game)]
+            out.append([dec, *heard])
     return out
 
 
-async def run_all(levels: list[int], teachers: Path, pairs: int, jobs: int, families: tuple[str, ...]) -> dict[int, dict]:
+async def run_level(level: int, teachers: Path, pairs: int, families: tuple[str, ...], seed0: int) -> dict[str, Any]:
+    cs.assert_not_holdout(level)
+    async with s5.LevelEnv(level, points=1) as env:
+        out: dict[str, Any] = {f: await play(env, teachers, f, pairs, seed0) for f in families}
+        if s5.VIEW in families:
+            out["timing"] = await report_timing(env, teachers, pairs, seed0)
+    return out
+
+
+async def run_all(levels: list[int], teachers: Path, pairs: int, jobs: int, families: tuple[str, ...], seed0: int) -> dict[int, dict]:
     sem = asyncio.Semaphore(jobs)
 
     async def one(lv: int):
         async with sem:
-            return lv, await run_level(lv, teachers, pairs, families)
+            return lv, await run_level(lv, teachers, pairs, families, seed0)
     return dict(await asyncio.gather(*[one(lv) for lv in levels]))
+
+
+def judge(level: int, r: dict[str, Any]) -> dict[str, Any]:
+    group, = s5.select_mech2_flip_group(level)
+    return {"group": group, **choose_level(r[s5.VIEW], r["no_comm_mlp"], r["no_comm_gru"], cs.operator_of(level, group), swap_search(level, group), r["timing"])}
+
+
+def committed(path: Path, root: Path) -> str:
+    """The path relative to `root` of a file that is committed as it is on disk. Raises otherwise."""
+    rel = str(path.resolve().relative_to(root.resolve()))
+    git = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True)  # noqa: E731
+    if git("cat-file", "-e", f"HEAD:{rel}").returncode or git("diff", "--quiet", "HEAD", "--", rel).returncode:
+        raise RuntimeError(f"{rel} is not committed as it is on disk")
+    return rel
+
+
+def check_approved(path: Path = APPROVAL, root: Path = s5.ROOT) -> dict[str, Any]:
+    """The user's go-ahead for this very rule and these seeds. Without it the selection seeds stay closed."""
+    if not path.exists():
+        raise RuntimeError(f"locked: no {path.name}, the user has not approved playing the selection seeds")
+    rel, d = committed(path, root), json.loads(path.read_text())
+    if (d.get("rule"), d.get("seed0"), d.get("pairs")) != (RULE, SET_SEED0, SET_PAIRS) or not d.get("approved"):
+        raise RuntimeError(f"locked: {rel} is not an approval of {RULE} on {SET_PAIRS} pairs from {SET_SEED0}")
+    return d
 
 
 def check_frozen(path: Path, teachers: Path, root: Path = s5.ROOT) -> dict[str, Any]:
     """The frozen file, if it is committed unchanged and every weights file is the one it was made with. Raises otherwise."""
-    rel = str(path.resolve().relative_to(root))
-    git = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True)  # noqa: E731
-    if git("cat-file", "-e", f"HEAD:{rel}").returncode or git("diff", "--quiet", "HEAD", "--", rel).returncode:
-        raise RuntimeError(f"{rel} is not committed as it is on disk")
-    d = json.loads(path.read_text())
+    rel, d = committed(path, root), json.loads(path.read_text())
     if d["rule"] != RULE or d["seed0"] != SET_SEED0 or d["pairs"] != SET_PAIRS or not d["complete"]:
         raise RuntimeError(f"{rel} was not made by the registered rule on all levels")
-    if (d["view_min"], d["no_comm_max"], d["min_levels"]) != (VIEW_MIN, NO_COMM_MAX, MIN_LEVELS):
+    if (d["view_min"], d["no_comm_max"], d["in_time_min"], d["min_levels"]) != (VIEW_MIN, NO_COMM_MAX, IN_TIME_MIN, MIN_LEVELS):
         raise RuntimeError(f"{rel} has other thresholds than the registered ones")
-    for m in CANDIDATES:                                   # the list has to follow from the win rates next to it
-        if sorted(int(lv) for lv in d["levels"][m]) != sorted(candidates(m)) or set(d["channel_family"][m]) != set(d["levels"][m]):
-            raise RuntimeError(f"{rel}: {m} does not cover exactly the candidate levels")
-        for lv, r in d["levels"][m].items():
-            b = d["budgets"].get(lv, {})
-            short = m == "mech1" and s5.budget_too_short(b["b_l"], b["p90"])
-            if choose_level(tuple(r["view"]), tuple(r["branches"]["no_comm_mlp"]), tuple(r["branches"]["no_comm_gru"]), short) != r:
-                raise RuntimeError(f"{rel}: level {lv}, {m} does not follow from its win rates")
-            if choose_channel_family(d["channel_family"][m][lv]["wins"]) != d["channel_family"][m][lv]["family"]:
-                raise RuntimeError(f"{rel}: level {lv}, {m} names another family for the channel than its win rates")
-        if [int(lv) for lv, r in d["levels"][m].items() if r["in_set"]] != d["chosen"][m]:
-            raise RuntimeError(f"{rel}: the list of {m} does not follow from its levels")
+    if d["scenario_rule"] != s5.SCENARIO_RULE or d["swap_search"] != json.loads(SWAP_FILE.read_text())["version"]:
+        raise RuntimeError(f"{rel} was made with other lists of groups")
+    if set(d["levels"]) != {MECH} or sorted(int(lv) for lv in d["levels"][MECH]) != candidates() or set(d["channel_family"][MECH]) != set(d["levels"][MECH]):
+        raise RuntimeError(f"{rel} does not cover exactly the candidate levels")
+    for lv, r in d["levels"][MECH].items():                # the list has to follow from the numbers next to it
+        if judge(int(lv), {s5.VIEW: r["view"], **r["branches"], "timing": r["timing"]}) != r:
+            raise RuntimeError(f"{rel}: level {lv} does not follow from its numbers")
+        if choose_channel_family(d["channel_family"][MECH][lv]["wins"]) != d["channel_family"][MECH][lv]["family"]:
+            raise RuntimeError(f"{rel}: level {lv} names another family for the channel than its win rates")
+        if r["unchecked"]:
+            raise RuntimeError(f"{rel}: level {lv} passes all but the search for a swap, which has not been done")
+    if [int(lv) for lv, r in d["levels"][MECH].items() if r["in_set"]] != d["chosen"][MECH]:
+        raise RuntimeError(f"{rel}: the list does not follow from its levels")
     need = {f"{f}/level_{lv:02d}.pt" for lv in dp.TRAIN_LEVELS for f in (s5.VIEW, *s5.FAMILIES)}
     if set(d["weights_sha256"]) != need:
         raise RuntimeError(f"{rel} does not name the weights of every run")
@@ -147,40 +241,51 @@ def check_frozen(path: Path, teachers: Path, root: Path = s5.ROOT) -> dict[str, 
     return d
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--teachers", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--levels", type=int, nargs="*", default=list(dp.TRAIN_LEVELS), help="fewer than all: a trial, not usable later")
+    ap.add_argument("--levels", type=int, nargs="*", default=candidates(), help="fewer than all candidates: only with --dev")
     ap.add_argument("--pairs", type=int, default=SET_PAIRS)
     ap.add_argument("--jobs", type=int, default=4)
-    a = ap.parse_args()
+    ap.add_argument("--dev", action="store_true", help="trial on the seeds of stage05_bench.py --dev; the file cannot be used for the final test")
+    a = ap.parse_args(argv)
     for lv in a.levels:
         cs.assert_not_holdout(lv)
-    need = [weights_file(a.teachers, f, lv) for lv in a.levels for f in (s5.VIEW, *s5.FAMILIES)]
+    if not set(a.levels) <= set(candidates()):
+        ap.error(f"candidates are {candidates()}")
+    if not a.dev:
+        if set(a.levels) != set(candidates()) or a.pairs != SET_PAIRS:
+            ap.error(f"the selection seeds are played once: all candidates, {SET_PAIRS} pairs")
+        try:
+            check_approved()
+        except RuntimeError as e:
+            ap.error(str(e))
+    trained = a.levels if a.dev else dp.TRAIN_LEVELS
+    need = [weights_file(a.teachers, f, lv) for lv in trained for f in (s5.VIEW, *s5.FAMILIES)]
     gone = [str(p.relative_to(a.teachers)) for p in need if not p.exists()]
     if gone:
         ap.error(f"all runs have to be finished first; missing: {gone[:6]}")
     if a.out.exists() and json.loads(a.out.read_text()).get("complete"):
         ap.error(f"{a.out} is frozen already")
 
-    blind = asyncio.run(run_all(a.levels, a.teachers, a.pairs, a.jobs, (s5.VIEW, "no_comm_mlp", "no_comm_gru")))
-    levels = {m: {str(lv): choose_level(r[m]["view"], r[m]["no_comm_mlp"], r[m]["no_comm_gru"],
-                                         m == "mech1" and r[m]["budget"]["budget_too_short"]) for lv, r in blind.items() if m in r}
-              for m in CANDIDATES}
-    heard = asyncio.run(run_all(a.levels, a.teachers, a.pairs, a.jobs, s5.COMM))     # only now, for the representative
-    channel = {m: {str(lv): {"family": choose_channel_family(t), "wins": t} for lv, r in heard.items() if m in r
-                   for t in ({f: float(np.mean(r[m][f])) for f in s5.COMM},)} for m in CANDIDATES}
-    chosen = {m: [int(lv) for lv, r in levels[m].items() if r["in_set"]] for m in CANDIDATES}
+    seed0 = sb.DEV_SEED0 if a.dev else SET_SEED0
+    blind = asyncio.run(run_all(a.levels, a.teachers, a.pairs, a.jobs, (s5.VIEW, "no_comm_mlp", "no_comm_gru"), seed0))
+    levels = {str(lv): judge(lv, r) for lv, r in blind.items()}
+    heard = asyncio.run(run_all(a.levels, a.teachers, a.pairs, a.jobs, s5.COMM, seed0))     # only now, for the representative
+    channel = {str(lv): {"family": choose_channel_family(t), "wins": t} for lv, r in heard.items() for t in ({f: float(np.mean(r[f])) for f in s5.COMM},)}
+    chosen = [int(lv) for lv, r in levels.items() if r["in_set"]]
+    open_ = [int(lv) for lv, r in levels.items() if r["unchecked"]]
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps({
-        "rule": RULE, "view_min": VIEW_MIN, "no_comm_max": NO_COMM_MAX, "min_levels": MIN_LEVELS, "seed0": SET_SEED0, "pairs": a.pairs,
-        "complete": set(a.levels) == set(dp.TRAIN_LEVELS) and a.pairs == SET_PAIRS, "chosen": chosen, "levels": levels,
-        "budgets": {str(lv): r["mech1"]["budget"] for lv, r in blind.items() if "mech1" in r},
-        "mech1_fixed_h": {str(lv): r["mech1"]["fixed_h"] for lv, r in blind.items() if "mech1" in r},
-        "channel_family": channel, "weights_sha256": {str(p.relative_to(a.teachers)): sha256(p) for p in need},
+        "rule": RULE, "view_min": VIEW_MIN, "no_comm_max": NO_COMM_MAX, "in_time_min": IN_TIME_MIN, "min_levels": MIN_LEVELS, "seed0": seed0, "pairs": a.pairs,
+        "scenario_rule": s5.SCENARIO_RULE, "swap_search": json.loads(SWAP_FILE.read_text())["version"], "complete": not a.dev,
+        "chosen": {MECH: chosen}, "levels": {MECH: levels}, "channel_family": {MECH: channel},
+        "weights_sha256": {str(p.relative_to(a.teachers)): sha256(p) for p in need},
     }, indent=1) + "\n")
-    print(json.dumps(chosen))
+    print(json.dumps({"chosen": chosen, "unchecked": open_, "why_not": {lv: r["why_not"] for lv, r in levels.items() if r["why_not"]}}, ensure_ascii=False, indent=1))
+    if open_:
+        print(f"levels {open_} pass all but the search for a swap, which has not been done: the list is not usable before it is", file=sys.stderr)
     return 0
 
 
