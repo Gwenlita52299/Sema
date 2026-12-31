@@ -1114,6 +1114,10 @@ class TestStage05BenchAndAudit(unittest.TestCase):
         self.assertEqual((rep["not_for_production"], rep["real_conflict"]["mech2"]["qualified"]["levels"]), ({}, ids))
         weak = next(L for L in levels if L["level"] == ids[0])
         weak["families"]["oracle_comm_gru"]["episodes"]["none"][0]["win"] = False                  # 7 of 8
+        cut = json.loads(json.dumps(weak["families"]["oracle_comm_gru"]))                         # a replay with the messages cut is no teacher
+        for e in cut["episodes"]["none"]:
+            e["win"] = False
+        weak["families"]["oracle_comm_gru cut"] = cut
         rep = s5b.summarise(levels, conflict_set=self._conflict_set(ids))
         r = rep["real_conflict"]["mech2"]
         self.assertEqual(rep["not_for_production"], {ids[0]: {"oracle_comm_gru": 0.875}})

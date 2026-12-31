@@ -445,7 +445,8 @@ QUALIFIED = 0.9                  # of the undisturbed games; a teacher below is 
 
 def unfit_teachers(level: dict[str, Any]) -> dict[str, float]:
     """The families whose teacher of this level wins less than QUALIFIED of the undisturbed games, with their win rates."""
-    wins = {f: float(np.mean([e["win"] for e in x["episodes"]["none"]])) for f, x in level["families"].items() if x["episodes"].get("none")}
+    wins = {f: float(np.mean([e["win"] for e in x["episodes"]["none"]])) for f, x in level["families"].items()
+            if f in s5.FAMILIES and x["episodes"].get("none")}     # not the replays with the messages cut
     return {f: w for f, w in wins.items() if w < QUALIFIED}
 
 
