@@ -4,7 +4,7 @@ STRICT FAIRNESS REDLINE (docs/ARCHITECTURE_V3.md §3.1.6):
   Test-time `SemaGrammar` / token masks MUST constrain ONLY:
     1. Generic grid bounds `c in [0, 9], r in [0, 7]`,
     2. Currently active `TaskQueue` task IDs `#n` passed at runtime,
-    3. Generic language-level protocol syntax (6 primitives NONE/NEED/HOLD/READY/RELEASE/ACK)
+    3. Generic language-level protocol syntax (7 primitives NONE/NEED/HOLD/READY/RELEASE/ACK/REPORT)
        and native `CCG-10` 2-branch token trie (`tools/ccg10.py`).
   NEVER import `mech_validator.py`, sidecar files, or level mechanism dictionaries here!
 
@@ -208,7 +208,8 @@ def msg_header_pattern(
     objs = "|".join(GENERIC_OBJECTS)
     spatial = rf"(?:NEED|HOLD) (?:{colors}) (?:{objs}) @{GRID_COL_PATTERN},{GRID_ROW_PATTERN}"
     clean_ids = sorted({int(n) for n in active_task_ids if int(n) >= 1})
-    branches = [spatial]
+    report = rf"REPORT (?:{colors}) (?:{objs}) @{GRID_COL_PATTERN},{GRID_ROW_PATTERN} (?:open|closed)"
+    branches = [spatial, report]
     if clean_ids:
         id_alt = "|".join(str(n) for n in clean_ids)
         branches.append(rf"(?:READY|RELEASE|ACK) #(?:{id_alt})")

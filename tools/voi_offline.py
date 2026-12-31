@@ -120,7 +120,7 @@ class Track:
         return float(r["r_team"])
 
     def encode(self, rec: dict[str, Any], q: sf.TaskQueue, t: int) -> np.ndarray:
-        recent = {r: {**v, "steps_since_msg": t - v["msg_t"] if "msg_t" in v else 100.0} for r, v in self.recent.items()}
+        recent = {r: {**v, "steps_since_msg": t - v["msg_t"] if "msg_t" in v else 100.0, **cc.heard_of(q, r, t)} for r, v in self.recent.items()}
         return self.enc.encode({**rec, "mechanisms": mv.as_open(rec["mechanisms"])}, t=t, t_max=self.max_steps, level=self.level, recent_aim_msg=recent,
                                task_queue=[q.open[n] for n in sorted(q.open)],
                                dag_info=cc.dag_info_from_pbrs(self.pbrs, self.dag))

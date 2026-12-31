@@ -678,6 +678,8 @@ def _canonical_header_key(msg_text: str) -> str | None:
     if parsed is None:
         return None
     mtype = parsed["type"]
+    if mtype == "REPORT":                                  # another state is another message
+        return "REPORT:{}:{}@{},{}:{}".format(parsed["color"], parsed["obj"], *parsed["cell"], int(parsed["open"]))
     if mtype in ("NEED", "HOLD", "DO"):
         c, r = parsed["cell"]
         return f"{mtype}:{parsed['color']}:{parsed['obj']}@{c},{r}"
@@ -777,14 +779,15 @@ class OnlineVoIEstimator:
                     mtype, hits, mv._char_pos(steps[emit_step], sender), steps[emit_step], sidecar, conflict):
                 return False, "sender_not_at_obstacle"
         else:
-            # Lifecycle message (ACK / READY / DONE / RELEASE): validate immediately via mech_validator
+            # Lifecycle message (ACK / READY / DONE / RELEASE) or REPORT: validate immediately via mech_validator
             vres = mv.validate_message(
                 msg_text, sender, emit_step, steps, sidecar, task_info=task_info, horizon=1,
+                conflict=conflict if mtype == "REPORT" else None,
             )
             if not vres.valid:
                 return False, vres.reason
 
-        if not _queue_changed(queue_before, queue_after):
+        if mtype != "REPORT" and not _queue_changed(queue_before, queue_after):   # a REPORT opens no task: it changes what is known
             return False, "no_queue_change"
 
         if hkey is not None:

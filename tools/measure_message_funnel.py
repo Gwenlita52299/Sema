@@ -71,7 +71,7 @@ def play(pool: le.LivePool, page: int, make: Any, cfg: gtd.DataGenConfig, level:
     w = base64.b64encode(at_temperature(policy.actor, temperature).astype("<f4").tobytes()).decode()
     ep = pool.open(page, level, br.level_seed(level))._call("([w, c]) => window.__semaBatchRollout(w, c)", [w, {
         "episodes": [{"seed": n, "conflict": conflict.to_js_config(), "jitter": list(jitter)}], "maxSteps": cap, "greedy": not temperature,
-        "obs": False, "obsVersion": 2, "comm": True, **sv.kernel_config(level, sv.PROTOCOL), "dagNodes": br.serialize_dag_nodes(level)}])["episodes"][0]
+        "obs": False, "comm": True, **sv.kernel_config(level, sv.PROTOCOL), "dagNodes": br.serialize_dag_nodes(level)}])["episodes"][0]
     for m in ep["messages"]:
         c[f"kernel {KINDS[m[2]]}"] += 1
     c["kernel"] = len(ep["messages"])

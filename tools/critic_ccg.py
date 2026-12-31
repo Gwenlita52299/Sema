@@ -45,8 +45,8 @@ NUM_ACTIONS = len(ccg10.CCG10_NAMES)  # 10
 MAX_OPEN_TASKS = 4
 MAX_GROUPS = 8
 
-# 6 canonical v3.1 communication primitives
-COMM_PRIMITIVES: tuple[str, ...] = ("NONE", "NEED", "HOLD", "READY", "RELEASE", "ACK")
+# The canonical communication primitives (REPORT since strict-v3.3)
+COMM_PRIMITIVES: tuple[str, ...] = ("NONE", "NEED", "HOLD", "READY", "RELEASE", "ACK", "REPORT")
 COMM_PRIMITIVE_TO_ID: dict[str, int] = {
     "NONE": 0,
     "NEED": 1,
@@ -56,6 +56,7 @@ COMM_PRIMITIVE_TO_ID: dict[str, int] = {
     "DONE": 3,      # legacy completion alias mapped to READY/completion
     "RELEASE": 4,
     "ACK": 5,
+    "REPORT": 6,
     "POS": 0,
 }
 
@@ -164,7 +165,7 @@ def _extract_door_prog(mech: dict[str, Any], door_key: str) -> tuple[float, floa
 
 def _parse_task_entry(entry: Any) -> list[float]:
     """Encode a single open TaskQueue entry into 5 floats:
-    `[occupied, from_fb, primitive_code/5, cell_c/10, cell_r/8]`.
+    `[occupied, from_fb, primitive_code/6, cell_c/10, cell_r/8]`.
     """
     if not entry:
         return [0.0, 0.0, 0.0, 0.0, 0.0]
@@ -187,7 +188,7 @@ def _parse_task_entry(entry: Any) -> list[float]:
         else:
             c_norm = max(0.0, min(1.0, _safe_float(entry.get("c", 0.0)) / CELL_COLS))
             r_norm = max(0.0, min(1.0, _safe_float(entry.get("r", 0.0)) / CELL_ROWS))
-        return [1.0, from_fb, prim_id / 5.0, c_norm, r_norm]
+        return [1.0, from_fb, prim_id / 6.0, c_norm, r_norm]
     if isinstance(entry, str):
         parsed = mv.parse_msg_header(entry)
         if parsed is None:
@@ -197,11 +198,17 @@ def _parse_task_entry(entry: Any) -> list[float]:
         return [
             1.0,
             0.0,
-            prim_id / 5.0,
+            prim_id / 6.0,
             max(0.0, min(1.0, _safe_float(cell[0]) / CELL_COLS)),
             max(0.0, min(1.0, _safe_float(cell[1]) / CELL_ROWS)),
         ]
     return [0.0, 0.0, 0.0, 0.0, 0.0]
+
+
+def heard_of(q: Any, role: str, t: int) -> dict[str, Any]:
+    """What `_encode_recent_role_history` wants to know about the last REPORT that `role` heard, from a `sema_format.TaskQueue`."""
+    h = q.heard[role]
+    return {"heard": h, "steps_since_heard": t - h["step"] if h else 0}
 
 
 def _encode_recent_role_history(info: dict[str, Any] | None) -> list[float]:
@@ -229,12 +236,14 @@ def _encode_recent_role_history(info: dict[str, Any] | None) -> list[float]:
         parsed = mv.parse_msg_header(last_msg)
         if parsed:
             mtype = str(parsed.get("type", "")).upper()
-    prim_norm = COMM_PRIMITIVE_TO_ID.get(mtype, 0) / 5.0
+    prim_norm = COMM_PRIMITIVE_TO_ID.get(mtype, 0) / 6.0
 
     steps_since = _safe_float(info.get("steps_since_msg", 100.0), 100.0)
     recency = math.exp(-max(0.0, steps_since) / 10.0) if (sent_flag > 0.0 or steps_since < 99.0) else 0.0
     msg_count_norm = min(1.0, _safe_float(info.get("msg_count", 0.0)) / 12.0)
-    acked = 1.0 if info.get("acked", False) else 0.0
+    # The last REPORT this role has heard: + open, - closed, weaker with age, 0 none.
+    heard, age = info.get("heard"), max(0.0, _safe_float(info.get("steps_since_heard", 0.0)))
+    report = (1.0 if heard["open"] else -1.0) * (0.5 + 0.5 * math.exp(-age / 30.0)) if heard else 0.0
     holding = 1.0 if (info.get("holding", False) or mtype == "HOLD" or subgoal == "hold") else 0.0
     last_action = max(0, min(NUM_ACTIONS - 1, int(info.get("last_action_id", 0)))) / float(NUM_ACTIONS - 1)
 
@@ -246,7 +255,7 @@ def _encode_recent_role_history(info: dict[str, Any] | None) -> list[float]:
         prim_norm,
         recency,
         msg_count_norm,
-        acked,
+        report,
         holding,
         last_action,
     ]
@@ -272,8 +281,9 @@ def dag_info_from_pbrs(dag_pbrs_obj: Any, dag_state: Any) -> dict[str, float]:
 
 
 # What the 96 numbers mean. "doors-open": a mechanism group is 1 while its doors are open (`mech_validator.as_open`); before that it was
-# the state of its lever, which is the opposite for a flipped group. Weights of a critic say which they were trained with.
-STATE_VERSION = "doors-open"
+# the state of its lever, which is the opposite for a flipped group. "/reports": the codes of the messages
+# go up to REPORT, and the history of a role holds the last REPORT it heard in place of a flag that nothing ever set. Weights of a critic say which they were trained with.
+STATE_VERSION = "doors-open/reports"
 
 
 def check_state_version(saved: str | None, where: str) -> None:

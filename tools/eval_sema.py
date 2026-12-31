@@ -268,6 +268,7 @@ def sham_message(orig_msg: str, rng: random.Random, devices: Sequence[dict] = ()
     """
     head = sf.parse_header(orig_msg)
     kind = head["type"] if head else "NEED"
+    state = f" {rng.choice(('open', 'closed'))}" if kind == "REPORT" else ""
     if head and "ref" in head:
         header = f"{kind} #{head['ref'] + rng.randrange(50, 90)}"
     else:
@@ -279,7 +280,7 @@ def sham_message(orig_msg: str, rng: random.Random, devices: Sequence[dict] = ()
         cell = rng.choice(free or [(c, r) for c in range(10) for r in range(8) if (c, r) not in taken])
         color = rng.choice([c for c in SHAM_COLORS if not head or c != head.get("color")])
         obj = rng.choice([o for o in SHAM_OBJECTS if not head or o != head.get("obj")])
-        header = f"{'DO press' if kind == 'DO' else kind if kind in ('NEED', 'HOLD') else 'NEED'} {color} {obj} @{cell[0]},{cell[1]}"
+        header = f"{'DO press' if kind == 'DO' else kind if kind in ('NEED', 'HOLD', 'REPORT') else 'NEED'} {color} {obj} @{cell[0]},{cell[1]}{state}"
     note = orig_msg.partition(":")[2].strip() if ":" in orig_msg else ""
     words: list[str] = []
     while len(" ".join(words)) < len(note):
@@ -295,11 +296,13 @@ def frozen_rule_message(
     q: sf.TaskQueue | None,
     *,
     level: int | None = None,
+    hidden: frozenset[int] = frozenset(),
 ) -> str | None:
     """Deterministic rule-based communication baseline (`frozen_rule` condition).
 
     Uses ONLY the agent's own open TaskQueue state and own position (zero partner leakage):
       - Sends NEED when it stands near a closed door or platform of a mechanism group and has not asked for it yet.
+        Not of a group in `hidden`: it does not see those gates. It never says REPORT: the baseline is that of the first six messages.
         Without that nobody ever asks, there is nothing to answer, and the baseline is no_comm by another name.
       - ACKs any unacknowledged task from partner.
       - Emits RELEASE #n if own open request has been marked READY for >= 8 steps and it has passed what it asked for.
@@ -322,7 +325,7 @@ def frozen_rule_message(
         return None                                        # one request at a time (strict_v3)
     near = []
     for d in se.load_sidecar(level).get("devices", ()):
-        if d.get("role") != "receiver" or d.get("group") is None or int((mech.get("groups") or {}).get(str(d["group"]), 0)):
+        if d.get("role") != "receiver" or d.get("group") in (None, *hidden) or int((mech.get("groups") or {}).get(str(d["group"]), 0)):
             continue
         dist = ((d["x"] - pos["x"]) ** 2 + (d["y"] - pos["y"]) ** 2) ** 0.5
         if dist <= RULE_NEED_DIST_PX:
@@ -557,6 +560,7 @@ async def run_episode(
             occlude_partner=(getattr(args, "view", "occluded") == "occluded"),
             seed=seed,
             allow_holdout=bool(getattr(args, "allow_holdout", False)),
+            hiding=getattr(args, "hiding", cs.HIDING_RULE),
         )
 
     await new_episode(mgr, url, first)
@@ -765,7 +769,8 @@ async def run_episode(
                 errors["not_ccg10"] += 1
             sampled_msg = None                             # what the model said, where something else is sent
             if cond_cfg["frozen_rule"]:
-                msg = frozen_rule_message(role, t, state, mv.as_open(mech or {}, conflict_cfg), q, level=level)
+                msg = frozen_rule_message(role, t, state, mv.as_open(mech or {}, conflict_cfg), q, level=level,
+                                          hidden=conflict_cfg.hidden_gates(role) if conflict_cfg else frozenset())
             elif cond_cfg["comm_channel"]:
                 msg = sf.extract_msg(text)
                 if msg and cond_cfg["sham_comm"]:
@@ -1015,6 +1020,8 @@ def parse_args(argv=None):
     p.add_argument("--delayed-role", choices=["fb", "wg"], default=None, help="Mech I privately delayed role")
     p.add_argument("--theta", choices=list(cs.MECH2_THETA_CHOICES), default=None, help="Mech II fog-region initial phase (A|B)")
     p.add_argument("--fog-radius-tiles", type=int, default=cs.MECH2_FOG_RADIUS_TILES, help="Mech II fog radius in tiles (default 6)")
+    p.add_argument("--hiding", default=cs.HIDING_RULE, choices=(cs.HIDING_RULE, cs.PLAIN_FOG),
+                   help="what a masked character is not told besides what is far away; holdout levels only take plain-fog, and the result says so")
     p.add_argument("--allow-holdout", action="store_true", help="Explicit opt-in ONLY for Stage 4 final holdout evaluation")
     p.add_argument("--policy", choices=["http", "noop"], default="http")
     p.add_argument("--base-url", default="http://127.0.0.1:8088/v1")

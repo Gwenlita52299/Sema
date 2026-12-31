@@ -14,7 +14,7 @@ Runs a frozen native CCG-10 information-shielded privileged teacher with uniform
      - Single-line anchor `role@c,r [haz:...] aim:<subgoal>@c,r` (0% airborne `go:?`, 100% consistent
        with `c*` and `CCG-10` string).
      - Length-mixed `L0-L3` messages covering the 6 communication primitives
-       (`NONE / NEED / HOLD / READY / RELEASE / ACK`, plus `DO / DONE` compatibility).
+       (`NONE / NEED / HOLD / READY / RELEASE / ACK / REPORT`, plus `DO / DONE` compatibility).
   3. Counterfactual twin branches (scalable to 5k-10k pairs):
      - At cooperation trigger points saves `snap_t`, forks `deliver` vs `drop` (or conflicting
        `theta_1` vs `theta_2`) with bit-identical receiver visual history `o_{<=t}^j`, 100%
@@ -308,7 +308,7 @@ def speech_stats(samples: Iterable[dict[str, Any]]) -> dict[str, float]:
 
 # ------------------------------------------------------------------ Stage 0.5 / 4.1 direct wiring
 
-# Data and its measurements stay below the scenarios that choose the levels (stage05_conflict_set.SET_SEED0 = 1_300_000_000) and those of the
+# Data and its measurements stay below the scenarios that choose the levels (stage05_conflict_set.SET_SEED0 = 1_400_000_000, before it OLD_SET_SEED0 = 1_300_000_000) and those of the
 # final test (stage05_bench.TEST_SEED0 = 1_500_000_000). The last million is left out for seeds made from another one (`seed + t * 31`).
 SCENARIO_SEEDS = 1_299_000_000
 
@@ -324,17 +324,19 @@ def sample_conflict_config(
     rng: random.Random,
     *,
     mechanism: str | None = None,
+    theta: str | None = None,
 ) -> cs.ConflictConfig:
-    """Sample a Mech I (`tau_priv`) or Mech II (`fog_radius=6`, `theta in {A, B}`) scenario via `conflict_scenarios`."""
+    """Sample a Mech I (`tau_priv`) or Mech II (`fog_radius=6`, `theta in {A, B}`) scenario via `conflict_scenarios`. `theta` is not drawn
+    if it is given; everything else is then as with the other one, so that two episodes can be a pair."""
     lv = assert_train_level(level)
     mech = mechanism or ("mech2" if rng.random() < cfg.mech2_prob else "mech1")
     tau = rng.choice(cfg.tau_priv_choices)
-    theta = rng.choice(cfg.theta_choices)
+    drawn = rng.choice(cfg.theta_choices)
     return cs.build_conflict_scenario(
         lv,
         mechanism=mech,
         tau_priv=tau,
-        theta=theta,
+        theta=theta or drawn,
         fog_radius_tiles=cfg.fog_radius_tiles,
         occlude_partner=True,
         seed=draw_scenario_seed(rng),
@@ -427,7 +429,7 @@ class TeacherComm:
     One instance per episode. It remembers nothing that matters: cooldowns and tasks are in the queue and go back with a snapshot.
     """
 
-    COMM_ID = {"NEED": 1, "DO": 1, "HOLD": 2, "READY": 3, "RELEASE": 4, "DONE": 4, "ACK": 5}
+    COMM_ID = {"NEED": 1, "DO": 1, "HOLD": 2, "READY": 3, "RELEASE": 4, "DONE": 4, "ACK": 5, "REPORT": sv.REPORT}
     HEARD = ("enqueued", "ack", "ready", "release", "done")
 
     def __init__(self, level: int, sidecar: dict[str, Any], conflict_cfg: cs.ConflictConfig | None = None):
@@ -459,11 +461,12 @@ class TeacherComm:
         step = q.now if self.step is None else self.step
         if self.env is not None:
             bodies = self.env.bodies()
-            pos, gates = bodies["chars"][role], sv.gates_at(self.rules, bodies["devices"])
+            pos, gates = bodies["chars"][role], sv.gates_at(self.rules, bodies["devices"], bodies["states"])
         else:                                              # recorder snapshots of tests: rounded, and the sprites'
             pos, gates = mv._char_pos(rec, role) or self.sidecar["spawn"][role], sv.gates_seen(self.rules, rec.get("mechanisms") or {})
         return sv.legal(self.rules, role, pos, gates, [(n, t["from"], t["acked"], t["ready"], t.get("zone")) for n, t in sorted(q.open.items())],
-                        self.cooldowns(q), step, dag_groups=self.dag_groups, protocol=q.protocol, **sv.rules_for(self.conflict_cfg, role, step))
+                        self.cooldowns(q), step, dag_groups=self.dag_groups, protocol=q.protocol,
+                        said=q.said[role], **sv.rules_for(self.conflict_cfg, role, step))
 
     def header(
         self, role: str, comm_id: int, rec: dict[str, Any], q: sf.TaskQueue, _sidecar: dict[str, Any] | None = None,
@@ -475,6 +478,8 @@ class TeacherComm:
         may = self.legal(role, rec, q)
         if comm_id in (sv.READY, sv.RELEASE, sv.ACK) and may.allows(comm_id):
             return reference_header(q, role, COMM_PRIMITIVES[comm_id], self.sidecar)
+        if comm_id == sv.REPORT and may.report is not None:
+            return self.report_header(*may.report)
         ask = may.request(comm_id)
         if ask is None:
             return None, None
@@ -486,6 +491,18 @@ class TeacherComm:
         hdr = build_comm_header(COMM_PRIMITIVES[comm_id], color=se.group_color(ask.group), obj=str(dev["type"]),
                                 cell=(int(float(dev["x"]) // 128), int(float(dev["y"]) // 128)))
         return hdr, {"group": ask.group, "xy": ask.xy, "key": ask.key, "sent_from": pos, "zone": ask.zone}
+
+    def report_header(self, group: int, is_open: bool, at: tuple[float, float]) -> tuple[str, dict[str, Any]]:
+        """A REPORT about the gate of `group` that is at `at` now. The text names the gate by its place on the map, as a request does."""
+        n = min((i for i, (g, trig, xy) in enumerate(self.rules.devices) if g == group and not trig),
+                key=lambda i: math.dist(self._now(i), at))
+        dev = self.sidecar["devices"][n]
+        hdr = build_comm_header("REPORT", color=se.group_color(group), obj=str(dev["type"]), is_open=is_open,
+                                cell=(int(float(dev["x"]) // 128), int(float(dev["y"]) // 128)))
+        return hdr, {"group": group}
+
+    def _now(self, i: int) -> tuple[float, float]:
+        return tuple(self.env.bodies()["devices"][i]) if self.env is not None else self.rules.devices[i][2]
 
     def queue(self, q: sf.TaskQueue) -> tobs.TeacherTaskQueue:
         """The queue as the teacher's observation encoder expects it."""
@@ -500,6 +517,10 @@ class TeacherComm:
                 receiver = "wg" if ev["from"] == "fb" else "fb"
                 cid = self.COMM_ID[sf.parse_header(ev["msg"])["type"]]
                 tq.last_received[receiver] = {"step": ev["t"], "sender": ev["from"], "comm_id": cid}
+        tq.said = {r: dict(v) for r, v in q.said.items()}
+        # A report about nothing on the map (the VLM's) says nothing in the teacher's language.
+        known = {r: h if h and h["group"] in self.rules.groups else None for r, h in q.heard.items()}
+        tq.heard = {r: h and {k: h[k] for k in ("group", "open", "step")} for r, h in known.items()}
         return tq
 
     def page_queue(self, q: sf.TaskQueue) -> dict[str, Any]:
@@ -512,6 +533,7 @@ class TeacherComm:
             "open": [{"id": n, "sender": num[k.sender], "commId": k.comm_id, "group": k.group, "tx": k.target_xy[0],
                       "ty": k.target_xy[1], "acked": k.acked, "ready": k.ready} for n, k in sorted(tq.open_tasks.items())],
             "lastRecv": [None if m is None else {"commId": m["comm_id"], "step": m["step"]} for m in last],
+            "heard": [tq.heard[r] for r in ("fb", "wg")],
         }
 
     def _target(self, task: dict[str, Any]) -> tuple[int | None, tuple[float, float]]:
@@ -875,6 +897,7 @@ L1_NOTES: dict[str, tuple[str, ...]] = {
     "READY": ("in position", "ready now", "standing by"),
     "RELEASE": ("crossed safely", "clear now", "let go"),
     "ACK": ("on it", "heading there", "copy that"),
+    "REPORT": ("seen here", "right now", "as it stands"),
     "DO": ("please trigger", "hit switch", "open path"),
     "DONE": ("path open", "activated now", "all clear"),
 }
@@ -885,6 +908,7 @@ L2_NOTES: dict[str, tuple[str, ...]] = {
     "READY": ("reached staging spot, ready for your switch action", "positioned by gate, ready to cross now"),
     "RELEASE": ("fully crossed past the gate, safe to release", "cleared the controlled zone, you can leave switch"),
     "ACK": ("acknowledged your request, moving toward the trigger now", "taking this task and heading to the switch"),
+    "REPORT": ("that is what I see from here", "I am close enough to see it now"),
     "DO": ("please operate the linked device so I can pass", "trigger that switch to move my blocking platform"),
     "DONE": ("mechanism has transitioned and your path is open", "switch activated, proceed across the cleared passage"),
 }
@@ -909,6 +933,10 @@ L3_NOTES: dict[str, tuple[str, ...]] = {
     "ACK": (
         "received your task request, turning away from my corridor now to go operate the required mechanism",
         "copy that, I am heading directly to the matching trigger to unblock your route right away",
+    ),
+    "REPORT": (
+        "I am close to it and can see its state, so take this into account before you use a control",
+        "you may not be able to see this from where you are, so here is how it stands at the moment",
     ),
     "DO": (
         "please move to the specified trigger on your side and activate it so the linked mechanism clears my way",
@@ -978,6 +1006,7 @@ def build_comm_header(
     cell: tuple[int, int] = (0, 0),
     task_ref: int | None = None,
     verb: str = "press",
+    is_open: bool | None = None,
 ) -> str | None:
     """Build a canonical v3.1 message header matching `mech_validator.MSG_HEADER_V3_RE`."""
     prim = primitive.upper()
@@ -986,6 +1015,8 @@ def build_comm_header(
         return None
     if prim in ("NEED", "HOLD"):
         return f"{prim} {color} {obj} @{c},{r}"
+    if prim == "REPORT":
+        return None if is_open is None else f"REPORT {color} {obj} @{c},{r} {'open' if is_open else 'closed'}"
     if prim == "DO":
         return f"DO {verb} {color} {obj} @{c},{r}"
     if prim in ("READY", "RELEASE", "DONE", "ACK"):
@@ -1105,6 +1136,8 @@ def should_suppress_message(
       - `("unblocked")` when `NEED`/`HOLD` targets a non-existent, far-away, or already-active group.
       - `("false_done_suppressed")` / `("false_release_suppressed")` when `mech_validator.py`
         confirms no physical state transition / traversal has occurred.
+      - `("false_report_suppressed")` when what a REPORT says is not so, or its sender cannot see it.
+    A true REPORT is a label at the exit as well: a request makes no sense there, but the partner may still need to know.
     """
     if not msg_text:
         return False, None
@@ -1113,10 +1146,14 @@ def should_suppress_message(
     if parsed is None:
         return True, "malformed_header"
 
+    mtype = parsed["type"]
+    if mtype == "REPORT":
+        ok = mv.judge_report(parsed, sender, step_rec, sidecar or {}, conflict, group=(task_info or {}).get("group")).valid
+        return not ok, None if ok else "false_report_suppressed"
+
     if _is_at_exit_door(sender, step_rec, sidecar):
         return True, "at_exit"
 
-    mtype = parsed["type"]
     tasks = open_tasks or {}
 
     if mtype == "ACK" and (tasks.get(parsed["ref"]) or {}).get("from") == sender:
@@ -1282,6 +1319,7 @@ def build_sft_sample(
         "source": source,
         "image_version": pc.IMAGES,
         "cot_version": pc.COT,
+        "message_version": pc.MESSAGES,
     }
     if extra_meta:
         row.update(extra_meta)
@@ -1359,6 +1397,8 @@ def _task_queue_snapshot(q: sf.TaskQueue) -> dict[str, Any]:
         "level": q.level,
         "protocol": q.protocol,
         "expired": [dict(x) for x in q.expired],
+        "said": {r: dict(v) for r, v in q.said.items()},
+        "heard": {r: v and dict(v) for r, v in q.heard.items()},
     }
 
 
@@ -1371,7 +1411,35 @@ def _task_queue_restore(snap: dict[str, Any]) -> sf.TaskQueue:
     q.log = [dict(x) for x in snap["log"]]
     q.sent, q.now, q.level, q.protocol = dict(snap["sent"]), snap["now"], snap["level"], snap["protocol"]
     q.expired = [dict(x) for x in snap["expired"]]
+    q.said = {r: dict(v) for r, v in snap["said"].items()}
+    q.heard = {r: v and dict(v) for r, v in snap["heard"].items()}
     return q
+
+
+def is_news(q: sf.TaskQueue, receiver: str, msg: str, group: int | None) -> bool:
+    """Does a REPORT tell `receiver` something else than the last one it heard?"""
+    last, head = q.heard[receiver], sf.parse_header(msg)
+    return head is not None and not (last and last["group"] == group and last["open"] == head["open"])
+
+
+def untold(q: sf.TaskQueue, role: str, conflict: dict[str, Any] | None) -> bool | None:
+    """Is a gate hidden from `role` about which nobody has told it yet? None if none is hidden. For the reader of the data: what the
+    teacher does right at such a step it does without knowing, and no text of the sample says why."""
+    hidden = mv.hidden_groups(conflict, role)
+    return not (q.heard[role] and q.heard[role]["group"] in hidden) if hidden else None
+
+
+def operated_untold(steps: Sequence[dict[str, Any]], q: sf.TaskQueue, conflict: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Mechanism II with a hidden group: when was the group that may be turned round first operated, and when had its operator first been
+    told about it? Steps of the episode, or None. A right decision that comes before the message was habit or luck."""
+    group = next(iter((conflict or {}).get("target_groups") or ()), None)
+    who = next((r for r in ("fb", "wg") if group in mv.hidden_groups(conflict, r)), None)
+    if who is None:
+        return None
+    on = [mv.trigger_state(r, group) for r in steps]
+    return {"group": group, "operator": who, "theta": conflict.get("theta"),
+            "operated_at": next((t for t in range(1, len(on)) if on[t] != on[t - 1]), None),
+            "told_at": next((e["t"] for e in q.log if e.get("event") == "report" and e["from"] != who and e.get("group") == group), None)}
 
 
 def _save_dual_frames(
@@ -1519,7 +1587,7 @@ def generate_counterfactual_twin(
                 twin_branch=branch_label,
                 mech_validated=True,
                 source="stage1_counterfactual_twin",
-                extra_meta={**message_record(out_r, said, message_seed), "aim_from": aim_of(pos_r, c_r, out_r["waypoint"], out_r["still"])[1]},
+                extra_meta={**message_record(out_r, said, message_seed), "untold": untold(q, receiver, conflict), "aim_from": aim_of(pos_r, c_r, out_r["waypoint"], out_r["still"])[1]},
             )
             branch_samples.append(sample)
             hist_buf.append({
@@ -1699,7 +1767,8 @@ def collect_episode_from_env(
                 final_msg = verdict.msg
                 final_tier = tier
                 final_prim = comm_prim
-                if comm_prim in ("NEED", "HOLD") and collect_twins and len(twins) < max_twins_per_ep:
+                news = comm_prim == "REPORT" and is_news(q, "wg" if role == "fb" else "fb", final_msg, (task_info or {}).get("group"))
+                if (comm_prim in ("NEED", "HOLD") or news) and collect_twins and len(twins) < max_twins_per_ep:
                     pending_triggers.append((role, final_msg, task_info))
             elif not record["teacher_may_speak"] and _is_at_exit_door(role, rec, sidecar):
                 # Explicitly tag naturally silent at-exit steps as silent negatives for balance. Not where the teacher had a legal
@@ -1735,7 +1804,7 @@ def collect_episode_from_env(
                 unlabelled_reason=verdict.unlabelled,
                 mech_validated=True,
                 source="stage1_teacher",
-                extra_meta={**record, "aim_from": aim_of(pos, c_star, out["waypoint"], out["still"])[1]},
+                extra_meta={**record, "untold": untold(q, role, conflict), "aim_from": aim_of(pos, c_star, out["waypoint"], out["still"])[1]},
             )
             samples.append(sample)
 
@@ -1802,6 +1871,7 @@ def collect_episode_from_env(
         "twins": twins,
         "silent_negatives": silent_neg_count,
         "unlabelled_messages": unlabelled_count,
+        "decision": operated_untold(steps_records, q, conflict),
     }
 
 
@@ -1864,6 +1934,7 @@ def write_dataset_shards(
         "speech": speech_stats(samples),
         "image_version": pc.IMAGES,
         "cot_version": pc.COT,
+        "message_version": pc.MESSAGES,
         "aim_from": cot_aim.reasons(samples),
         "config": asdict(cfg) if cfg is not None else None,
     }
@@ -1920,19 +1991,22 @@ def load_teacher(ckpt: str | Path, *, device: str = "cpu", max_steps: int = 300,
         # no_comm_mlp is stored as an oracle_comm network whose metadata says that the channel was cut.
         if not policy.comm_enabled or not meta.get("comm", True):
             raise SystemExit(f"{path} is a teacher without messages ({meta.get('family', policy.mode)}); use oracle_comm or oracle_comm_gru")
-        if policy.obs_dim != tobs.OBS_DIM_V2:
-            raise SystemExit(f"{path} takes {policy.obs_dim} inputs, not the {tobs.OBS_DIM_V2} of the Stage 0.5 observation")
+        if policy.obs_dim != tobs.OBS_DIM_V3:
+            raise SystemExit(f"{path} takes {policy.obs_dim} inputs, not the {tobs.OBS_DIM_V3} of the Stage 0.5 observation")
         if meta.get("protocol") != sv.PROTOCOL:
             raise SystemExit(f"{path} was trained with the messages of {meta.get('protocol')}, not of {sv.PROTOCOL}: such weights are only "
                              "for replays in the kernel with that protocol, not for data")
         if meta.get("memory_rule") != s5.MEMORY_RULE:
             raise SystemExit(f"{path} was trained with the memory rule {meta.get('memory_rule')}, not {s5.MEMORY_RULE}: its waypoints were others")
+        if meta.get("scenario_rule") != s5.SCENARIO_RULE:
+            raise SystemExit(f"{path} was trained with the scenarios of {meta.get('scenario_rule')}, not of {s5.SCENARIO_RULE}")
         if level is not None and int(meta.get("level", level)) != level:
             raise SystemExit(f"{path} was trained on level {meta['level']}, not on level {level}")
         policies[level] = policy
         manifest["all" if level is None else str(level)] = {
             "path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()[:16], "mode": policy.mode,
-            "selection": scores, "temperature": meta.get("temperature"), "protocol": meta["protocol"], "memory_rule": meta["memory_rule"], "horizon": teacher_horizon(policy, max_steps)}
+            "selection": scores, "temperature": meta.get("temperature"), "protocol": meta["protocol"], "memory_rule": meta["memory_rule"],
+            "scenario_rule": meta["scenario_rule"], "horizon": teacher_horizon(policy, max_steps)}
 
     if root.is_dir():
         if not levels:
@@ -2015,7 +2089,8 @@ def generate_dataset(
     settings = {k: v for k, v in asdict(cfg).items() if k not in ("target_steps", "target_twin_pairs", "num_pages")}
     settings = json.loads(json.dumps({**settings, "teacher": teacher, "smoke": smoke, "keep_failed": keep_failed,
                                       "teachers": getattr(make_teacher, "manifest", None),
-                                      "image_version": pc.IMAGES, "cot_version": pc.COT, "messages": MESSAGE_RULE}))
+                                      "image_version": pc.IMAGES, "cot_version": pc.COT, "messages": MESSAGE_RULE,
+                                      "protocol": sv.PROTOCOL, "scenarios": f"{cs.HIDING_RULE}/{cs.mech2_groups()['version']}"}))
     outside = {lv: m["temperature"] for lv, m in (getattr(make_teacher, "manifest", None) or {}).items()
                if m["temperature"] is not None and not cfg.temp_min <= m["temperature"] <= cfg.temp_max}
     if outside:
@@ -2052,11 +2127,17 @@ def generate_dataset(
 
     def play(i: int, job: dict[str, Any]) -> dict[str, Any]:
         lv, ep = job["level"], job["episode"]
-        rng = random.Random(f"{cfg.seed}/{job['n']}")
+        # Episodes of a level come in pairs that differ in nothing but theta, where there is one (order: every level once, then once more).
+        lap, at = divmod(job["n"], len(cfg.levels))
+        first, theta = (lap - lap % 2) * len(cfg.levels) + at, "AB"[lap % 2] if set(cfg.theta_choices) == {"A", "B"} else None
+        rng = random.Random(f"{cfg.seed}/{first if theta else job['n']}")
         if smoke:                                          # the reference actions only work from the reference start
             conflict, jitter = cs.ConflictConfig(level=lv), (0.0, 0.0)
         else:
-            conflict = sample_conflict_config(lv, cfg, rng)
+            conflict = sample_conflict_config(lv, cfg, rng, theta=theta)
+            if theta and conflict.mechanism != "mech2" and lap % 2:      # Mechanism I has no theta: no pair, so another draw
+                rng = random.Random(f"{cfg.seed}/{job['n']}/mech1")
+                conflict = sample_conflict_config(lv, cfg, rng, mechanism="mech1")
             jitter = tuple(rng.uniform(-cfg.jitter_px, cfg.jitter_px) for _ in range(2))
         env = pool.open(i, lv, br.level_seed(lv), conflict=conflict, jitter_px=jitter)
         teacher_fn, header_fn = make_teacher(env, conflict)
@@ -2081,6 +2162,7 @@ def generate_dataset(
         return {"episode": ep, "level": lv, "seed": res["seed"], "outcome": res["outcome"], "kept": kept, "n_steps": res["n_steps"],
                 "twins": len(twins) if kept else 0, "twins_same_actions": len(res["twins"]) - len(twins),
                 "messages": sum(1 for s in res["samples"] if s["msg"]), "conflict": conflict_meta(conflict),
+                "decision": res["decision"], "pair": f"L{lv:02d}_{first:06d}" if theta and conflict.mechanism == "mech2" else None,
                 "jitter_px": [round(x, 2) for x in jitter]}
 
     t0 = time.time()
@@ -2106,7 +2188,20 @@ def generate_dataset(
 def conflict_meta(c: cs.ConflictConfig) -> dict[str, Any]:
     """The `conflict` field of a sample."""
     return {"mechanism": c.mechanism, "tau_priv": max(c.private_delay_fb, c.private_delay_wg), "delayed_role": c.delayed_role,
-            "theta": c.phase_theta if c.mechanism == "mech2" else None, "flip_groups": list(c.flip_groups)}
+            "theta": c.phase_theta if c.mechanism == "mech2" else None, "flip_groups": list(c.flip_groups),
+            "target_groups": list(cs.select_mech2_flip_group(c.level)) if c.mechanism in ("mech2", "both") else [], "hiding_rule": c.hiding_rule, "hidden": c.to_js_config()["hidden"]}
+
+
+def decision_stats(rows: Iterable[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """Kept episodes of Mechanism II with a hidden group, per theta: did the operator act before it had been told? (`operated_untold`)"""
+    out: dict[str, dict[str, int]] = {}
+    for d in (r.get("decision") for r in rows):
+        if d:
+            n = out.setdefault(str(d["theta"]), dict.fromkeys(("episodes", "operated_told", "operated_untold", "left_told", "left_untold"), 0))
+            n["episodes"] += 1
+            at, told = d["operated_at"], d["told_at"]
+            n[("left_" if at is None else "operated_") + ("untold" if told is None or (at is not None and told > at) else "told")] += 1
+    return out
 
 
 def _join_episodes(out: Path, rows: list[dict[str, Any]], cfg: DataGenConfig, *, failed_loads: int, smoke: bool) -> dict[str, Any]:
@@ -2144,8 +2239,10 @@ def _join_episodes(out: Path, rows: list[dict[str, Any]], cfg: DataGenConfig, *,
         "silent_negatives": sum(s["silent_negatives"] for s in sums),
         "unlabelled_messages": sum(s["unlabelled_messages"] for s in sums),
         "speech": speech_stats(json.loads(x) for x in (out / "stage1_main.jsonl").open(encoding="utf-8")),
+        "decisions": decision_stats(kept),
         "image_version": pc.IMAGES,
         "cot_version": pc.COT,
+        "message_version": pc.MESSAGES,
         "aim_from": {k: sum(s["aim_from"].get(k, 0) for s in sums) for k in sorted({k for s in sums for k in s["aim_from"]})},
         "config": asdict(cfg),
     }

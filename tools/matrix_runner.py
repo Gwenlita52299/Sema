@@ -55,7 +55,7 @@ BASELINES: dict[str, str | None] = {
 }
 DEFAULTS = {"episodes": 1, "cap": None, "cross_seed": False, "lambda_models": {}, "device": "cuda", "dtype": "bfloat16",
             "max_tokens": 256, "temperature": 1.0, **{k: pc.V31[k] for k in ("prompt_style", "hist_actions")},
-            "prompt_unchecked": False, "note": "", "prefix": {}}
+            "prompt_unchecked": False, "note": "", "prefix": {}, "hiding": cs.HIDING_RULE}
 
 
 def load_config(path: Path, allow_holdout: bool) -> dict[str, Any]:
@@ -71,6 +71,9 @@ def load_config(path: Path, allow_holdout: bool) -> dict[str, Any]:
     held = set(c["levels"]) & set(cs.HOLDOUT_LEVELS)
     if held and set(c["levels"]) - held:
         raise SystemExit(f"{path}: training and holdout levels in one matrix; oracle_comm is played on training levels only")
+    if held and c["hiding"] == cs.HIDING_RULE and set(c["mechanisms"]) - {"none"}:
+        raise SystemExit(f"{path}: {cs.HIDING_RULE} needs a list of operators, which holdout levels do not have; how they are tested is not "
+                         f"decided. \"hiding\": \"{cs.PLAIN_FOG}\" plays them with the fog alone, and the results say so")
     if held and c.get("teacher"):
         raise SystemExit(f"{path}: 'teacher' is oracle_comm, which is not played on holdout levels; leave it out")
     if not held and not c.get("teacher"):
@@ -287,7 +290,8 @@ def compute_alignment(pairs: list[tuple[dict[str, Any], dict[str, Any]]]) -> dic
 
 async def run(c: dict[str, Any], out: Path, allow_holdout: bool) -> dict[str, Any]:
     models = c["models"]
-    plan = em.build_oral_matrix_plan(mechanisms=c["mechanisms"], seeds=c["seeds"], levels=c["levels"], allow_holdout=allow_holdout)
+    plan = em.build_oral_matrix_plan(mechanisms=c["mechanisms"], seeds=c["seeds"], levels=c["levels"], allow_holdout=allow_holdout,
+                                     hiding=c["hiding"])
     name = lambda s, k, tag="": f"{tag or s.baseline}_{s.mechanism}_s{s.seed}_L{s.level:02d}_e{k}"  # noqa: E731
     # SEMA first: its episodes set the budget of equal_compute_no_comm. Then by checkpoint, to load each one once.
     todo = sorted(((s, k) for s in plan for k in range(c["episodes"]) if BASELINES[s.baseline] is not None),
@@ -311,7 +315,7 @@ async def run(c: dict[str, Any], out: Path, allow_holdout: bool) -> dict[str, An
             add(await runner.play(name(s, k), s, k, BASELINES[s.baseline], policy), name(s, k), s, main)
         if c["cross_seed"]:
             for x in em.build_cross_seed_plan(seeds=c["seeds"], mechanisms=c["mechanisms"], levels=c["levels"]):
-                s = em.MatrixCellSpec("sema", x["mechanism"], x["seed_fb"], x["level"], allow_holdout)
+                s = em.MatrixCellSpec("sema", x["mechanism"], x["seed_fb"], x["level"], allow_holdout, c["hiding"])
                 pair = {r: runner.models(model_of(c, "sema", x[f"seed_{r}"])) for r in ("fb", "wg")}
                 for k in range(c["episodes"]):
                     n = name(s, k, f"cross_fb{x['seed_fb']}_wg{x['seed_wg']}")
@@ -337,6 +341,7 @@ async def run(c: dict[str, Any], out: Path, allow_holdout: bool) -> dict[str, An
     first = {s.baseline: name(s, 0) for s in reversed(plan)}
     info = {
         "note": c["note"], "models": models, "teacher": c.get("teacher"), "levels": c["levels"], "holdout_allowed": allow_holdout,
+        "hiding": c["hiding"],
         "episodes": len(eps),
         "baselines": {b: {"condition": eps[n].get("condition"), "checkpoint": eps[n].get("checkpoint"),
                           **({"teacher_messages": eps[n]["teacher_messages"]} if "teacher_messages" in eps[n] else {}),

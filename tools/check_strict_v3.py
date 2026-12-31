@@ -1,4 +1,4 @@
-"""Independent check of the `strict-v3.2` protocol on the real game. Training levels only; reads the kernel, changes nothing.
+"""Independent check of the `strict-v3.3` protocol on the real game. Training levels only; reads the kernel, changes nothing.
 
     python tools/check_strict_v3.py --only orphans leak obs text --out <file.json> [--teachers DIR] [--levels ...] [--pages 4]
 
@@ -14,7 +14,7 @@ obs      observeV2 (page) against build_actor_obs (Python) on the same states, f
 text     The primitives the kernel chose go through the production path (TeacherComm.header -> sema_format.TaskQueue) in a live
          game that repeats the same actions. Message logs, legal messages, expired tasks and observations must be identical, and
          mech_validator must accept every RELEASE of the kernel, else exit 1.
-unchanged  Episodes of players without messages (view, no-comm families), and those of the old `strict-v3`, in the kernel of the
+unchanged  Episodes of players without messages (view, no-comm families), and those of the old `strict-v3` and `strict-v3.2`, in the kernel of the
          commit --against and in the present one: must be the same to the last bit, else exit 1.
 pictures Two episodes that differ only in what the partner does: as long as the teacher's observation is the same, so must be the
          student's picture, in Mech I and II.
@@ -61,13 +61,13 @@ REFS = json.loads(s5.REFS.read_text())
 NAMES = to.COMM_PRIMITIVES
 
 
-def scenarios(level: int, k: int) -> list[tuple[str, cs.ConflictConfig]]:
+def scenarios(level: int, k: int, hiding: str = cs.HIDING_RULE) -> list[tuple[str, cs.ConflictConfig]]:
     """none, mech1 (each role delayed by 0 and 80) and mech2 (theta A and B)."""
     s = SEED0 + k
     out = [("none", cs.build_conflict_scenario(level, "none", seed=s))]
-    out += [(f"mech1_tau{tau}_{r}", cs.build_conflict_scenario(level, "mech1", tau_priv=tau, delayed_role=r, seed=s))
+    out += [(f"mech1_tau{tau}_{r}", cs.build_conflict_scenario(level, "mech1", tau_priv=tau, delayed_role=r, seed=s, hiding=hiding))
             for r in le.ROLES for tau in (0, 80)]
-    return out + [(f"mech2_{th}", cs.build_conflict_scenario(level, "mech2", theta=th, seed=s)) for th in "AB"]
+    return out + [(f"mech2_{th}", cs.build_conflict_scenario(level, "mech2", theta=th, seed=s, hiding=hiding)) for th in "AB"]
 
 
 def actor_blob(teachers: Path, level: int, fam: str) -> tuple[Any, float] | None:
@@ -75,6 +75,8 @@ def actor_blob(teachers: Path, level: int, fam: str) -> tuple[Any, float] | None
     if not p.exists():
         return None
     pol = tt.TeacherPolicy.from_checkpoint(p, device="cpu")
+    if pol.obs_dim != br.OBS_DIM_V3:
+        raise SystemExit(f"{p} reads {pol.obs_dim} numbers: from before {sv.PROTOCOL}")
     pol.actor.float()
     return pol, float(pol.metadata.get("temperature") or 0.5)
 
@@ -85,9 +87,9 @@ def b64(w: np.ndarray) -> str:
 
 def kernel(env: le.LiveGameEnv, weights: str | None, eps: list[dict], *, obs: bool = True, comm: bool = True, cut: bool = False,
            horizon: int | None = None) -> list[dict]:
-    cfg = {"episodes": eps, "maxSteps": horizon or s5.horizon(env.level), "greedy": False, "obs": obs, "obsVersion": 2, "comm": comm,
+    cfg = {"episodes": eps, "maxSteps": horizon or s5.horizon(env.level), "greedy": False, "obs": obs, "obsVersion": sv.OBS_VERSION, "comm": comm,
            **sv.kernel_config(env.level, sv.PROTOCOL), "cut": cut, "dagNodes": br.serialize_dag_nodes(env.level)}
-    return [br.decode(e, obs_dim=br.OBS_DIM_V2) for e in env._call("([w, c]) => window.__semaBatchRollout(w, c)", [weights, cfg])["episodes"]]
+    return [br.decode(e, obs_dim=br.OBS_DIM_V3) for e in env._call("([w, c]) => window.__semaBatchRollout(w, c)", [weights, cfg])["episodes"]]
 
 
 # ------------------------------------------------------------------ orphans
@@ -96,7 +98,7 @@ def expected_log(d: dict[str, Any], sidecar: dict[str, Any]) -> tuple[list[tuple
     """The protocol of ARCHITECTURE 5.2, from the chosen primitives and the speakers' own positions: one step of delay; one open
     request per sender; READY/ACK answer the partner's request, RELEASE closes the own one, once the speaker is 32 px beyond
     the gate it stood nearest to when it asked; answers arrive before releases before requests; 120 steps after its delivery
-    a task is gone. Returns the messages, the expired tasks, who might release when, and what went wrong."""
+    a task is gone. A REPORT takes no part in this (`report_log`). Returns the messages, the expired tasks, who might release when, and what went wrong."""
     order = {3: 0, 5: 0, 4: 1, 1: 2, 2: 2}
     group = {m[4]: (None if m[3] < 0 else m[3]) for m in d["messages"] if m[2] in (1, 2)}      # which group: see the other checks
     chosen, places = d["commActions"], d["obs"][:, :, :2].astype(float) * (1248, 928)
@@ -134,7 +136,7 @@ def expected_log(d: dict[str, Any], sidecar: dict[str, Any]) -> tuple[list[tuple
             own = next((k for k, (who, *_) in tasks.items() if who == s), None)
             may[t, s] = own is not None and passed(own, places[t, s])
             c = int(row[s])
-            if not c:
+            if c in (0, sv.REPORT):
                 continue
             ref = None if c in (1, 2) else own if c == 4 else next((k for k, (who, *_) in tasks.items() if who != s), None)
             if c > 2 and ref is None:
@@ -146,15 +148,20 @@ def expected_log(d: dict[str, Any], sidecar: dict[str, Any]) -> tuple[list[tuple
     return log, over, may, dict(bad)
 
 
+def report_log(d: dict[str, Any]) -> list[tuple[int, int]]:
+    """A REPORT that was said is heard in the next step, whatever else goes on: (step, sender)."""
+    return [(t + 1, s) for t, row in enumerate(d["commActions"][:-1]) for s in (0, 1) if row[s] == sv.REPORT]
+
+
 def check_orphans(env: le.LiveGameEnv, teachers: Path) -> dict[str, Any]:
     lv, rng = env.level, np.random.default_rng(SEED0 + env.level)
     H = s5.horizon(lv)
-    players: list[tuple[str, str | None, bool]] = [("random_weights", b64(br.random_weights_v2(lv)), False)]
+    players: list[tuple[str, str | None, bool]] = [("random_weights", b64(br.random_weights_v3(lv)), False)]
     for fam in ("oracle_comm", "oracle_comm_gru", "no_comm_mlp", "no_comm_gru"):
         got = actor_blob(teachers, lv, fam)
         if got:
             w = b64(s5.at_temperature(got[0].actor, got[1]))
-            players.append((f"{fam}+random_messages", w, True))   # all six primitives with equal weight; the kernel drops illegal ones
+            players.append((f"{fam}+random_messages", w, True))   # all primitives with equal weight; the kernel drops illegal ones
             if fam in s5.COMM:
                 players.append((fam, w, False))
     out: dict[str, Any] = {}
@@ -164,7 +171,7 @@ def check_orphans(env: le.LiveGameEnv, teachers: Path) -> dict[str, Any]:
         for k, (_, c) in enumerate(cases):
             e = {"seed": SEED0 + k, "conflict": c.to_js_config(), "jitter": s5._jitter_for(lv, SEED0 + k)}
             if forced:
-                e["commActions"] = rng.integers(0, 6, (H, 2)).tolist()
+                e["commActions"] = rng.integers(0, br.N_COMM, (H, 2)).tolist()
             eps.append(e)
         for (label, c), d in zip(cases, kernel(env, w, eps)):
             r = out.setdefault(name, {}).setdefault(label.split("_")[0], collections.Counter())
@@ -173,7 +180,8 @@ def check_orphans(env: le.LiveGameEnv, teachers: Path) -> dict[str, Any]:
             r["steps"] += d["steps"]
             r["chosen"] += int((d["commActions"] > 0).sum())
             r["delivered"] += len(d["messages"])
-            r["log_differs"] += int([(m[0], m[1], m[2], m[4]) for m in d["messages"]] != log)
+            r["log_differs"] += int([(m[0], m[1], m[2], m[4]) for m in d["messages"] if m[2] != sv.REPORT] != log)
+            r["report_log_differs"] += int([(m[0], m[1]) for m in d["messages"] if m[2] == sv.REPORT] != report_log(d))
             r["expired"] += len(d["expired"])
             r["expired_differs"] += int([(x[0], x[1], x[4]) for x in d["expired"]] != over)
             r["release_mask_differs"] += int((((d["commMask"] >> 4) & 1).astype(bool) != may).sum())
@@ -182,14 +190,18 @@ def check_orphans(env: le.LiveGameEnv, teachers: Path) -> dict[str, Any]:
             r["bench_orphans"] += to.audit_messages_orphan_rate(d["messages"])["orphans"]
             r["illegal_chosen"] += int((((d["commMask"].astype(int) >> d["commActions"]) & 1) == 0).sum())
             groups = {}
-            for t, s, cid, g, tid in d["messages"]:
+            for t, s, cid, g, tid, *is_open in d["messages"]:
                 r[NAMES[cid]] += 1
+                r["about_a_hidden_group"] += int(cid in (sv.NEED, sv.HOLD, sv.REPORT) and g in c.hidden_gates(le.ROLES[s]))
+                if cid == sv.REPORT:                        # heard as it was said, by the other one alone
+                    r["report_not_in_observation"] += int(t < d["steps"] and sorted(np.abs(d["obs"][t, 1 - s, to.REPORT_AT:to.REPORT_AT + to.REPORT_SLOTS])) != [0.0] * (to.REPORT_SLOTS - 1) + [1.0])
+                    continue
                 r["group_changed"] += int(groups.setdefault(tid, g) != g)
                 if cid == 1:                                # a gate with this group in what the sender saw when it asked
                     dev = d["obs"][t - 1, s, 218:358].reshape(20, 7)
                     seen = {int(round(x[6] * 8)) for x in dev if x[0] > 0 and int(round(x[0] * 8)) not in (1, 2)}
                     r["need_group_not_seen"] += int(g not in seen)
-                frozen = d["obs"][t - 1, s, 383] > 0.5
+                frozen = d["obs"][t - 1, s, FIELDS["frozen_flag"][0]] > 0.5
                 r["sent_while_frozen"] += int(frozen)
                 r["READY_while_frozen"] += int(frozen and cid == 3)
     return {k: {m: dict(v) for m, v in r.items()} for k, r in out.items()}
@@ -212,7 +224,7 @@ def wander(level: int, role: int, H: int, rng: np.random.Generator) -> list[int]
 
 
 FIELDS = {"own_physics": (0, 12), "own_door": (12, 17), "other_door": (17, 20), "map": (20, 218), "devices": (218, 358),
-          "queue": (358, 374), "waypoint": (374, 382), "fog_flag": (382, 383), "frozen_flag": (383, 384)}
+          "queue": (358, 374), "report": (374, 383), "waypoint": (383, 391), "fog_flag": (391, 392), "frozen_flag": (392, 393)}
 
 
 def field(i: int) -> str:
@@ -228,7 +240,7 @@ def check_leak(env: le.LiveGameEnv, rounds: int = 6) -> dict[str, Any]:
         ego = k % 2
         me, other = le.ROLES[ego], le.ROLES[1 - ego]
         mine, his, his2 = wander(lv, ego, H, rng), wander(lv, 1 - ego, H, rng), wander(lv, 1 - ego, H, rng)
-        say, noise = rng.integers(0, 6, H), rng.integers(0, 6, H)
+        say, noise = rng.integers(0, br.N_COMM, H), rng.integers(0, br.N_COMM, H)
 
         def ep(conf: cs.ConflictConfig, p: list[int], partner_says: Any) -> dict:
             a, c = np.zeros((H, 2), int), np.zeros((H, 2), int)
@@ -252,7 +264,7 @@ def check_leak(env: le.LiveGameEnv, rounds: int = 6) -> dict[str, Any]:
             first = next((t for t in range(n) if not np.array_equal(oa[t], ob[t])), n)
             c["steps_same_observation"] += first
             c["of_these_partner_elsewhere"] += int(other_moved[:max(0, first - 1)].sum())
-            c["frozen_steps_same_observation"] += int((oa[:first, 383] > 0.5).sum())
+            c["frozen_steps_same_observation"] += int((oa[:first, FIELDS["frozen_flag"][0]] > 0.5).sum())
             leaks = int((a["commMask"][:first, ego] != b["commMask"][:first, ego]).sum())
             c["mask_differs_with_same_observation"] += leaks
             if leaks:
@@ -334,7 +346,7 @@ def by_text(env: le.LiveGameEnv, conf: cs.ConflictConfig, d: dict[str, Any], H: 
     env._call("() => { const c = window.__semaClock; c.step = c.stepNoRender; }")     # no pictures needed; the game is the same
     c: dict[str, int] = collections.Counter()
     diff: list[Any] = []
-    kern = [(m[0], m[1], m[2], None if m[3] < 0 else m[3], m[4]) for m in d["messages"]]
+    kern = [(m[0], m[1], m[2], None if m[3] < 0 else m[3], bool(m[5]) if m[2] == sv.REPORT else m[4]) for m in d["messages"]]
     text, task = [], {}
     for t in range(d["steps"]):
         q.deliver(t)
@@ -344,7 +356,7 @@ def by_text(env: le.LiveGameEnv, conf: cs.ConflictConfig, d: dict[str, Any], H: 
         for s, role in enumerate(le.ROLES):
             seen = np.float32(env.teacher_obs(role, t, comm.page_queue(q), nodes, H))
             want = d["obs"][t, s]
-            for name, part in (("observations", slice(0, 384)), ("queue_as_observed", slice(358, 374))):
+            for name, part in (("observations", slice(None)), ("queue_as_observed", slice(358, 374))):
                 c[name] += 1
                 if not np.array_equal(seen[part], want[part]):
                     diff.append((name, t, role, np.flatnonzero(seen != want)[:8].tolist()))
@@ -370,6 +382,9 @@ def by_text(env: le.LiveGameEnv, conf: cs.ConflictConfig, d: dict[str, Any], H: 
             q.send(role, header, t, about=info, at=env.bodies()["chars"][role])
         env.step(*(int(a) for a in d["actions"][t]))
     for e in q.log:
+        if e["event"] == "report":
+            text.append((e["t"], le.ROLES.index(e["from"]), sv.REPORT, e["group"], sf.parse_header(e["msg"])["open"]))
+            continue
         group = task[e["n"]]["group"] if e.get("n") in task else None
         text.append((e["t"], le.ROLES.index(e["from"]), comm.COMM_ID[sf.parse_header(e["msg"])["type"]], group, e.get("n")))
         if e["event"] not in comm.HEARD:
@@ -396,14 +411,14 @@ def by_text(env: le.LiveGameEnv, conf: cs.ConflictConfig, d: dict[str, Any], H: 
 
 def compare_text(pool: le.LivePool, page: int, level: int, scenarios: list[tuple[str, cs.ConflictConfig]], *, seed: int,
                  weights: str | None = None, random_messages: bool = True, limit: int | None = None) -> list[dict[str, Any]]:
-    """One episode of each scenario in the kernel (messages: random among all six, of which it drops the illegal ones; or the
+    """One episode of each scenario in the kernel (messages: random among all, of which it drops the illegal ones; or the
     teacher's own), then as text. `limit`: shorter episodes, whose clock runs out then."""
     H, jitter, eps, out = min(s5.horizon(level), limit or 10**9), s5._jitter_for(level, SEED0 + seed), [], []
     for _, conf in scenarios:
         rng = np.random.default_rng([SEED0, level, seed])
         ep: dict[str, Any] = {"seed": SEED0 + seed, "conflict": conf.to_js_config(), "jitter": jitter}
         if random_messages:
-            ep["commActions"] = rng.integers(0, 6, (H, 2)).tolist()
+            ep["commActions"] = rng.integers(0, br.N_COMM, (H, 2)).tolist()
         if weights is None:
             ep["actions"] = np.stack([wander(level, i, H, rng) for i in (0, 1)], 1).tolist()
         eps.append(ep)
@@ -450,13 +465,14 @@ def silent_and_old(env: le.LiveGameEnv, seeds: int = 2) -> dict[str, list[str]]:
     lv, H, w = env.level, s5.horizon(env.level), b64(br.random_weights_v2(env.level))
     eps, noise = [], np.random.default_rng([SEED0, lv])
     for k in range(seeds):
-        for _, c in scenarios(lv, k):
+        for _, c in scenarios(lv, k, cs.PLAIN_FOG):
             eps.append({"seed": SEED0 + k, "conflict": c.to_js_config(), "jitter": s5._jitter_for(lv, SEED0 + k),
                         "commActions": noise.integers(0, 6, (H, 2)).tolist()})
     cfg = {"episodes": eps, "maxSteps": H, "greedy": False, "obs": True, "obsVersion": 2, "travel": True, "dagNodes": br.serialize_dag_nodes(lv)}
     run = lambda **k: digest(env._call("([w, c]) => window.__semaBatchRollout(w, c)", [w, {**cfg, **k}])["episodes"])  # noqa: E731
     return {"view and no_comm in training": run(comm=False), "no_comm with the old protocol": run(comm=False, protocol=sv.OLD_PROTOCOL),
-            "messages of the old protocol": run(comm=True, protocol=sv.OLD_PROTOCOL)}
+            "messages of the old protocol": run(comm=True, protocol=sv.OLD_PROTOCOL),
+            "messages of strict-v3.2": run(comm=True, **sv.kernel_config(lv, sv.V32))}
 
 
 def check_unchanged(env: le.LiveGameEnv, old_kernel: str) -> dict[str, Any]:
@@ -576,9 +592,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", nargs="+", choices=["orphans", "leak", "obs", "text", "unchanged", "pictures", "drawn"], default=["orphans", "leak", "obs", "text"])
     ap.add_argument("--levels", type=int, nargs="+", default=list(se.TRAIN_LEVELS))
-    ap.add_argument("--teachers", type=Path, default=ROOT / "experiments" / "stage05" / "teachers_loose")
+    ap.add_argument("--teachers", type=Path, default=ROOT / "experiments" / "stage05" / "teachers_v33", help="where there are none, random weights and random messages play alone")
     ap.add_argument("--strict-teachers", type=Path, help="teachers trained under strict-v3, for `text` (without: random messages only)")
-    ap.add_argument("--against", default="3e417d1", help="commit of the kernel for `unchanged`")
+    ap.add_argument("--against", default="d5de392", help="commit of the kernel for `unchanged`")
     ap.add_argument("--pages", type=int, default=4)
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args()
@@ -621,7 +637,8 @@ def main() -> int:
                                                          "release_judged", "release_possible", "release_by_rounding")})
     bad = sum(v["identical"] != v["episodes"] for level in res.get("unchanged", {}).values() for v in level.values())
     for level in res.get("orphans", {}).values():
-        bad += sum(r.get(k, 0) for by in level.values() for r in by.values() for k in ("log_differs", "expired_differs", "release_mask_differs", "bench_orphans"))
+        bad += sum(r.get(k, 0) for by in level.values() for r in by.values() for k in ("log_differs", "report_log_differs", "expired_differs", "release_mask_differs",
+                                                                              "bench_orphans", "about_a_hidden_group", "report_not_in_observation"))
     rows_p = [r for level in res.get("pictures", {}).values() for r in level]
     for label in ("mech1", "mech2") if rows_p else ():
         total = collections.Counter()

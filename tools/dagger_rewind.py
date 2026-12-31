@@ -675,6 +675,7 @@ def run_teacher_takeover(
                 extra_meta={
                     "aim_from": gtd.aim_of(pos, c_star, out["waypoint"], out["still"])[1],
                     **gtd.message_record(out, comm_id, message_seed),
+                    "untold": gtd.untold(q, role, conflict),
                     "dagger_round": cfg.round_idx,
                     "trigger_type": trigger.trigger_type,
                     "rewind_from_t": trigger.t,

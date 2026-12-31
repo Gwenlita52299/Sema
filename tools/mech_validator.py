@@ -11,6 +11,7 @@ Checks four causal facts for every emitted message against the real physics traj
   3. mechanism_transition:      corresponding device group physically transitions state / box moves.
   4. actual_traversal:          before `RELEASE #n` is emitted, requester's center has actually
                                 crossed the controlled door/platform/zone.
+A REPORT is true if its sender sees such a device now (strict_v3.RADIUS_PX, and not hidden from it by the scenario) and it is in that state.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ BLOCKED_DIST_PX = 192.0
 MSG_HEADER_V3_RE = re.compile(
     r"^(?:"
     r"(?P<kind>NEED|HOLD)\s+(?P<color>[a-z]+)\s+(?P<obj>[a-z_]+)\s+@(?P<c>\d+),(?P<r>\d+)"
+    r"|REPORT\s+(?P<s_color>[a-z]+)\s+(?P<s_obj>[a-z_]+)\s+@(?P<s_c>\d+),(?P<s_r>\d+)\s+(?P<state>open|closed)"
     r"|DO\s+(?P<verb>press|pull|push)\s+(?P<d_color>[a-z]+)\s+(?P<d_obj>[a-z_]+)\s+@(?P<d_c>\d+),(?P<d_r>\d+)"
     r"|(?P<ref_kind>READY|RELEASE|DONE|ACK)\s+#(?P<ref>\d+)"
     r")(?::\s*(?P<note>.*))?$"
@@ -38,7 +40,7 @@ MSG_HEADER_V3_RE = re.compile(
 
 
 def parse_msg_header(text: str) -> dict[str, Any] | None:
-    """Parse a v3.1 SEMA message header (NEED / DO / HOLD / READY / RELEASE / DONE / ACK)."""
+    """Parse a v3.1 SEMA message header (NEED / DO / HOLD / READY / RELEASE / DONE / ACK / REPORT)."""
     m = MSG_HEADER_V3_RE.match(text.strip())
     if not m:
         return None
@@ -49,6 +51,15 @@ def parse_msg_header(text: str) -> dict[str, Any] | None:
             "color": g["color"],
             "obj": g["obj"],
             "cell": (int(g["c"]), int(g["r"])),
+            "note": g["note"],
+        }
+    if g["state"]:
+        return {
+            "type": "REPORT",
+            "color": g["s_color"],
+            "obj": g["s_obj"],
+            "cell": (int(g["s_c"]), int(g["s_r"])),
+            "open": g["state"] == "open",
             "note": g["note"],
         }
     if g["verb"]:
@@ -189,6 +200,37 @@ def as_open(mech: dict[str, Any], conflict: Any = None) -> dict[str, Any]:
     return {**mech, "groups": {g: _group_state(rec, g) for g in mech.get("groups") or {}}, "flipped": []}
 
 
+def hidden_groups(conflict: Any, role: str) -> frozenset[int]:
+    """The groups whose gates `role` is not told about. `conflict`: a `ConflictConfig`, its dict, the `conflict` of a sample, or None."""
+    if isinstance(conflict, dict):
+        h = (conflict.get("hidden") or {}).get(role) or {}
+        return frozenset(int(g) for part in h.values() for g in part)
+    return conflict.hidden_gates(role) if isinstance(conflict, cs.ConflictConfig) else frozenset()
+
+
+def judge_report(parsed: dict[str, Any], sender: str, step_rec: dict[str, Any], sidecar: dict[str, Any], conflict: Any = None,
+                 group: Any = None) -> ValidationResult:
+    """Is a REPORT true, and could its sender know it? Of the devices it names, the one nearest to the sender counts; `group`: only those
+    of this group, for a message of the teacher, who knows which one it means."""
+    hits = [d for d in _match_device(sidecar, parsed["cell"], color=parsed["color"], obj_type=parsed["obj"])
+            if d.get("role") != "trigger" and d.get("group") is not None and group in (None, d["group"])]
+    if not hits:
+        return ValidationResult(False, "REPORT", "target_not_found", {"sender_sees_it": False})
+    pos = _char_pos(step_rec, sender)
+    now = {d.get("id"): d for d in (step_rec.get("mechanisms") or {}).get("devices") or ()}
+
+    def far(d: dict[str, Any]) -> float:                   # where it is now, if the record says so: platforms move
+        at = now.get(d.get("id")) or {}
+        return _dist(pos, (float(d["x"] if at.get("x") is None else at["x"]), float(d["y"] if at.get("y") is None else at["y"]))) if pos else math.inf
+    dev = min(hits, key=far)
+    hidden = hidden_groups(conflict, sender)
+    state = (now.get(dev.get("id")) or {}).get("state")
+    state = bool(_group_state(step_rec, dev["group"], conflict) if state is None else state)
+    stages = {"sender_sees_it": far(dev) <= BLOCKED_DIST_PX and int(dev["group"]) not in hidden, "state_true": state == parsed["open"]}
+    why = "ok" if all(stages.values()) else "false_report" if stages["sender_sees_it"] else "report_not_seen"
+    return ValidationResult(why == "ok", "REPORT", why, stages, str(dev["group"]))
+
+
 def unjudged_fan(sidecar: dict[str, Any], group: Any, conflict: Any = None) -> bool:
     """Mechanism II on a fan that blows sideways (levels 9 and 21): on or off, which one lets the sender pass? Such a fan is in
     the way while it blows, and in the reference run it is switched off, but the tile graph has no sideways fans, so nothing can say
@@ -265,6 +307,9 @@ def validate_message(
 
     end_step = min(len(steps), emit_step + max(1, horizon))
     s0 = steps[emit_step]
+
+    if mtype == "REPORT":
+        return judge_report(parsed, sender, s0, sidecar, conflict, group=(task_info or {}).get("group"))
 
     # Spatial request / hold messages: NEED / DO / HOLD
     if mtype in ("NEED", "DO", "HOLD"):

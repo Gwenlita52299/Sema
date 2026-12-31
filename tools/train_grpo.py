@@ -1441,7 +1441,7 @@ def _critic_data_of_eval(ep: dict, oc: rg.EpisodeOutcome, sidecar: dict, state_e
         t = int(x["t"])
         q.deliver(t)
         if t >= int(steps[start]["t"] if start < len(steps) else 0):
-            states.append(state_encoder.encode({**x, "mechanisms": mv.as_open(x.get("mechanisms") or x.get("mech") or {}, ep.get("conflict"))}, t=t, t_max=t_max, level=int(ep["level"]), recent_aim_msg=recent,
+            states.append(state_encoder.encode({**x, "mechanisms": mv.as_open(x.get("mechanisms") or x.get("mech") or {}, ep.get("conflict"))}, t=t, t_max=t_max, level=int(ep["level"]), recent_aim_msg={r: {**v, **ccg_critic.heard_of(q, r, t)} for r, v in recent.items()},
                                                task_queue=[q.open[n] for n in sorted(q.open)]))
             actions.append([ccg10.parse_ccg10_id((x.get(r) or {}).get("action") or "") or 0 for r in ("fb", "wg")])
         for r in ("fb", "wg"):

@@ -72,6 +72,7 @@ class MatrixCellSpec:
     seed: int
     level: int
     allow_holdout: bool = True
+    hiding: str = cs.HIDING_RULE                           # a holdout level refuses this one: `plain-fog` has to be asked for
 
     def to_conflict_config(self) -> cs.ConflictConfig:
         return cs.build_conflict_scenario(
@@ -79,6 +80,7 @@ class MatrixCellSpec:
             mechanism=self.mechanism,
             seed=self.seed * 1000 + self.level,
             allow_holdout=self.allow_holdout,
+            hiding=self.hiding,
         )
 
 
@@ -111,8 +113,12 @@ def build_oral_matrix_plan(
     seeds: Sequence[int] = DEFAULT_SEEDS,
     levels: Sequence[int] = HOLDOUT_LEVELS,
     allow_holdout: bool = True,
+    hiding: str = cs.HIDING_RULE,
 ) -> list[MatrixCellSpec]:
-    """The Stage 4 matrix: 7 baselines x 2 mechanisms x 3 seeds x 8 holdouts, or all 8 baselines on training levels."""
+    """The Stage 4 matrix: 7 baselines x 2 mechanisms x 3 seeds x 8 holdouts, or all 8 baselines on training levels.
+
+    How a holdout level is masked is not decided (docs/ARCHITECTURE_V3.md §4.1): its cells raise when they are played, unless `hiding` says
+    `plain-fog`, which the scenario of every episode then carries."""
     held = set(levels) & set(HOLDOUT_LEVELS)
     if held and set(levels) - held:
         raise ValueError("holdout and training levels are two matrices: they do not have the same baselines")
@@ -131,7 +137,8 @@ def build_oral_matrix_plan(
         for m in mechanisms:
             for s in seeds:
                 for lv in levels:
-                    plan.append(MatrixCellSpec(baseline=b, mechanism=m, seed=int(s), level=int(lv), allow_holdout=allow_holdout))
+                    plan.append(MatrixCellSpec(baseline=b, mechanism=m, seed=int(s), level=int(lv), allow_holdout=allow_holdout,
+                                               hiding=hiding))
     return plan
 
 

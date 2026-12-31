@@ -9,8 +9,8 @@ training and evaluation cannot drift apart:
                       - history=1 -> 4 images per context (408 visual tokens, 100% KV-cache uniform)
                       - Optional 704x320 side-by-side concat mode for Section 4.2 linear probe
   CoT anchor (v3.1) Single-line `role@c,r [haz:...] aim:<subgoal>@c,r` (zero airborne `go:?`, c in [0,9], r in [0,7])
-  protocol (v3.1)   6 comm primitives: NONE / NEED / HOLD / READY / RELEASE / ACK + task #n
-                    with L0-L3 length-tiered `<msg>` formatting & parsing (plus legacy DO/DONE/POS support)
+  protocol (v3.1)   7 comm primitives: NONE / NEED / HOLD / READY / RELEASE / ACK + task #n, and since strict-v3.3
+                    REPORT <color> <obj> @c,r open|closed, which has no task; with L0-L3 length-tiered `<msg>` formatting & parsing (plus legacy DO/DONE/POS support)
   TaskQueue         Numbered asynchronous queue, delivery delay 1 step, capacity 4, active_task_ids()
   mirror            Left-right augmentation: mirror_x, mirror_action, mirror_image, mirror_dual_frames
 """
@@ -55,8 +55,8 @@ DUAL_HISTORY_DEFAULT: int = 1               # history=1 -> 2 turns x 2 images = 
 DUAL_VISUAL_TOKENS_H1: int = DUAL_VISUAL_TOKENS_PER_TURN * (DUAL_HISTORY_DEFAULT + 1)  # 408
 VISION_MODES: tuple[str, ...] = ("legacy", "dual", "concat_704x320")
 
-# SEMA v3.1 6 communication primitives & L0-L3 length tiers
-COMM_PRIMITIVES: tuple[str, ...] = ("NONE", "NEED", "HOLD", "READY", "RELEASE", "ACK")
+# SEMA communication primitives & L0-L3 length tiers
+COMM_PRIMITIVES: tuple[str, ...] = sv.NAMES
 COMM_PRIMITIVE_ID: dict[str, int] = {p: i for i, p in enumerate(COMM_PRIMITIVES)}
 MSG_TIERS: tuple[str, ...] = ("L0", "L1", "L2", "L3")
 
@@ -177,7 +177,9 @@ V3_COMMUNICATION = (
     "Teammate messages arrive next turn; open tasks and new messages follow the views. "
     "Send at most one <msg>HEADER[: note]</msg> only when coordination is needed (stay silent when independent). "
     "Primitives (c in 0..9, r in 0..7, #n = open task id): "
-    "NEED <color> <obj> @c,r | HOLD <color> <obj> @c,r | READY #n | RELEASE #n | ACK #n. "
+    "NEED <color> <obj> @c,r | HOLD <color> <obj> @c,r | READY #n | RELEASE #n | ACK #n | REPORT <color> <obj> @c,r open|closed. "
+    "REPORT tells your teammate the state you see now of something a button or lever controls "
+    "(open = moved from its rest position, or blowing); it opens no task and needs no answer. "
     "RELEASE #n closes your own task, only after you have passed what you asked for. "
     "A task without RELEASE is dropped 120 turns after it opened, without a message."
 )
@@ -412,6 +414,7 @@ def concat_dual_frame(global_im, ego_im):
 HEADER_RE = re.compile(
     r"^(?:"
     r"(?P<nh_kind>NEED|HOLD)\s+(?P<nh_color>[a-z]+)\s+(?P<nh_obj>[a-z_]+)\s+@(?P<nh_c>\d+),(?P<nh_r>\d+)"
+    r"|REPORT\s+(?P<s_color>[a-z]+)\s+(?P<s_obj>[a-z_]+)\s+@(?P<s_c>\d+),(?P<s_r>\d+)\s+(?P<s_state>open|closed)"
     r"|DO\s+(?P<d_verb>press|pull|push)\s+(?P<d_color>[a-z]+)\s+(?P<d_dev>[a-z_]+)\s+@(?P<d_c>\d+),(?P<d_r>\d+)"
     r"|(?P<ref_kind>READY|RELEASE|DONE|ACK)\s+#(?P<ref>\d+)"
     r"|POS\s+(?P<p_c>\d+),(?P<p_r>\d+)"
@@ -432,7 +435,7 @@ def infer_msg_tier(note: str | None) -> str:
 
 
 def parse_header(text: str) -> dict[str, Any] | None:
-    """Parse a v3.1 (NEED/HOLD/READY/RELEASE/ACK) or legacy (DO/DONE/POS) message header."""
+    """Parse a v3 (NEED/HOLD/READY/RELEASE/ACK/REPORT) or legacy (DO/DONE/POS) message header."""
     m = HEADER_RE.match(text.strip())
     if not m:
         return None
@@ -448,6 +451,19 @@ def parse_header(text: str) -> dict[str, Any] | None:
             "cell": (c, r),
             "in_bounds": (0 <= c < GRID_COLS and 0 <= r < GRID_ROWS),
             "header": f"{g['nh_kind']} {g['nh_color']} {g['nh_obj']} @{c},{r}",
+            "note": note,
+            "tier": tier,
+        }
+    if g["s_state"]:
+        c, r = int(g["s_c"]), int(g["s_r"])
+        return {
+            "type": "REPORT",
+            "color": g["s_color"],
+            "obj": g["s_obj"],
+            "cell": (c, r),
+            "open": g["s_state"] == "open",
+            "in_bounds": (0 <= c < GRID_COLS and 0 <= r < GRID_ROWS),
+            "header": f"REPORT {g['s_color']} {g['s_obj']} @{c},{r} {g['s_state']}",
             "note": note,
             "tier": tier,
         }
@@ -506,7 +522,7 @@ def extract_cot(text: str) -> str | None:
     return MSG_RE.sub("", head[head.rfind("<think>") + len("<think>"):] if "<think>" in head else head).strip() or None
 
 
-# Tiered L1 / L2 / L3 notes for the 5 non-empty v3.1 communication primitives
+# Tiered L1 / L2 / L3 notes for the non-empty communication primitives. Those of REPORT leave the state to the header.
 NOTES_V3: dict[str, dict[str, list[str]]] = {
     "L1": {
         "NEED": ["blocked", "stuck here", "open it", "need help", "cant pass"],
@@ -514,6 +530,7 @@ NOTES_V3: dict[str, dict[str, list[str]]] = {
         "READY": ["open now", "holding", "go now", "all set", "in position"],
         "RELEASE": ["crossed", "all clear", "let go", "past door", "done"],
         "ACK": ["on it", "going", "copy", "coming", "got it"],
+        "REPORT": ["seen here", "right now", "just checked", "as it stands", "in my view"],
     },
     "L2": {
         "NEED": ["blocked on my side, please open it", "stuck here until this mechanism moves", "need you to trigger this path"],
@@ -521,6 +538,7 @@ NOTES_V3: dict[str, dict[str, list[str]]] = {
         "READY": ["holding the switch now, cross when ready", "platform is open, you can move through", "on the button now, go ahead"],
         "RELEASE": ["I made it across, you can release", "safely past the gate, stop holding now", "crossed the gap, free to leave switch"],
         "ACK": ["acknowledged, heading to the switch right now", "got it, moving over to help you", "on my way to trigger that device"],
+        "REPORT": ["that is what I see from here", "telling you how it stands now", "I am close enough to see it"],
     },
     "L3": {
         "NEED": ["my route is blocked by this mechanism and I cannot reach the trigger from my side, please activate it",
@@ -533,6 +551,8 @@ NOTES_V3: dict[str, dict[str, list[str]]] = {
                     "safely on the other side of the obstacle now; you are free to leave the switch and head for your exit"],
         "ACK": ["received your request and detouring from my path to operate the requested control as quickly as possible",
                 "task acknowledged; navigating around nearby hazards to reach the trigger on my side now"],
+        "REPORT": ["I am right next to it and can see its state, so take this into account before you use a control",
+                   "you may not be able to see this from where you are, so here is how it stands at the moment"],
     },
 }
 
@@ -562,6 +582,8 @@ NOTES = {
             "here, about to use it", "next to it", "I'm in place", "by the control", "reached it", "here now",
             "at my spot", "close to it", "ready here", "I'm at it", "on the button", "beside the lever",
             "in position", "right here"],
+    "REPORT": ["seen from here", "right now", "just checked", "as it stands", "I can see it", "that's how it is", "from where I am",
+               "looking at it", "at the moment", "for your plan"],
 }
 HELDOUT_NOTES = {
     "NEED": ["kindly unblock this", "I'm trapped behind it", "can't proceed past this"],
@@ -571,6 +593,7 @@ HELDOUT_NOTES = {
     "DO": ["would you operate it", "I'd need that switched", "can you trigger that one"],
     "DONE": ["passage should be free", "finished, it's clear", "task complete, proceed"],
     "ACK": ["acknowledged, en route", "I'll take care of it", "noted, moving"],
+    "REPORT": ["observed directly", "current status", "visible on my side"],
     "POS": ["I've arrived at the control", "positioned at the switch", "located by the mechanism"],
 }
 
@@ -582,12 +605,13 @@ def format_msg_v3(
     obj: str | None = None,
     cell_xy: tuple[int, int] | None = None,
     ref: int | None = None,
+    is_open: bool | None = None,
     tier: str = "L1",
     note: str | None = None,
     rng: random.Random | None = None,
     heldout: bool = False,
 ) -> str | None:
-    """Format a v3.1 length-tiered (L0-L3) message for one of the 6 comm primitives.
+    """Format a v3.1 length-tiered (L0-L3) message for one of the 7 comm primitives.
 
     Returns None when primitive == 'NONE'. Enforces generic grid bounds c in [0,9], r in [0,7].
     """
@@ -599,11 +623,15 @@ def format_msg_v3(
     if tier not in MSG_TIERS:
         raise ValueError(f"tier must be one of {MSG_TIERS}, got {tier!r}")
 
-    if prim in ("NEED", "HOLD"):
+    if prim in ("NEED", "HOLD", "REPORT"):
         if not color or not obj or cell_xy is None:
             raise ValueError(f"{prim} requires color, obj, and cell_xy=(c, r)")
         c, r = clamp_cell(cell_xy[0], cell_xy[1])
         header = f"{prim} {color.lower()} {obj.lower()} @{c},{r}"
+        if prim == "REPORT":
+            if is_open is None:
+                raise ValueError("REPORT requires is_open")
+            header += " open" if is_open else " closed"
     else:
         if ref is None or int(ref) < 1:
             raise ValueError(f"{prim} requires positive task id ref >= 1, got {ref!r}")
@@ -862,7 +890,8 @@ def is_idle_action(action: str) -> bool:
 
 # ------------------------------------------------------------------ task queue
 
-_COMM_ID = {"NEED": sv.NEED, "DO": sv.NEED, "HOLD": sv.HOLD, "READY": sv.READY, "RELEASE": sv.RELEASE, "ACK": sv.ACK}
+_COMM_ID = {"NEED": sv.NEED, "DO": sv.NEED, "HOLD": sv.HOLD, "READY": sv.READY, "RELEASE": sv.RELEASE, "ACK": sv.ACK,
+            "REPORT": sv.REPORT}
 
 
 @dataclass
@@ -876,7 +905,8 @@ class TaskQueue:
 
     With a `level` the queue also refuses a RELEASE by somebody who has not passed what it asked for, whoever writes it: teacher
     or student, in data and in evaluation. Then `send` needs to know where the sender stands (`at`). A queue without a level
-    only keeps the books. After the messages of a step, tasks older than `strict_v3.EXPIRY` leave `open` for `expired`; nobody is told.
+    only keeps the books. A REPORT opens no task; what each heard last stays in its text (`view`), as it stays in the teacher's
+    observation. Whether it was true is not for the queue to say but for `mech_validator`: like a NEED from afar it is delivered. After the messages of a step, tasks older than `strict_v3.EXPIRY` leave `open` for `expired`; nobody is told.
     """
     capacity: int = MAX_OPEN
     delay: int = DELAY
@@ -890,6 +920,8 @@ class TaskQueue:
     now: int = 0                                           # the last step of deliver()
     level: int | None = None
     protocol: str = sv.PROTOCOL
+    said: dict[str, dict[int, tuple[bool, int]]] = field(default_factory=lambda: {"fb": {}, "wg": {}})  # own last REPORT: group -> (open, step)
+    heard: dict[str, dict | None] = field(default_factory=lambda: {"fb": None, "wg": None})  # the last REPORT heard: {group, open, step, header}
     expired: list[dict] = field(default_factory=list)      # {t, n, from, kind, group}: tasks that ended without a RELEASE
 
     def active_task_ids(self) -> tuple[int, ...]:
@@ -914,6 +946,14 @@ class TaskQueue:
                 about = {"group": info["group"], **(about or {}), "sent_from": at, "zone": info["zone"]}
                 if info["group"] is not None or h.get("obj") == sv.PULLEY:
                     about.setdefault("key", f"{sender}:{sv.PULLEY if info['group'] is None else info['group']}")
+        elif h and h["type"] == "REPORT":
+            if not (about and about.get("group") is not None):
+                import mech_validator as mv
+                import sidecar_events as se
+
+                about = {**(about or {}), "group": mv.task_context(h["header"], se.load_sidecar(self.level), at)["group"]}
+            if about["group"] is not None:
+                self.said[sender] = {**self.said[sender], int(about["group"]): (h["open"], t)}
         if about and about.get("key"):
             self.sent[about["key"]] = t
         self.pending.append((t + self.delay, sender, msg, about))
@@ -959,6 +999,11 @@ class TaskQueue:
                        "not_passed": "You have not passed it yet, not released"}[verdict]
                 self.inbox.setdefault((sender, t), []).append(f"{why}: {h['header']}")
                 entry.update(event="rejected", why=verdict)
+                continue
+            if cid == sv.REPORT:
+                entry.update(event="report", open=h["open"])
+                self.heard[other] = {"group": (about or {}).get("group"), "open": h["open"], "step": t, "header": h["header"]}
+                self.inbox.setdefault((other, t), []).append(f"{NAME[sender]}: {msg}")
                 continue
             if cid in (sv.NEED, sv.HOLD):
                 ref = self.next_id
@@ -1014,6 +1059,11 @@ class TaskQueue:
                 lines.append(
                     f"#{n} {task['header']} (from {'you' if task['from'] == role else NAME[task['from']]}){st_suf}"
                 )
+        rep = self.heard.get(role)
+        if rep and rep["step"] < t:                        # in the step in which it arrives it is among the new messages
+            ago = t - rep["step"]
+            lines.append(f"Last report from {NAME['wg' if role == 'fb' else 'fb']}, "
+                         f"{'over 60' if ago > 60 else ago} turn{'s' * (ago > 1)} ago: {rep['header'].partition(' ')[2]}")
         new = self.inbox.get((role, t)) or []
         if new:
             lines.append("New messages:")
