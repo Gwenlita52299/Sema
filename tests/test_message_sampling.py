@@ -52,8 +52,8 @@ def test_the_probabilities_are_those_of_the_training_kernel():
     import train_teacher as tt
 
     torch.manual_seed(0)
-    for actor, mode in ((tt.OracleCommMLPActor(obs_dim=384), "oracle_comm"),):
-        policy, obs = tt.TeacherPolicy(actor.eval(), mode=mode), np.random.default_rng(0).normal(size=384).astype(np.float32)
+    for actor, mode in ((tt.OracleCommMLPActor(obs_dim=393), "oracle_comm"),):
+        policy, obs = tt.TeacherPolicy(actor.eval(), mode=mode), np.random.default_rng(0).normal(size=393).astype(np.float32)
         out = policy.act(obs, comm_mask=0b010011)
         for temp in (0.25, 0.5, 1.0):
             flat = s5.at_temperature(policy.actor, temp)
@@ -197,6 +197,11 @@ def test_old_and_new_pictures_do_not_mix(tmp_path):
     with pytest.raises(pc.PromptMismatch, match="cot"):
         ts.prompt_of_rows(ps.pack_trajectories(before), ts.DEFAULTS)
     assert cot_aim.VERSION.endswith(s5.MEMORY_RULE)
+    mute = [{k: v for k, v in r.items() if k != "message_version"} for r in rows]               # before there was a REPORT
+    with pytest.raises(pc.PromptMismatch, match="messages"):
+        ts.prompt_of_rows(ps.pack_trajectories(mute), ts.DEFAULTS)
+    with pytest.raises(ValueError, match="different versions"):
+        ps.pack_trajectories(rows[:2] + mute[2:])
     (tmp_path / pc.FILE).write_text(json.dumps({k: v for k, v in pc.V31.items() if k != "images"}))
     with pytest.raises(pc.PromptMismatch, match="images"):                        # a model trained before
         pc.check_checkpoint(tmp_path, pc.V31, unchecked=True)

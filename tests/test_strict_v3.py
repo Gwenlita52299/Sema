@@ -43,7 +43,7 @@ def rec(fb, wg):
 @game
 def test_every_message_of_the_kernel_is_the_same_in_the_text_queue():
     """24 levels, three scenarios, random messages: time, sender, kind, group, task and place, what each side may say at every
-    step, and all 384 numbers a teacher sees. `python tools/check_strict_v3.py --only text` does whole episodes."""
+    step, and all 393 numbers a teacher sees. `python tools/check_strict_v3.py --only text` does whole episodes."""
     assert len(dp.TRAIN_LEVELS) == 24
     rows = []
 
@@ -99,7 +99,7 @@ def test_the_python_observation_has_the_signs_and_places_of_the_kernel():
 
 @game
 def test_the_waypoint_is_the_same_in_python_and_in_the_kernel_on_every_training_level():
-    """Dimensions 374..382 at every step of the reference, as it is and under both masks. Python gets the places the kernel sees: the
+    """Dimensions 383..391 at every step of the reference, as it is and under both masks. Python gets the places the kernel sees: the
     recorder rounds to 0.1 px, which can decide whether a device at the edge of the view is seen."""
     def check(pool, page, level):
         nodes, seen = ck.br.serialize_dag_nodes(level), set()
@@ -117,8 +117,8 @@ def test_the_waypoint_is_the_same_in_python_and_in_the_kernel_on_every_training_
                     mech["chars"][role]["x"], mech["chars"][role]["y"] = env.bodies()["chars"][role]
                     js = np.array(env.teacher_obs(role, t, None, nodes, 300))
                     py = to.build_actor_obs(level, role, mech, step=t, max_steps=300, conflict_cfg=conf, group_memory=memory[role])
-                    np.testing.assert_allclose(py[374:383], js[374:383], atol=1e-4, err_msg=f"level {level}, {conf.mechanism}, step {t}, {role}")
-                    seen.add((role, *np.round(js[377:382], 3)))
+                    np.testing.assert_allclose(py[383:392], js[383:392], atol=1e-4, err_msg=f"level {level}, {conf.mechanism}, step {t}, {role}")
+                    seen.add((role, *np.round(js[386:391], 3)))
                 env.step(*a)
         return level, len(seen)
 
@@ -135,7 +135,7 @@ def test_release_passes_after_a_traversal_and_only_then():
     gates = passed = 0
     for level in dp.TRAIN_LEVELS:
         side, conf = se.load_sidecar(level), cs.build_conflict_scenario(level, "none", seed=0)
-        for group, (x, y) in sv.gates_at(sv.level_of(level)):
+        for group, (x, y), _open in sv.gates_at(sv.level_of(level)):
             for dx, dy in ((-100.0, 0.0), (100.0, 0.0)):
                 before = (x + dx, y + dy)
                 comm, q = gtd.TeacherComm(level, side, conf), sf.TaskQueue(level=level)
@@ -144,7 +144,7 @@ def test_release_passes_after_a_traversal_and_only_then():
                 ask, about = comm.header("fb", sv.NEED, rec(before, before), q)
                 if not ask:
                     continue
-                x1, y1 = min((xy for g, xy in sv.gates_at(sv.level_of(level)) if g == about["group"]),
+                x1, y1 = min((xy for g, xy, _open in sv.gates_at(sv.level_of(level)) if g == about["group"]),
                              key=lambda xy: np.hypot(xy[0] - before[0], xy[1] - before[1]))
                 far = 100 / np.hypot(before[0] - x1, before[1] - y1)
                 after = (x1 - far * (before[0] - x1), y1 - far * (before[1] - y1))       # 100 px beyond the gate asked for, the nearest
@@ -167,10 +167,10 @@ def test_release_passes_after_a_traversal_and_only_then():
 
 
 def test_an_illegal_message_is_never_chosen():
-    p = tt.TeacherPolicy(tt.OracleCommMLPActor(obs_dim=384).eval(), mode="oracle_comm")
-    obs, rng = np.zeros(384, np.float32), np.random.default_rng(0)
-    for mask in (0b000001, 0b001001, 0b010011, 0b111111):
-        legal = {c for c in range(6) if mask >> c & 1}
+    p = tt.TeacherPolicy(tt.OracleCommMLPActor(obs_dim=393).eval(), mode="oracle_comm")
+    obs, rng = np.zeros(393, np.float32), np.random.default_rng(0)
+    for mask in (0b0000001, 0b0001001, 0b1010011, 0b1111111):
+        legal = {c for c in range(7) if mask >> c & 1}
         chosen = {p.act(obs, greedy=False, temperature=5.0, comm_mask=mask, rng=rng).comm_id for _ in range(150)}
         assert chosen <= legal and (len(legal) == 1 or len(chosen) > 1)
         assert p.act(obs, comm_mask=mask).comm_id in legal

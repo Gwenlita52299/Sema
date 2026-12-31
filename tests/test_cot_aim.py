@@ -23,9 +23,9 @@ import teacher_obs as tobs  # noqa: E402
 
 def seen(at, goal):
     """An observation with a character and its goal."""
-    obs = np.zeros(384, np.float32)
+    obs = np.zeros(ca.to.OBS_DIM_V3, np.float32)
     obs[:2] = at[0] / ca.MAP_W, at[1] / ca.MAP_H
-    obs[374:376] = (goal[0] - at[0]) / ca.MAP_W, (goal[1] - at[1]) / ca.MAP_H
+    obs[383:385] = (goal[0] - at[0]) / ca.MAP_W, (goal[1] - at[1]) / ca.MAP_H
     return obs.tolist()
 
 
@@ -187,7 +187,7 @@ def test_the_way_over_a_link_depends_on_the_observation_alone():
     obs = seen(tuple(map(float, side["spawn"]["wg"])), tuple(map(float, side["exits"]["wg"])))
     place = ca.next_place(19, "wg", obs)
     assert place is not None
-    for i in set(range(384)) - {0, 1, 374, 375}:           # doors, requests, the partner: no other number changes it
+    for i in set(range(393)) - {0, 1, 383, 384}:           # doors, requests, the partner: no other number changes it
         other = list(obs)
         other[i] = 1.0
         assert ca.next_place(19, "wg", other) == place

@@ -654,7 +654,10 @@ def test_stage4_oral_matrix_plan_ccr_cross_seed_pareto_and_report(tmp_path):
     assert {s.seed for s in plan} == {0, 1, 2}
     assert {s.level for s in plan} == set(cs.HOLDOUT_LEVELS)
     # ConflictConfig integration works on holdouts when allow_holdout=True
-    ccfg = plan[0].to_conflict_config()
+    with pytest.raises(ValueError, match="holdout level without a measured list"):              # how they are masked is not decided
+        plan[0].to_conflict_config()
+    ccfg = em.build_oral_matrix_plan(hiding=cs.PLAIN_FOG)[0].to_conflict_config()
+    assert ccfg.to_dict()["hiding_rule"] == cs.PLAIN_FOG and not ccfg.hidden
     assert isinstance(ccfg, cs.ConflictConfig) and ccfg.level in cs.HOLDOUT_LEVELS
 
     # 2. Synthetic full Oral matrix run via run_matrix_eval

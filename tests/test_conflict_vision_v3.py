@@ -53,7 +53,11 @@ class TestConflictScenarios:
                 cs.build_conflict_scenario(lv, "mech1")
             # Explicitly opted in for Stage 4 final eval only
             cs.assert_not_holdout(lv, allow_holdout=True)
-            cfg = cs.build_conflict_scenario(lv, "mech1", tau_priv=25, allow_holdout=True)
+            for mech in ("mech1", "mech2"):                # no list of operators: never applied silently
+                with pytest.raises(ValueError, match="without a measured list of operators"):
+                    cs.build_conflict_scenario(lv, mech, allow_holdout=True)
+            cfg = cs.build_conflict_scenario(lv, "mech1", tau_priv=25, allow_holdout=True, hiding=cs.PLAIN_FOG)
+            assert cfg.to_js_config()["hiding_rule"] == "plain-fog" and cfg.to_js_config()["hidden"] is None
             assert cfg.level == lv and cfg.allow_holdout is True
 
         for lv in cs.TRAIN_LEVELS:
@@ -156,8 +160,11 @@ class TestConflictScenarios:
             assert cs.select_mech2_flip_group(ctrl) == ()
             assert cs.fog_separated_groups(ctrl) == []
         for lv, exp in expected_single.items():
-            got = cs.select_mech2_flip_group(lv)
+            got = cs.sidecar_flip_group(lv)
             assert got == exp, f"L{lv}: expected {exp}, got {got}"
+            # configs/mech2_groups.json, 2026-12-31: levels 17 and 27 use another fog-separated group; 15, 21 and 31 are written down as they are
+            got = cs.select_mech2_flip_group(lv)
+            assert got == {15: (2,), 17: (1,), 21: (3,), 27: (0,), 31: (3,)}.get(lv, exp)
             if got:
                 sc = cs._load_sidecar_optional(lv)
                 dist = cs.group_min_separation_px(sc, got[0])
@@ -369,8 +376,8 @@ class TestProtocolAndFairness:
                     assert 0 <= p["cell"][0] <= 9 and 0 <= p["cell"][1] <= 7
                     assert 0 <= p["aim_cell"][0] <= 9 and 0 <= p["aim_cell"][1] <= 7
 
-    def test_six_comm_primitives_tiers_and_task_queue(self):
-        assert sf.COMM_PRIMITIVES == ("NONE", "NEED", "HOLD", "READY", "RELEASE", "ACK")
+    def test_comm_primitives_tiers_and_task_queue(self):
+        assert sf.COMM_PRIMITIVES == ("NONE", "NEED", "HOLD", "READY", "RELEASE", "ACK", "REPORT")
         assert sf.format_msg_v3("NONE") is None
 
         rng = random.Random(42)
@@ -380,8 +387,10 @@ class TestProtocolAndFairness:
             m_ack = sf.format_msg_v3("ACK", ref=1, tier=tier, rng=rng)
             m_ready = sf.format_msg_v3("READY", ref=1, tier=tier, rng=rng)
             m_rel = sf.format_msg_v3("RELEASE", ref=1, tier=tier, rng=rng)
+            m_rep = sf.format_msg_v3("REPORT", color="blue", obj="platform", cell_xy=(4, 6), is_open=tier == "L0", tier=tier, rng=rng)
+            assert sf.parse_header(m_rep)["open"] is (tier == "L0")
             for msg, expect_type in (
-                (m_need, "NEED"), (m_hold, "HOLD"), (m_ack, "ACK"), (m_ready, "READY"), (m_rel, "RELEASE")
+                (m_need, "NEED"), (m_hold, "HOLD"), (m_ack, "ACK"), (m_ready, "READY"), (m_rel, "RELEASE"), (m_rep, "REPORT")
             ):
                 p = sf.parse_header(msg)
                 assert p is not None and p["type"] == expect_type

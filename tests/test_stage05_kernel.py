@@ -46,7 +46,7 @@ class Stage05Kernel(unittest.TestCase):
             eps = await env.play(L.actor.export_v8_weights(), [s5.scenario(5, m, 7)[0] for m in ("mech1", "mech2")], comm=False)
             for ep in eps:                                 # two episodes: the hidden state starts at zero in each
                 self.assertGreater(ep["steps"], 50)
-                self.assertFalse(ep["obs"][:, :, 358:374].any(), "message channel must be empty")
+                self.assertFalse(ep["obs"][:, :, 358:383].any(), "message channel must be empty")
                 with torch.no_grad():
                     logits = L.actor(torch.from_numpy(ep["obs"].copy()).transpose(0, 1))[0]
                 lp = torch.log_softmax(logits, -1).gather(-1, torch.from_numpy(ep["actions"].astype(np.int64)).T[..., None])[..., 0].T
@@ -65,18 +65,18 @@ class Stage05Kernel(unittest.TestCase):
         self.run_env(5, fn)
 
     def test_what_was_seen_before_the_fog_hid_it_is_remembered(self):
-        """Level 4: the lever is pulled around step 85 and then left behind. The stage fraction (dim 377) must not fall back to
+        """Level 4: the lever is pulled around step 85 and then left behind. The stage fraction (dim 386) must not fall back to
         "nothing done", and may not know more than the episode without fog."""
         async def fn(env):
             fog = s5.scenario(4, "fog", 0)[1].to_js_config()
             clear, foggy = await env.play(None, [{"seed": 0, "actions": env.ref["actions"]},
                                                  {"seed": 0, "actions": env.ref["actions"], "conflict": fog}], comm=False)
             self.assertTrue(np.array_equal(clear["states"], foggy["states"]))
-            self.assertGreater(clear["obs"][-1, 0, 377], 0)
+            self.assertGreater(clear["obs"][-1, 0, 386], 0)
             for role in (0, 1):
-                seen = foggy["obs"][:, role, 377]
+                seen = foggy["obs"][:, role, 386]
                 self.assertEqual(seen[0], 0)
-            fb = foggy["obs"][:, 0, 377]
+            fb = foggy["obs"][:, 0, 386]
             first = int(np.flatnonzero(fb > 0)[0])
             self.assertTrue((fb[first:] > 0).all())
         self.run_env(4, fn)
@@ -96,9 +96,9 @@ class Stage05Kernel(unittest.TestCase):
                 self.assertTrue(turns, "the reference run pulls the lever early")
                 t = turns[0] + 1
                 self.assertGreater(np.hypot(*(masked["states"][t, :2] - (624, 848))), 192)
-                own = lambda ep: ep["obs"][t:t + 4, 0, 374:377]  # noqa: E731
+                own = lambda ep: ep["obs"][t:t + 4, 0, 383:386]  # noqa: E731
                 np.testing.assert_allclose(own(masked), own(clear), atol=1e-6)
-                self.assertGreater(float(np.abs(clear["obs"][t, 0, 374] - clear["obs"][t - 2, 0, 374])), 0.1)
+                self.assertGreater(float(np.abs(clear["obs"][t, 0, 383] - clear["obs"][t - 2, 0, 383])), 0.1)
         self.run_env(15, fn)
 
     def test_memory_of_the_kernel_equals_the_python_one(self):
@@ -127,10 +127,10 @@ class Stage05Kernel(unittest.TestCase):
             cc = cs.build_conflict_scenario(4, "mech1", tau_priv=80, delayed_role="fb", seed=0)
             res = await env.pool.run_page(0, learner.weights(), {
                 "episodes": [{"seed": 0, "conflict": cc.to_js_config(), "maxLen": 90}],
-                "maxSteps": env.H, "obsVersion": 2, "obs": True, "comm": True,
+                "maxSteps": env.H, "obsVersion": 3, "obs": True, "comm": True,
                 **sv.kernel_config(4, sv.PROTOCOL), "dagNodes": br.serialize_dag_nodes(4),
             })
-            ep = br.decode(res["episodes"][0], obs_dim=br.OBS_DIM_V2)
+            ep = br.decode(res["episodes"][0], obs_dim=br.OBS_DIM_V3)
             self.assertTrue(((ep["commMask"][:80, 0] & (1 << 1)) == 0).all())   # NEED illegal while frozen
             self.assertTrue(bool(ep["commMask"][0, 0] & (1 << 2)))              # proactive HOLD legal in Mech I
             self.assertEqual(to.audit_messages_orphan_rate(ep["messages"])["orphan_rate"], 0.0)
@@ -141,10 +141,10 @@ class Stage05Kernel(unittest.TestCase):
             cc = cs.build_conflict_scenario(3, "mech1", tau_priv=80, delayed_role="fb", seed=0)
             res = await env.pool.run_page(0, learner.weights(), {
                 "episodes": [{"seed": 0, "conflict": cc.to_js_config(), "maxLen": 60}],
-                "maxSteps": env.H, "obsVersion": 2, "obs": True, "comm": True,
+                "maxSteps": env.H, "obsVersion": 3, "obs": True, "comm": True,
                 **sv.kernel_config(3, sv.PROTOCOL), "dagNodes": br.serialize_dag_nodes(3),
             })
-            ep = br.decode(res["episodes"][0], obs_dim=br.OBS_DIM_V2)
+            ep = br.decode(res["episodes"][0], obs_dim=br.OBS_DIM_V3)
             self.assertTrue((ep["commMask"] == 1).all())
             self.assertTrue((ep["commActions"] == 0).all())
             self.assertEqual(len(ep["messages"]), 0)
@@ -197,10 +197,10 @@ class Stage05Kernel(unittest.TestCase):
             cc = cs.build_conflict_scenario(1, "mech1", tau_priv=40, delayed_role="fb", seed=3)
             res = await env.pool.run_page(0, learner.weights(), {
                 "episodes": [{"seed": 3, "conflict": cc.to_js_config(), "maxLen": 60}],
-                "maxSteps": env.H, "obsVersion": 2, "obs": True, "comm": True,
+                "maxSteps": env.H, "obsVersion": 3, "obs": True, "comm": True,
                 **sv.kernel_config(1, sv.PROTOCOL), "dagNodes": br.serialize_dag_nodes(1),
             })
-            ep = br.decode(res["episodes"][0], obs_dim=br.OBS_DIM_V2)
+            ep = br.decode(res["episodes"][0], obs_dim=br.OBS_DIM_V3)
             actor = s5.merged(learner.actor, learner.k, learner.c)
             with torch.no_grad():
                 la, lc, _ = actor(torch.from_numpy(ep["obs"].copy()).transpose(0, 1))
@@ -266,7 +266,7 @@ class Stage05Kernel(unittest.TestCase):
         self.run_env(5, fn)
 
     def test_scaled_training_input_is_folded_into_the_exported_network(self):
-        x = torch.rand(5, 384)
+        x = torch.rand(5, 393)
         for fam in s5.FAMILIES:
             L = s5.Learner(fam, seed=1)
             pol = L.policy()
@@ -351,8 +351,10 @@ class TestOldWaypointWeights(unittest.TestCase):
         for fam in s5.FAMILIES:
             for meta in ({}, {"memory_rule": None}, {"memory_rule": "own-sight-v1"}, {"memory_rule": "own-sight-v2"}, {"memory_rule": "own-sight-v3"}):
                 with self.assertRaises(ValueError):
-                    s5.require_current(meta, fam, 15)
-            s5.require_current({"memory_rule": s5.MEMORY_RULE}, fam, 15)
+                    s5.require_current({"scenario_rule": s5.SCENARIO_RULE, **meta}, fam, 15)
+            with self.assertRaises(ValueError):             # the masks of before the operator was kept blind
+                s5.require_current({"memory_rule": s5.MEMORY_RULE}, fam, 15)
+            s5.require_current({"memory_rule": s5.MEMORY_RULE, "scenario_rule": s5.SCENARIO_RULE}, fam, 15)
         for fam in ("skill", s5.VIEW):                      # they saw no mask
             s5.require_current({}, fam, 15)
 

@@ -294,7 +294,7 @@ class SameAsTraining(unittest.TestCase):
                 env = POOL.open(0, lv, 1000 + lv)
                 ep = env._call("c => window.__semaBatchRollout(null, c)", {
                     "episodes": [{"seed": 0, "actions": acts, "commActions": sent, "jitter": jitter, "conflict": conflict.to_js_config()}],
-                    "maxSteps": 300, "obsVersion": 2, "comm": True, "obs": True, "dagNodes": dag, **sv.kernel_config(lv, sv.PROTOCOL)})["episodes"][0]
+                    "maxSteps": 300, "obsVersion": 3, "comm": True, "obs": True, "dagNodes": dag, **sv.kernel_config(lv, sv.PROTOCOL)})["episodes"][0]
                 f32 = lambda b: np.frombuffer(base64.b64decode(b), "<f4").reshape(n, -1)  # noqa: E731
                 np.testing.assert_array_equal(np.float32(bodies), f32(ep["states"])[:, :8])
                 mine, theirs = np.float32(seen).reshape(2 * n, -1), f32(ep["obs"]).reshape(2 * n, -1)
@@ -328,8 +328,8 @@ class SameAsTraining(unittest.TestCase):
             ep = br.decode(env._call("c => window.__semaBatchRollout(null, c)", {
                 "episodes": [{"seed": 0, "actions": acts, "conflict": conflict.to_js_config(),
                               "commActions": [[int((k, i) == (t, who)) for i in range(2)] for k in range(len(acts))]}],
-                "maxSteps": 300, "obsVersion": 2, "comm": True, "obs": True, **sv.kernel_config(lv, sv.PROTOCOL),
-                "dagNodes": br.serialize_dag_nodes(lv)})["episodes"][0], obs_dim=br.OBS_DIM_V2)
+                "maxSteps": 300, "obsVersion": 3, "comm": True, "obs": True, **sv.kernel_config(lv, sv.PROTOCOL),
+                "dagNodes": br.serialize_dag_nodes(lv)})["episodes"][0], obs_dim=br.OBS_DIM_V3)
             self.assertEqual(ep["messages"][0][:4], [t + 1, who, 1, need.group])
             x, y = np.asarray(ep["states"])[t, [4, 5] if who == 0 else [0, 1]]                   # the partner, when it hears it
             theirs = ep["obs"][t + 1][1 - who][368] * 1248 + x, ep["obs"][t + 1][1 - who][369] * 928 + y
@@ -372,7 +372,7 @@ class SameAsTraining(unittest.TestCase):
         lv = 5
         torch.manual_seed(0)
         policy = tt.TeacherPolicy(tt.OracleCommGRUActor(), mode="oracle_comm_gru",
-                                  metadata={"horizon": 450, "protocol": sv.PROTOCOL, "memory_rule": s5.MEMORY_RULE})
+                                  metadata={"horizon": 450, "protocol": sv.PROTOCOL, "memory_rule": s5.MEMORY_RULE, "scenario_rule": s5.SCENARIO_RULE})
         with tempfile.TemporaryDirectory() as tmp:         # through the loader that DAgger, data generation and VoI use
             make = gtd.load_teacher(policy.save_checkpoint(Path(tmp) / "level_05.pt"), levels=(5,))
             policy.metadata["level"] = 5
@@ -495,8 +495,8 @@ class EntryPoints(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 ckpt = Path(tmp) / "teacher.pt"
-                policy = tt.TeacherPolicy.from_v8_blob(br.random_weights_v2(0))
-                policy.metadata.update(protocol=sv.PROTOCOL, memory_rule=s5.MEMORY_RULE)
+                policy = tt.TeacherPolicy.from_v8_blob(br.random_weights_v3(0))
+                policy.metadata.update(protocol=sv.PROTOCOL, memory_rule=s5.MEMORY_RULE, scenario_rule=s5.SCENARIO_RULE)
                 policy.save_checkpoint(ckpt, export_blob=False)
                 out = Path(tmp) / "out"
                 args = ["--teacher-ckpt", str(ckpt), "--base-url", f"http://127.0.0.1:{srv.server_port}/v1", "--levels", "6",

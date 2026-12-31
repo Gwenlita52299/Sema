@@ -217,7 +217,7 @@ class TestTeacherObs(unittest.TestCase):
                 seed=2,
             )
             obs_fb_base = to.build_actor_obs(1, "fb", base_mech, step=5, task_queue=tq, conflict_cfg=cc_a)
-            self.assertEqual(obs_fb_base.shape, (to.OBS_DIM_V2,))
+            self.assertEqual(obs_fb_base.shape, (to.OBS_DIM_V3,))
             self.assertEqual(obs_fb_base.dtype, np.float32)
 
             for px, py, vx, vy, pj in (
@@ -270,7 +270,7 @@ class TestTeacherObs(unittest.TestCase):
         # Remote other door also masked in fog
         self.assertGreater(obs_clear[19], 0.0)
         self.assertEqual(obs_fog[19], 0.0)
-        self.assertEqual(obs_fog[382], 1.0)
+        self.assertEqual(obs_fog[391], 1.0)
 
     def _seer(self):
         """One lever (group 4) far from its door. Returns see(xy, lever, door) -> is the group on, for one character."""
@@ -376,10 +376,10 @@ class TestTeacherObs(unittest.TestCase):
         self.assertEqual(obs_a[19], 0.0)
         self.assertGreater(float(np.abs(obs_a[218:225]).sum()), 0.0)  # near device visible
         self.assertEqual(float(np.abs(obs_a[225:232]).sum()), 0.0)    # far device masked
-        self.assertEqual(obs_a[382], 0.0)                             # fog_enabled is False
+        self.assertEqual(obs_a[391], 0.0)                             # fog_enabled is False
 
     def test_incoming_task_never_hijacks_waypoint_and_resolves_trigger_coords(self):
-        """Receiving NEED/HOLD must NOT overwrite obs[374..381] and obs[368..369] must point to group's static TRIGGER."""
+        """Receiving NEED/HOLD must NOT overwrite obs[383..390] and obs[368..369] must point to group's static TRIGGER."""
         mech = _make_sample_mech(fb_xy=(160.0, 860.0), wg_xy=(120.0, 730.0))
         obs_no_msg = to.build_actor_obs(1, "fb", mech, step=5, task_queue=to.TeacherTaskQueue())
 
@@ -390,7 +390,7 @@ class TestTeacherObs(unittest.TestCase):
         obs_with_msg = to.build_actor_obs(1, "fb", mech, step=5, task_queue=tq)
 
         # DAG waypoint dims 374..381 MUST remain bit-identical (zero waypoint hijacking!)
-        self.assertTrue(np.array_equal(obs_no_msg[374:382], obs_with_msg[374:382]))
+        self.assertTrue(np.array_equal(obs_no_msg[383:391], obs_with_msg[383:391]))
         # TaskQueue dims 365..369 encode incoming task targeting static lever (304.0, 640.0) of L1 group 4
         self.assertEqual(obs_with_msg[365], 1.0)
         self.assertAlmostEqual(float(obs_with_msg[368]), (304.0 - 160.0) / to.MAP_PX_W, places=5)
@@ -591,7 +591,7 @@ class TestTrainTeacher(unittest.TestCase):
                 if mode == "oracle_comm":
                     self.assertTrue(ckpt.with_suffix(".v8.bin").exists())
                 loaded = tt.TeacherPolicy.from_checkpoint(ckpt, device="cpu")
-                obs = np.random.default_rng(0).normal(size=to.OBS_DIM_V2).astype(np.float32)
+                obs = np.random.default_rng(0).normal(size=to.OBS_DIM_V3).astype(np.float32)
                 d1 = pol.act(obs, greedy=True)
                 d2 = loaded.act(obs, greedy=True)
                 self.assertEqual(d1.action_id, d2.action_id)
@@ -682,7 +682,7 @@ class TestV8TeacherIntegration(unittest.TestCase):
         """PyTorch OracleCommMLPActor forward pass matches V8 WASM __semaBatchRollout.forward() numerically."""
         page = self.pool.pages[0]
         rng = np.random.default_rng(42)
-        for obs_dim in (br.OBS_DIM, br.OBS_DIM_V2):
+        for obs_dim in (br.OBS_DIM, br.OBS_DIM_V2, br.OBS_DIM_V3):
             with self.subTest(obs_dim=obs_dim):
                 torch.manual_seed(obs_dim)
                 actor = tt.OracleCommMLPActor(obs_dim=obs_dim, hidden_dim=br.HIDDEN)
@@ -702,7 +702,7 @@ class TestV8TeacherIntegration(unittest.TestCase):
         """WASM batch=2 `forward2(w, x0, x1)` MUST be bit-for-bit identical to two batch=1 calls (and match PyTorch)."""
         page = self.pool.pages[0]
         rng = np.random.default_rng(123)
-        for obs_dim in (br.OBS_DIM, br.OBS_DIM_V2):
+        for obs_dim in (br.OBS_DIM, br.OBS_DIM_V2, br.OBS_DIM_V3):
             with self.subTest(obs_dim=obs_dim):
                 torch.manual_seed(obs_dim + 7)
                 actor = tt.OracleCommMLPActor(obs_dim=obs_dim, hidden_dim=br.HIDDEN)
@@ -864,7 +864,7 @@ class TestV8TeacherIntegration(unittest.TestCase):
         # Bit-exact parity on physics + doors + terrain + masked remote devices (0..357), TaskQueue (358..373), flags (382..383)
         np.testing.assert_allclose(js_inc[:358], py_inc[:358], atol=1e-6)
         np.testing.assert_allclose(js_inc[358:374], py_inc[358:374], atol=1e-6)
-        np.testing.assert_allclose(js_inc[382:384], py_inc[382:384], atol=1e-6)
+        np.testing.assert_allclose(js_inc[382:384], py_inc[391:393], atol=1e-6)
         # Waypoint dims 374..381 MUST NOT be hijacked by incoming task!
         self.assertTrue(np.array_equal(js_plain[374:382], js_inc[374:382]))
         # Incoming target coords in obs[368..369] resolved to L1 g=4 static lever (304, 640), NOT (1100, 100)

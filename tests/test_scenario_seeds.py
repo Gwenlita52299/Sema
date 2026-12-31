@@ -23,7 +23,7 @@ class Top(random.Random):
 
 
 def test_seeds_stay_below_the_selection_and_the_test():
-    first = min(chosen.SET_SEED0, bench.TEST_SEED0)
+    first = min(chosen.OLD_SET_SEED0, chosen.SET_SEED0, bench.TEST_SEED0)      # the seeds of the first choice are spent, and stay out of the data
     assert first == 1_300_000_000
     top = gtd.draw_scenario_seed(Top())
     assert top == gtd.SCENARIO_SEEDS - 1 and top + 1009 * 900 < first      # also those made from it: t * 31, 1009 per segment

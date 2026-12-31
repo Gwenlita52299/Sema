@@ -364,7 +364,7 @@ def teacher(mode, seed=0, **meta):
 
 def save(root, fam, level, best, *, seed=0, done=True, mode=None, **meta):
     p = root / fam / f"level_{level:02d}.pt"
-    teacher(mode or fam, seed, level=level, family=fam, horizon=300 + level, temperature=0.5, **{"comm": True, "protocol": sv.PROTOCOL, "memory_rule": s5.MEMORY_RULE, **meta}).save_checkpoint(p, export_blob=False)
+    teacher(mode or fam, seed, level=level, family=fam, horizon=300 + level, temperature=0.5, **{"comm": True, "protocol": sv.PROTOCOL, "memory_rule": s5.MEMORY_RULE, "scenario_rule": s5.SCENARIO_RULE, **meta}).save_checkpoint(p, export_blob=False)
     p.with_suffix(".json").write_text(json.dumps({"best": best}))
     if done:
         p.with_suffix(".done").write_text("{}")
@@ -428,10 +428,10 @@ class ObsEnv:
     def bodies(self):
         level = sv.level_of(self.level)
         gate = sv.gates_at(level)[0][1]
-        return {"chars": {"fb": gate, "wg": gate}, "devices": [xy for *_, xy in level.devices]}
+        return {"chars": {"fb": gate, "wg": gate}, "devices": [xy for *_, xy in level.devices], "states": [0] * len(level.devices)}
 
     def obs(self, role, path):
-        return np.random.default_rng([le.ROLES.index(role), *path, 77]).normal(size=br.OBS_DIM_V2).astype(np.float32)
+        return np.random.default_rng([le.ROLES.index(role), *path, 77]).normal(size=br.OBS_DIM_V3).astype(np.float32)
 
     def teacher_obs(self, role, t, _queue, _nodes, _max=300):
         assert t == len(self.path)

@@ -20,6 +20,7 @@ import live_env as le  # noqa: E402
 import mech_validator as mv  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
+import stage05_train as s5  # noqa: E402
 import strict_v3 as sv  # noqa: E402
 import teacher_obs as to  # noqa: E402
 import train_teacher as tt  # noqa: E402
@@ -163,7 +164,8 @@ def test_teachers_of_the_old_rules_make_no_data(tmp_path):
             gtd.load_teacher(p.save_checkpoint(tmp_path / "a.pt", export_blob=False), levels=[5])
     for rule in (None, "own-sight-v3"):                    # the messages of today, but waypoints from before the memory rule
         p = tt.TeacherPolicy(tt.OracleCommMLPActor(), None, mode="oracle_comm", device="cpu",
-                             metadata={"level": 5, "family": "oracle_comm", "protocol": sv.PROTOCOL, "memory_rule": rule})
+                             metadata={"level": 5, "family": "oracle_comm", "protocol": sv.PROTOCOL, "memory_rule": rule,
+                                       "scenario_rule": s5.SCENARIO_RULE})
         with pytest.raises(SystemExit, match="memory rule"):
             gtd.load_teacher(p.save_checkpoint(tmp_path / "a.pt", export_blob=False), levels=[5])
     with pytest.raises(ValueError, match="unknown message protocol"):
@@ -175,7 +177,7 @@ def test_teachers_of_the_old_rules_make_no_data(tmp_path):
 def test_the_kernel_refuses_a_version_without_its_rules():
     with le.LivePool(1) as pool:
         env = pool.open(0, 5, ck.br.level_seed(5))
-        run = lambda **k: env._call("c => window.__semaBatchRollout(null, c)", {"episodes": [{"seed": 0}], "maxSteps": 3, "obsVersion": 2,  # noqa: E731
+        run = lambda **k: env._call("c => window.__semaBatchRollout(null, c)", {"episodes": [{"seed": 0}], "maxSteps": 3, "obsVersion": 3,  # noqa: E731
                                                                                "comm": True, **k})
         for bad in ({"protocol": sv.PROTOCOL}, {"protocol": "strict-v9"}, {"protocol": sv.OLD_PROTOCOL, "rules": sv.kernel_rules(5)}):
             with pytest.raises(Exception, match="SemaRollout"):
@@ -266,23 +268,26 @@ def test_no_text_says_that_it_saw_what_is_far_away():
 def test_players_without_messages_and_old_weights_play_as_before():
     """Against digests made with the kernel of the commit before (check_strict_v3.py --only unchanged)."""
     saved = json.loads((ROOT / "experiments" / "train_prep" / "strict_v3" / "release_unchanged.json").read_text())["unchanged"]
+    # strict-v3.2 against the last kernel before there was a REPORT or a hidden group
+    later = json.loads((ROOT / "experiments" / "train_prep" / "strict_v33" / "unchanged.json").read_text())["unchanged"]
     with le.LivePool(2) as pool:
         got: dict = {}
         failed = pool.run([1, 4], lambda i, lv: ck.silent_and_old(pool.open(i, lv, ck.br.level_seed(lv))), lambda lv, r: got.update({lv: r}) and False)
     assert not failed
     for lv, r in got.items():
-        assert {k: v["digests"] for k, v in saved[str(lv)].items()} == r
+        assert {k: v["digests"] for k, v in {**saved[str(lv)], **later[str(lv)]}.items()} == r
 
 
 @game
 def test_orphans_and_the_cut_channel():
     with le.LivePool(1) as pool:
         env = pool.open(0, 20, ck.br.level_seed(20))
-        got = ck.check_orphans(env, ROOT / "experiments" / "stage05" / "teachers_loose")
+        got = ck.check_orphans(env, ROOT / "none")         # untrained weights: those of teachers_loose read another observation
         r = {k: sum(x.get(k, 0) for by in got.values() for x in by.values())
-             for k in ("log_differs", "expired_differs", "release_mask_differs", "bench_orphans", "orphan_when_sent", "release_without_passage", "RELEASE", "expired")}
-        assert r.pop("RELEASE") > 5 and r.pop("expired") > 5 and not any(r.values()), r
+             for k in ("log_differs", "report_log_differs", "expired_differs", "release_mask_differs", "bench_orphans", "orphan_when_sent",
+                       "release_without_passage", "about_a_hidden_group", "report_not_in_observation", "RELEASE", "REPORT", "expired")}
+        assert r.pop("RELEASE") > 5 and r.pop("REPORT") > 5 and r.pop("expired") > 5 and not any(r.values()), r
         conf, H = cs.build_conflict_scenario(20, "mech1", tau_priv=80, seed=1), 200
-        say = np.random.default_rng(1).integers(0, 6, (H, 2)).tolist()
+        say = np.random.default_rng(1).integers(0, 7, (H, 2)).tolist()
         d = ck.kernel(env, None, [{"seed": 1, "conflict": conf.to_js_config(), "jitter": [0, 0], "commActions": say}], cut=True, horizon=H)[0]
-        assert not d["messages"] and not d["expired"] and (d["commActions"] > 0).any() and not np.abs(d["obs"][:, :, 358:374]).any()
+        assert not d["messages"] and not d["expired"] and (d["commActions"] > 0).any() and not np.abs(d["obs"][:, :, 358:383]).any()

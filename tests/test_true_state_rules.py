@@ -111,8 +111,8 @@ def test_a_device_out_of_sight_does_not_move_the_aim():
 def test_the_goal_is_a_place_on_the_map_wherever_one_stands():
     target = np.array([640.0, 512.0])                      # on the border of two cells: must not flicker with the rounding
     for x, y in np.random.default_rng(0).uniform((40, 40), (1200, 880), (200, 2)):
-        obs = np.zeros(384, np.float32)
-        obs[:2], obs[374:376] = (x / 1248, y / 928), ((target[0] - x) / 1248, (target[1] - y) / 928)
+        obs = np.zeros(393, np.float32)
+        obs[:2], obs[383:385] = (x / 1248, y / 928), ((target[0] - x) / 1248, (target[1] - y) / 928)
         assert cot_aim.goal_seen(obs.tolist()) == (640.0, 512.0)
 
 

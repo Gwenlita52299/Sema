@@ -106,10 +106,12 @@ def test_resume_checks_what_the_checkpoint_was_trained_with(tmp_path):
 
 
 def test_sft_data_says_its_prompt():
-    row = {"schema_version": "v3.1", "image_version": pc.IMAGES, "cot_version": pc.COT, "history": [], "prompt_style": "full", "current": {"global_image": "g", "ego_image": "e"}}
+    row = {"schema_version": "v3.1", "image_version": pc.IMAGES, "cot_version": pc.COT, "message_version": pc.MESSAGES, "history": [], "prompt_style": "full", "current": {"global_image": "g", "ego_image": "e"}}
     assert ts.prompt_of_rows([row], ts.DEFAULTS) == pc.V31               # the config's style is what is rendered
     with pytest.raises(pc.PromptMismatch, match="prompt_style"):
         ts.prompt_of_rows([row], {**ts.DEFAULTS, "prompt_style": None})
+    with pytest.raises(pc.PromptMismatch, match="messages"):             # written before there was a REPORT
+        ts.prompt_of_rows([{k: v for k, v in row.items() if k != "message_version"}], ts.DEFAULTS)
     with pytest.raises(pc.PromptMismatch, match="history"):
         ts.prompt_of_rows([row], {**ts.DEFAULTS, "history_window": 2})
     with pytest.raises(pc.PromptMismatch, match="hist_actions"):
