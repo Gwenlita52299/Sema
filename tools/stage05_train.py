@@ -5,25 +5,30 @@
   .venv/bin/python tools/stage05_train.py --level 9 --family oracle_comm --out checkpoints/stage05_v3 --init checkpoints/stage05_v3/view/level_09.raw.pt
 
 Architecture & fairness (strict parity across all four families):
-  - `oracle_comm`      3-layer MLP (384 -> 240 -> 240 -> 16), `strict-v3.2` grounded `#n` protocol
+  - `oracle_comm`      3-layer MLP (393 -> 240 -> 240 -> 17), `strict-v3.3` grounded `#n` protocol
   - `no_comm_mlp`      identical 3-layer MLP with channel disabled (separates channel from capacity)
-  - `oracle_comm_gru`  GRU actor (385 -> 240 -> 128 -> GRU(128) -> 16), `strict-v3.2` grounded `#n` protocol
-  - `no_comm_gru`      identical GRU actor with TaskQueue zeroed and comm disabled ("strong no-comm")
+  - `oracle_comm_gru`  GRU actor (394 -> 240 -> 128 -> GRU(128) -> 17), `strict-v3.3` grounded `#n` protocol
+  - `no_comm_gru`      identical GRU actor with everything heard zeroed and comm disabled ("strong no-comm")
 
 Key v3.1 redesign components:
   1. `Shaping.trace()` on `theta = B`: no `theta = A` `todo` freeze and no `stray` penalty from `theta = A`'s route;
      uses true tile-graph `to_door(role, x, y, on)` + DAG-PBRS milestone/door progress + win/death/step reward.
   2. Self-generated `theta = B` backplay pool (never applies `theta = B` gate inversion onto `theta = A` ref snapshots).
-  3. End-to-end RL communication under `protocol="strict-v3.2"` (zero rule-supervised comm clamping):
-     - Masked categorical distribution over the 6 primitives using `commMask` (`-1e9` on illegal primitives).
+  3. End-to-end RL communication under `protocol="strict-v3.3"` (zero rule-supervised comm clamping):
+     - Masked categorical distribution over the 7 primitives using `commMask` (`-1e9` on illegal primitives).
      - Vectorized COMA counterfactual critic credit assignment `Delta V_comm = V_team(s_{t+1}) - V_team(s_{t+1}^{drop})`
-       reverting TaskQueue critic dims `54:61` to `s_t[54:61]` in one batched critic pass.
+       reverting what was heard (critic dims `54:80`) to `s_t[54:80]` in one batched critic pass.
      - Sparse message cost `c_msg` (default `0.015`) so silent controls converge to `0.0 msgs/ep` and chatter vanishes.
      - Annealed listener-sensitivity auxiliary loss (linearly annealed to 0 over the first 25% of training, KL-capped).
   4. Matched paired rollouts `(theta_A, theta_B)` and `(tau=0, tau=80)` + causal distillation weighting (masks
      pre-observation omniscient divergence steps so MLP and GRU inherit locomotion without mode-averaging collapse).
   5. Mech I active-time budget shaping: per-level frozen `B_L = ceil(T_nom(L) + 25)` with fixed `maxSteps = H_L`
      (`obs[11]` never leaks `tau`).
+
+Since 2026-12-31 the masked games follow `conflict_scenarios.hidden_by_rule` and the families with a channel have REPORT (strict_v3.py).
+Weights with the observation of before (384 numbers) are carried over by tools/pad_checkpoint.py; `view` and `skill` play the same games then.
+Mix of the scenarios, length of the distillation and practice from the middle of games with theta = B are options; what they are in the
+formal training is not decided, the defaults are those of the pilot.
 
 Holdout levels `{10, 13, 14, 18, 22, 25, 29, 32}` are strictly refused.
 """
@@ -69,10 +74,15 @@ PROTOCOL_STRICT = sv.PROTOCOL                              # sv.OLD_PROTOCOL onl
 # How a character remembers doors out of its sight (`sawTriggers` in batch_rollout.js). Families trained before 2026-12-28 had waypoints that
 # pointed back to a lever just pulled and carry no such mark; they rely on them, so they are neither compared nor mixed with new ones.
 MEMORY_RULE = "own-sight-v3.1"
+# What the masks hide and which group is turned round. Families trained under other rules are neither compared nor mixed with new ones.
+SCENARIO_RULE = f"{cs.HIDING_RULE}/{cs.mech2_groups()['version']}"
 
 # Balanced scenario mixes:
 # - Families train on matched pairs of Mech I (tau=0, tau=80), matched pairs of Mech II (theta=A, theta=B), and nominal.
+#   Default of the pilot, `--mix`. Mechanism I is no longer judged (docs/ARCHITECTURE_V3.md §4.1); its share is the user's decision.
 MIX = (("none", 0.2), ("mech1", 0.4), ("mech2", 0.4))
+DISTILL_ROUNDS, DISTILL_BATCH = 18, 10_000
+B_PRACTICE = 0.0                                          # `--b-practice`: of the starts on the way, how many in a game with theta = B
 # - View: 50% theta=A (15% none, 30% mech1, 5% open_A; without masks open_A is the very same game as none) / 50% open_B.
 VIEW_MIX = (("none", 0.15), ("mech1", 0.30), ("open_A", 0.05), ("open_B", 0.50))
 VIEW_PAUSE, VIEW_PAUSE_AT_START = 0.70, 0.50              # share of its delayed games with a practice pause; of these, from step 0
@@ -105,7 +115,7 @@ DEFAULT_ALPHA_SIG = 0.15
 SIG_ANNEAL_FRAC = 0.45
 CALIBRATION_N = 64                     # design-seed games behind the P90 of the nominal win time
 SIG_WINDOW = 24                        # steps after the sender first sees a difference in which L_sig acts (> 2 comm cooldowns)
-CRITIC_TQ_SLICE = slice(54, 61)                            # 7 TaskQueue dims (54..60 inclusive) in 64-dim critic state
+CRITIC_TQ_SLICE = slice(54, to.CRITIC_STATE_DIM)           # TaskQueue (54..60) and reports heard (64..79); 61..63 are constant in a game
 
 
 # ------------------------------------------------------------------ Sidecar structural helpers (kernel-aligned)
@@ -114,6 +124,8 @@ def require_current(meta: dict[str, Any], family: str, level: int) -> None:
     """Refuse a family that was trained in a kernel with the old waypoints. `view` and the skills saw no mask and are not concerned."""
     if family in FAMILIES and meta.get("memory_rule") != MEMORY_RULE:
         raise ValueError(f"{family} of level {level} was trained with the memory rule {meta.get('memory_rule')!r}, not {MEMORY_RULE!r}")
+    if family in FAMILIES and meta.get("scenario_rule") != SCENARIO_RULE:
+        raise ValueError(f"{family} of level {level} was trained with the scenarios of {meta.get('scenario_rule')!r}, not of {SCENARIO_RULE!r}")
 
 
 def is_mech1_temporal_conflict(level: int, *, allow_holdout: bool = False) -> bool:
@@ -223,7 +235,7 @@ def masked_comm_distribution(
     comm_logits: torch.Tensor,
     comm_mask_bits: torch.Tensor,
 ) -> tuple[torch.distributions.Categorical, torch.Tensor]:
-    """Construct masked categorical distribution over the 6 `strict-v3` primitives.
+    """Construct masked categorical distribution over the 7 `strict-v3` primitives.
 
     Illegal primitives (bit `c == 0`) have logits set to `-1e9` so their probability is exactly 0.
     Bit 0 (`NONE`) is always forced legal as a safety invariant.
@@ -247,8 +259,8 @@ def compute_coma_comm_advantage(
     """Vectorized COMA counterfactual critic credit assignment `Delta V_comm` in ONE batched critic forward pass.
 
     For every episode step `t < T - 1` where agent `c` emitted a non-NONE message (`com[t, c] > 0`),
-    constructs counterfactual state `s_drop` at `t + 1` where the TaskQueue block `s[t+1, 54:61]`
-    is reverted to the pre-message state `s[t, 54:61]`, and computes:
+    constructs counterfactual state `s_drop` at `t + 1` where what was heard, `s[t+1, 54:80]`,
+    is reverted to the pre-message state `s[t, 54:80]`, and computes:
         Delta V_comm(t, c) = [V_team(s_{t+1}) - V_team(s_{t+1}^{drop})] - msg_cost
     Steps where `com[t, c] == 0` or `t == T - 1` receive `0.0`.
     """
@@ -328,10 +340,10 @@ def annealed_sig_alpha(frac: float, alpha0: float = DEFAULT_ALPHA_SIG, cutoff: f
 
 
 def sender_obs_differs(obs_a: torch.Tensor, obs_b: torch.Tensor, tol: float = 1e-3) -> torch.Tensor:
-    """Where a sender's own local observation (without the incoming TaskQueue slice `358:374`) differs across a pair."""
+    """Where a sender's own local observation (without what it heard, `teacher_obs.heard_slice`) differs across a pair."""
     diff = (torch.as_tensor(obs_a, dtype=torch.float32) - torch.as_tensor(obs_b, dtype=torch.float32)).abs()
     if diff.shape[-1] >= to.OBS_DIM_V1 + to.TASK_QUEUE_DIM:
-        diff[..., to.OBS_DIM_V1 : to.OBS_DIM_V1 + to.TASK_QUEUE_DIM] = 0.0
+        diff[..., to.heard_slice(diff.shape[-1])] = 0.0
     return diff.max(dim=-1).values > float(tol)
 
 
@@ -361,7 +373,7 @@ def paired_signaling_loss(
 
     For sender steps where both branches have the same legal comm primitives and not only NONE (`has_choice`) AND the
     sender's own local observation differs across the pair (`||obs_A - obs_B||_inf > obs_tol`, excluding
-    TaskQueue dims `358:374` so silent controls and pre-observation steps get exact `0.0`), returns:
+    what was heard so silent controls and pre-observation steps get exact `0.0`), returns:
         L_sig = -alpha_sig * E[ ||pi_comm(.|o_A) - pi_comm(.|o_B)||_1 ]
     `window` (`signaling_window`) restricts it to the steps right after the sender first sees the difference.
     Strictly `0.0` when `obs_A == obs_B`, when no non-NONE comm is legal, or when `alpha_sig <= 0.0`.
@@ -897,7 +909,7 @@ class Shaping:
         }
 
     def critic(self, ep: dict, tr: dict, conflict, H: int) -> np.ndarray:
-        """The 64 numbers of teacher_obs.build_critic_state for states 0..T-1 before each decision."""
+        """The 80 numbers of teacher_obs.build_critic_state for states 0..T-1 before each decision."""
         T, o = ep["steps"], ep["obs"]
         s = np.zeros((T, to.CRITIC_STATE_DIM), np.float32)
         t = ep["t0"] + np.arange(T)
@@ -921,12 +933,13 @@ class Shaping:
             s[:, 50 + k] = np.hypot(tr["rows"][:-1, a] - ex[0], tr["rows"][:-1, a + 1] - ex[1]) <= 40
         s[:, 52] = tr["prog"][:-1, 1]
         s[:, 53] = 1 - t / H
-        # Dims 54..60: TaskQueue state (reverted in COMA counterfactual credit assignment)
+        # Dims 54..60, 64..79: what was heard (reverted in COMA counterfactual credit assignment)
         s[:, 54] = o[:, 0, 373]
         s[:, 55], s[:, 56] = o[:, 1, 365] * o[:, 1, 366], o[:, 0, 365] * o[:, 0, 366]
         s[:, 57:59], s[:, 59:61] = o[:, ::-1, 371], o[:, ::-1, 372]
         s[:, 61], s[:, 62] = min(1.0, delays[0] / delay_scale), min(1.0, delays[1] / delay_scale)
         s[:, 63] = 1.0 if conflict and conflict.phase_theta == "B" else 0.0
+        s[:, 64:80] = o[:, :, to.REPORT_AT:to.REPORT_AT + to.REPORT_SLOTS].reshape(T, -1)
         return s
 
     def travel_start(self, ep: dict) -> np.ndarray:
@@ -1016,15 +1029,41 @@ class LevelEnv:
             self.b_starts.append(snap)
         return snap
 
+    async def make_b_practice(self, view_path: Path, games: int = 48, seed0: int = 0) -> int:
+        """`--b-practice`: starts on the way in games with theta = B that `view` won, two from each, for the families.
+
+        All four families of a level get the same ones: same games of the same `view`, made before their own play. What the characters
+        remember at such a start is what they would have seen on that way under the masks of the scenario; nothing was said."""
+        view = Learner(VIEW)
+        view.load(view_path)
+        sets = [paired_scenario(self.level, "mech2", seed0 + k)[1] for k in range(games)] if is_mech2_spatial_conflict(self.level) else []
+        played = await self.play(view.weights(), [dict(e, conflict=lift(c).to_js_config()) for e, c in sets], comm=False, greedy=True,
+                                 protocol=None) if sets else []
+        rng = np.random.default_rng([self.level, seed0])
+        for (e, cc), ep in zip(sets, played):
+            T = int(ep["steps"])
+            if ep["outcome"] != "success" or T < 24 or len(self.b_starts) >= self._b_cap:
+                continue
+            tr = self.shape.trace(ep, None, cc)
+            for lo, hi in ((T // 6, T // 2), (T // 2, 5 * T // 6)):
+                t = max(8, int(rng.integers(lo, hi)))
+                snap = await self.save_b_snapshot(ep, tr, cc, e["jitter"], t)
+                if snap:
+                    seen = await self.play(None, [{"seed": 0, "actions": ep["actions"][:t].tolist(), "conflict": cc.to_js_config(),
+                                                   "jitter": e["jitter"]}], comm=False, protocol=None)
+                    snap["memory"] = seen[0]["memory"]
+        return len(self.b_starts)
+
     def known(self, k: int, conflict) -> dict:
-        """What characters have seen before nominal start k (no synthetic `heard` messages)."""
+        """What characters have seen before nominal start k (no synthetic `heard` messages), without what `conflict` hides from them."""
         st = self.starts[k]
         out: dict[str, Any] = {}
         if conflict is not None:
             flip = {str(g) for g in conflict.flip_groups} if conflict.phase_theta == "B" else set()
             turned = lambda d: {g: 1 - v if g in flip else v for g, v in d.items()}  # noqa: E731
             swapped = lambda d: {g: v[::-1] if g in flip else v for g, v in d.items()}  # noqa: E731
-            out["memory"] = [dict(m, recv=turned(m["recv"]), turns=swapped(m["turns"]), was=swapped(m["was"])) for m in st["memory"]]
+            out["memory"] = [conflict.forget(r, dict(m, recv=turned(m["recv"]), turns=swapped(m["turns"]), was=swapped(m["was"])))
+                             for r, m in zip(("fb", "wg"), st["memory"])]
         return out
 
     async def __aexit__(self, *exc) -> None:
@@ -1046,7 +1085,7 @@ class LevelEnv:
             "maxSteps": self.H,
             "greedy": greedy,
             "obs": obs,
-            "obsVersion": 2,
+            "obsVersion": sv.OBS_VERSION,
             "comm": comm,
             "dagNodes": self.dag,
             "travel": True,
@@ -1055,21 +1094,21 @@ class LevelEnv:
         if cut:
             cfg["cut"] = True
         res = await self.pool.run_page(0, weights, cfg)
-        return [br.decode(e, obs_dim=br.OBS_DIM_V2) for e in res["episodes"]]
+        return [br.decode(e, obs_dim=br.OBS_DIM_V3 if cfg["obsVersion"] == sv.OBS_VERSION else br.OBS_DIM_V2) for e in res["episodes"]]
 
 
 # ------------------------------------------------------------------ Scenarios & Matched Pairs
 
 def lift(cc: cs.ConflictConfig) -> cs.ConflictConfig:
-    """Clear-view version of a conflict config: disable both Mech II fog and Mech I remote partner masking."""
-    updates: dict[str, Any] = {"fog_enabled": False}
+    """Clear-view version of a conflict config: disable both Mech II fog and Mech I remote partner masking, and what else they hide."""
+    updates: dict[str, Any] = {"fog_enabled": False, "hiding_rule": cs.PLAIN_FOG, "hidden": {}}
     if hasattr(cc, "mask_remote_partner_signals"):
         updates["mask_remote_partner_signals"] = False
     return dataclasses.replace(cc, **updates)
 
 
 def _clear_js_conflict(js_conf: dict[str, Any]) -> dict[str, Any]:
-    out = dict(js_conf, fog_enabled=False)
+    out = dict(js_conf, fog_enabled=False, hiding_rule=cs.PLAIN_FOG, hidden=None)
     if "mask_remote_partner_signals" in out:
         out["mask_remote_partner_signals"] = False
     return out
@@ -1182,9 +1221,10 @@ def eval_set(level: int, mechanism: str, n: int, seed0: int) -> list[tuple[dict,
 
 def input_scale() -> tuple[torch.Tensor, torch.Tensor]:
     """(scale, shift) folded into first linear layer via `merged()` so exported models read raw observations."""
-    k, c = torch.ones(br.OBS_DIM_V2), torch.zeros(br.OBS_DIM_V2)
+    k, c = torch.ones(br.OBS_DIM_V3), torch.zeros(br.OBS_DIM_V3)
     k[0], k[1], c[0], c[1] = 20, 15, 0.5, 0.5
-    k[[12, 13]], k[[374, 375]] = 5, 10
+    at = to.REPORT_AT + to.REPORT_DIM                      # the waypoint
+    k[[12, 13]], k[[at, at + 1]] = 5, 10
     for i in range(218, 358, 7):
         k[i + 1:i + 3] = 5
     return k, c
@@ -1223,6 +1263,9 @@ class Learner:
     def load(self, path: Path) -> None:
         st = torch.load(path, map_location="cpu", weights_only=False)
         actor_sd = st["actor"]
+        n_in = next(iter(actor_sd.values())).shape[1] - ("gru.weight_ih_l0" in actor_sd)
+        if n_in != to.ACTOR_OBS_DIM:
+            raise ValueError(f"{path} reads {n_in} numbers, not the {to.ACTOR_OBS_DIM} of now: carry it over with tools/pad_checkpoint.py")
         if not self.gru:
             if set(actor_sd.keys()) == set(self.actor.state_dict().keys()):
                 self.actor.load_state_dict(actor_sd)
@@ -1291,7 +1334,7 @@ class Learner:
         cat = lambda k: torch.from_numpy(np.concatenate([e[k] for e in eps]))  # noqa: E731
         obs_raw = cat("obs")
         act, lpa, live, S = (cat(k) for k in ("act", "lpa", "live", "s"))
-        obs_has_inc = (obs_raw[..., 365] > 0.5).float()
+        obs_has_inc = ((obs_raw[..., 365] > 0.5) | (obs_raw[..., to.REPORT_AT + to.REPORT_SLOTS] > 0)).float()  # a task, or a fresh report
         obs = (obs_raw - self.c) * self.k
 
         A_raw = cat("adv")
@@ -1424,11 +1467,11 @@ class Learner:
                         with torch.no_grad():
                             if self.gru:
                                 x_nc = x.clone()
-                                x_nc[..., to.OBS_DIM_V1 : to.OBS_DIM_V1 + to.TASK_QUEUE_DIM] = 0.0
+                                x_nc[..., to.heard_slice(x.shape[-1])] = 0.0
                                 la_nc = self.actor(x_nc.flatten(0, 1))[0].view(len(part), 2, T, -1).transpose(1, 2)[mask]
                             else:
                                 obs_nc = obs[idx].clone()
-                                obs_nc[..., to.OBS_DIM_V1 : to.OBS_DIM_V1 + to.TASK_QUEUE_DIM] = 0.0
+                                obs_nc[..., to.heard_slice(obs.shape[-1])] = 0.0
                                 la_nc = self.actor(obs_nc)[0]
                         l_sens = listener_sensitivity_loss(la, la_nc, obs_has_inc[idx], w, kl_cap=LISTEN_KL_CAP)
                         loss = loss - float(alpha_listen) * l_sens
@@ -1725,9 +1768,10 @@ async def distill(
     env: LevelEnv,
     path: Path,
     rng: np.random.Generator,
-    rounds: int = 18,
-    batch: int = 10_000,
+    rounds: int = DISTILL_ROUNDS,
+    batch: int = DISTILL_BATCH,
     alpha_sig: float = DEFAULT_ALPHA_SIG,
+    mix: tuple[tuple[str, float], ...] = MIX,
 ) -> None:
     """Causal matched-pair DAgger distillation from `view` into MLP or GRU families.
 
@@ -1750,7 +1794,7 @@ async def distill(
         n_pairs = max(6, batch // 600)
         for _ in range(n_pairs):
             s = int(rng.integers(1, 2**30))
-            mech = str(rng.choice([m for m, _ in MIX], p=[p for _, p in MIX]))
+            mech = str(rng.choice([m for m, _ in mix], p=[p for _, p in mix]))
             if mech in ("mech1", "mech2"):
                 role = ("fb", "wg")[int(rng.integers(2))]
                 ps = paired_scenario(env.level, mech, s % EVAL_SEED0, delayed_role=role)
@@ -1831,7 +1875,7 @@ async def distill(
             for part in np.array_split(order, max(1, sum(map(len, data)) // 16)):
                 rows = [it for g in part for it in data[g]]
                 T = max(len(it[0]) for it in rows)
-                x = torch.zeros(len(rows), 2, T, br.OBS_DIM_V2)
+                x = torch.zeros(len(rows), 2, T, br.OBS_DIM_V3)
                 y = torch.zeros(len(rows), 2, T, to.N_ACTIONS)
                 m = torch.zeros(len(rows), 2, T)
                 for b, it in enumerate(rows):
@@ -1875,7 +1919,10 @@ async def train(
     init: Path | None = None,
     target: float = 0.93,
     direct: bool | None = None,
-    rounds: int = 18,
+    rounds: int = DISTILL_ROUNDS,
+    distill_batch: int = DISTILL_BATCH,
+    mix: tuple[tuple[str, float], ...] = MIX,
+    b_practice: float = B_PRACTICE,
     msg_cost: float = DEFAULT_MSG_COST,
     beta_coma: float = DEFAULT_BETA_COMA,
     alpha_listen: float = DEFAULT_ALPHA_LISTEN,
@@ -1887,10 +1934,15 @@ async def train(
     torch.set_num_threads(1)
     rng = np.random.default_rng([seed, level])
     tune = family != SKILL
+    if [m for m, _ in mix] != [m for m, _ in MIX] or min(p for _, p in mix) < 0 or abs(sum(p for _, p in mix) - 1) > 1e-9:
+        raise ValueError(f"the mix needs shares of {[m for m, _ in MIX]} that add up to 1, got {mix}")
+    if b_practice and (family not in FAMILIES or not backplay or not init or not 0 < b_practice <= 1):
+        raise ValueError("practice in the middle of games with theta = B is for the four families, with backplay and with a `view` to start from")
+    family_mix = mix
     learner, t_start = Learner(family, seed, lr=3e-4 if tune else 5e-4), time.time()
     mix, n_eval = (
         (VIEW_MIX, {"none": 16, "mech1": 16, "open": 24}) if family == VIEW else
-        (MIX, {m: SCREEN_N[m] for m in selection_scenarios(level)}) if tune else
+        (family_mix, {m: SCREEN_N[m] for m in selection_scenarios(level)}) if tune else
         ((("none", 0.75), ("fog", 0.25)), {"none": 16, "fog": 8})
     )
     init_meta: dict[str, Any] = {}
@@ -1943,7 +1995,9 @@ async def train(
         b_win_ema = 0.0
 
         if family in FAMILIES and init:
-            await distill(learner, env, init, rng, rounds, alpha_sig=alpha_sig)
+            await distill(learner, env, init, rng, rounds, distill_batch, alpha_sig=alpha_sig, mix=family_mix)
+            if b_practice:
+                await env.make_b_practice(init)
 
         next_eval, eval_every, clock = (0 if family in FAMILIES and init else VIEW_EVAL_EVERY if family == VIEW else 200_000), VIEW_EVAL_EVERY if family == VIEW else 200_000, np.zeros(3)
         protocol = PROTOCOL_STRICT if learner.comm else None
@@ -1964,6 +2018,8 @@ async def train(
                 "budget_delta": BUDGET_DELTA,
                 "protocol": protocol,
                 "memory_rule": MEMORY_RULE,
+                **({"scenario_rule": SCENARIO_RULE, "mix": [list(m) for m in family_mix], "distill": [int(rounds), int(distill_batch)],
+                    "b_practice": float(b_practice)} if family in FAMILIES else {}),
                 "msg_cost": float(msg_cost) if learner.comm else 0.0,
                 "beta_coma": float(beta_coma) if learner.comm else 0.0,
                 "alpha_sig": float(alpha_sig) if learner.comm else 0.0,
@@ -2020,7 +2076,18 @@ async def train(
                 else:
                     # Backplay: NEVER put theta=B onto theta=A `ref` snapshots!
                     use_b_snap = (family == VIEW and len(env.b_starts) > 0 and rng.random() < 0.5)
-                    if use_b_snap:
+                    if b_practice and env.b_starts and rng.random() < b_practice:
+                        bs = env.b_starts[int(rng.integers(len(env.b_starts)))]
+                        cfgs.append({
+                            "seed": s,
+                            "from": bs["key"],
+                            "t0": bs["t0"],
+                            "maxLen": SHORT if rng.random() < 0.8 else 2 * SHORT,
+                            "known": {"memory": bs["memory"]},
+                            "conflict": _no_double_flip_js_conflict(bs["cc"]),
+                        })
+                        info.append((bs, None, bs["cc"], None, None))
+                    elif use_b_snap:
                         bs = env.b_starts[int(rng.integers(len(env.b_starts)))]
                         left = max(SHORT, env.H - bs["t0"])
                         cfgs.append({
@@ -2382,6 +2449,8 @@ def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
                 "--seed", str(args.seed), "--batch", str(args.batch),
                 "--msg-cost", str(args.msg_cost), "--beta-coma", str(args.beta_coma),
                 "--alpha-listen", str(args.alpha_listen), "--alpha-sig", str(args.alpha_sig),
+                "--rounds", str(args.rounds), "--distill-batch", str(args.distill_batch), "--mix", *map(str, args.mix),
+                *(["--b-practice", str(args.b_practice)] if fam in FAMILIES else []),
             ]
             if fam == SKILL and raw(j).exists():
                 cmd += ["--init", str(raw(j))]
@@ -2414,12 +2483,17 @@ def main() -> int:
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--out", type=Path, default=ROOT / "checkpoints" / "stage05_v3")
     ap.add_argument("--steps", type=float, default=3e6, help="decision-step budget for skill")
-    ap.add_argument("--tune-steps", type=float, default=1.2e6, help="decision-step budget for each family")
+    ap.add_argument("--tune-steps", type=float, default=8e5, help="decision-step budget for each family")
     ap.add_argument("--view-steps", type=float, default=8e5, help="decision-step budget for clear-view policy")
     ap.add_argument("--batch", type=int, default=4000, help="decision steps per PPO update")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--no-backplay", action="store_true")
-    ap.add_argument("--rounds", type=int, default=18, help="causal DAgger distillation rounds before RL")
+    ap.add_argument("--rounds", type=int, default=DISTILL_ROUNDS, help="causal DAgger distillation rounds before RL")
+    ap.add_argument("--distill-batch", type=int, default=DISTILL_BATCH, help="decision steps per distillation round")
+    ap.add_argument("--mix", type=float, nargs=3, default=[p for _, p in MIX], metavar=("NONE", "MECH1", "MECH2"),
+                    help="shares of the scenarios in distillation and training of the families")
+    ap.add_argument("--b-practice", type=float, default=B_PRACTICE,
+                    help="families: share of the starts on the way that lie in a game with theta = B won by `view` (0: none)")
     ap.add_argument("--msg-cost", type=float, default=DEFAULT_MSG_COST, help="sparse cost per emitted non-NONE message")
     ap.add_argument("--beta-coma", type=float, default=DEFAULT_BETA_COMA, help="weight on COMA counterfactual Delta V_comm")
     ap.add_argument("--alpha-listen", type=float, default=DEFAULT_ALPHA_LISTEN, help="initial annealed listener-sensitivity weight")
@@ -2445,6 +2519,9 @@ def main() -> int:
         backplay=not a.no_backplay,
         init=a.init,
         rounds=a.rounds,
+        distill_batch=a.distill_batch,
+        mix=tuple((m, p) for (m, _), p in zip(MIX, a.mix)),
+        b_practice=a.b_practice,
         msg_cost=a.msg_cost,
         beta_coma=a.beta_coma,
         alpha_listen=a.alpha_listen,

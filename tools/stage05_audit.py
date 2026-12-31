@@ -145,6 +145,8 @@ def _iter_candidate_policies(level: int, teacher_roots: Sequence[Path]):
             if pt.exists() and pt not in seen:
                 seen.add(pt)
                 pol = tt.TeacherPolicy.from_checkpoint(pt, device="cpu")
+                if pol.obs_dim != to.OBS_DIM_V3:           # of before strict-v3.3: tools/pad_checkpoint.py carries it over
+                    continue
                 yield f"{root.name}/{fam}", pol.actor, (fam in s5.COMM)
             elif raw.exists() and raw not in seen:
                 seen.add(raw)
@@ -540,8 +542,7 @@ def main() -> int:
     ap.add_argument("--flip-groups", type=int, nargs="*", default=None, help="explicit flip groups override for witness mode")
     ap.add_argument("--teachers", type=Path, nargs="*", default=[
         s5.ROOT / "checkpoints" / "stage05_v3",
-        s5.ROOT / "experiments" / "stage05" / "teachers",
-        s5.ROOT / "experiments" / "stage05" / "teachers_loose",
+        s5.ROOT / "experiments" / "stage05" / "teachers_v33_bases",
     ])
     ap.add_argument("--bench", type=Path, default=None, help="path to oracle_delta.json for empirical Axiom 4 verification")
     ap.add_argument("--count", type=int, default=8)

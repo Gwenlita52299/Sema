@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import dataclasses
 import json
 import subprocess
 import sys
@@ -29,7 +28,7 @@ async def probe(level: int, steps: float, work: Path, out: Path) -> dict:
 
     def clear_view(lv: int, mechanism: str = "mech1", **k):
         c = build(lv, mechanism, **k)
-        return dataclasses.replace(c, fog_enabled=False) if mechanism == "mech2" else c
+        return s5.lift(c) if mechanism == "mech2" else c
 
     s5.cs.build_conflict_scenario, s5.MIX = clear_view, (("none", 0.1), ("mech1", 0.0), ("mech2", 0.9))
     init = s5.ROOT / "checkpoints" / "stage05" / "skill" / f"level_{level:02d}.raw.pt"

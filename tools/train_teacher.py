@@ -2,16 +2,16 @@
 
 Implements `docs/ARCHITECTURE_V3.md` §5.2 & §4.1:
   1. `oracle_comm`: Information-Shielded Native `CCG-10` Privileged Teacher
-     - Decentralized Actor: 3-layer MLP `384 -> 240 ReLU -> 240 ReLU -> 16` (154,096 params,
-       or `358 -> 240 -> 240 -> 16` = 147,856 params in v1 mode), outputting:
+     - Decentralized Actor: 3-layer MLP `393 -> 240 ReLU -> 240 ReLU -> 17` (156,497 params;
+       `384 -> 240 -> 240 -> 16` before strict-v3.3, `358 -> 240 -> 240 -> 16` in v1 mode), outputting:
          * 10 `CCG-10` canonical action logits (`0..9`)
-         * 6 communication primitive logits (`0:NONE, 1:NEED, 2:HOLD, 3:READY, 4:RELEASE, 5:ACK`)
+         * 7 communication primitive logits (`0:NONE, 1:NEED, 2:HOLD, 3:READY, 4:RELEASE, 5:ACK, 6:REPORT`)
      - Exportable bit-for-bit to `Float32Array` weight blobs for V8 WASM `window.__semaBatchRollout`.
-     - Centralized Critic: 64-dim privileged state `s_t^full` -> scalar team value `V(s_t^full)`.
+     - Centralized Critic: 80-dim privileged state `s_t^full` -> scalar team value `V(s_t^full)`.
 
   2. `strong_no_comm`: Bayesian-Strong Decentralized No-Comm Teacher
      - History-bearing GRU actor + explicit step counter (`obs_dim -> 240 -> GRU(128) -> 10`).
-     - Communication channel strictly disabled: TaskQueue dims `358:374` zeroed inside forward(),
+     - Communication channel strictly disabled: everything heard (`teacher_obs.heard_slice`) zeroed inside forward(),
        comm output locked to `0:NONE`.
 
   3. `TeacherPolicy`: Fast inference wrapper exported for `data-sft` Stage 1 & DAgger
@@ -43,6 +43,7 @@ import batch_rollout as br  # noqa: E402
 import ccg10  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
+import strict_v3 as sv  # noqa: E402
 import teacher_obs as to  # noqa: E402
 
 
@@ -67,25 +68,25 @@ def select_device(requested: str = "auto") -> torch.device:
 # ------------------------------------------------------------------ Networks
 
 class OracleCommMLPActor(nn.Module):
-    """Information-Shielded 3-layer MLP Actor (~154K params for v2 384-dim, ~148K for v1 358-dim).
+    """Information-Shielded 3-layer MLP Actor (~156K params for v3 393-dim, ~154K for v2 384-dim, ~148K for v1 358-dim).
 
     Architecture matches `tools/recorder/batch_rollout.js` WASM SIMD MLP identically:
-      fc1(obs_dim, 240) -> ReLU -> fc2(240, 240) -> ReLU -> fc3(240, 16)
-    where outputs `0..9` are `CCG-10` action logits and `10..15` are the 6 comm primitive logits.
+      fc1(obs_dim, 240) -> ReLU -> fc2(240, 240) -> ReLU -> fc3(240, 17)
+    where outputs `0..9` are `CCG-10` action logits and `10..16` are the 7 comm primitive logits (6 of them before version 3).
     """
 
     def __init__(
         self,
-        obs_dim: int = to.OBS_DIM_V2,
+        obs_dim: int = to.OBS_DIM_V3,
         hidden_dim: int = to.HIDDEN_DIM,
         n_actions: int = to.N_ACTIONS,
-        n_comm: int = to.N_COMM,
+        n_comm: int | None = None,
     ):
         super().__init__()
         self.obs_dim = int(obs_dim)
         self.hidden_dim = int(hidden_dim)
         self.n_actions = int(n_actions)
-        self.n_comm = int(n_comm)
+        self.n_comm = to.n_comm_of(self.obs_dim) if n_comm is None else int(n_comm)
         self.out_dim = self.n_actions + self.n_comm
 
         self.fc1 = nn.Linear(self.obs_dim, self.hidden_dim)
@@ -102,7 +103,7 @@ class OracleCommMLPActor(nn.Module):
         return sum(p.numel() for p in self.parameters())
 
     def forward_raw(self, obs: torch.Tensor) -> torch.Tensor:
-        """Return raw 16-dim logits (matches V8 WASM `forward()` output exactly)."""
+        """Return the raw logits (matches V8 WASM `forward()` output exactly)."""
         h = F.relu(self.fc1(obs))
         h = F.relu(self.fc2(h))
         return self.fc3(h)
@@ -153,24 +154,24 @@ class StrongNoCommGRUActor(nn.Module):
     """Bayesian-strong decentralized no-comm teacher with GRU history memory + explicit step counter.
 
     Strictly disables communication:
-      - Zeroes TaskQueue dims `358:374` inside `forward()` so messages can never leak.
-      - Outputs deterministic `0:NONE` comm logits (`[0, -1e9, -1e9, -1e9, -1e9, -1e9]`).
+      - Zeroes everything heard (`teacher_obs.heard_slice`) inside `forward()` so messages can never leak.
+      - Outputs deterministic `0:NONE` comm logits (`[0, -1e9, ...]`).
     """
 
     def __init__(
         self,
-        obs_dim: int = to.OBS_DIM_V2,
+        obs_dim: int = to.OBS_DIM_V3,
         hidden_dim: int = to.HIDDEN_DIM,
         gru_hidden: int = 128,
         n_actions: int = to.N_ACTIONS,
-        n_comm: int = to.N_COMM,
+        n_comm: int | None = None,
     ):
         super().__init__()
         self.obs_dim = int(obs_dim)
         self.hidden_dim = int(hidden_dim)
         self.gru_hidden = int(gru_hidden)
         self.n_actions = int(n_actions)
-        self.n_comm = int(n_comm)
+        self.n_comm = to.n_comm_of(self.obs_dim) if n_comm is None else int(n_comm)
 
         # +1 extra explicit normalized step-progress channel (derived from obs[..., 11] = time_left)
         self.enc = nn.Sequential(
@@ -206,10 +207,10 @@ class StrongNoCommGRUActor(nn.Module):
         return torch.zeros(1, batch_size, self.gru_hidden, device=dev, dtype=torch.float32)
 
     def _mask_comm_channels(self, obs: torch.Tensor) -> torch.Tensor:
-        """Zero out TaskQueue slice 358:374 and append explicit elapsed-step fraction `1 - time_left`."""
+        """Zero out what was heard (TaskQueue and report) and append explicit elapsed-step fraction `1 - time_left`."""
         x = obs.clone()
         if x.shape[-1] >= to.OBS_DIM_V1 + to.TASK_QUEUE_DIM:
-            x[..., to.OBS_DIM_V1 : to.OBS_DIM_V1 + to.TASK_QUEUE_DIM] = 0.0
+            x[..., to.heard_slice(x.shape[-1])] = 0.0
         elapsed = (1.0 - x[..., 11:12]).clamp(0.0, 1.0)
         return torch.cat([x, elapsed], dim=-1)
 
@@ -263,8 +264,8 @@ class OracleCommGRUActor(StrongNoCommGRUActor):
     alone; with this one the two sides can be compared at equal capacity.
     """
 
-    def __init__(self, obs_dim: int = to.OBS_DIM_V2, hidden_dim: int = to.HIDDEN_DIM, gru_hidden: int = 128,
-                 n_actions: int = to.N_ACTIONS, n_comm: int = to.N_COMM):
+    def __init__(self, obs_dim: int = to.OBS_DIM_V3, hidden_dim: int = to.HIDDEN_DIM, gru_hidden: int = 128,
+                 n_actions: int = to.N_ACTIONS, n_comm: int | None = None):
         super().__init__(obs_dim, hidden_dim, gru_hidden, n_actions, n_comm)
         self.act_head = nn.Linear(self.gru_hidden, self.n_actions + self.n_comm)
         nn.init.orthogonal_(self.act_head.weight, gain=0.1)
@@ -279,7 +280,7 @@ class OracleCommGRUActor(StrongNoCommGRUActor):
 
 
 class CentralizedCritic(nn.Module):
-    """Centralized 64-dim privileged team value network `V(s_t^full)`."""
+    """Centralized 80-dim privileged team value network `V(s_t^full)`."""
 
     def __init__(self, state_dim: int = to.CRITIC_STATE_DIM, hidden_dim: int = 256):
         super().__init__()
@@ -346,7 +347,7 @@ class TeacherPolicy:
         self.critic = critic.to(self.device) if critic is not None else None
         if self.critic is not None:
             self.critic.eval()
-        self.obs_dim = int(getattr(actor, "obs_dim", to.OBS_DIM_V2))
+        self.obs_dim = int(getattr(actor, "obs_dim", to.OBS_DIM_V3))
         self.metadata = dict(metadata or {})
 
     @property
@@ -412,7 +413,7 @@ class TeacherPolicy:
         critic = None
         if ckpt.get("critic_state_dict") is not None:
             critic = CentralizedCritic(
-                state_dim=int(ckpt.get("critic_state_dim", to.CRITIC_STATE_DIM)),
+                state_dim=int(ckpt.get("critic_state_dim", to.CRITIC_STATE_DIM_V2)),
                 hidden_dim=int(ckpt.get("critic_hidden_dim", 256)),
             )
             critic.load_state_dict(ckpt["critic_state_dict"])
@@ -423,7 +424,7 @@ class TeacherPolicy:
         cls,
         blob_or_path: np.ndarray | bytes | str | Path,
         *,
-        obs_dim: int = to.OBS_DIM_V2,
+        obs_dim: int = to.OBS_DIM_V3,
         device: str = "cpu",
     ) -> "TeacherPolicy":
         if isinstance(blob_or_path, (str, Path)):
@@ -435,6 +436,8 @@ class TeacherPolicy:
             obs_dim = br.OBS_DIM
         elif arr.size == br.N_WEIGHTS_V2:
             obs_dim = br.OBS_DIM_V2
+        elif arr.size == br.N_WEIGHTS_V3:
+            obs_dim = br.OBS_DIM_V3
         actor = OracleCommMLPActor(obs_dim=obs_dim)
         actor.load_v8_weights(arr)
         return cls(actor, None, mode="oracle_comm", device=device)
@@ -513,7 +516,7 @@ class TeacherPolicy:
                 cid = int(np.argmax(comm_logits))
             else:
                 gen = rng if rng is not None else np.random.default_rng()
-                cid = int(gen.choice(to.N_COMM, p=probs_c64))
+                cid = int(gen.choice(len(probs_c64), p=probs_c64))
             logp_c = float(math.log(max(float(probs_c64[cid]), 1e-12)))
 
         val = self.value(s_full) if (s_full is not None and self.critic is not None) else None
@@ -587,7 +590,7 @@ class MAPPOConfig:
     """Hyperparameters for CTDE-MAPPO training of `oracle_comm` and `strong_no_comm` teachers."""
 
     mode: str = "oracle_comm"  # "oracle_comm" | "strong_no_comm"
-    obs_dim: int = to.OBS_DIM_V2
+    obs_dim: int = to.OBS_DIM_V3
     hidden_dim: int = to.HIDDEN_DIM
     gru_hidden: int = 128
     critic_hidden: int = 256
@@ -612,7 +615,7 @@ class TrajectoryBatch:
     """Flat or episodic CTDE-MAPPO rollout batch for both roles (`N_steps, 2, ...`)."""
 
     obs: np.ndarray  # (T, 2, obs_dim) float32
-    critic_states: np.ndarray  # (T, 64) float32
+    critic_states: np.ndarray  # (T, 80) float32
     actions: np.ndarray  # (T, 2) int64
     comm_actions: np.ndarray  # (T, 2) int64
     old_logp_act: np.ndarray  # (T, 2) float32
@@ -620,6 +623,7 @@ class TrajectoryBatch:
     rewards: np.ndarray  # (T,) float32 (team reward r_team)
     dones: np.ndarray  # (T,) float32 (1.0 at episode end else 0.0)
     episode_stats: list[dict[str, Any]] = field(default_factory=list)
+    comm_masks: np.ndarray | None = None  # (T, 2) bits of the legal messages if `old_logp_comm` is that of the masked choice (kernel)
 
 
 def compute_gae(
@@ -718,6 +722,7 @@ class CTDEMAPPOTrainer:
         old_lp_a = torch.as_tensor(batch.old_logp_act, dtype=torch.float32, device=self.device)
         old_lp_c = torch.as_tensor(batch.old_logp_comm, dtype=torch.float32, device=self.device)
         dones_t = torch.as_tensor(batch.dones, dtype=torch.float32, device=self.device)
+        illegal_t = None if batch.comm_masks is None else torch.as_tensor(~to.comm_mask_to_bool(batch.comm_masks), device=self.device)
 
         with torch.no_grad():
             old_values = self.critic(crit_t).detach().cpu().numpy()
@@ -781,6 +786,8 @@ class CTDEMAPPOTrainer:
                 loss_act = -torch.min(surr1_a, surr2_a).mean()
 
                 if self.cfg.mode == "oracle_comm":
+                    if illegal_t is not None:
+                        comm_logits = comm_logits.masked_fill(illegal_t[idx], -1e9)
                     dist_c = torch.distributions.Categorical(logits=comm_logits)
                     new_lpc = dist_c.log_prob(b_comm)
                     ent_c = dist_c.entropy().mean()
@@ -846,7 +853,7 @@ def build_trajectory_batch_from_v8(
     pbrs_config: dp.DAGPBRSConfig | None = None,
 ) -> TrajectoryBatch:
     """Convert decoded V8 `__semaBatchRollout` episodes into a CTDE-MAPPO `TrajectoryBatch`
-    with exact `DAG-PBRS` team rewards and 64-dim centralized Critic states."""
+    with exact `DAG-PBRS` team rewards and centralized Critic states."""
     dp.assert_train_level(level)
     pbrs = dp.get_dag_pbrs(level, config=pbrs_config)
     sidecar = pbrs.sidecar
@@ -863,6 +870,7 @@ def build_trajectory_batch_from_v8(
     all_rew: list[np.ndarray] = []
     all_done: list[np.ndarray] = []
     ep_stats: list[dict[str, Any]] = []
+    all_mask: list[np.ndarray] = []
 
     for ei, ep in enumerate(decoded_episodes):
         T = int(ep["steps"])
@@ -874,6 +882,8 @@ def build_trajectory_batch_from_v8(
         lpa = ep["logp"].astype(np.float32)
         comm_act = ep.get("commActions", np.zeros((T, 2), dtype=np.uint8)).astype(np.int64)
         lpc = ep.get("commLogp", np.zeros((T, 2), dtype=np.float32)).astype(np.float32)
+        if "commMask" in ep:
+            all_mask.append(ep["commMask"].astype(np.uint8))
         ccfg = conflict_cfgs[ei] if (conflict_cfgs and ei < len(conflict_cfgs)) else None
 
         # Index device state-change events by step
@@ -974,6 +984,7 @@ def build_trajectory_batch_from_v8(
         rewards=np.concatenate(all_rew, axis=0),
         dones=np.concatenate(all_done, axis=0),
         episode_stats=ep_stats,
+        comm_masks=np.concatenate(all_mask, axis=0) if all_mask else None,
     )
 
 
@@ -1010,8 +1021,9 @@ async def collect_v8_rollouts(
             "episodes": eps_cfg,
             "maxSteps": int(max_steps),
             "obs": True,
-            "obsVersion": 2 if trainer.cfg.obs_dim == to.OBS_DIM_V2 else 1,
+            "obsVersion": sv.OBS_VERSION if trainer.cfg.obs_dim == to.OBS_DIM_V3 else 1,
             "comm": trainer.cfg.mode == "oracle_comm",
+            **(sv.kernel_config(lv, sv.PROTOCOL) if trainer.cfg.mode == "oracle_comm" else {}),
             "dagNodes": br.serialize_dag_nodes(lv),
         })
 
@@ -1037,6 +1049,7 @@ async def collect_v8_rollouts(
         rewards=np.concatenate([b.rewards for b in batches], axis=0),
         dones=np.concatenate([b.dones for b in batches], axis=0),
         episode_stats=[s for b in batches for s in b.episode_stats],
+        comm_masks=np.concatenate([b.comm_masks for b in batches], axis=0) if all(b.comm_masks is not None for b in batches) else None,
     )
 
 
@@ -1103,7 +1116,7 @@ def collect_synthetic_rollout_batch(
                     conflict_cfg=cc,
                     comm_enabled=(trainer.cfg.mode == "oracle_comm"),
                     dag_pbrs_obj=pbrs,
-                    version=2 if trainer.cfg.obs_dim == to.OBS_DIM_V2 else 1,
+                    version=3 if trainer.cfg.obs_dim == to.OBS_DIM_V3 else 1,
                 )
                 ep_obs[t, ri] = o
                 may, about = to.compute_strict_v3_comm_mask(level, role, mech, step=t, task_queue=tq, conflict_cfg=cc, cooldown_sent=said)
@@ -1115,10 +1128,10 @@ def collect_synthetic_rollout_batch(
                 ep_lpc[t, ri] = dec.logp_comm
                 # Illegal choices are not sent, as commActions in the kernel; the choice itself stays unmasked, like the update.
                 if trainer.cfg.mode == "oracle_comm" and dec.comm_id > 0 and may >> dec.comm_id & 1:
-                    ask = about.get({1: "need", 2: "hold"}.get(dec.comm_id)) or {"group": None, "target_xy": None, "zone": None}
+                    ask = about.get({1: "need", 2: "hold", sv.REPORT: "report"}.get(dec.comm_id)) or {}
                     if "cooldown_key" in ask:
                         said[ask["cooldown_key"]] = t
-                    tq.send_primitive(role, dec.comm_id, t, group=ask["group"], target_xy=ask["target_xy"], zone=ask["zone"])
+                    tq.send_primitive(role, dec.comm_id, t, **{k: v for k, v in ask.items() if k != "cooldown_key"})
                 if not cc.is_role_frozen(role, t):
                     dx = -24.0 if dec.action_id in (1, 3, 6, 8) else (24.0 if dec.action_id in (2, 4, 7, 9) else 0.0)
                     pos[role][0] = max(32.0, min(1216.0, pos[role][0] + dx))
