@@ -1,0 +1,20 @@
+{
+ "approved": "2026-12-31, the user: retrain everything by the plan, choose the levels once; the final test is NOT approved",
+ "seed": 0,
+ "mix": {"none": 0.5, "mech1": 0.25, "mech2": 0.25},
+ "rounds": 18,
+ "distill_batch": 16000,
+ "steps": 1280000,
+ "long_ref_steps": 400,
+ "long_steps": 3840000,
+ "long_levels": [15, 16, 23],
+ "b_practice": null,
+ "families": ["no_comm_mlp", "no_comm_gru", "oracle_comm", "oracle_comm_gru"],
+ "init": "experiments/stage05/teachers_v33_bases/view",
+ "out": "experiments/stage05/teachers_v33",
+ "sides": {
+  "downstream": [1, 2, 3, 4, 7, 8, 9, 12, 17, 19, 23, 24, 30, 31],
+  "retraining": [5, 6, 11, 15, 16, 20, 21, 26, 27, 28]
+ },
+ "minutes_expected": {"1": 243, "2": 199, "3": 174, "4": 221, "5": 177, "6": 206, "7": 254, "8": 198, "9": 178, "11": 234, "12": 152, "15": 1065, "16": 979, "17": 254, "19": 232, "20": 214, "21": 195, "23": 788, "24": 250, "26": 142, "27": 195, "28": 179, "30": 257, "31": 195}
+}
