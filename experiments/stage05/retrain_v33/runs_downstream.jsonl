@@ -12,3 +12,5 @@
 {"at": "2026-12-31T14:54:53+00:00", "event": "done", "level": 30, "family": "no_comm_gru", "exit": 0, "minutes": 76.5}
 {"at": "2026-12-31T14:54:56+00:00", "event": "start", "level": 7, "family": "oracle_comm_gru", "seed": 0, "steps": 1280000, "attempt": 1, "commit": "2a472c5b58063dc424eb31530818ec5e0cb44f6a"}
 {"at": "2026-12-31T15:01:41+00:00", "event": "done", "level": 23, "family": "oracle_comm_gru", "exit": 0, "minutes": 186.1}
+{"at": "2026-12-31T15:01:44+00:00", "event": "start", "level": 17, "family": "no_comm_gru", "seed": 0, "steps": 1280000, "attempt": 1, "commit": "2a472c5b58063dc424eb31530818ec5e0cb44f6a"}
+{"at": "2026-12-31T15:05:19+00:00", "event": "done", "level": 30, "family": "oracle_comm_gru", "exit": 0, "minutes": 79.1}
