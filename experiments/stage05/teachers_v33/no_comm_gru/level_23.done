@@ -1,0 +1,1 @@
+{"level": 23, "family": "no_comm_gru", "best": 1.4453125, "steps": 3840001, "win": {"none": 1.0, "mech1": 0.0, "mech2": 0.38}, "direct": true, "active_budget": 426, "t_nom": 401.0, "t_nom_view": 401.0}
