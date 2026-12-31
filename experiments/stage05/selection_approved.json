@@ -1,0 +1,8 @@
+{
+ "rule": "conflict-set-v2",
+ "seed0": 1400000000,
+ "pairs": 128,
+ "approved": "2026-12-31",
+ "basis": "The user approved \"retrain everything by the plan\" on 2026-12-31, passed on by the coordinating session. The plan (retrain_v33/PLAN.md) has the levels chosen once by this rule after all 96 runs are done, pushed and frozen.",
+ "not_approved": "The final test (seeds from 1500000000) stays closed."
+}
