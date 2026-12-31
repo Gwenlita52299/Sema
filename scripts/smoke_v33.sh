@@ -57,7 +57,7 @@ dagger)                         # 学生是极小模型：它必然卡住，教�
     --chunk-size 4 --prompt-style v3 --no-tar
   step --name check_merged --after pack_merged -- env OMP_NUM_THREADS=1 $PY tools/train_sft.py --config $RUN/configs/check_merged.json --check ;;
 voi)
-  step --name voi -- $PY tools/voi_offline.py $TRIAL --levels 17 21 27 31 --episodes 4 --k 2 --max-events 4 --out $RUN/voi ;;
+  step --name voi -- $PY tools/voi_offline.py $TRIAL --levels 17 21 27 31 --episodes 4 --k 2 --max-events 3 --out $RUN/voi ;;
 rl)
   rm -rf "$RUN/rl_tiny"
   step --name rl_tiny -- $PY tools/train_grpo.py --config $RUN/configs/rl_tiny.json ;;

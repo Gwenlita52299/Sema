@@ -1,8 +1,8 @@
 {
  "_note": "SEMA v3.1 Stage 3 CTDE-CCG MARL: Augmented 96-dim Privileged Critic + Multi-Step CRN Online Single-Sided Drop VoI_H* + Three-Bucket Decoupled Gradients (Action 1-2 CCG-10 branch tokens KL_act=0.005 / Gate strict 1.0==1.0 / Msg content) + Other-Play (50/25/25) + Capped PLR (<=0.15) strictly over 24 train levels (zero touch of HOLDOUT).",
- "model": "checkpoints/sft_dagger_v3/final_bf16",
- "ref_model": "checkpoints/sft_dagger_v3/final_bf16",
- "frozen_sft_partner": "checkpoints/sft_dagger_v3/final_bf16",
+ "model": "checkpoints/sft_dagger_v3/final",
+ "ref_model": "checkpoints/sft_dagger_v3/final",
+ "frozen_sft_partner": "checkpoints/sft_dagger_v3/final",
  "output_dir": "checkpoints/ctde_ccg_v3",
  "device": "cuda",
  "dtype": "float32",

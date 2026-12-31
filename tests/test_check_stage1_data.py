@@ -70,3 +70,18 @@ def test_pictures_of_twins_that_are_not_kept_are_removed(tmp_path):
     (tmp_path / "x_0001_fb_ego.jpg").touch()
     assert gtd.drop_unused_frames(tmp_path, [SimpleNamespace(twin_id="x_t0001_wg")]) == 2
     assert sorted(f.name for f in tmp_path.rglob("*.jpg")) == ["x_0001_fb_ego.jpg", *names[:2]]
+
+
+def test_the_number_of_twins_of_an_episode_can_be_set(tmp_path, monkeypatch):
+    import gen_teacher_data as gtd
+    import test_unlabelled_messages as tu
+
+    asked = []
+    monkeypatch.setattr(gtd, "generate_counterfactual_twin", lambda *a, **kw: asked.append(kw["trigger_step"]) or object())
+    monkeypatch.setattr(gtd, "judge_message", lambda role, msg, *a, **kw: gtd.Verdict(msg))
+    for limit in (0, 2, 3):
+        asked.clear()
+        cfg = gtd.DataGenConfig(levels=(5,), max_steps_per_ep=4, max_twins_per_ep=limit)
+        gtd.collect_episode_from_env(tu._env(), tu._teacher({t: 1 for t in range(4)}), episode="ep", sidecar=tu._make_level5_sidecar(),
+                                     frames_dir=tmp_path / str(limit), cfg=cfg, seed=1, conflict={"mechanism": "mech1"}, comm_header_fn=tu._header)
+        assert len(asked) == limit

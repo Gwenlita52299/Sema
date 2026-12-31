@@ -159,6 +159,7 @@ class DataGenConfig:
     temp_min: float = DEFAULT_TEMP_RANGE[0]
     temp_max: float = DEFAULT_TEMP_RANGE[1]
     fork_horizon: int = 32
+    max_twins_per_ep: int = 2               # the first messages of an episode that get twins; those with the same actions count too
     seed: int = 0
     jpeg_quality: int = 90
     tier_probs: dict[str, float] = field(default_factory=lambda: dict(DEFAULT_TIER_PROBS))
@@ -1679,10 +1680,12 @@ def collect_episode_from_env(
     conflict: dict[str, Any] | None = None,
     comm_header_fn: Callable[[str, int, dict[str, Any], sf.TaskQueue, dict[str, Any]], tuple[str | None, dict[str, Any] | None]] | None = None,
     collect_twins: bool = True,
-    max_twins_per_ep: int = 2,
+    max_twins_per_ep: int | None = None,
     rules: MessageRules = MessageRules(),
 ) -> dict[str, Any]:
     """Collect one diverse teacher trajectory + anti-hallucination negatives + counterfactual twins."""
+    if max_twins_per_ep is None:
+        max_twins_per_ep = cfg.max_twins_per_ep
     assert_train_level(env.level)
     rng = random.Random(seed)
     temp = rng.uniform(cfg.temp_min, cfg.temp_max)
@@ -2274,6 +2277,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--levels", type=int, nargs="*", default=list(TRAIN_LEVELS))
     ap.add_argument("--target-steps", type=int, default=250_000)
     ap.add_argument("--target-twins", type=int, default=6_000)
+    ap.add_argument("--max-twins-per-episode", type=int, default=DataGenConfig.max_twins_per_ep,
+                    help="with 2, 250,000 steps give about 1,600 twins (v3.3 smoke run), and the run goes on to twice the steps")
     ap.add_argument("--pages", type=int, default=16)
     ap.add_argument("--jitter-px", type=float, default=DEFAULT_JITTER_PX)
     ap.add_argument("--delta-safe", type=float, default=DEFAULT_DELTA_SAFE)
@@ -2301,6 +2306,7 @@ def main(argv: list[str] | None = None) -> int:
         delta_safe=a.delta_safe,
         temp_min=a.temp_min,
         temp_max=a.temp_max,
+        max_twins_per_ep=a.max_twins_per_episode,
         seed=a.seed,
         output_dir=a.out,
     )
