@@ -1082,6 +1082,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, default=Path("results/sft/v3_dagger_r1"))
     ap.add_argument("--teacher-ckpt", type=Path, help=gtd.TEACHER_HELP)
     ap.add_argument("--partial-teachers", action="store_true", help=gtd.PARTIAL_HELP)
+    ap.add_argument("--trial-teachers", action="store_true", help=gtd.TRIAL_HELP)
     ap.add_argument("--device", default="cpu", help="device of the teacher network")
     ap.add_argument("--base-url", default="http://127.0.0.1:8088/v1", help="server of the VLM being corrected")
     ap.add_argument("--model", default="/model")
@@ -1133,7 +1134,7 @@ def main(argv: list[str] | None = None) -> int:
                                   prompt_style=a.prompt_style)
 
     make_teacher = gtd.load_teacher(a.teacher_ckpt, device=a.device, max_steps=cfg.max_vlm_steps or gtd.DEFAULT_MAX_STEPS,
-                                    levels=cfg.levels, allow_partial=a.partial_teachers)
+                                    levels=cfg.levels, allow_partial=a.partial_teachers, trial=a.trial_teachers)
     summary = collect_recoveries(cfg, make_teacher, make_vlm, pages=a.pages, max_episodes=a.max_episodes)
     print(json.dumps(summary, indent=2))
     return 0

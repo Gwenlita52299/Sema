@@ -1949,6 +1949,9 @@ TeacherFactory = Callable[[Any, cs.ConflictConfig], tuple[Callable[..., Any], Ca
 TEACHER_HELP = ("Stage 0.5 teachers with messages: the directory of a run (oracle_comm/ and oracle_comm_gru/ with level_NN.pt), "
                 "which gives every level the better of the two, or one checkpoint")
 PARTIAL_HELP = "with a directory: also take levels of which only one of the two teachers is finished"
+TRIAL_HELP = ("SMOKE RUNS ONLY: also take the weights of the five-level trial of REPORT, whose metadata name the protocol of that trial. All "
+              "that is made with them is marked not_for_training, which packing and training refuse")
+TRIAL_PROTOCOLS = ("strict-v3.2+report-trial",)            # the messages of strict-v3.3 before they had that name; no scenario_rule yet
 COMM_FAMILIES = ("oracle_comm", "oracle_comm_gru")         # Stage 0.5 teachers with messages, without and with a memory
 
 
@@ -1967,12 +1970,13 @@ def _choose_checkpoint(root: Path, level: int, allow_partial: bool) -> tuple[Pat
 
 
 def load_teacher(ckpt: str | Path, *, device: str = "cpu", max_steps: int = 300, levels: Sequence[int] | None = None,
-                 allow_partial: bool = False) -> TeacherFactory:
+                 allow_partial: bool = False, trial: bool = False) -> TeacherFactory:
     """Stage 0.5 teachers with messages, with or without a memory, as a factory of per-episode teachers.
 
     `ckpt` is one checkpoint, or the directory of a Stage 0.5 run (`<family>/level_NN.pt`): then every one of `levels` gets the
     better of its two families. All are read and checked here, before a browser starts. A checkpoint that names its level is
     refused for any other. `make.manifest` says which weights each level uses; `make.horizon(level)` is its step limit.
+    `trial`: smoke runs only, see TRIAL_HELP; everything else is checked as always.
     """
     import hashlib
 
@@ -1993,12 +1997,13 @@ def load_teacher(ckpt: str | Path, *, device: str = "cpu", max_steps: int = 300,
             raise SystemExit(f"{path} is a teacher without messages ({meta.get('family', policy.mode)}); use oracle_comm or oracle_comm_gru")
         if policy.obs_dim != tobs.OBS_DIM_V3:
             raise SystemExit(f"{path} takes {policy.obs_dim} inputs, not the {tobs.OBS_DIM_V3} of the Stage 0.5 observation")
-        if meta.get("protocol") != sv.PROTOCOL:
+        old = trial and meta.get("protocol") in TRIAL_PROTOCOLS and meta.get("scenario_rule") is None
+        if meta.get("protocol") != sv.PROTOCOL and not old:
             raise SystemExit(f"{path} was trained with the messages of {meta.get('protocol')}, not of {sv.PROTOCOL}: such weights are only "
                              "for replays in the kernel with that protocol, not for data")
         if meta.get("memory_rule") != s5.MEMORY_RULE:
             raise SystemExit(f"{path} was trained with the memory rule {meta.get('memory_rule')}, not {s5.MEMORY_RULE}: its waypoints were others")
-        if meta.get("scenario_rule") != s5.SCENARIO_RULE:
+        if meta.get("scenario_rule") != s5.SCENARIO_RULE and not old:
             raise SystemExit(f"{path} was trained with the scenarios of {meta.get('scenario_rule')}, not of {s5.SCENARIO_RULE}")
         if level is not None and int(meta.get("level", level)) != level:
             raise SystemExit(f"{path} was trained on level {meta['level']}, not on level {level}")
@@ -2006,7 +2011,7 @@ def load_teacher(ckpt: str | Path, *, device: str = "cpu", max_steps: int = 300,
         manifest["all" if level is None else str(level)] = {
             "path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()[:16], "mode": policy.mode,
             "selection": scores, "temperature": meta.get("temperature"), "protocol": meta["protocol"], "memory_rule": meta["memory_rule"],
-            "scenario_rule": meta["scenario_rule"], "horizon": teacher_horizon(policy, max_steps)}
+            "scenario_rule": meta.get("scenario_rule"), "horizon": teacher_horizon(policy, max_steps), **({"trial": True} if trial else {})}
 
     if root.is_dir():
         if not levels:
@@ -2034,7 +2039,7 @@ def load_teacher(ckpt: str | Path, *, device: str = "cpu", max_steps: int = 300,
         fn = make_teacher_policy_fn(policy_of(env.level), env.level, conflict_cfg=conflict, max_steps=max_steps, comm=comm, env=env)
         return fn, comm.header
 
-    make.not_for_training = any(p.metadata.get("not_for_training") for p in policies.values())
+    make.not_for_training = trial or any(p.metadata.get("not_for_training") for p in policies.values())
     make.manifest = manifest
     make.policy = policy_of
     make.horizon = lambda level: teacher_horizon(policy_of(level), max_steps)
@@ -2254,6 +2259,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--teacher-ckpt", help=TEACHER_HELP)
     ap.add_argument("--partial-teachers", action="store_true", help=PARTIAL_HELP)
+    ap.add_argument("--trial-teachers", action="store_true", help=TRIAL_HELP)
     ap.add_argument("--levels", type=int, nargs="*", default=list(TRAIN_LEVELS))
     ap.add_argument("--target-steps", type=int, default=250_000)
     ap.add_argument("--target-twins", type=int, default=6_000)
@@ -2297,7 +2303,7 @@ def main(argv: list[str] | None = None) -> int:
         make_teacher = _smoke_comm_teacher if a.smoke_ref_comm else _smoke_teacher
     elif a.teacher_ckpt:
         make_teacher = load_teacher(a.teacher_ckpt, device=a.device, max_steps=cfg.max_steps_per_ep or DEFAULT_MAX_STEPS,
-                                    levels=cfg.levels, allow_partial=a.partial_teachers)
+                                    levels=cfg.levels, allow_partial=a.partial_teachers, trial=a.trial_teachers)
     else:
         raise SystemExit("--teacher-ckpt is required (or --smoke-ref to test the pipeline without a teacher)")
     summary = generate_dataset(cfg, make_teacher, smoke=a.smoke_ref or a.smoke_ref_comm, keep_failed=a.keep_failed,

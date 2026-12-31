@@ -56,7 +56,7 @@ sys.exit(0 if ok else f"device {sys.argv[1]} is not available")
 PYEOF
 if [ ! -f "$MODEL/model.safetensors" ]; then
   echo "[smoke] downloading $REPO@$REVISION"
-  $PY -c "import sys; from huggingface_hub import snapshot_download as d; d(sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3], ignore_patterns=['*.zip'])" "$REPO" "$REVISION" "$MODEL"
+  HF_HUB_DISABLE_XET=1 $PY -c "import sys; from huggingface_hub import snapshot_download as d; d(sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3], ignore_patterns=['*.zip'])" "$REPO" "$REVISION" "$MODEL"
 fi
 
 if [ "$FRESH" = 1 ] && [ -e "$RUN" ]; then
@@ -71,7 +71,7 @@ step --name stage1 -- $PY tools/gen_teacher_data.py --smoke-ref-comm --levels $L
   --target-steps $STEPS --target-twins $TWINS --out "$RUN/stage1"
 
 # 2. 打包三种对照，再逐 token 核对。
-step --name pack --after stage1 -- $PY tools/pack_sft.py "$RUN/stage1" --pack-chunks --chunk-size $CHUNK --all-modes --prompt-style v3 --no-tar
+step --name pack --after stage1 -- $PY tools/pack_sft.py "$RUN/stage1" --pack-chunks --allow-smoke-data --chunk-size $CHUNK --all-modes --prompt-style v3 --no-tar
 step --name check --after pack -- $PY tools/train_sft.py --config "$RUN/configs/check.json" --check
 
 # 3a. 极小随机模型：AdamW、保存断点、续训与不中断一致。
@@ -104,7 +104,7 @@ step --name dagger --after overfit teacher --serve "$SERVE" --health "$HEALTH" -
   --max-episodes $EPISODES --target-steps 100000 --out "$RUN/dagger"
 step --name merge --after stage1 dagger -- $PY tools/dagger_rewind.py --round 1 --levels $LEVELS --base-jsonl "$RUN/stage1/stage1_main.jsonl" \
   --merge-shards "$RUN/stage1/stage1_twins.jsonl" "$RUN/dagger/dagger_r1.jsonl" --out "$RUN/merged"
-step --name pack_merged --after merge -- $PY tools/pack_sft.py "$RUN/merged" --pack-chunks --input-jsonl "$RUN/merged/merged_r1.jsonl" \
+step --name pack_merged --after merge -- $PY tools/pack_sft.py "$RUN/merged" --pack-chunks --allow-smoke-data --input-jsonl "$RUN/merged/merged_r1.jsonl" \
   --chunk-size $CHUNK --prompt-style v3 --no-tar
 step --name check_merged --after pack_merged -- $PY tools/train_sft.py --config "$RUN/configs/check_merged.json" --check
 

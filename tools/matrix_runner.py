@@ -55,7 +55,7 @@ BASELINES: dict[str, str | None] = {
 }
 DEFAULTS = {"episodes": 1, "cap": None, "cross_seed": False, "lambda_models": {}, "device": "cuda", "dtype": "bfloat16",
             "max_tokens": 256, "temperature": 1.0, **{k: pc.V31[k] for k in ("prompt_style", "hist_actions")},
-            "prompt_unchecked": False, "note": "", "prefix": {}, "hiding": cs.HIDING_RULE}
+            "prompt_unchecked": False, "note": "", "trial_teachers": False, "prefix": {}, "hiding": cs.HIDING_RULE}
 
 
 def load_config(path: Path, allow_holdout: bool) -> dict[str, Any]:
@@ -168,7 +168,8 @@ def to_record(ep: dict[str, Any], *, baseline: str, mechanism: str, seed: int, l
     msgs = [s[r]["msg"] for s in ep["steps_log"] for r in ("fb", "wg") if s.get(r, {}).get("msg")]
     keep = [{"t": s["t"], "pos": s.get("pos"), "mech": s.get("mech"), **{r: {"msg": (s.get(r) or {}).get("msg")} for r in ("fb", "wg")}}
             for s in ep["steps_log"]]
-    raw = {"level": level, "outcome": ep["outcome"], "steps_log": keep, "queue_log": ep.get("queue_log") or [], "n_messages": len(msgs)}
+    raw = {"level": level, "outcome": ep["outcome"], "steps_log": keep, "queue_log": ep.get("queue_log") or [], "n_messages": len(msgs),
+           "conflict": ep.get("conflict")}                 # who is not told what, and which groups are flipped: a REPORT is judged by it
     audit = bm.mech_validator_audit(raw)
     return em.EpisodeEvalRecord(
         baseline=baseline, mechanism=mechanism, seed=seed, level=level, success=ep["outcome"] == "success", steps=ep["steps"],
@@ -251,7 +252,8 @@ def play_teacher(c: dict[str, Any], specs: list[tuple[str, em.MatrixCellSpec, in
         return done
     threads = torch.get_num_threads()
     default = c["cap"] or gtd.DEFAULT_MAX_STEPS
-    make = gtd.load_teacher(c["teacher"], max_steps=default, levels=sorted({spec.level for _, spec, _ in todo}))
+    make = gtd.load_teacher(c["teacher"], max_steps=default, levels=sorted({spec.level for _, spec, _ in todo}),
+                            trial=c["trial_teachers"])   # smoke runs only (gen_teacher_data.TRIAL_HELP)
     try:
         with live_env.LivePool(1) as pool:
             for name, spec, k in todo:

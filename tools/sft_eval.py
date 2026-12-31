@@ -234,6 +234,7 @@ def audit_predictions_grounding(
     n_msgs_valid = 0
     n_done_rel = 0
     n_false_done_rel = 0
+    reports = {"total": 0, "wrong_state": 0, "not_seen": 0}
     reasons: dict[str, int] = defaultdict(int)
 
     for rec in records:
@@ -290,6 +291,10 @@ def audit_predictions_grounding(
                     task_info=rec.get("task_info"),
                     conflict=rec.get("conflict"),
                 )
+                if mtype == "REPORT":
+                    reports["total"] += 1
+                    reports["wrong_state"] += vres.stages.get("state_true") is False
+                    reports["not_seen"] += not vres.stages.get("sender_sees_it")
                 if vres.valid:
                     n_msgs_valid += 1
                 else:
@@ -312,6 +317,7 @@ def audit_predictions_grounding(
         "msg_valid_rate": round(n_msgs_valid / max(1, n_msgs), 4) if n_msgs else None,
         "n_done_release": n_done_rel,
         "false_done_release_rate": round(n_false_done_rel / max(1, n_done_rel), 4) if n_done_rel else 0.0,
+        "reports": reports,
         "invalid_reasons": dict(reasons),
     }
 

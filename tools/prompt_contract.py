@@ -69,6 +69,13 @@ def write(ckpt: Path, trained: dict[str, Any]) -> None:
     (Path(ckpt) / FILE).write_text(json.dumps(trained, indent=1) + "\n", encoding="utf-8")
 
 
+SMOKE = "not_for_training"                                 # in FILE: made with smoke-run data, or from weights that were
+
+
+def is_smoke(ckpt: str | Path) -> bool:
+    return bool((read(ckpt) or {}).get(SMOKE))
+
+
 def read(ckpt: str | Path) -> dict[str, Any] | None:
     f = Path(ckpt) / FILE
     return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None

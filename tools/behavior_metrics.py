@@ -367,7 +367,11 @@ def mech_validator_audit(
       - `total_messages`, `valid_messages`, `invalid_messages`, `grounding_pass_rate`
       - `done_release_total`, `false_done_count`, `false_release_count`, `false_done_release_rate`
       - `passes_false_done_release_gate` (< 5% when done_release_total > 0, True when 0)
+      - `reports`: how many REPORTs, how many of them name the wrong state, how many are about what the sender cannot see. Described
+        only: no gate depends on it
       - `per_type`, `per_reason`
+
+    `ep["conflict"]` has to be there for episodes of mechanism II: without it a REPORT about a hidden gate looks right.
     """
     level = int(ep["level"])
     sc = sidecar if sidecar is not None else se.load_sidecar(level)
@@ -411,6 +415,7 @@ def mech_validator_audit(
     done_release_total = 0
     false_done = 0
     false_release = 0
+    reports: Counter = Counter()
     per_type: Counter = Counter()
     per_reason: Counter = Counter()
     details: list[dict] = []
@@ -433,6 +438,10 @@ def mech_validator_audit(
             per_reason[res.reason] += 1
             if res.valid:
                 valid += 1
+            if mtype == "REPORT":
+                reports["total"] += 1
+                reports["wrong_state"] += res.stages.get("state_true") is False
+                reports["not_seen"] += not res.stages.get("sender_sees_it")
             if mtype in ("DONE", "READY", "RELEASE"):
                 done_release_total += 1
                 if not res.valid:
@@ -465,6 +474,7 @@ def mech_validator_audit(
         "false_done_release_count": false_dr,
         "false_done_release_rate": round(false_dr_rate, 4),
         "passes_false_done_release_gate": false_dr_rate < FALSE_DONE_RELEASE_LIMIT,
+        "reports": {k: reports[k] for k in ("total", "wrong_state", "not_seen")},
         "per_type": dict(per_type),
         "per_reason": dict(per_reason),
         "details": details,

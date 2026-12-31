@@ -311,6 +311,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--episodes", type=int, default=2)
     ap.add_argument("--k", type=int, default=4, help="paired forks per message")
     ap.add_argument("--partial-teachers", action="store_true", help=gtd.PARTIAL_HELP)
+    ap.add_argument("--trial-teachers", action="store_true", help=gtd.TRIAL_HELP)
     ap.add_argument("--max-steps", type=int, help="step cap of an episode; by default, and at most, what the teacher was trained with")
     ap.add_argument("--max-events", type=int, default=8, help="forked messages per episode")
     ap.add_argument("--noise", type=float, default=0.02, help="teachers only: share of random actions")
@@ -336,7 +337,7 @@ def main(argv: list[str] | None = None) -> int:
     cap = lambda lv: a.max_steps or gtd.DEFAULT_MAX_STEPS  # noqa: E731
     if a.teacher_ckpt:
         make_teacher = gtd.load_teacher(a.teacher_ckpt, max_steps=a.max_steps or gtd.DEFAULT_MAX_STEPS, levels=a.levels,
-                                        allow_partial=a.partial_teachers)
+                                        allow_partial=a.partial_teachers, trial=a.trial_teachers)
         cap = lambda lv: min(make_teacher.horizon(lv), a.max_steps or make_teacher.horizon(lv))  # noqa: E731
         unusable = make_teacher.not_for_training
     elif a.smoke_ref_comm:

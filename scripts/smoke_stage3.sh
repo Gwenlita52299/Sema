@@ -61,7 +61,7 @@ step() { $PY tools/smoke_step.py --run "$RUN" "$@"; }
 
 # 1. 起点权重：参考回放里「求助」和「沉默」各一步，过拟合到模型自己会开口。
 step --name stage1 -- $PY tools/gen_teacher_data.py --smoke-ref-comm --levels 5 --pages 1 --target-steps 100 --target-twins 1 --out "$RUN/stage1"
-step --name pack --after stage1 -- $PY tools/pack_sft.py "$RUN/stage1" --pack-chunks --chunk-size 4 --all-modes --prompt-style v3 --no-tar
+step --name pack --after stage1 -- $PY tools/pack_sft.py "$RUN/stage1" --pack-chunks --allow-smoke-data --chunk-size 4 --all-modes --prompt-style v3 --no-tar
 step --name check --after pack -- $PY tools/train_sft.py --config "$RUN/configs/check.json" --check
 step --name batch --after check -- $PY tools/smoke_stage3.py batch --run "$RUN"
 step --name tiny_model -- $PY tools/smoke_models.py tiny-vlm --base "$MODEL" --out "$RUN/tiny_model"

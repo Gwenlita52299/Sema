@@ -451,6 +451,7 @@ def audit_grounding_and_silent_controls(
     false_release = 0
     total_msgs = 0
     valid_msgs = 0
+    reports = {"total": 0, "wrong_state": 0, "not_seen": 0}    # of the episodes that have their steps
 
     raw_for_silent: list[dict[str, Any]] = list(silent_episodes or [])
 
@@ -464,6 +465,8 @@ def audit_grounding_and_silent_controls(
             false_release += aud["false_release_count"]
             total_msgs += aud["total_messages"]
             valid_msgs += aud["valid_messages"]
+            for k in reports:
+                reports[k] += aud["reports"][k]
             if silent_episodes is None and r.level in INDEPENDENT_CONTROL_LEVELS:
                 raw_for_silent.append(r.raw_episode)
         else:
@@ -492,6 +495,7 @@ def audit_grounding_and_silent_controls(
         "false_done_release_count": false_dr,
         "false_done_release_rate": round(false_dr_rate, 4),
         "passes_false_done_release_gate": false_dr_rate < bm.FALSE_DONE_RELEASE_LIMIT,
+        "reports": reports,
         "silent_control_audit": silent_audit,
     }
 
