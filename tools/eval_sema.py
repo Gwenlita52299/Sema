@@ -374,10 +374,13 @@ def episode_seed(base: int | None, level: int, k: int) -> int | None:
     return base * 100000 + level * 1000 + k
 
 
+REQUEST_SEEDS = 1_299_000_000              # gen_teacher_data.SCENARIO_SEEDS: no number of the level selection or of the final test, not even here
+
+
 def request_seed(ep_seed: int | None, t: int, role: str) -> int | None:
     if ep_seed is None:
         return None
-    return (ep_seed * 1009 + 2 * t + (role == "fb")) % 2 ** 31
+    return (ep_seed * 1009 + 2 * t + (role == "fb")) % REQUEST_SEEDS
 
 
 def finish_text(content: str) -> str:

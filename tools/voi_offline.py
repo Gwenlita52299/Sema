@@ -214,7 +214,7 @@ def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: i
             pairs: dict[str, list[ve.BranchRollout]] = {"deliver": [], "drop": []}
             switched = {"deliver": 0, "drop": 0}
             for i in range(k):
-                xi = random.Random(f"{seed}/{episode}/{t}/{role}/{i}").randrange(2**31)
+                xi = gtd.draw_scenario_seed(random.Random(f"{seed}/{episode}/{t}/{role}/{i}"))
                 for name in pairs:
                     env.load_snapshot(key)
                     q_b, track_b = gtd._task_queue_restore(snap), track.fork()
@@ -370,7 +370,7 @@ def main(argv: list[str] | None = None) -> int:
                 decide = vlm_decider(env, policy, a.prompt_style) if a.base_url else teacher_decider(
                     env, *make_teacher(env, conflict), a.noise)
                 events, info = play_episode(env, decide, episode=name, k=a.k, max_steps=cap(lv),
-                                            seed=random.Random(f"{a.seed}/{n}").randrange(2**31), max_events=a.max_events,
+                                            seed=gtd.draw_scenario_seed(random.Random(f"{a.seed}/{n}")), max_events=a.max_events,
                                             terminal_potential=a.terminal_potential)
                 part = ep_dir / f"{name}.part"
                 torch.save({"events": events, "info": info}, part)
