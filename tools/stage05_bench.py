@@ -47,6 +47,7 @@ import train_teacher as tt  # noqa: E402
 # 4M/5M/8.3M solvability witnesses, [1, 2**30) action sampling in training. This is above all of them and below 2**31 (JS int32).
 TEST_SEED0 = 1_500_000_000
 TEST_PAIRS = 128                                           # of the final test: pairs per level and mechanism, and games without interference
+TEST_APPROVAL = s5.ROOT / "experiments" / "stage05" / "final_test_approved.json"   # {"seed0", "pairs", "approved"}: written when the user says so
 OPENED = s5.ROOT / "experiments" / "stage05" / "test_seeds_opened.json"
 DEV_SEED0 = 1_020_000                                      # --dev: trial runs on selection seeds, never reported as a result
 N_EPISODES: dict[str, int] = {"none": 32, "mech1": 64, "mech2": 64}   # 32 matched pairs for mech1 & mech2
@@ -349,6 +350,8 @@ def open_once(record: Path, same: dict[str, Any], resume: bool = False, root: Pa
         d = json.loads(record.read_text())
         if not resume:
             raise RuntimeError(f"they were opened at {d['opened']} ({rel}); --resume continues a run that was cut short")
+        if d.get("played"):
+            raise RuntimeError("all games are played; --report makes the report from them")
         if d.get("finished"):
             raise RuntimeError(f"the run opened at {d['opened']} is finished")
         other = [k for k, v in same.items() if d.get(k) != v]
@@ -367,11 +370,51 @@ def open_once(record: Path, same: dict[str, Any], resume: bool = False, root: Pa
     return d
 
 
+def write_whole(path: Path, text: str) -> str:
+    """Write the file at once or not at all; its SHA-256."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".part")
+    part.write_text(text)
+    part.replace(path)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def check_test_approved(path: Path = TEST_APPROVAL, root: Path = s5.ROOT) -> None:
+    """The final test needs a go-ahead of its own, in a committed file; that of the choice of levels does not count."""
+    import stage05_conflict_set as cset  # it imports this module
+    if not path.exists():
+        raise RuntimeError(f"locked: no {path.name}, the final test has not been approved")
+    cset.committed(path, root)
+    d = json.loads(path.read_text())
+    if (d.get("seed0"), d.get("pairs")) != (TEST_SEED0, TEST_PAIRS) or not d.get("approved"):
+        raise RuntimeError(f"locked: {path.name} is not an approval of {TEST_PAIRS} pairs from {TEST_SEED0}")
+
+
+def games_played(conflict_set: Path, episodes: Path, record: Path = OPENED, root: Path = s5.ROOT) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The record of the final test and its games, for a report made anew. Raises unless they are the games that were played, on this frozen
+    set. The code may have changed since: which commit made the report is added to the record."""
+    git = lambda *a: subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, text=True).stdout.strip()  # noqa: E731
+    d, text = json.loads(record.read_text()), episodes.read_text()
+    if not d.get("played"):
+        raise RuntimeError("the games are not all played; --resume continues a run that was cut short")
+    if hashlib.sha256(text.encode()).hexdigest() != d["episodes_sha256"]:
+        raise RuntimeError(f"{episodes.name} does not hold the games that were played")
+    if set_hashes(conflict_set) != {k: d[k] for k in ("conflict_set_sha256", "channel_sha256")}:
+        raise RuntimeError("the frozen set is not the one the seeds were opened with")
+    if git("status", "--porcelain", "--untracked-files=no", "--", "tools", "configs"):
+        raise RuntimeError("the code has uncommitted changes")
+    d.setdefault("reports", []).append({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "commit": git("rev-parse", "HEAD")})
+    return d, json.loads(text)
+
+
+def set_hashes(conflict_set: Path) -> dict[str, str]:
+    channel = conflict_set.with_name(conflict_set.stem + "_channel.json")
+    return {"conflict_set_sha256": hashlib.sha256(conflict_set.read_bytes()).hexdigest(), "channel_sha256": hashlib.sha256(channel.read_bytes()).hexdigest()}
+
+
 def open_test_seeds(conflict_set: Path, resume: bool = False, record: Path = OPENED, root: Path = s5.ROOT) -> dict[str, Any]:
     """Open the final test seeds, once. The frozen set names the weights, so the same set means the same weights; the families that stand for the channel are in the file next to it."""
-    channel = conflict_set.with_name(conflict_set.stem + "_channel.json")
-    same = {"conflict_set_sha256": hashlib.sha256(conflict_set.read_bytes()).hexdigest(),
-            "channel_sha256": hashlib.sha256(channel.read_bytes()).hexdigest(), "seed0": TEST_SEED0, "pairs": TEST_PAIRS}
+    same = {**set_hashes(conflict_set), "seed0": TEST_SEED0, "pairs": TEST_PAIRS}
     return open_once(record, same, resume, root)
 
 
@@ -642,7 +685,8 @@ def markdown(rep: dict[str, Any]) -> str:
     if rep.get("opened"):
         w = rep["opened"]
         o += ["", f"Final test seeds opened once, {w['opened']}, commit `{w['commit'][:7]}`, {w['pairs']} pairs per level and mechanism; "
-              f"cut short and continued: {', '.join(w['resumed']) or 'no'}."]
+              f"cut short and continued: {', '.join(w['resumed']) or 'no'}."
+              + "".join(f" Report made again from the same games on {r['at']}, commit `{r['commit'][:7]}`." for r in w.get("reports", []))]
     if rep.get("real_conflict"):
         o += ["", "Levels chosen beforehand as real conflicts (`conflict_set.json`). Delta J = stronger family with a channel - max(stronger family "
               "without one, 50%). The number of levels (6 -> 4) and this baseline were changed on 2026-12-31 (UTC), after a pilot on five levels had "
@@ -750,6 +794,21 @@ async def run_all(
     return list(await asyncio.gather(*[one(lv) for lv in levels]))
 
 
+def write_report(out: Path, levels: list[dict[str, Any]], chosen: dict[str, Any] | None, seed0: int, opened: dict[str, Any] | None) -> int:
+    """Everything that follows from the games. `opened` is the record of the final test, None in a trial."""
+    rep = dict(summarise(levels, paired=True, conflict_set=chosen), seed0=seed0)
+    if opened:
+        opened["finished"] = opened.get("finished") or datetime.now(timezone.utc).isoformat(timespec="seconds")
+        rep["opened"] = opened
+    text = markdown(rep)
+    write_whole(out / "oracle_delta.json", json.dumps(rep, indent=1))
+    write_whole(out / "oracle_delta.md", text)
+    if opened:
+        write_whole(OPENED, json.dumps(opened, indent=1) + "\n")
+    print(text)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--teachers", type=Path, default=s5.ROOT / "checkpoints" / "stage05_v3")
@@ -759,17 +818,20 @@ def main() -> int:
     ap.add_argument("--pairs", type=int, default=None,
                     help=f"matched pairs per level for mech1 and mech2, and games without interference; fixed at {TEST_PAIRS} except with --dev (32)")
     ap.add_argument("--resume", action="store_true", help="go on with a run on the final test seeds that was cut short")
+    ap.add_argument("--report", action="store_true", help="play nothing: make the report again from the games of the final test in --out/episodes.json")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--conflict-set", type=Path, default=s5.ROOT / "experiments" / "stage05" / "conflict_set.json")
     ap.add_argument("--dev", action="store_true", help="trial run on selection seeds instead of the final test seeds")
     a = ap.parse_args()
     if not a.dev and a.pairs not in (None, TEST_PAIRS):
         ap.error(f"the final test plays {TEST_PAIRS} pairs per level and mechanism")
+    if a.report and (a.dev or a.resume):
+        ap.error("--report is for the finished games of the final test")
     if not a.dev and a.design is not None:
         ap.error("the final test takes its budgets from the weights files")
     a.pairs = (32 if a.dev else TEST_PAIRS) if a.pairs is None else a.pairs
     seed0, table = DEV_SEED0 if a.dev else TEST_SEED0, a.out / "oracle_delta.json"
-    if not a.dev and table.exists() and json.loads(table.read_text()).get("seed0") == TEST_SEED0:
+    if not a.dev and not a.report and table.exists() and json.loads(table.read_text()).get("seed0") == TEST_SEED0:
         ap.error(f"{table} already holds a run on the final test seeds; keep it and write a justified repeat to another --out")
 
     for lv in a.levels:
@@ -783,10 +845,16 @@ def main() -> int:
             ap.error("the final test seeds are opened once, for all levels together")
         try:
             chosen = cset.check_frozen(a.conflict_set, a.teachers)
-            check_trained_alike(a.teachers, a.levels)
-            opened = open_test_seeds(a.conflict_set, a.resume)
+            if a.report:
+                opened, levels = games_played(a.conflict_set, a.out / "episodes.json")
+            else:
+                check_test_approved()
+                check_trained_alike(a.teachers, a.levels)
+                opened = open_test_seeds(a.conflict_set, a.resume)
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
-            ap.error(f"the final test seeds stay closed: {e}")
+            ap.error(f"no report: {e}" if a.report else f"the final test seeds stay closed: {e}")
+    if a.report:
+        return write_report(a.out, levels, chosen, seed0, opened)
     n_eps = {"none": max(32, a.pairs), "mech1": 2 * a.pairs, "mech2": 2 * a.pairs}
     have = [lv for lv in a.levels if all((a.teachers / f / f"level_{lv:02d}.pt").exists() for f in s5.FAMILIES)]
     missing = sorted(set(a.levels) - set(have))
@@ -796,18 +864,12 @@ def main() -> int:
         print("ERROR: no levels with all four trained families found.", file=sys.stderr)
         return 1
     levels = asyncio.run(run_all(have, a.teachers, a.jobs, n_episodes=n_eps, design_dir=a.design, seed0=seed0))
-    rep = dict(summarise(levels, paired=True, conflict_set=chosen), seed0=seed0)
+    text = json.dumps(levels, separators=(",", ":"))       # hours of games: kept before anything is computed from them
+    digest = write_whole(a.out / "episodes.json", text)
     if not a.dev:
-        opened["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        rep["opened"] = opened
-    a.out.mkdir(parents=True, exist_ok=True)
-    (a.out / "episodes.json").write_text(json.dumps(levels, separators=(",", ":")))
-    (a.out / "oracle_delta.json").write_text(json.dumps(rep, indent=1))
-    (a.out / "oracle_delta.md").write_text(markdown(rep))
-    if not a.dev:
-        OPENED.write_text(json.dumps(opened, indent=1) + "\n")
-    print(markdown(rep))
-    return 0
+        opened.update(played=datetime.now(timezone.utc).isoformat(timespec="seconds"), episodes_sha256=digest)
+        write_whole(OPENED, json.dumps(opened, indent=1) + "\n")
+    return write_report(a.out, json.loads(text), chosen, seed0, None if a.dev else opened)
 
 
 if __name__ == "__main__":

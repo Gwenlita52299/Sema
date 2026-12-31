@@ -284,6 +284,8 @@ def check_list(path: Path, teachers: Path, root: Path = s5.ROOT) -> dict[str, An
             raise RuntimeError(f"{rel}: level {lv} passes all but the search for a swap, which has not been done")
     if [int(lv) for lv, r in d["levels"][MECH].items() if r["in_set"]] != d["chosen"][MECH]:
         raise RuntimeError(f"{rel}: the list does not follow from its levels")
+    if len(d["chosen"][MECH]) < MIN_LEVELS:                # nothing is played after such a list: neither the second step nor the final test
+        raise RuntimeError(f"{rel}: INSUFFICIENT_SCENARIOS, {len(d['chosen'][MECH])} levels, {MIN_LEVELS} needed")
     need = {f"{f}/level_{lv:02d}.pt" for lv in dp.TRAIN_LEVELS for f in (s5.VIEW, *s5.FAMILIES)}
     if set(d["weights_sha256"]) != need:
         raise RuntimeError(f"{rel} does not name the weights of every run")
@@ -356,6 +358,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     blind = asyncio.run(run_all(a.levels, a.teachers, a.pairs, a.jobs, (s5.VIEW, "no_comm_mlp", "no_comm_gru"), seed0))
+    sb.write_whole(a.out.with_name(a.out.stem + "_raw.json"), json.dumps({"seed0": seed0, "pairs": a.pairs, "levels": blind}, indent=1) + "\n")   # before anything can fail
     levels = {str(lv): judge(lv, r) for lv, r in blind.items()}
     chosen = [int(lv) for lv, r in levels.items() if r["in_set"]]
     open_ = [int(lv) for lv, r in levels.items() if r["unchecked"]]

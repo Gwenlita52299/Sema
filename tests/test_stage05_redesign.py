@@ -994,7 +994,8 @@ class TestStage05BenchAndAudit(unittest.TestCase):
                 played.append(families)
                 if stop[0]:
                     raise KeyboardInterrupt
-                return {lv: {**{f: (1.0, 1.0 if f != "oracle_comm" else 0.5) for f in families}, "timing": [[50, 20, None]] * 29} for lv in levels}
+                wins = {s5.VIEW: (1.0, 1.0), "oracle_comm": (1.0, 0.5), "oracle_comm_gru": (1.0, 1.0)}       # level 30 has no pair to search
+                return {lv: {**{f: (0.0, 0.0) if lv == 30 and f == s5.VIEW else wins.get(f, (0.5, 0.5)) for f in families}, "timing": [[50, 20, None]] * 29} for lv in levels}
 
             def go(*more, out=out):
                 with mock.patch.object(cset, "OPENED", rec), mock.patch.object(cset, "CHANNEL_OPENED", rec2), mock.patch.object(cset, "run_all", run_all), \
@@ -1226,6 +1227,13 @@ class TestStage05BenchAndAudit(unittest.TestCase):
             broken(lambda d: d.update(no_comm_max=0.8), "thresholds")
             broken(lambda d: d.update(min_levels=3), "thresholds")
             broken(lambda d: d.update(complete=False), "registered rule")
+
+            def few(d):                                    # an honest list of three levels: no second step, no final test
+                for lv in ("15", "17", "21"):
+                    r = d["levels"]["mech2"][lv]
+                    d["levels"]["mech2"][lv] = cset.judge(int(lv), {"view": (0.5, 0.5), **r["branches"], "timing": r["timing"]})
+                d["chosen"]["mech2"] = [23, 27, 31]
+            broken(few, "INSUFFICIENT_SCENARIOS")
             broken(lambda d: d["weights_sha256"].pop("view/level_01.pt"), "weights of every run")
 
     def test_final_test_seeds_open_once(self):
@@ -1257,6 +1265,70 @@ class TestStage05BenchAndAudit(unittest.TestCase):
             rec.unlink()
             with self.assertRaisesRegex(RuntimeError, "is gone"):
                 go()
+
+    def test_the_final_test_has_an_approval_of_its_own(self):
+        with self.assertRaisesRegex(RuntimeError, "locked"):
+            s5b.check_test_approved(s5.ROOT / "there_is_none.json")
+        with self.assertRaisesRegex(RuntimeError, "not an approval"):
+            s5b.check_test_approved(cset.APPROVAL)         # that of the choice of levels
+
+    def test_the_games_of_the_final_test_outlive_a_broken_report(self):
+        """They are on the disk before the summary is made; a report made from them later plays nothing and names its commit."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rec, out, f = root / "opened.json", root / "out", root / "set.json"
+            f.write_text("{}")
+            cset.channel_file(f).write_text("{}")
+            (root / "tools").mkdir()
+            (root / "tools" / "code.py").write_text("wrong")
+            self._git(root, "init", "-q")
+            self._commit(root)
+            games = [self._make_bench_level(lv) for lv in dp.TRAIN_LEVELS]
+            played, real, real_open = [], s5b.summarise, s5b.open_test_seeds
+            real_games = s5b.games_played
+
+            async def run_all(*_a, **_k):
+                played.append(1)
+                return games
+
+            def go(*more, summarise=real):
+                with mock.patch.object(sys, "argv", ["stage05_bench.py", "--teachers", str(root), "--out", str(out), "--conflict-set", str(f), *more]), \
+                        mock.patch.object(s5b, "OPENED", rec), mock.patch.object(s5b, "run_all", run_all), mock.patch.object(s5b, "summarise", summarise), \
+                        mock.patch.object(s5b, "check_test_approved"), mock.patch.object(s5b, "check_trained_alike"), \
+                        mock.patch.object(s5b, "open_test_seeds", lambda c, r: real_open(c, r, rec, root)), \
+                        mock.patch.object(s5b, "games_played", lambda c, e: real_games(c, e, rec, root)), \
+                        mock.patch.object(cset, "check_frozen", lambda *_: self._conflict_set(cset.candidates()[:4])), \
+                        mock.patch.object(Path, "exists", lambda p, real=Path.exists: p.suffix == ".pt" or real(p)), \
+                        contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()) as err:
+                    try:
+                        return s5b.main(), said.getvalue()
+                    except SystemExit:
+                        return None, err.getvalue()
+            self.assertIsNone(go("--report")[0])           # nothing is played yet
+            self.assertFalse(rec.exists())
+            with self.assertRaises(ZeroDivisionError):
+                go(summarise=lambda *_a, **_k: 1 / 0)
+            d = json.loads(rec.read_text())
+            self.assertTrue(d["played"] and not d["finished"] and not (out / "oracle_delta.md").exists())
+            self.assertEqual(d["episodes_sha256"], cset.sha256(out / "episodes.json"))
+            self.assertIn("--report", go("--resume")[1])
+            (root / "tools" / "code.py").write_text("mended")
+            self.assertIn("uncommitted", go("--report")[1])
+            self._commit(root)
+            code, text = go("--report")
+            self.assertEqual((code, len(played)), (0, 1))
+            self.assertIn("Report made again from the same games", text)
+            d = json.loads(rec.read_text())
+            self.assertTrue(d["finished"] and d["reports"][0]["commit"] != d["commit"])
+            want = json.loads(json.dumps(dict(real(games, conflict_set=self._conflict_set(cset.candidates()[:4])))))
+            got = json.loads((out / "oracle_delta.json").read_text())
+            self.assertEqual({k: got[k] for k in want}, want)
+            cset.channel_file(f).write_text("{ }")
+            self.assertIn("frozen set is not", go("--report")[1])
+            (out / "episodes.json").write_text("[]")
+            self.assertIn("does not hold the games", go("--report")[1])
+            self.assertIsNone(go()[0])
+            self.assertEqual(len(played), 1)
 
     def test_final_test_size_is_fixed(self):
         self.assertEqual(s5b.TEST_PAIRS, 128)
