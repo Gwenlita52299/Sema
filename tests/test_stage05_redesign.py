@@ -977,7 +977,7 @@ class TestStage05BenchAndAudit(unittest.TestCase):
             self._git(root, "remote", "add", "origin", far)
             (root / "code.py").write_text("1")
             self._commit(root)
-            real, played, stop = s5b.open_once, [], [True]
+            real, played, stop, missing = s5b.open_once, [], [True], [4]
 
             async def run_all(levels, _t, _p, _j, families, _s):
                 self.assertTrue((rec2 if set(families) & set(s5.COMM) else rec).exists())          # written down before the first game
@@ -988,7 +988,8 @@ class TestStage05BenchAndAudit(unittest.TestCase):
 
             def go(*more, out=out):
                 with mock.patch.object(cset, "OPENED", rec), mock.patch.object(cset, "CHANNEL_OPENED", rec2), mock.patch.object(cset, "run_all", run_all), \
-                        mock.patch.object(cset, "check_approved"), mock.patch.object(cset.sb, "check_trained_alike"), mock.patch.object(s5, "ROOT", root), \
+                        mock.patch.object(cset, "check_approved"), mock.patch.object(cset, "unsearched", lambda: missing), \
+                        mock.patch.object(cset.sb, "check_trained_alike"), mock.patch.object(s5, "ROOT", root), \
                         mock.patch.object(cset.sb, "open_once", lambda r, same, resume: real(r, same, resume, root)), \
                         contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()) as err:
                     check, push = cset.check_list, cset.pushed
@@ -997,6 +998,9 @@ class TestStage05BenchAndAudit(unittest.TestCase):
                             return cset.main(["--teachers", str(t), "--out", str(out), *more]), said.getvalue()
                         except SystemExit:
                             return None, err.getvalue()
+            self.assertIn("[4] have not been searched for a swap", go()[1])
+            self.assertFalse(rec.exists())
+            missing.clear()
             self.assertIsNone(go("--channel")[0])          # there is no list yet
             with self.assertRaises(KeyboardInterrupt):
                 go()
@@ -1064,6 +1068,14 @@ class TestStage05BenchAndAudit(unittest.TestCase):
                 self._commit(root)
                 with self.assertRaisesRegex(RuntimeError, "committed record"):
                     cset.check_frozen(f, root / "t", root)
+
+    def test_every_level_with_one_operator_is_searched_for_a_swap_first(self):
+        units = json.loads(cset.SWAP_FILE.read_text())["units"]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cset, "SWAP_FILE", Path(tmp) / "s.json"):
+            cset.SWAP_FILE.write_text(json.dumps({"units": {}}))
+            self.assertEqual(cset.unsearched(), [4, 8, 9, 15, 16, 17, 21, 23, 27, 28, 30, 31])       # not those with both or an unclear one
+            cset.SWAP_FILE.write_text(json.dumps({"units": {**{k: {g: {"found": 0} for g in map(str, range(9))} for k in ("4", "8", "16", "30")}, **units}}))
+            self.assertEqual(cset.unsearched(), [])
 
     def test_the_channel_families_belong_to_the_frozen_list(self):
         with tempfile.TemporaryDirectory() as tmp:

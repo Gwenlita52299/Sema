@@ -238,6 +238,13 @@ def check_record(record: Path, made: Path, root: Path) -> None:
         raise RuntimeError(f"{record.name} is not the committed record of the run that made {made.name}")
 
 
+def unsearched() -> list[int]:
+    """Candidates that could be chosen but were never searched for a swap. The search has to come before the selection seeds are opened: the
+    list is fixed when it is written, a result added later no longer agrees with it."""
+    single = [(lv, cs.select_mech2_flip_group(lv)[0]) for lv in candidates()]
+    return [lv for lv, g in single if cs.operator_of(lv, g) in ("fb", "wg") and swap_search(lv, g) is None]
+
+
 def channel_file(path: Path) -> Path:
     """Where the second step writes, next to the list of the first one."""
     return path.with_name(path.stem + "_channel.json")
@@ -308,6 +315,8 @@ def main(argv: list[str] | None = None) -> int:
             check_approved()
         except RuntimeError as e:
             ap.error(str(e))
+        if unsearched():
+            ap.error(f"the selection seeds stay closed: levels {unsearched()} have not been searched for a swap ({SWAP_FILE.name})")
     trained = a.levels if a.dev else dp.TRAIN_LEVELS
     need = [weights_file(a.teachers, f, lv) for lv in trained for f in (s5.VIEW, *s5.FAMILIES)]
     gone = [str(p.relative_to(a.teachers)) for p in need if not p.exists()]
