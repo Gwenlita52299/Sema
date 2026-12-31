@@ -273,7 +273,7 @@ class Stage05Kernel(unittest.TestCase):
             with torch.no_grad():
                 a, b = L.actor((x - L.c) * L.k)[0], pol.actor(x)[0]
                 self.assertLess(float((a - b).abs().max()), 1e-4)
-                s = torch.rand(4, 64)
+                s = torch.rand(4, 80)
                 self.assertLess(float((L.V(s).sum(1) * L.var ** 0.5 + 2 * L.mean - pol.critic(s)).abs().max()), 1e-5)
 
     def test_starts_along_the_reference_and_reward_of_winning(self):

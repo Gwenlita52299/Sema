@@ -455,8 +455,8 @@ def test_hidden_state_follows_rewinds_forks_and_repeated_questions():
         out = ask(role, env.rec, q, len(env.path))
         if out is not None:
             np.testing.assert_array_equal(out.action_logits, from_scratch(policy, env, role, env.path).action_logits)
-            legal = out.comm_logits > -1e8                 # nobody has asked for anything: only NONE and NEED
-            assert legal.tolist() == [True, True, False, False, False, False]
+            legal = out.comm_logits > -1e8                 # nobody has asked for anything: NONE, NEED, and REPORT of the gate it stands at
+            assert legal.tolist() == [True, True, False, False, False, False, True]
             np.testing.assert_array_equal(out.comm_logits[legal], from_scratch(policy, env, role, env.path).comm_logits[legal])
 
     for a in range(6):

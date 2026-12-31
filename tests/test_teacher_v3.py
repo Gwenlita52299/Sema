@@ -696,7 +696,9 @@ class TestV8TeacherIntegration(unittest.TestCase):
                     self.go(page.evaluate("([w, x]) => __semaBatchRollout.forward(w, new Float32Array(x))", [b64, x_np.tolist()])),
                     dtype=np.float32,
                 )
-                np.testing.assert_allclose(y_v8, y_pt, rtol=1e-4, atol=1e-4)
+                # The kernel gives 32 numbers, those behind the outputs of the network are the padding of its SIMD rows.
+                np.testing.assert_allclose(y_v8[:len(y_pt)], y_pt, rtol=1e-4, atol=1e-4)
+                self.assertFalse(y_v8[len(y_pt):].any())
 
     def test_wasm_batch2_bit_exact_vs_two_batch1_and_pytorch(self):
         """WASM batch=2 `forward2(w, x0, x1)` MUST be bit-for-bit identical to two batch=1 calls (and match PyTorch)."""
@@ -743,8 +745,8 @@ class TestV8TeacherIntegration(unittest.TestCase):
                 with torch.no_grad():
                     pt0 = actor.forward_raw(torch.from_numpy(x0)).numpy()
                     pt1 = actor.forward_raw(torch.from_numpy(x1)).numpy()
-                np.testing.assert_allclose(a2, pt0, rtol=1e-4, atol=1e-4)
-                np.testing.assert_allclose(b2, pt1, rtol=1e-4, atol=1e-4)
+                np.testing.assert_allclose(a2[:len(pt0)], pt0, rtol=1e-4, atol=1e-4)
+                np.testing.assert_allclose(b2[:len(pt1)], pt1, rtol=1e-4, atol=1e-4)
 
     def test_v8_observe_v2_information_shielding_and_mech_hooks(self):
         """In-page observeV2 shields partner coords, enforces Mech I freeze, Mech II fog + phase flip, and TaskQueue."""
@@ -861,7 +863,7 @@ class TestV8TeacherIntegration(unittest.TestCase):
         tq.send_primitive("wg", 1, step=3, group=4, target_xy=(1100.0, 100.0))
         tq.deliver(4)
         py_inc = to.build_actor_obs(1, "fb", mech_snap, step=5, max_steps=300, task_queue=tq, conflict_cfg=cc_m1)
-        # Bit-exact parity on physics + doors + terrain + masked remote devices (0..357), TaskQueue (358..373), flags (382..383)
+        # Bit-exact parity on physics + doors + terrain + masked remote devices (0..357), TaskQueue (358..373), flags (382..383 in version 2 of the page, 391..392 in Python)
         np.testing.assert_allclose(js_inc[:358], py_inc[:358], atol=1e-6)
         np.testing.assert_allclose(js_inc[358:374], py_inc[358:374], atol=1e-6)
         np.testing.assert_allclose(js_inc[382:384], py_inc[391:393], atol=1e-6)
@@ -873,7 +875,7 @@ class TestV8TeacherIntegration(unittest.TestCase):
 
         # 2. Stochastic strict-v3 rollout: exact masked commLogp vs PyTorch, 0 illegal commActions, 0% orphan rate!
         torch.manual_seed(17)
-        actor = tt.OracleCommMLPActor(obs_dim=br.OBS_DIM_V2)
+        actor = tt.OracleCommMLPActor(obs_dim=br.OBS_DIM_V3)
         actor.eval()
         w = actor.export_v8_weights()
         cc_m1_fb = cs.build_conflict_scenario(1, "mech1", tau_priv=40, delayed_role="fb", seed=1)
@@ -886,14 +888,14 @@ class TestV8TeacherIntegration(unittest.TestCase):
             "maxSteps": 45,
             "greedy": False,
             "obs": True,
-            "obsVersion": 2,
+            "obsVersion": 3,
             "comm": True,
             **sv.kernel_config(1, sv.PROTOCOL),
             "dagNodes": br.serialize_dag_nodes(1),
         }
         res_s = self.go(self.pool.run_page(0, w, cfg_strict))
         for ep_raw in res_s["episodes"]:
-            ep = br.decode(ep_raw, obs_dim=br.OBS_DIM_V2)
+            ep = br.decode(ep_raw, obs_dim=br.OBS_DIM_V3)
             self.assertIn("commMask", ep)
             self.assertEqual(ep["commMask"].shape, (ep["steps"], 2))
             self.assertTrue(((ep["commMask"] & 1) == 1).all())
@@ -905,7 +907,7 @@ class TestV8TeacherIntegration(unittest.TestCase):
             self.assertEqual(audit["orphan_rate"], 0.0, f"Orphan messages found: {audit}")
             # Exact PyTorch masked log_softmax parity on commLogp
             with torch.no_grad():
-                _, c_logits, _ = actor(torch.from_numpy(ep["obs"].copy()).reshape(-1, br.OBS_DIM_V2))
+                _, c_logits, _ = actor(torch.from_numpy(ep["obs"].copy()).reshape(-1, br.OBS_DIM_V3))
             c_logits = c_logits.reshape(ep["steps"], 2, to.N_COMM)
             legal_bool = torch.from_numpy(to.comm_mask_to_bool(ep["commMask"]))
             masked = c_logits.masked_fill(~legal_bool, -1e9)
@@ -913,15 +915,15 @@ class TestV8TeacherIntegration(unittest.TestCase):
             np.testing.assert_allclose(ep["commLogp"], pt_lp, atol=1e-4)
 
         # Mech I episode: frozen fb MUST have HOLD (bit 2) legal at step 0, NEED (bit 1) illegal
-        ep_m1 = br.decode(res_s["episodes"][0], obs_dim=br.OBS_DIM_V2)
+        ep_m1 = br.decode(res_s["episodes"][0], obs_dim=br.OBS_DIM_V3)
         self.assertTrue(bool((ep_m1["commMask"][0, 0] >> 2) & 1))
         self.assertFalse(bool((ep_m1["commMask"][0, 0] >> 1) & 1))
 
         # 3. cfg.cut=True counterfactual: commActions/commMask logged, ZERO messages delivered, TaskQueue zeroed
         res_cut = self.go(self.pool.run_page(0, w, dict(cfg_strict, cut=True)))
-        ep_cut = br.decode(res_cut["episodes"][0], obs_dim=br.OBS_DIM_V2)
+        ep_cut = br.decode(res_cut["episodes"][0], obs_dim=br.OBS_DIM_V3)
         self.assertEqual(len(ep_cut["messages"]), 0)
-        self.assertEqual(float(np.abs(ep_cut["obs"][:, :, 358:374]).sum()), 0.0)
+        self.assertEqual(float(np.abs(ep_cut["obs"][:, :, 358:383]).sum()), 0.0)
         self.assertTrue((ep_cut["commMask"][0, 0] == ep_m1["commMask"][0, 0]))
         self.assertGreater(int((ep_cut["commActions"] > 0).sum()), 0)
 
@@ -930,11 +932,11 @@ class TestV8TeacherIntegration(unittest.TestCase):
         cc_np80 = cs.ConflictConfig(level=1, mechanism="none", private_delay_fb=0, private_delay_wg=80).to_js_config()
         res_leak = self.go(self.pool.run_page(0, w, {
             "episodes": [{"seed": 21, "conflict": cc_n0}, {"seed": 21, "conflict": cc_np80}],
-            "maxSteps": 3, "greedy": True, "obs": False, "obsVersion": 2, "comm": True,
+            "maxSteps": 3, "greedy": True, "obs": False, "obsVersion": 3, "comm": True,
             **sv.kernel_config(1, sv.PROTOCOL), "dagNodes": br.serialize_dag_nodes(1),
         }))
-        m_a = br.decode(res_leak["episodes"][0])["commMask"][0, 0]
-        m_b = br.decode(res_leak["episodes"][1])["commMask"][0, 0]
+        m_a = br.decode(res_leak["episodes"][0], obs_dim=br.OBS_DIM_V3)["commMask"][0, 0]
+        m_b = br.decode(res_leak["episodes"][1], obs_dim=br.OBS_DIM_V3)["commMask"][0, 0]
         self.assertEqual(int(m_a), int(m_b))
         self.assertFalse(bool((int(m_b) >> 2) & 1))
 
