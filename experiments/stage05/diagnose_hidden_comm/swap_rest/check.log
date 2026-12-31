@@ -1,0 +1,10 @@
+30:3 done
+16:3 1299508001 {'t_know': 17, 't_touch': 14, 'first_pull': 113, 'n_wins': 46, 'n_strict': 46, 'spent': 55296} [265]
+16:3 1299508002 {'t_know': 17, 't_touch': 13, 'first_pull': 161, 'n_wins': 47, 'n_strict': 47, 'spent': 39936} [268]
+16:3 done
+8:2 1299508000 {'t_know': None, 't_touch': 9, 'first_pull': 198, 'n_wins': 128, 'n_strict': 0, 'spent': 154785} [312]
+4:4 1299508000 {'t_know': 55, 't_touch': 45, 'first_pull': None, 'n_wins': 0, 'n_strict': 0, 'spent': 251007} []
+8:2 1299508001 {'t_know': None, 't_touch': 11, 'first_pull': 174, 'n_wins': 128, 'n_strict': 0, 'spent': 177009} [299]
+8:2 done
+4:4 1299508001 {'t_know': None, 't_touch': 45, 'first_pull': None, 'n_wins': 0, 'n_strict': 0, 'spent': 251280} []
+4:4 done
