@@ -202,3 +202,9 @@ def test_no_extra_steps_for_rare_twins_and_more_steps_go_on_from_there(tmp_path)
     assert len(first) == 1 and len(run("b", 50)) == 2      # without the option: up to twice the steps
     more = run("a", 100, "--no-extra-steps")
     assert len(more) == 2 and more[:1] == first
+
+
+def test_the_order_of_the_pictures_does_not_change_the_record():
+    nodes = [(-1, 0, 0, b"abc"), (0, 1, 2, b"def")]
+    pics = {"x_0000_fb": (0, "fb"), "x_0000_wg": (0, "wg"), "x_0001_fb": (1, "fb")}
+    assert tape.chains_of(nodes, pics) == tape.chains_of(nodes, dict(reversed(pics.items())))

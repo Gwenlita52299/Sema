@@ -149,7 +149,7 @@ def chains_of(nodes: Sequence[tuple[int, int, int, bytes]], pictures: dict[str, 
             chains[i]["c"] += check
             place[n] = (i, k + 1)
         i, k = place[n]
-        chains[i]["pics"] += [[k, *p] for p in at.get(n, ())]
+        chains[i]["pics"] += [[k, *p] for p in sorted(at.get(n, ()))]   # they come from a set: another order in every process
     return {"start": nodes[0][3].hex(), "chains": [{**c, "c": base64.b64encode(c["c"]).decode(), "pics": _shorten(c["pics"])} for c in chains]}
 
 

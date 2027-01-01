@@ -1,0 +1,223 @@
+{
+ "commits": [
+  {
+   "commit": "5c421ba",
+   "episodes": 60,
+   "records": 44,
+   "wrong": 44
+  },
+  {
+   "commit": "2436cb2",
+   "episodes": 129,
+   "records": 94,
+   "wrong": 94
+  },
+  {
+   "commit": "1be041b",
+   "episodes": 187,
+   "records": 139,
+   "wrong": 139
+  },
+  {
+   "commit": "61de359",
+   "episodes": 285,
+   "records": 207,
+   "wrong": 0
+  },
+  {
+   "commit": "c34c307",
+   "episodes": 366,
+   "records": 266,
+   "wrong": 0
+  }
+ ],
+ "episodes": 366,
+ "kept": 266,
+ "unique": 366,
+ "missing": [],
+ "steps": 52797,
+ "twins": 1254,
+ "bytes": 2077752,
+ "seeds_ok": true,
+ "memory": [
+  {
+   "minutes": 39,
+   "python_mb": {
+    "mb_per_hour": 62,
+    "mean_mb": 628,
+    "max_mb": 638
+   },
+   "browser_mb": {
+    "mb_per_hour": 226,
+    "mean_mb": 2209,
+    "max_mb": 2319
+   },
+   "other_mb": {
+    "mb_per_hour": 25,
+    "mean_mb": 267,
+    "max_mb": 271
+   },
+   "browser_processes": [
+    "36"
+   ],
+   "processes": [
+    "42"
+   ]
+  },
+  {
+   "minutes": 39,
+   "python_mb": {
+    "mb_per_hour": -3,
+    "mean_mb": 640,
+    "max_mb": 642
+   },
+   "browser_mb": {
+    "mb_per_hour": 162,
+    "mean_mb": 2282,
+    "max_mb": 2430
+   },
+   "other_mb": {
+    "mb_per_hour": 2,
+    "mean_mb": 270,
+    "max_mb": 271
+   },
+   "browser_processes": [
+    "36"
+   ],
+   "processes": [
+    "42"
+   ]
+  },
+  {
+   "minutes": 56,
+   "python_mb": {
+    "mb_per_hour": 12,
+    "mean_mb": 640,
+    "max_mb": 646
+   },
+   "browser_mb": {
+    "mb_per_hour": -8,
+    "mean_mb": 2442,
+    "max_mb": 2803
+   },
+   "other_mb": {
+    "mb_per_hour": 9,
+    "mean_mb": 271,
+    "max_mb": 275
+   },
+   "browser_processes": [
+    "0",
+    "36"
+   ],
+   "processes": [
+    "1",
+    "42"
+   ]
+  }
+ ],
+ "replayed": {
+  "episodes_played": 366,
+  "records": 266,
+  "wrong_files": [],
+  "unfinished": [],
+  "replayed": 266,
+  "steps": 126599,
+  "mismatch": null,
+  "failed_loads": 0
+ },
+ "events": [
+  {
+   "at": "2027-01-01T05:46:13Z",
+   "event": "started",
+   "run": 0,
+   "pid": 16686
+  },
+  {
+   "at": "2027-01-01T06:16:15Z",
+   "event": "saved",
+   "saved": true,
+   "episodes": 60,
+   "commit": "5c421ba",
+   "pushed": true
+  },
+  {
+   "at": "2027-01-01T06:26:13Z",
+   "event": "ended",
+   "run": 0,
+   "code": -9,
+   "processes_left": 1
+  },
+  {
+   "at": "2027-01-01T06:26:13Z",
+   "event": "started",
+   "run": 1,
+   "pid": 22480
+  },
+  {
+   "at": "2027-01-01T06:46:15Z",
+   "event": "saved",
+   "saved": true,
+   "episodes": 129,
+   "commit": "2436cb2",
+   "pushed": true
+  },
+  {
+   "at": "2027-01-01T07:06:00Z",
+   "event": "started",
+   "run": 0,
+   "pid": 24511
+  },
+  {
+   "at": "2027-01-01T07:06:30Z",
+   "event": "started",
+   "run": 0,
+   "pid": 25466
+  },
+  {
+   "at": "2027-01-01T07:07:16Z",
+   "event": "stopped",
+   "run": 0,
+   "code": null,
+   "processes_left": 42
+  },
+  {
+   "at": "2027-01-01T07:07:18Z",
+   "event": "saved",
+   "last": true,
+   "saved": true,
+   "episodes": 187,
+   "commit": "1be041b",
+   "pushed": true
+  },
+  {
+   "at": "2027-01-01T07:07:25Z",
+   "event": "started",
+   "run": 0,
+   "pid": 26770
+  },
+  {
+   "at": "2027-01-01T07:37:28Z",
+   "event": "saved",
+   "saved": true,
+   "episodes": 285,
+   "commit": "61de359",
+   "pushed": true
+  },
+  {
+   "at": "2027-01-01T08:04:07Z",
+   "event": "stopped",
+   "run": 0,
+   "code": null,
+   "processes_left": 42
+  },
+  {
+   "at": "2027-01-01T08:04:09Z",
+   "event": "saved",
+   "last": true,
+   "saved": true,
+   "episodes": 366,
+   "commit": "c34c307",
+   "pushed": true
+  }
+ ]
+}
