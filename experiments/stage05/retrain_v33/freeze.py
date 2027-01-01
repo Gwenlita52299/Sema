@@ -21,7 +21,7 @@ assert set(done) == want and set(done.values()) == {1}, (want - set(done), [k fo
 assert {(r["seed"], r["commit"]) for r in start.values()} == {(0, "2a472c5b58063dc424eb31530818ec5e0cb44f6a")}
 assert all(r["steps"] == (3_840_000 if lv in LONG else 1_280_000) for (lv, _), r in start.items())
 print("96 runs, each finished once; started again after a crash:", [k for k, n in starts.items() if n > 1] or "none")
-files = sorted(p for p in T.rglob("*") if p.is_file() and p.name != "SHA256SUMS" and "__pycache__" not in p.parts)
+files = sorted(p for p in T.rglob("*") if p.is_file() and p.name != "SHA256SUMS" and not p.name.startswith(".") and "__pycache__" not in p.parts)
 assert {str(p.relative_to(T)) for p in files if p.parent.name in FAMILIES} == {f"{f}/level_{lv:02d}{e}" for lv, f in want for e in END}
 for f in ("view", "skill"):
     assert all((T / f / f"level_{lv:02d}.pt").exists() for lv in LEVELS) or f == "skill", f
