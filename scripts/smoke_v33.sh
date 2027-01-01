@@ -50,7 +50,7 @@ stage2)
   step --name tiny_model -- $PY tools/smoke_models.py tiny-vlm --base $MODEL --out $RUN/tiny_model
   step --name sft_tiny --after batch tiny_model -- $ONE tools/train_sft.py --config $RUN/configs/sft_tiny.json
   step --name sharpen --after sft_tiny -- $PY tools/smoke_v33.py sharpen --run $RUN ;;
-dagger)                         # 学生是极小模型：它必然卡住，教师就要接管
+dagger)                         # 学生是极小模型：它原地跳，必然卡住，教师就要接管
   rm -rf "$RUN/dagger"
   step --name dagger --serve "$ONE tools/serve_gamescaling_mps.py --model $RUN/sft_tiny_sharp --device cpu --dtype float32 --ccg10 --close-think --port $PORT" \
     --health "http://127.0.0.1:$PORT/health" -- $PY tools/dagger_rewind.py $TRIAL --round 1 --levels 21 27 --base-url "http://127.0.0.1:$PORT/v1" \

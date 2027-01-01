@@ -67,6 +67,7 @@ MIN_RECOVERY_STEPS: int = 25
 MAX_RECOVERY_STEPS: int = 35
 DEFAULT_STALL_STEPS: int = 25
 DEFAULT_STALL_EPS_PX: float = 24.0
+JUMP_REACH_PX: float = 160.0                # a jump rises 130 px at most: farther from its place, a character in the air has left it (fans)
 DEFAULT_CORRIDOR_THRESH_PX: float = 96.0       # from the route of the reference run; chosen by tools/measure_corridor.py
 CORRIDOR_OFF_LEVELS: frozenset[int] = frozenset({9})  # their reference is not the only good way, see the same measurement
 REF_ROUTES = Path(__file__).resolve().parents[1] / "configs" / "stage0" / "ref_routes.json"
@@ -334,7 +335,9 @@ class FailureDetector:
             if pos is None:
                 continue
             anc = self._anchor_pos[r]
-            if anc is None or math.hypot(pos[0] - anc[0], pos[1] - anc[1]) >= self.stall_eps_px:
+            # In the air it may come down where it was: whoever only jumps on the spot is stuck too.
+            need = self.stall_eps_px if _grounded(step_rec, r, True) else max(self.stall_eps_px, JUMP_REACH_PX)
+            if anc is None or math.hypot(pos[0] - anc[0], pos[1] - anc[1]) >= need:
                 self._anchor_pos[r] = pos
                 self._stall_run[r] = 0
                 self._help_sent_since_move[r] = False
@@ -361,8 +364,8 @@ def device_states(step_rec: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {d["id"]: d for d in (step_rec.get("mechanisms") or {}).get("devices") or () if "id" in d}
 
 
-def _grounded(step_rec: dict[str, Any], role: str) -> bool:
-    return bool((((step_rec.get("mechanisms") or {}).get("chars") or {}).get(role) or {}).get("grounded"))
+def _grounded(step_rec: dict[str, Any], role: str, unknown: bool = False) -> bool:
+    return bool((((step_rec.get("mechanisms") or {}).get("chars") or {}).get(role) or {}).get("grounded", unknown))
 
 
 def on_safe_ground(level: int, step_rec: dict[str, Any], role: str) -> bool:
