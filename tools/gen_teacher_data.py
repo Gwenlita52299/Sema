@@ -45,7 +45,7 @@ import shutil
 import sys
 import time
 from collections import Counter
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable, Protocol, Sequence
 
@@ -66,6 +66,7 @@ import prompt_contract as pc  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
 import strict_v3 as sv  # noqa: E402
+import tape  # noqa: E402
 import teacher_obs as tobs  # noqa: E402
 
 # ------------------------------------------------------------------ constants & holdout guard
@@ -1225,8 +1226,8 @@ def should_suppress_message(
 
 # ------------------------------------------------------------------ dual-scale frame helpers
 
-def hash_frame_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+def hash_frame_bytes(data: bytes | tape.Later) -> str:
+    return data.mark() if isinstance(data, tape.Later) else hashlib.sha256(data).hexdigest()
 
 
 def render_dual_scale_from_image(
@@ -1402,6 +1403,15 @@ class CounterfactualTwinPair:
         }
 
 
+def twin_from_manifest(m: dict[str, Any], samples: Sequence[dict[str, Any]], hashes: Sequence[list[str]]) -> CounterfactualTwinPair:
+    """The pair again from its line in a record, its rows, and the hashes of the pictures made since."""
+    own = {f.name: m[f.name] for f in fields(CounterfactualTwinPair) if f.name in m}
+    a, b = ([s for s in samples if s["twin_id"] == m["twin_id"] and s["twin_branch"] == m[k]] for k in ("branch_a_label", "branch_b_label"))
+    if (len(a), len(b)) != (m["n_samples_a"], m["n_samples_b"]):
+        raise ValueError(f"{m['twin_id']}: {len(a)} and {len(b)} rows, not {m['n_samples_a']} and {m['n_samples_b']}")
+    return CounterfactualTwinPair(**{**own, "receiver_frame_hashes_a": hashes[0], "receiver_frame_hashes_b": hashes[1]}, samples_a=a, samples_b=b)
+
+
 class RolloutEnvAdapter(Protocol):
     """Minimal environment interface shared by Playwright Chromium pages and deterministic test mocks."""
 
@@ -1479,20 +1489,18 @@ def _save_dual_frames(
     prefix: str,
     role: str,
     t: int,
-    glob_bytes: bytes,
-    ego_bytes: bytes,
+    glob_bytes: bytes | tape.Later,
+    ego_bytes: bytes | tape.Later,
 ) -> tuple[str, str]:
-    frames_dir.mkdir(parents=True, exist_ok=True)
-    gp = frames_dir / f"{prefix}_{t:04d}_{role}_global.jpg"
-    ep = frames_dir / f"{prefix}_{t:04d}_{role}_ego.jpg"
-    gp.write_bytes(glob_bytes)
-    ep.write_bytes(ego_bytes)
-    try:
-        g_rel = str(gp.resolve().relative_to(ROOT))
-        e_rel = str(ep.resolve().relative_to(ROOT))
-    except ValueError:
-        g_rel, e_rel = str(gp), str(ep)
-    return g_rel, e_rel
+    """Returns the two paths as the rows have them. Pictures to be drawn later are noted on the tape instead."""
+    stem = f"{tape.name_of(frames_dir)}/{prefix}_{t:04d}_{role}"
+    if isinstance(glob_bytes, tape.Later):
+        tape.keep_picture(stem, glob_bytes)
+    else:
+        frames_dir.mkdir(parents=True, exist_ok=True)
+        (frames_dir / f"{prefix}_{t:04d}_{role}_global.jpg").write_bytes(glob_bytes)
+        (frames_dir / f"{prefix}_{t:04d}_{role}_ego.jpg").write_bytes(ego_bytes)
+    return f"{stem}_global.jpg", f"{stem}_ego.jpg"
 
 
 def generate_counterfactual_twin(
@@ -2138,11 +2146,13 @@ def generate_dataset(
     smoke: bool = False,
     keep_failed: bool = False,
     headless: bool = True,
+    record_only: bool = False,
 ) -> dict[str, Any]:
     """Play teacher episodes in the real game until the targets are met; writes the Stage 1 dataset to `cfg.output_dir`.
 
     Every kept episode is written to `episodes/<id>/` as soon as it ends, and the shards are joined at the end, so a run
     that stops half way continues when started again with the same settings (targets and page count may change).
+    `record_only`: no pictures and no rows, but `records/<id>.json.xz`, from which `render_records.py` makes this very dataset (tape.py).
     Runs until both targets are met, but not beyond twice the step target if twins stay rare. Levels take turns.
     """
     import batch_rollout as br
@@ -2157,7 +2167,8 @@ def generate_dataset(
     settings = json.loads(json.dumps({**settings, "teacher": teacher, "smoke": smoke, "keep_failed": keep_failed,
                                       "teachers": getattr(make_teacher, "manifest", None),
                                       "image_version": pc.IMAGES, "cot_version": pc.COT, "messages": MESSAGE_RULE, "message_version": pc.MESSAGES,
-                                      "protocol": sv.PROTOCOL, "scenarios": f"{cs.HIDING_RULE}/{cs.mech2_groups()['version']}"}))
+                                      "protocol": sv.PROTOCOL, "scenarios": f"{cs.HIDING_RULE}/{cs.mech2_groups()['version']}",
+                                      **({"record_only": tape.VERSION} if record_only else {})}))
     outside = {lv: m["temperature"] for lv, m in (getattr(make_teacher, "manifest", None) or {}).items()
                if m["temperature"] is not None and not cfg.temp_min <= m["temperature"] <= cfg.temp_max}
     if outside:
@@ -2206,7 +2217,11 @@ def generate_dataset(
                 rng = random.Random(f"{cfg.seed}/{job['n']}/mech1")
                 conflict = sample_conflict_config(lv, cfg, rng, mechanism="mech1")
             jitter = tuple(rng.uniform(-cfg.jitter_px, cfg.jitter_px) for _ in range(2))
-        env = pool.open(i, lv, br.level_seed(lv), conflict=conflict, jitter_px=jitter)
+        look = look_of(cfg.seed, first if theta and conflict.mechanism == "mech2" else job["n"])
+        env = pool.open(i, lv, br.level_seed(lv), conflict=conflict, jitter_px=jitter, look=look)
+        if record_only:
+            env.draw = False
+            env = tape.TapeEnv(env)
         teacher_fn, header_fn = make_teacher(env, conflict)
         cap = horizon(lv) if horizon else DEFAULT_MAX_STEPS
         ep_cfg = replace(cfg, max_twins_per_ep=twin_cap(cfg, rows, lv), max_steps_per_ep=min(cap, cfg.max_steps_per_ep or cap) if horizon else cfg.max_steps_per_ep)
@@ -2223,8 +2238,15 @@ def generate_dataset(
             if unusable:
                 for rows_ in (res["samples"], *(b for tw in twins for b in (tw.samples_a, tw.samples_b))):
                     mark_not_for_training(rows_)
-            write_dataset_shards(ep_dir / ep, res["samples"], twins, cfg=cfg)
-            drop_unused_frames(frames / ep, twins)
+            if record_only:
+                size = tape.write_record(
+                    out / "records" / f"{ep}{tape.SUFFIX}", env, [*res["samples"], *(s for tw in twins for s in tw.samples_a + tw.samples_b)], frames / ep,
+                    kind="stage1", episode=ep, browser=pool.version(i), weights=weights_of(make_teacher, lv),
+                    start=tape.start_of(lv, br.level_seed(lv), conflict, jitter, look), main_rows=len(res["samples"]),
+                    twins=[{**tw.to_manifest(), "receiver_frame_hashes_a": None, "receiver_frame_hashes_b": None} for tw in twins])
+            else:
+                write_dataset_shards(ep_dir / ep, res["samples"], twins, cfg=cfg)
+                drop_unused_frames(frames / ep, twins)
         else:
             shutil.rmtree(frames / ep, ignore_errors=True)
         return {"episode": ep, "level": lv, "seed": res["seed"], "outcome": res["outcome"], "kept": kept, "n_steps": res["n_steps"],
@@ -2232,7 +2254,7 @@ def generate_dataset(
                 "twin_order": "".join("01"[tw.action_diverged] for tw in res["twins"]),      # in the order of the messages; 1: other actions
                 "messages": sum(1 for s in res["samples"] if s["msg"]), "conflict": conflict_meta(conflict),
                 "report_looks": res["report_looks"], "decision": res["decision"], "pair": f"L{lv:02d}_{first:06d}" if theta and conflict.mechanism == "mech2" else None,
-                "jitter_px": [round(x, 2) for x in jitter]}
+                "jitter_px": [round(x, 2) for x in jitter], "look": look, **({"record_bytes": size} if record_only and kept else {})}
 
     t0 = time.time()
 
@@ -2251,7 +2273,36 @@ def generate_dataset(
     if not enough():
         with live_env.LivePool(cfg.num_pages, headless=headless) as pool:
             failed = pool.run(jobs(), play, on_result)
+    if record_only:
+        return _record_summary(out, rows, cfg, failed_loads=failed, smoke=unusable, seconds=time.time() - t0)
     return _join_episodes(out, rows, cfg, failed_loads=failed, smoke=unusable)
+
+
+def look_of(seed: int | str, n: int) -> int:
+    """What the decorations of episode n look like at its start (`LivePool.open`)."""
+    import live_env
+
+    return random.Random(f"look/{seed}/{n}").randrange(live_env.LOOKS)
+
+
+def weights_of(make_teacher: Any, level: int) -> str | None:
+    """Hash of the weights that play a level; None without a teacher (reference replay)."""
+    m = getattr(make_teacher, "manifest", None) or {}
+    return (m.get(str(level)) or m.get("all") or {}).get("sha256")
+
+
+def _record_summary(out: Path, rows: list[dict[str, Any]], cfg: DataGenConfig, *, failed_loads: int, smoke: bool, seconds: float) -> dict[str, Any]:
+    kept = [r for r in rows if r["kept"]]
+    steps, size = sum(r["n_steps"] for r in kept), sum(r["record_bytes"] for r in kept)
+    summary = {
+        "not_for_training": smoke, "pictures": "not drawn yet: tools/render_records.py", "episodes_played": len(rows), "episodes_kept": len(kept),
+        "outcomes": dict(Counter(r["outcome"] for r in rows)), "failed_loads": failed_loads, "env_steps": steps,
+        "twin_pairs": sum(r["twins"] for r in kept), "messages": sum(r["messages"] for r in kept), "levels": sorted({r["level"] for r in kept}),
+        "holdout_touched": 0, "decisions": decision_stats(kept), "report_looks": report_looks(kept),
+        "record_kb": round(size / 1024, 1), "record_kb_per_1000_steps": round(size / 1.024 / max(1, steps), 1), "seconds_of_this_run": round(seconds),
+        "config": asdict(cfg)}
+    (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    return summary
 
 
 def conflict_meta(c: cs.ConflictConfig) -> dict[str, Any]:
@@ -2358,6 +2409,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="no teacher: replay the Stage 0 reference episodes to test the pipeline; NOT training data")
     ap.add_argument("--smoke-ref-comm", action="store_true",
                     help="as --smoke-ref, but the roles ask each other for help, so that there are messages and twins")
+    ap.add_argument("--record-only", action="store_true",
+                    help="draw nothing: keep what was played in <out>/records, small enough for git; tools/render_records.py makes the dataset from it")
     ap.add_argument("--dry-run", action="store_true", help="validate config, holdout guard, and teacher wiring only")
     a = ap.parse_args(argv)
 
@@ -2389,7 +2442,7 @@ def main(argv: list[str] | None = None) -> int:
                                     levels=cfg.levels, allow_partial=a.partial_teachers, trial=a.trial_teachers)
     else:
         raise SystemExit("--teacher-ckpt is required (or --smoke-ref to test the pipeline without a teacher)")
-    summary = generate_dataset(cfg, make_teacher, smoke=a.smoke_ref or a.smoke_ref_comm, keep_failed=a.keep_failed,
+    summary = generate_dataset(cfg, make_teacher, smoke=a.smoke_ref or a.smoke_ref_comm, keep_failed=a.keep_failed, record_only=a.record_only,
                                teacher="reference replay with messages" if a.smoke_ref_comm else str(a.teacher_ckpt or "reference replay"))
     print(json.dumps(summary, indent=2))
     return 0

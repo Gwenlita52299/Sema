@@ -121,6 +121,11 @@ class CalibrationEvent:
     mech_completed_gain: bool = False       # whether linked mechanism/traversal succeeded due to message
     s_tilde_deliver: np.ndarray | None = None
     s_tilde_drop: np.ndarray | None = None
+    weight: float = 1.0                     # messages of this kind in the episode for each one that was forked (voi_offline.choose_events)
+
+    @property
+    def kind(self) -> str:
+        return self.msg_text.split()[0]
 
 
 def bootstrapped_delta_j(ev: CalibrationEvent, gamma: float = 0.99) -> float:
@@ -166,6 +171,7 @@ class OfflineCalibrationResult:
     min_effect_levels: int = 12
     n_episodes: dict[str, int] = field(default_factory=dict)
     selection_per_horizon: dict[str, HorizonMetrics] = field(default_factory=dict)
+    weighted: dict[str, Any] = field(default_factory=dict)     # `as_often_as_said` and `by_kind`: beside the verdict, not part of it
 
     def to_dict(self) -> dict[str, Any]:
         def table(rows: dict[str, HorizonMetrics]) -> dict[str, Any]:
@@ -205,6 +211,7 @@ class OfflineCalibrationResult:
             "critic_metrics": dict(self.critic_metrics),
             "per_horizon": table(self.per_horizon),
             "selection_per_horizon": table(self.selection_per_horizon),
+            **self.weighted,
         }
 
 
@@ -569,6 +576,44 @@ def _score_horizons(events: Sequence[CalibrationEvent], c: VoIConfig, *, interva
     return out
 
 
+def _weighted_spearman(p: Sequence[float], t: Sequence[float], w: Sequence[float]) -> float:
+    """Spearman's rho as if event i were there w[i] times."""
+    wt = np.asarray(w, float)
+
+    def ranks(x: Sequence[float]) -> np.ndarray:
+        _, inv = np.unique(np.asarray(x, float), return_inverse=True)
+        n = np.bincount(inv, weights=wt)
+        return (np.cumsum(n) - n / 2.0)[inv]
+
+    a, b = ranks(p), ranks(t)
+    a, b = a - np.average(a, weights=wt), b - np.average(b, weights=wt)
+    d = math.sqrt(float((wt * a) @ a) * float((wt * b) @ b))
+    return float((wt * a) @ b) / d if d > 1e-12 else 0.0
+
+
+def weighted_results(events: Sequence[CalibrationEvent], c: VoIConfig, h_star: int | str) -> dict[str, Any]:
+    """The same scores with every event counted as often as its kind was said (each episode forks some of each kind, so rare kinds are
+    over-represented), and one line per kind. REPORT always has a line."""
+    if not events:
+        return {}
+    targets, w = [bootstrapped_delta_j(ev, c.gamma) for ev in events], np.asarray([ev.weight for ev in events], float)
+    effect = np.asarray([_has_effect(ev) for ev in events])
+    preds = {h: [compute_paired_crn_voi(ev.deliver_branches, ev.drop_branches, horizon=h, gamma=c.gamma)[0] for ev in events] for h in c.horizons}
+    right = {h: np.asarray([sign_accuracy([p], [t]) for p, t in zip(ps, targets)]) for h, ps in preds.items()}
+
+    def share(h: Any, i: np.ndarray) -> float | None:      # None: no such message changed anything
+        return round(float(np.average(right[h][i], weights=w[i])), 4) if i.any() else None
+
+    kinds = np.asarray([ev.kind for ev in events])
+    return {
+        "as_often_as_said": {str(h): {"sign_accuracy": share(h, effect), "spearman_rho": round(_weighted_spearman(preds[h], targets, w), 4)} for h in c.horizons},
+        "by_kind": {k: {"said": round(float(w[kinds == k].sum()), 2), "forked": int((kinds == k).sum()), "with_effect": int((effect & (kinds == k)).sum()),
+                        "mean_delta_j": round(float(np.average(np.asarray(targets)[kinds == k], weights=w[kinds == k])), 4) if (kinds == k).any() else None,
+                        "mean_voi_h_star": round(float(np.average(np.asarray(preds[h_star])[kinds == k], weights=w[kinds == k])), 4) if (kinds == k).any() else None,
+                        "sign_accuracy_h_star": share(h_star, effect & (kinds == k))} for k in sorted({*kinds, "REPORT"})},
+    }
+
+
 def select_h_star(per_horizon: dict[str, HorizonMetrics]) -> int | str:
     """Lowest RMSE among the horizons over the thresholds (ties: shorter), else the best composite score."""
     passing = [m for m in per_horizon.values() if m.passes_gate]
@@ -654,6 +699,7 @@ def run_offline_calibration_gate(
         min_effect_levels=c.min_effect_levels,
         n_episodes={"fit": len(sets["fit the critic"]), "select": len(sets["select H*"]), "score": len(sets["score"])},
         selection_per_horizon=selection,
+        weighted=weighted_results(score, c, h_star),
     )
 
 

@@ -4,8 +4,9 @@
     python tools/voi_offline.py --base-url http://127.0.0.1:8088/v1 --prompt-style v3 ...      # the SFT + DAgger model
     python tools/voi_offline.py --smoke-ref-comm --levels 5 --episodes 2 --k 2 --out results/x/voi         # pipeline test
 
-One episode is played with messages. After every step in which a message was sent, the game is saved with the message in
-the queue (deliver) and without it (drop), and both are played to the end of the level K times. Pair k uses the same
+One episode is played with messages to its end. Then some of its messages are taken (`choose_events`: the first of every kind, and then
+the earliest): the game goes back to the step after, with the message in the queue (deliver) and without it (drop), and both are played
+to the end of the level K times. Rare kinds are over-represented so; the summary also counts every message as often as its kind was said. Pair k uses the same
 random numbers in both branches: they are a function of (xi_k, step, role), so they stay paired after the actions differ.
 Rewards are the DAG-PBRS team rewards from the engine's mechanisms; Delta J_inf is the difference of the returns of the
 whole branches. A branch cut off by the step limit is continued with the critic.
@@ -180,11 +181,20 @@ def linked_group(level: int, msg: str, q: sf.TaskQueue) -> str | None:
     return next((str(d["group"]) for d in hits if d.get("group") is not None), None)
 
 
+def choose_events(kinds: list[str], limit: int) -> list[int]:
+    """Which of an episode's messages, given by kind in the order of time, are forked: the first of every kind that occurs, then the
+    earliest others, `limit` in all. Fixed before any result was seen."""
+    first = [i for i, k in enumerate(kinds) if k not in kinds[:i]][:limit]
+    return sorted(first + [i for i in range(len(kinds)) if i not in first][:limit - len(first)])
+
+
 def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: int, seed: int,
                  max_events: int, terminal_potential: str = dp.DAGPBRSConfig.terminal_potential) -> tuple[list[ve.CalibrationEvent], dict[str, Any]]:
     q, track, events = sf.TaskQueue(level=env.level), Track(env, max_steps, terminal_potential), []
     ret, log = 0.0, []
     outcome, steps, fork_steps, t, unlabelled = "timeout", 0, 0, 0, 0
+    kinds: list[str] = []                                  # of all messages that could be forked
+    held: dict[int, tuple] = {}                            # those that still may be: number -> how to go back to them
     for t in range(max_steps):
         q.deliver(t)
         rec, acts, sent = env.get_step_record(), {}, []
@@ -208,35 +218,43 @@ def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: i
         if term in ("success", "death"):
             outcome = term
             break
-        for role, msg in sent[: max(0, max_events - len(events))]:
-            key, snap = f"voi_{t}_{role}", gtd._task_queue_snapshot(q)
-            group = linked_group(env.level, msg, q)
-            env.save_snapshot(key)
-            pairs: dict[str, list[ve.BranchRollout]] = {"deliver": [], "drop": []}
-            switched = {"deliver": 0, "drop": 0}
-            for i in range(k):
-                xi = gtd.draw_scenario_seed(random.Random(f"{seed}/{episode}/{t}/{role}/{i}"))
-                for name in pairs:
-                    env.load_snapshot(key)
-                    q_b, track_b = gtd._task_queue_restore(snap), track.fork()
-                    if name == "drop":
-                        q_b.pending = [p for p in q_b.pending if (p[1], p[2]) != (role, msg)]
-                    b, on = play_branch(env, decide, track_b, q_b, t + 1, xi, group, max_steps)
-                    pairs[name].append(b)
-                    switched[name] += on
-                    fork_steps += len(b.rewards)
-            env.load_snapshot(key)
-            env.drop_snapshot(key)
-            if not all(b.rewards for bs in pairs.values() for b in bs):
-                continue                                   # sent in the last step
-            dj = [a.full_episode_return - b.full_episode_return for a, b in zip(pairs["deliver"], pairs["drop"])]
-            events.append(ve.CalibrationEvent(
-                event_id=f"{episode}/{t:04d}/{role}", level=env.level, sender=role, emit_step=t, msg_text=msg,
-                deliver_branches=pairs["deliver"], drop_branches=pairs["drop"], delta_j_inf=float(np.mean(dj)),
-                mech_completed_gain=switched["deliver"] > switched["drop"]))
+        for role, msg in sent if t + 1 < max_steps else ():    # nothing follows the last step
+            kinds.append(msg.split()[0])
+            if len(kinds) - 1 in choose_events(kinds, max_events):
+                key = f"voi_{t}_{role}"
+                env.save_snapshot(key)
+                held[len(kinds) - 1] = (t, role, msg, key, gtd._task_queue_snapshot(q), linked_group(env.level, msg, q), track.fork())
+        chosen = choose_events(kinds, max_events)
+        for i in [i for i in held if i not in chosen]:     # a new kind took its place
+            env.drop_snapshot(held.pop(i)[3])
+    forked = [kinds[i] for i in held]
+    log_q, phi_end = list(q.log), track.phi_end
+    for i, (t, role, msg, key, snap, group, track) in sorted(held.items()):
+        weight = kinds.count(kinds[i]) / forked.count(kinds[i])
+        pairs: dict[str, list[ve.BranchRollout]] = {"deliver": [], "drop": []}
+        switched = {"deliver": 0, "drop": 0}
+        for i in range(k):
+            xi = gtd.draw_scenario_seed(random.Random(f"{seed}/{episode}/{t}/{role}/{i}"))
+            for name in pairs:
+                env.load_snapshot(key)
+                q_b, track_b = gtd._task_queue_restore(snap), track.fork()
+                if name == "drop":
+                    q_b.pending = [p for p in q_b.pending if (p[1], p[2]) != (role, msg)]
+                b, on = play_branch(env, decide, track_b, q_b, t + 1, xi, group, max_steps)
+                pairs[name].append(b)
+                switched[name] += on
+                fork_steps += len(b.rewards)
+        env.load_snapshot(key)
+        env.drop_snapshot(key)
+        dj = [a.full_episode_return - b.full_episode_return for a, b in zip(pairs["deliver"], pairs["drop"])]
+        events.append(ve.CalibrationEvent(
+            event_id=f"{episode}/{t:04d}/{role}", level=env.level, sender=role, emit_step=t, msg_text=msg,
+            deliver_branches=pairs["deliver"], drop_branches=pairs["drop"], delta_j_inf=float(np.mean(dj)),
+            mech_completed_gain=switched["deliver"] > switched["drop"], weight=weight))
     return events, {"episode": episode, "level": env.level, "seed": seed, "outcome": outcome, "steps": steps, "events": len(events),
-                    "unlabelled_messages": unlabelled, "fork_steps": fork_steps, "return": ret, "steps_log": log, "queue_log": q.log,
-                    "gamma_phi_end": ve.VoIConfig.gamma ** steps * track.phi_end}
+                    "unlabelled_messages": unlabelled, "fork_steps": fork_steps, "return": ret, "steps_log": log, "queue_log": log_q,
+                    "messages_by_kind": {k: kinds.count(k) for k in sorted(set(kinds))},
+                    "gamma_phi_end": ve.VoIConfig.gamma ** steps * phi_end}
 
 
 def without_logs(info: dict[str, Any]) -> dict[str, Any]:
@@ -353,7 +371,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = {k: str(v) for k, v in sorted(vars(a).items()) if k not in ("out", "episodes", "critic_steps")}
     if a.teacher_ckpt:
         settings["teachers"] = make_teacher.manifest
-    settings.update(images=pc.IMAGES, cot=pc.COT, messages=gtd.MESSAGE_RULE, critic_state=cc.STATE_VERSION)
+    settings.update(images=pc.IMAGES, cot=pc.COT, messages=gtd.MESSAGE_RULE, message_version=pc.MESSAGES, events_rule="first of every kind, then the earliest", critic_state=cc.STATE_VERSION)
     run_file = a.out / "run.json"
     if run_file.exists() and json.loads(run_file.read_text(encoding="utf-8")) != settings:
         raise SystemExit(f"{a.out} holds a run with other settings; choose another --out")
@@ -398,7 +416,7 @@ def main(argv: list[str] | None = None) -> int:
                 for h in (*fit["gate"]["per_horizon"].values(), *fit["gate"]["selection_per_horizon"].values()):
                     h["passes_gate"] = None
         res.update(fit, messages=[{
-            "event": e.event_id, "msg": e.msg_text, "delta_j_inf": round(e.delta_j_inf, 4),
+            "event": e.event_id, "msg": e.msg_text, "weight": round(e.weight, 3), "delta_j_inf": round(e.delta_j_inf, 4),
             "truncated_branches": sum(b.truncated for b in e.deliver_branches + e.drop_branches), "mech_gain": e.mech_completed_gain,
             "tau_event": [b.tau_event for b in e.deliver_branches + e.drop_branches]} for e in events])
     else:

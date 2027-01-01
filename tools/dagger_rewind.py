@@ -56,6 +56,7 @@ import route_plan as rp  # noqa: E402
 import sema_format as sf  # noqa: E402
 import sidecar_events as se  # noqa: E402
 import softlock as sl  # noqa: E402
+import tape  # noqa: E402
 import teacher_obs as tobs  # noqa: E402
 
 DEFAULT_RING_CAPACITY: int = 20
@@ -962,12 +963,14 @@ def collect_recoveries(
     pages: int = 8,
     max_episodes: int = 2000,
     headless: bool = True,
+    record_only: bool = False,
 ) -> dict[str, Any]:
     """Let the VLM play training levels in the real game and collect the teacher's recoveries from its failures.
 
     `make_vlm(env, seed)` gives the `vlm_fn` of one episode. Conflict scenarios and start jitter are drawn as in Stage 1.
     Writes `dagger_r<round>.jsonl` (appended after every episode), `episodes.jsonl` and `summary.json`; stops at
     `cfg.target_recovery_steps` recovery steps or after `max_episodes`.
+    `record_only`: in place of pictures and rows, `records/<episode>.json.xz` for `render_records.py` (tape.py). The VLM still gets its pictures.
     """
     import batch_rollout as br
     import live_env
@@ -978,6 +981,7 @@ def collect_recoveries(
     if shard.exists() or log.exists():
         raise SystemExit(f"{out} already holds a DAgger run; choose another --out")
     out.mkdir(parents=True, exist_ok=True)
+    (out / "run.json").write_text(json.dumps({**asdict(cfg), "record_only": tape.VERSION} if record_only else asdict(cfg), indent=1), encoding="utf-8")
     scenario = gtd.DataGenConfig(levels=cfg.levels)
     unusable = bool(getattr(make_teacher, "not_for_training", False))
     horizon = getattr(make_teacher, "horizon", None)
@@ -993,18 +997,28 @@ def collect_recoveries(
         rng = random.Random(f"dagger{cfg.round_idx}/{cfg.seed}/{job['n']}")
         conflict = gtd.sample_conflict_config(lv, scenario, rng)
         jitter = tuple(rng.uniform(-scenario.jitter_px, scenario.jitter_px) for _ in range(2))
-        env = pool.open(i, lv, br.level_seed(lv), conflict=conflict, jitter_px=jitter)
-        teacher_fn, header_fn = make_teacher(env, conflict)
+        look = gtd.look_of(f"dagger{cfg.round_idx}/{cfg.seed}", job["n"])
+        env = pool.open(i, lv, br.level_seed(lv), conflict=conflict, jitter_px=jitter, look=look)
         seed = gtd.draw_scenario_seed(rng)
-        return run_dagger_episode(
-            env, make_vlm(env, seed), teacher_fn, episode=job["episode"], sidecar=se.load_sidecar(lv),
+        vlm = make_vlm(env, seed)                          # draws for itself
+        if record_only:
+            env = tape.TapeEnv(env)
+        teacher_fn, header_fn = make_teacher(env, conflict)
+        res = run_dagger_episode(
+            env, vlm, teacher_fn, episode=job["episode"], sidecar=se.load_sidecar(lv),
             frames_dir=out / "frames" / job["episode"], cfg=cfg, seed=seed, comm_header_fn=header_fn, conflict=conflict,
             step_limit=horizon(lv) if horizon else None)
+        if unusable:
+            gtd.mark_not_for_training(res["recovery_samples"])
+        if record_only and res["recovery_samples"]:
+            res["record_bytes"] = tape.write_record(
+                out / "records" / f"{job['episode']}{tape.SUFFIX}", env, res["recovery_samples"], out / "frames" / job["episode"],
+                kind="dagger", episode=job["episode"], browser=pool.version(i), weights=gtd.weights_of(make_teacher, lv),
+                start=tape.start_of(lv, br.level_seed(lv), conflict, jitter, look), main_rows=len(res["recovery_samples"]), twins=[])
+        return res
 
     def on_result(job: dict[str, Any], res: dict[str, Any]) -> bool:
         used = [s for s in res["segments"] if s.samples]
-        if unusable:
-            gtd.mark_not_for_training(res["recovery_samples"])
         rows.append({
             "episode": res["episode"], "level": res["level"], "vlm_outcome": res["vlm_outcome"], "corridor_off": res["corridor_off"],
             "triggers": [t["trigger_type"] for t in res["triggers"]],
@@ -1014,9 +1028,11 @@ def collect_recoveries(
                           "untasked_signals": s.untasked_signals,
                           **s.judgement} for s in res["segments"]],
             "recovery_steps": sum(s.teacher_steps for s in used), "samples": len(res["recovery_samples"]),
+            **({"record_bytes": res.get("record_bytes", 0)} if record_only else {}),
         })
-        with shard.open("a", encoding="utf-8") as f:
-            f.writelines(json.dumps(s, ensure_ascii=False) + "\n" for s in res["recovery_samples"])
+        if not record_only:
+            with shard.open("a", encoding="utf-8") as f:
+                f.writelines(json.dumps(s, ensure_ascii=False) + "\n" for s in res["recovery_samples"])
         with log.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rows[-1]) + "\n")
         steps = sum(r["recovery_steps"] for r in rows)
@@ -1098,6 +1114,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--pages", type=int, default=8)
     ap.add_argument("--max-episodes", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--record-only", action="store_true", help="keep records in place of pictures and rows; see gen_teacher_data.py")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
 
@@ -1138,7 +1155,7 @@ def main(argv: list[str] | None = None) -> int:
 
     make_teacher = gtd.load_teacher(a.teacher_ckpt, device=a.device, max_steps=cfg.max_vlm_steps or gtd.DEFAULT_MAX_STEPS,
                                     levels=cfg.levels, allow_partial=a.partial_teachers, trial=a.trial_teachers)
-    summary = collect_recoveries(cfg, make_teacher, make_vlm, pages=a.pages, max_episodes=a.max_episodes)
+    summary = collect_recoveries(cfg, make_teacher, make_vlm, pages=a.pages, max_episodes=a.max_episodes, record_only=a.record_only)
     print(json.dumps(summary, indent=2))
     return 0
 

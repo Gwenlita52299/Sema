@@ -67,12 +67,13 @@ _PAGE_JS = r"""() => {
   };
   window.__semaLive = {
     record,
-    step(fb, wg) {
+    step(fb, wg, draw) {
       const s = level(), clock = window.__semaClock;
       for (let i = 0; i < 6; i++) {
         keys(s.pers1, fb[i]); keys(s.pers2, wg[i]);
         if (i < 5) clock.stepNoRender(2);
-        else { clock.stepNoRender(1); clock.step(1); }
+        else if (draw) { clock.stepNoRender(1); clock.step(1); }
+        else clock.stepNoRender(2);
       }
       return record();
     },
@@ -93,6 +94,41 @@ _PAGE_JS = r"""() => {
 }"""
 
 
+# What only decorates (gems that bob, gleams) moves from the moment the level is built, and that depends on how fast the page loaded: the same start
+# looked different at every load. With ?sema_look=N the virtual clock is set to frame LOOK_FRAME + N when the level is built, so the same N gives the
+# same pictures. Nothing that the physics depends on is touched: fixed_clock.js starts the level at its frame 3600 as always.
+LOOK_FRAME, LOOKS = 3300, 120
+_LOOK_JS = r"""(() => {
+  const asked = /[?&]sema_look=(\d+)(?:&|$)/.exec(window.location.search || "");
+  if (!asked || !window.__semaClock) return;
+  const FRAME = 1000 / 60, at = LOOK_FRAME + Number(asked[1]);
+  window.__semaLook = { built: null };
+  function setClock(g) {
+    const c = window.__semaClock, s = c.getState(), ahead = (at - s.frames) * FRAME;
+    window.__semaLook = { built: at, loaded: s.frames };
+    if (s.frames > at) { window.__semaLook.built = -1; return; }
+    // 1000: the clock's own start; counted up frame by frame as the clock does, for the same rounding.
+    let vt = 1000;
+    for (let i = 0; i < at; i++) vt += FRAME;
+    c.setState(Object.assign(s, { vt: vt, frames: at, timers: s.timers.map(t => Object.assign({}, t, { at: t.at + ahead })) }));
+    const t = g.time;
+    t._started = Date.now() - 60000;                       // the gems bob with the time since the game was booted
+    t.time = Date.now(); t.now = Math.floor(vt); t.prevTime = Math.floor(vt - FRAME); t.elapsed = t.now - t.prevTime; t.elapsedMS = 17;
+    g._deltaTime = FRAME / 2; g._spiraling = 0; g._lastCount = 1;
+    if (window.__semaRng) window.__semaRng.setState(window.__semaSeed);
+  }
+  const timer = window.setInterval(() => {                 // on the virtual clock: before every frame
+    const P = window.Phaser, g = window.__fbwg_game || (P && P.GAMES && P.GAMES[0]), states = g && g.state && g.state.states;
+    for (const k of Object.keys(states || {})) {
+      const st = states[k], build = st && st.loadComplete;  // called once the files are there; `create` only asks for them
+      if (!st || typeof st.startLevel !== "function" || typeof build !== "function" || build.__semaLook) continue;
+      st.loadComplete = function () { window.clearInterval(timer); setClock(g); return build.apply(this, arguments); };
+      st.loadComplete.__semaLook = true;
+    }
+  }, FRAME);
+})();""".replace("LOOK_FRAME", str(LOOK_FRAME))
+
+
 class PageError(RuntimeError):
     """The browser or its page failed (crash, hang, load); another try on a new page may work."""
 
@@ -106,6 +142,7 @@ class LiveGameEnv:
         self.level = int(level)
         self.conflict = conflict
         self.flipped = mv.flipped_groups(conflict)         # for the whole episode: `open` turns these groups round
+        self.draw = True                                   # False: the canvas is not kept up to date, for whoever takes no pictures
         self.steps_done = 0
         self.restores = 0                                  # bumped by every restore: what a policy remembers is then void
         self._rec: dict[str, Any] | None = None
@@ -133,7 +170,7 @@ class LiveGameEnv:
         for role, a in zip(ROLES, (action_fb, action_wg)):
             frozen = self.conflict is not None and self.conflict.is_role_frozen(role, self.steps_done)
             bits.append(list(ACTION_BITS[0 if frozen else int(a)]))
-        rec = self._noted(self._call("([a, b]) => window.__semaLive.step(a, b)", bits))
+        rec = self._noted(self._call("([a, b, draw]) => window.__semaLive.step(a, b, draw)", [*bits, self.draw]))
         self.steps_done += 1
         self._rec, self._frames, self._bodies = rec, None, None
         return rec
@@ -315,6 +352,10 @@ class LivePool:
             except Exception as exc:  # noqa: BLE001 - it is being thrown away
                 print(f"[live_env] closing browser {i}: {type(exc).__name__}: {exc}", file=sys.stderr)
 
+    def version(self, i: int) -> str:
+        """Of browser i: another one may draw the same state with other pixels."""
+        return self._mgrs[i].page.context.browser.version
+
     # ---------------------------------------------------------------- episodes
 
     def open(
@@ -325,15 +366,22 @@ class LivePool:
         *,
         conflict: cs.ConflictConfig | None = None,
         jitter_px: Sequence[float] = (0.0, 0.0),
+        look: int | None = None,
     ) -> LiveGameEnv:
-        """A fresh load of a training level on page i, at the first playable frame, with the conflict scenario applied."""
+        """A fresh load of a training level on page i, at the first playable frame, with the conflict scenario applied.
+
+        `look` (0 to LOOKS - 1) fixes what the decorations look like at the start, so that the pictures can be made again. None: by chance."""
         lv = int(level)
         cs.assert_not_holdout(lv, allow_holdout=False)
         if lv not in cs.TRAIN_LEVELS:
             raise ValueError(f"level {lv} is not a training level")
         if conflict is not None and conflict.level != lv:
             raise ValueError(f"conflict scenario of level {conflict.level} on level {lv}")
-        self._wait(self._load(i, lv, int(seed)))
+        if look is not None and not 0 <= int(look) < LOOKS:
+            raise ValueError(f"look {look}: 0 to {LOOKS - 1}")
+        if look is not None and self._mgrs[i] is None:      # the first page of a new browser draws a few pixels otherwise than all later ones
+            self._wait(self._load(i, lv, int(seed), look))
+        self._wait(self._load(i, lv, int(seed), look))
         env = LiveGameEnv(lambda coro: self._wait(self._or_crash(i, coro)), self._mgrs[i].page, lv, conflict)
         call = env._call
         call(_PAGE_JS)
@@ -346,7 +394,7 @@ class LivePool:
             call("() => window.__semaRec.applyInitialPhaseFlip()")
         return env
 
-    async def _load(self, i: int, level: int, seed: int) -> None:
+    async def _load(self, i: int, level: int, seed: int, look: int | None = None) -> None:
         """Not through BrowserGameManager.start(): that calls gameAPI.init() while the level loads, and init() counts its
         30 s timeout on the virtual clock, which jumps 60 s ahead there; it then navigates again, at a random moment.
         Called once the level is playable, init() finds it running and returns at once."""
@@ -358,10 +406,11 @@ class LivePool:
             self._mgrs[i] = m
             await m._launch_browser()
             await m._install_page_scripts()
+            await m.page.add_init_script(_LOOK_JS)
             crash = self._crash[i] = self._loop.create_future()
             m.page.on("crash", lambda *_: crash.done() or crash.set_result(True))
         page = self._mgrs[i].page
-        await page.goto(f"{self._base}?level={level}&sema_seed={seed}&sema_clock=fixed", wait_until="domcontentloaded")
+        await page.goto(f"{self._base}?level={level}&sema_seed={seed}&sema_clock=fixed{'' if look is None else f'&sema_look={int(look)}'}", wait_until="domcontentloaded")
         t0 = time.monotonic()
         while True:
             # From the held-back start on, run the last frames before the level is playable without drawing them.
@@ -378,6 +427,8 @@ class LivePool:
         fix = await page.evaluate("() => window.__semaClock.fixAtPlayable(600)")
         if not fix.get("aligned"):
             raise PageError(f"level {level}: clock not aligned: {fix}")
+        if look is not None and (built := await page.evaluate("() => window.__semaLook")).get("built") != LOOK_FRAME + int(look):
+            raise PageError(f"level {level}: not built at frame {LOOK_FRAME} + {look}: {built}")
         await br.install_trigger_starts(page, level)
 
     def run(

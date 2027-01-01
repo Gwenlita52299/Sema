@@ -310,7 +310,7 @@ def job_env(pool: Any, page: int, log: dict[str, Any], run: dict[str, Any], leve
         conflict = gtd.sample_conflict_config(log["level"], cfg, rng, **kw)
         dx = tuple(rng.uniform(-cfg.jitter_px, cfg.jitter_px) for _ in range(2))
         if [round(x, 2) for x in dx] == log["jitter_px"] and gtd.conflict_meta(conflict) == c:
-            return pool.open(page, log["level"], br.level_seed(log["level"]), conflict=conflict, jitter_px=dx)
+            return pool.open(page, log["level"], br.level_seed(log["level"]), conflict=conflict, jitter_px=dx, look=log.get("look"))
     raise SystemExit(f"{log['episode']}: its start cannot be drawn again from run.json")
 
 
