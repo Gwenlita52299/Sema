@@ -251,7 +251,7 @@ class Setup:
         return cost
 
     def sets(self):
-        return [(self.a.records, self.a.out)] + ([(self.a.twins, self.a.out.with_name(self.a.out.name + "_twins"))] if self.a.twins else [])
+        return [(self.a.records, self.a.out)] + ([(self.a.twins, self.a.out.with_name("v33_twins_heldout"))] if self.a.twins else [])
 
     def inputs(self, step):
         a = self.a
