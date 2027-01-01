@@ -27,10 +27,10 @@
 ```bash
 REC=experiments/stage1_v33_records
 python tools/gen_teacher_data.py --teacher-ckpt $TEACHERS --pages 4 --seed 0 --record-only \
-  --target-steps 250000 --target-twins 5000 --max-twins-per-episode 16 --max-twin-share-per-level 0.15 --out $REC/main
+  --no-extra-steps --target-steps 250000 --target-twins 5000 --max-twins-per-episode 16 --max-twin-share-per-level 0.15 --out $REC/main
 # 门检用的孪生：另一个种子，不进训练
 python tools/gen_teacher_data.py --teacher-ckpt $TEACHERS --pages 4 --seed 1 --record-only \
-  --target-steps 5000 --target-twins 100 --max-twins-per-episode 16 --max-twin-share-per-level 0.15 --out $REC/twins_heldout
+  --no-extra-steps --target-steps 5000 --target-twins 100 --max-twins-per-episode 16 --max-twin-share-per-level 0.15 --out $REC/twins_heldout
 ```
 
 - **产数期间每隔约半小时提交推送一次 `$REC`。** 容器会回收；重开后用同样的命令接着跑，已完成的局不重做。写到一半的文件叫 `*.part`，不要提交。
@@ -57,10 +57,10 @@ python tools/check_stage1_data.py results/sft/v33_stage1 --replay 24 --pages 4 -
 
 ```bash
 python tools/gen_teacher_data.py --teacher-ckpt $TEACHERS --pages 4 --seed 0 \
-  --target-steps 250000 --target-twins 5000 --max-twins-per-episode 16 --max-twin-share-per-level 0.15 --out results/sft/v33_stage1
+  --no-extra-steps --target-steps 250000 --target-twins 5000 --max-twins-per-episode 16 --max-twin-share-per-level 0.15 --out results/sft/v33_stage1
 # 门检用的孪生：另一个种子，不进训练
 python tools/gen_teacher_data.py --teacher-ckpt $TEACHERS --pages 4 --seed 1 \
-  --target-steps 5000 --target-twins 100 --max-twins-per-episode 16 --max-twin-share-per-level 0.15 --out results/sft/v33_twins_heldout
+  --no-extra-steps --target-steps 5000 --target-twins 100 --max-twins-per-episode 16 --max-twin-share-per-level 0.15 --out results/sft/v33_twins_heldout
 ```
 
 两种做法都适用：
@@ -76,7 +76,8 @@ python tools/gen_teacher_data.py --teacher-ckpt $TEACHERS --pages 4 --seed 1 \
   | 16 | 24.6 | 14.2 | 3,500–6,100 |
 
   **16 在这 4 关上刚好够，但一半以上来自 L17。** 其他 3 关在 8 组左右就没有更多可用的消息，再调大上限也没用。其余 20 关没有教师可测，所以不能保证 5,000 组。
-- **跑到约 2 万步时先看一次**日志里的 `twins`：低于 400 组就说明到不了 5,000，程序会自动延长到最多 50 万步。这时先决定是接受更多步数，还是接受更少孪生。
+- **先跑到 2 万步停下来看孪生数**：第一次把 `--target-steps` 写成 20000，其余参数不变（`--target-twins 5000` 也不变，占比上限按它算）。看日志最后一行的 `twins`：不到 400 组就先报协调会话，不加步数、不凑数；够了再用 250000 跑同一条命令，会接着产。
+- **`--no-extra-steps` 必须给。** 不给的话，孪生不够时程序会自动延长到最多两倍步数。
 - `--max-twin-share-per-level 0.15`：任何一关最多拿目标数的 15%（750 组），拿满后该关不再做孪生。同一关有几页同时在跑时，可能略微超过。至少要有 7 关能出孪生，才到得了目标。
 - 机器核多就加 `--pages`。4 核上 4 页已经吃满；更多核的速度没测过。
 

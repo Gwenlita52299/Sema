@@ -189,3 +189,16 @@ def test_recorded_and_drawn_later_is_the_same_data_as_drawn_at_once(tmp_path, ca
     file.write_bytes(lzma.compress(json.dumps(body).encode()))
     assert render_records.main([str(records), "--out", str(tmp_path / "bad"), "--pages", "1"]) == 2
     assert not list((tmp_path / "bad" / "episodes").iterdir())
+
+
+@pytest.mark.skipif(not (Path(__file__).resolve().parents[1] / "third_party" / "GameScaling").exists(), reason="needs the game")
+def test_no_extra_steps_for_rare_twins_and_more_steps_go_on_from_there(tmp_path):
+    def run(out, steps, *extra):
+        assert gtd.main(["--smoke-ref-comm", "--levels", "5", "--keep-failed", "--target-steps", str(steps), "--target-twins", "100", "--max-steps", "60",
+                         "--max-twins-per-episode", "0", "--pages", "1", "--record-only", "--out", str(tmp_path / out), *extra]) == 0
+        return [json.loads(x)["episode"] for x in (tmp_path / out / "episodes.jsonl").read_text().splitlines()]
+
+    first = run("a", 50, "--no-extra-steps")
+    assert len(first) == 1 and len(run("b", 50)) == 2      # without the option: up to twice the steps
+    more = run("a", 100, "--no-extra-steps")
+    assert len(more) == 2 and more[:1] == first

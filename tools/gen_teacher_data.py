@@ -2147,13 +2147,14 @@ def generate_dataset(
     keep_failed: bool = False,
     headless: bool = True,
     record_only: bool = False,
+    extra_steps: bool = True,
 ) -> dict[str, Any]:
     """Play teacher episodes in the real game until the targets are met; writes the Stage 1 dataset to `cfg.output_dir`.
 
     Every kept episode is written to `episodes/<id>/` as soon as it ends, and the shards are joined at the end, so a run
     that stops half way continues when started again with the same settings (targets and page count may change).
     `record_only`: no pictures and no rows, but `records/<id>.json.xz`, from which `render_records.py` makes this very dataset (tape.py).
-    Runs until both targets are met, but not beyond twice the step target if twins stay rare. Levels take turns.
+    Runs until both targets are met, but not beyond twice the step target if twins stay rare (`extra_steps` False: not beyond the step target). Levels take turns.
     """
     import batch_rollout as br
     import live_env
@@ -2192,7 +2193,7 @@ def generate_dataset(
 
     def enough() -> bool:
         steps, twins = totals()
-        return steps >= cfg.target_steps and (twins >= cfg.target_twin_pairs or steps >= 2 * cfg.target_steps)
+        return steps >= cfg.target_steps and (not extra_steps or twins >= cfg.target_twin_pairs or steps >= 2 * cfg.target_steps)
 
     def jobs():
         n = 0
@@ -2409,6 +2410,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="no teacher: replay the Stage 0 reference episodes to test the pipeline; NOT training data")
     ap.add_argument("--smoke-ref-comm", action="store_true",
                     help="as --smoke-ref, but the roles ask each other for help, so that there are messages and twins")
+    ap.add_argument("--no-extra-steps", action="store_true",
+                    help="stop at --target-steps even with too few twins; the same command with more steps goes on from there")
     ap.add_argument("--record-only", action="store_true",
                     help="draw nothing: keep what was played in <out>/records, small enough for git; tools/render_records.py makes the dataset from it")
     ap.add_argument("--dry-run", action="store_true", help="validate config, holdout guard, and teacher wiring only")
@@ -2442,7 +2445,7 @@ def main(argv: list[str] | None = None) -> int:
                                     levels=cfg.levels, allow_partial=a.partial_teachers, trial=a.trial_teachers)
     else:
         raise SystemExit("--teacher-ckpt is required (or --smoke-ref to test the pipeline without a teacher)")
-    summary = generate_dataset(cfg, make_teacher, smoke=a.smoke_ref or a.smoke_ref_comm, keep_failed=a.keep_failed, record_only=a.record_only,
+    summary = generate_dataset(cfg, make_teacher, smoke=a.smoke_ref or a.smoke_ref_comm, keep_failed=a.keep_failed, record_only=a.record_only, extra_steps=not a.no_extra_steps,
                                teacher="reference replay with messages" if a.smoke_ref_comm else str(a.teacher_ckpt or "reference replay"))
     print(json.dumps(summary, indent=2))
     return 0
