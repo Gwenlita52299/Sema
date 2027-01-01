@@ -196,6 +196,7 @@ flowchart TD
       2. *不占任务*：不需要对方先问，不开单，不占请求名额，不改双方的“最近收到”任务。下一步送达，日志为 `[step, sender, 6, group, -1, open]`。
       3. *接收方*：观测 `obs[374..382]` 记最近听到的一条（8 个组位，开 +1、关 −1；第 9 位是新鲜度，60 步衰减到 0）。文字输入里常留一行 `Last report from …`。文本写法 `REPORT <color> <type> @c,r open|closed`。
       4. *真假*：`mech_validator.judge_report` 核对目标存在、说话者看得见、状态属实；不属实记 `false_report`。学生说了假话照样送达，只在校验里判假。
+         - *说的是开关，不是门体*（2027-01-01）：`open|closed` 指开关已经切到的状态，门体可能还在移动。系统提示词写明这一点（`prompt_contract.MESSAGES` = `strict-v3.3/report-is-the-switch-v1`）。说话那一刻门体离所说的一端还有超过一半行程（行程按引擎关节的两端限位量）时，消息照常送达，但该步既不当消息标签也不当静默标签（`report_picture_opposite`）；取不到行程的单独计数。校验器和教师不变。
       5. *旧权重转换*：`tools/pad_checkpoint.py` 给新输入补零列、给新输出补零行。`view`、`skill` 转换后逐局相同，存于 `experiments/stage05/teachers_v33_bases/`，不覆盖 `teachers_v31`。
       6. *时间*：这是看过试跑（选模种子）之后的修改，修改时正式测试种子尚未打开。
 - **端到端 RL 通信 + COMA 反事实信用分配 + Eccles 正向信号预热（废除手工 `tr["say"]` 监督锁死）**：

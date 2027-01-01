@@ -66,7 +66,8 @@ def teacher_decider(env: Any, teacher_fn: Callable[..., Any], header_fn: Callabl
         if not header:
             return a, None, cot, None
         msg = gtd.format_tiered_message(header, gtd.sample_msg_tier(rng), rng)
-        verdict = gtd.judge_message(role, msg, rec, q, conflict=env.conflict, sidecar=sidecar, task_info=info)
+        verdict = gtd.judge_message(role, msg, rec, q, conflict=env.conflict, sidecar=sidecar, task_info=info,
+                                    gate_ways=getattr(env, "gate_ways", None))
         return a, verdict.msg, cot, {**(info or {}), "unlabelled": verdict.unlabelled} if verdict.unlabelled else info
 
     return decide

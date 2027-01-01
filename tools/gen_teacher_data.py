@@ -44,6 +44,7 @@ import re
 import shutil
 import sys
 import time
+from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable, Protocol, Sequence
@@ -159,6 +160,7 @@ class DataGenConfig:
     temp_min: float = DEFAULT_TEMP_RANGE[0]
     temp_max: float = DEFAULT_TEMP_RANGE[1]
     fork_horizon: int = 32
+    max_twin_share_per_level: float | None = None          # of target_twin_pairs; a level that has them gets no more twins
     max_twins_per_ep: int = 2               # the first messages of an episode that get twins; those with the same actions count too
     seed: int = 0
     jpeg_quality: int = 90
@@ -1086,6 +1088,27 @@ class Verdict:
     msg: str | None = None                                 # what is said; None: nothing
     unlabelled: str | None = None                          # said, but no label for a student, for this reason
     silent: str | None = None                              # not said, for this reason: silence is right here
+    look: str | None = None                                # a true REPORT: what the gate looks like (`report_look`)
+
+
+PICTURE_OPPOSITE = "report_picture_opposite"
+
+
+def report_look(head: dict[str, Any], sender: str, rec: dict[str, Any], sidecar: dict[str, Any], group: Any,
+                gate_ways: Callable[[], dict[str, float | None]] | None) -> str:
+    """Does the gate look like what a REPORT says? "opposite": it has more than half of its way still to go. A REPORT names the state of the
+    switch, and the gate follows; the message is true and the partner hears it, but the picture teaches a student the contrary."""
+    dev, _ = mv.reported_device(head, sender, rec, sidecar, group)
+    way = None
+    if gate_ways and dev:                                  # an id is kind@x,y of its place on the map, which may be rounded otherwise (level 31)
+        ways = gate_ways()
+        near = {k: math.dist([float(x) for x in k.split("@")[1].split(",")], (dev["x"], dev["y"]))
+                for k in ways if k.startswith(dev["type"] + "@")}
+        best = min(near, key=near.get, default=None)
+        way = ways[best] if best is not None and near[best] <= 2 else None
+    if way is None:
+        return "unknown"
+    return "opposite" if (way < 0.5 if head["open"] else way > 0.5) else "agrees"
 
 
 def judge_message(
@@ -1096,19 +1119,23 @@ def judge_message(
     *,
     rules: MessageRules = MessageRules(),
     conflict: Any = None,
+    gate_ways: Callable[[], dict[str, float | None]] | None = None,
     **context: Any,
 ) -> Verdict:
     """The one rule for the messages of a teacher, in the data generation, DAgger and the VoI measurement.
 
     The teachers were trained with every legal message reaching the partner. So one that a student must not learn is still
     delivered, with its task and its cooldown, and the step is marked: neither the message nor silence is a label there. Only
-    what the protocol itself refuses is not said. `context`: the other arguments of `should_suppress_message`.
+    what the protocol itself refuses is not said. `gate_ways`: `LiveGameEnv.gate_ways`, asked when a REPORT is said. `context`: the other arguments of `should_suppress_message`.
     """
     refused, why = should_suppress_message(sender, msg, step_rec, open_tasks=q.open, conflict=conflict if rules.remote_hold else None,
                                            **context)
+    head = sf.parse_header(msg) if msg else None
     if not msg or not refused:
-        return Verdict(msg or None)
-    head = sf.parse_header(msg)
+        if head is None or head["type"] != "REPORT":
+            return Verdict(msg or None)
+        look = report_look(head, sender, step_rec, context.get("sidecar") or {}, (context.get("task_info") or {}).get("group"), gate_ways)
+        return Verdict(head["header"], unlabelled=PICTURE_OPPOSITE, look=look) if look == "opposite" else Verdict(msg, look=look)
     if not rules.deliver_refused or head is None or q.refuses(sender, head, mv._char_pos(step_rec, sender)):
         return Verdict(silent=why)
     # Without the note. The teacher chose the kind of the message alone; the note is from our templates, and here it is often untrue
@@ -1350,6 +1377,7 @@ class CounterfactualTwinPair:
     validation_a: dict[str, Any]
     action_diverged: bool
     frames_bit_identical: bool
+    trigger_unlabelled: str | None = None                  # why `msg_a` is no label for its sender
 
     def to_manifest(self) -> dict[str, Any]:
         return {
@@ -1363,6 +1391,7 @@ class CounterfactualTwinPair:
             "branch_b_label": self.branch_b_label,
             "msg_a": self.msg_a,
             "msg_b": self.msg_b,
+            "trigger_unlabelled": self.trigger_unlabelled,
             "receiver_frame_hashes_a": self.receiver_frame_hashes_a,
             "receiver_frame_hashes_b": self.receiver_frame_hashes_b,
             "n_samples_a": len(self.samples_a),
@@ -1557,7 +1586,7 @@ def generate_counterfactual_twin(
                     wording = step_rng("text", message_seed, t_cur, receiver)
                     tier_r = sample_msg_tier(wording)
                     verdict = judge_message(receiver, format_tiered_message(hdr, tier_r, wording), rec, q, rules=rules,
-                                            conflict=conflict, sidecar=sidecar, task_info=info)
+                                            conflict=conflict, sidecar=sidecar, task_info=info, gate_ways=getattr(env, "gate_ways", None))
                 if verdict.msg:
                     q.send(receiver, verdict.msg, t_cur, about=info, at=pos_r)
             msg_r = None if verdict.unlabelled else verdict.msg
@@ -1699,6 +1728,7 @@ def collect_episode_from_env(
     hist_by_role: dict[str, list[dict[str, Any]]] = {"fb": [], "wg": []}
     hash_by_role: dict[str, list[str]] = {"fb": [], "wg": []}
     silent_neg_count = unlabelled_count = 0
+    looks: Counter[str] = Counter()                        # "group/look" of the true REPORTs
     outcome = "timeout"
 
     for t in range(cfg.max_steps_per_ep or DEFAULT_MAX_STEPS):
@@ -1707,7 +1737,7 @@ def collect_episode_from_env(
         steps_records.append(rec)
 
         exec_actions: dict[str, int] = {}
-        pending_triggers: list[tuple[str, str, dict[str, Any] | None]] = []
+        pending_triggers: list[tuple[str, str, dict[str, Any] | None, str | None]] = []
 
         for role in ("fb", "wg"):
             g_bytes, e_bytes = env.capture_dual_frames(role)
@@ -1755,7 +1785,10 @@ def collect_episode_from_env(
                 steps_so_far=steps_records,
                 emit_step=t,
                 task_info=task_info,
+                gate_ways=getattr(env, "gate_ways", None),
             )
+            if verdict.look:
+                looks[f"{(task_info or {}).get('group')}/{verdict.look}"] += 1
 
             final_msg: str | None = None
             final_tier: str | None = None
@@ -1766,15 +1799,18 @@ def collect_episode_from_env(
             if verdict.silent:
                 is_silent_neg = True
                 silent_neg_count += 1
-            elif verdict.unlabelled:
-                unlabelled_count += 1
             elif verdict.msg:
-                final_msg = verdict.msg
-                final_tier = tier
-                final_prim = comm_prim
-                news = comm_prim == "REPORT" and is_news(q, "wg" if role == "fb" else "fb", final_msg, (task_info or {}).get("group"))
-                if (comm_prim in ("NEED", "HOLD") or news) and collect_twins and len(twins) < max_twins_per_ep:
-                    pending_triggers.append((role, final_msg, task_info))
+                if verdict.unlabelled:
+                    unlabelled_count += 1
+                else:
+                    final_msg = verdict.msg
+                    final_tier = tier
+                    final_prim = comm_prim
+                news = comm_prim == "REPORT" and is_news(q, "wg" if role == "fb" else "fb", verdict.msg, (task_info or {}).get("group"))
+                # A REPORT whose gate still looks the other way is no label, but true and news: what the partner does then is worth a twin.
+                if verdict.unlabelled in (None, PICTURE_OPPOSITE) and (comm_prim in ("NEED", "HOLD") or news) and collect_twins \
+                        and len(twins) < max_twins_per_ep:
+                    pending_triggers.append((role, verdict.msg, task_info, verdict.unlabelled))
             elif not record["teacher_may_speak"] and _is_at_exit_door(role, rec, sidecar):
                 # Explicitly tag naturally silent at-exit steps as silent negatives for balance. Not where the teacher had a legal
                 # message and silence was drawn: that is an ordinary step, without mark or extra weight.
@@ -1828,7 +1864,7 @@ def collect_episode_from_env(
             hash_by_role[role] = (hash_by_role[role][-2:] + [hash_frame_bytes(g_bytes), hash_frame_bytes(e_bytes)])
 
         # Generate counterfactual twins before advancing physics if a cooperation trigger fired
-        for trig_sender, trig_msg, trig_task_info in pending_triggers:
+        for trig_sender, trig_msg, trig_task_info, trig_unlabelled in pending_triggers:
             receiver = "wg" if trig_sender == "fb" else "fb"
             twin_id = f"{episode}_t{t:04d}_{trig_sender}"
             # Undo the already-queued trigger message before forking so drop branch is clean.
@@ -1857,6 +1893,7 @@ def collect_episode_from_env(
                 rules=rules,
             )
             if twin is not None:
+                twin.trigger_unlabelled = trig_unlabelled
                 twins.append(twin)
 
         nxt = env.step(exec_actions["fb"], exec_actions["wg"])
@@ -1876,6 +1913,7 @@ def collect_episode_from_env(
         "twins": twins,
         "silent_negatives": silent_neg_count,
         "unlabelled_messages": unlabelled_count,
+        "report_looks": dict(looks),
         "decision": operated_untold(steps_records, q, conflict),
     }
 
@@ -2084,6 +2122,14 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
 
 
+def twin_cap(cfg: DataGenConfig, rows: Iterable[dict[str, Any]], level: int) -> int:
+    """How many twins the next episode of a level may get. Episodes that run at the same time do not know of each other's."""
+    if cfg.max_twin_share_per_level is None:
+        return cfg.max_twins_per_ep
+    had = sum(r["twins"] for r in rows if r["kept"] and r["level"] == level)
+    return max(0, min(cfg.max_twins_per_ep, math.floor(cfg.max_twin_share_per_level * cfg.target_twin_pairs + 1e-9) - had))
+
+
 def generate_dataset(
     cfg: DataGenConfig,
     make_teacher: TeacherFactory,
@@ -2110,7 +2156,7 @@ def generate_dataset(
     settings = {k: v for k, v in asdict(cfg).items() if k not in ("target_steps", "target_twin_pairs", "num_pages")}
     settings = json.loads(json.dumps({**settings, "teacher": teacher, "smoke": smoke, "keep_failed": keep_failed,
                                       "teachers": getattr(make_teacher, "manifest", None),
-                                      "image_version": pc.IMAGES, "cot_version": pc.COT, "messages": MESSAGE_RULE,
+                                      "image_version": pc.IMAGES, "cot_version": pc.COT, "messages": MESSAGE_RULE, "message_version": pc.MESSAGES,
                                       "protocol": sv.PROTOCOL, "scenarios": f"{cs.HIDING_RULE}/{cs.mech2_groups()['version']}"}))
     outside = {lv: m["temperature"] for lv, m in (getattr(make_teacher, "manifest", None) or {}).items()
                if m["temperature"] is not None and not cfg.temp_min <= m["temperature"] <= cfg.temp_max}
@@ -2163,7 +2209,7 @@ def generate_dataset(
         env = pool.open(i, lv, br.level_seed(lv), conflict=conflict, jitter_px=jitter)
         teacher_fn, header_fn = make_teacher(env, conflict)
         cap = horizon(lv) if horizon else DEFAULT_MAX_STEPS
-        ep_cfg = replace(cfg, max_steps_per_ep=min(cap, cfg.max_steps_per_ep or cap) if horizon else cfg.max_steps_per_ep)
+        ep_cfg = replace(cfg, max_twins_per_ep=twin_cap(cfg, rows, lv), max_steps_per_ep=min(cap, cfg.max_steps_per_ep or cap) if horizon else cfg.max_steps_per_ep)
         shutil.rmtree(frames / ep, ignore_errors=True)     # left by an interrupted run
         res = collect_episode_from_env(
             env, teacher_fn, episode=ep, sidecar=se.load_sidecar(lv), frames_dir=frames / ep, cfg=ep_cfg,
@@ -2183,8 +2229,9 @@ def generate_dataset(
             shutil.rmtree(frames / ep, ignore_errors=True)
         return {"episode": ep, "level": lv, "seed": res["seed"], "outcome": res["outcome"], "kept": kept, "n_steps": res["n_steps"],
                 "twins": len(twins) if kept else 0, "twins_same_actions": len(res["twins"]) - len(twins),
+                "twin_order": "".join("01"[tw.action_diverged] for tw in res["twins"]),      # in the order of the messages; 1: other actions
                 "messages": sum(1 for s in res["samples"] if s["msg"]), "conflict": conflict_meta(conflict),
-                "decision": res["decision"], "pair": f"L{lv:02d}_{first:06d}" if theta and conflict.mechanism == "mech2" else None,
+                "report_looks": res["report_looks"], "decision": res["decision"], "pair": f"L{lv:02d}_{first:06d}" if theta and conflict.mechanism == "mech2" else None,
                 "jitter_px": [round(x, 2) for x in jitter]}
 
     t0 = time.time()
@@ -2226,6 +2273,19 @@ def decision_stats(rows: Iterable[dict[str, Any]]) -> dict[str, dict[str, int]]:
     return out
 
 
+def report_looks(rows: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Level and group -> how many true REPORTs agreed with the picture, were opposite to it (no labels), or could not be judged."""
+    out: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        for k, v in (r.get("report_looks") or {}).items():
+            group, look = k.split("/")
+            n = out.setdefault(f"L{r['level']:02d}/{group}", {"agrees": 0, "opposite": 0, "unknown": 0})
+            n[look] += v
+    for n in out.values():
+        n["share_opposite"] = round(n["opposite"] / sum(n.values()), 3)
+    return dict(sorted(out.items()))
+
+
 def _join_episodes(out: Path, rows: list[dict[str, Any]], cfg: DataGenConfig, *, failed_loads: int, smoke: bool) -> dict[str, Any]:
     """Concatenate the shards of all kept episodes, in episode order, and add up their summaries."""
     kept = sorted((r for r in rows if r["kept"]), key=lambda r: r["episode"])
@@ -2262,6 +2322,7 @@ def _join_episodes(out: Path, rows: list[dict[str, Any]], cfg: DataGenConfig, *,
         "unlabelled_messages": sum(s["unlabelled_messages"] for s in sums),
         "speech": speech_stats(json.loads(x) for x in (out / "stage1_main.jsonl").open(encoding="utf-8")),
         "decisions": decision_stats(kept),
+        "report_looks": report_looks(kept),
         "image_version": pc.IMAGES,
         "cot_version": pc.COT,
         "message_version": pc.MESSAGES,
@@ -2282,6 +2343,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--target-twins", type=int, default=6_000)
     ap.add_argument("--max-twins-per-episode", type=int, default=DataGenConfig.max_twins_per_ep,
                     help="with 2, 250,000 steps give about 1,600 twins (v3.3 smoke run), and the run goes on to twice the steps")
+    ap.add_argument("--max-twin-share-per-level", type=float, help="no level gets more than this share of --target-twins, e.g. 0.15")
     ap.add_argument("--pages", type=int, default=16)
     ap.add_argument("--jitter-px", type=float, default=DEFAULT_JITTER_PX)
     ap.add_argument("--delta-safe", type=float, default=DEFAULT_DELTA_SAFE)
@@ -2310,6 +2372,7 @@ def main(argv: list[str] | None = None) -> int:
         temp_min=a.temp_min,
         temp_max=a.temp_max,
         max_twins_per_ep=a.max_twins_per_episode,
+        max_twin_share_per_level=a.max_twin_share_per_level,
         seed=a.seed,
         output_dir=a.out,
     )

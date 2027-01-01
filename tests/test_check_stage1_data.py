@@ -2,6 +2,7 @@
 import copy
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -60,7 +61,6 @@ def test_a_report_that_nobody_said_is_found():
 
 
 def test_pictures_of_twins_that_are_not_kept_are_removed(tmp_path):
-    from types import SimpleNamespace
 
     import gen_teacher_data as gtd
     (tmp_path / "twins").mkdir()
@@ -77,7 +77,7 @@ def test_the_number_of_twins_of_an_episode_can_be_set(tmp_path, monkeypatch):
     import test_unlabelled_messages as tu
 
     asked = []
-    monkeypatch.setattr(gtd, "generate_counterfactual_twin", lambda *a, **kw: asked.append(kw["trigger_step"]) or object())
+    monkeypatch.setattr(gtd, "generate_counterfactual_twin", lambda *a, **kw: asked.append(kw["trigger_step"]) or SimpleNamespace())
     monkeypatch.setattr(gtd, "judge_message", lambda role, msg, *a, **kw: gtd.Verdict(msg))
     for limit in (0, 2, 3):
         asked.clear()

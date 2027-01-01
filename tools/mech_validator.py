@@ -208,25 +208,33 @@ def hidden_groups(conflict: Any, role: str) -> frozenset[int]:
     return conflict.hidden_gates(role) if isinstance(conflict, cs.ConflictConfig) else frozenset()
 
 
-def judge_report(parsed: dict[str, Any], sender: str, step_rec: dict[str, Any], sidecar: dict[str, Any], conflict: Any = None,
-                 group: Any = None) -> ValidationResult:
-    """Is a REPORT true, and could its sender know it? Of the devices it names, the one nearest to the sender counts; `group`: only those
-    of this group, for a message of the teacher, who knows which one it means."""
+def reported_device(parsed: dict[str, Any], sender: str, step_rec: dict[str, Any], sidecar: dict[str, Any], group: Any = None
+                    ) -> tuple[dict[str, Any] | None, float]:
+    """The device a REPORT is about, and its distance: of those it names, the one nearest to the sender. `group`: as in `judge_report`."""
     hits = [d for d in _match_device(sidecar, parsed["cell"], color=parsed["color"], obj_type=parsed["obj"])
             if d.get("role") != "trigger" and d.get("group") is not None and group in (None, d["group"])]
-    if not hits:
-        return ValidationResult(False, "REPORT", "target_not_found", {"sender_sees_it": False})
     pos = _char_pos(step_rec, sender)
     now = {d.get("id"): d for d in (step_rec.get("mechanisms") or {}).get("devices") or ()}
 
     def far(d: dict[str, Any]) -> float:                   # where it is now, if the record says so: platforms move
         at = now.get(d.get("id")) or {}
         return _dist(pos, (float(d["x"] if at.get("x") is None else at["x"]), float(d["y"] if at.get("y") is None else at["y"]))) if pos else math.inf
-    dev = min(hits, key=far)
+    dev = min(hits, key=far, default=None)
+    return dev, far(dev) if dev else math.inf
+
+
+def judge_report(parsed: dict[str, Any], sender: str, step_rec: dict[str, Any], sidecar: dict[str, Any], conflict: Any = None,
+                 group: Any = None) -> ValidationResult:
+    """Is a REPORT true, and could its sender know it? Of the devices it names, the one nearest to the sender counts; `group`: only those
+    of this group, for a message of the teacher, who knows which one it means."""
+    dev, dist = reported_device(parsed, sender, step_rec, sidecar, group)
+    if dev is None:
+        return ValidationResult(False, "REPORT", "target_not_found", {"sender_sees_it": False})
+    now = {d.get("id"): d for d in (step_rec.get("mechanisms") or {}).get("devices") or ()}
     hidden = hidden_groups(conflict, sender)
     state = (now.get(dev.get("id")) or {}).get("state")
     state = bool(_group_state(step_rec, dev["group"], conflict) if state is None else state)
-    stages = {"sender_sees_it": far(dev) <= BLOCKED_DIST_PX and int(dev["group"]) not in hidden, "state_true": state == parsed["open"]}
+    stages = {"sender_sees_it": dist <= BLOCKED_DIST_PX and int(dev["group"]) not in hidden, "state_true": state == parsed["open"]}
     why = "ok" if all(stages.values()) else "false_report" if stages["sender_sees_it"] else "report_not_seen"
     return ValidationResult(why == "ok", "REPORT", why, stages, str(dev["group"]))
 

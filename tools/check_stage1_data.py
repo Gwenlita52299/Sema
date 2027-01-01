@@ -39,6 +39,7 @@ BECAUSE = re.compile(r"\b(because|since|due to|thanks to|as you (said|told)|you 
 SIGHT_PX, SIGHT_LEVELS = 20, 24                            # a gate is visible if at least so many pixels change by so much without it
 
 # Every capture below draws the present moment again; no time passes between them.
+OPPOSITE = "report_picture_opposite"                       # written here again: this script shares no rule with the generator
 JS = r"""async ([groups, quality]) => {
   const g = window.__fbwg_game || window.Phaser.GAMES[0], s = g.state.getCurrentState();
   const gates = s.objects.filter(o => o && o.options && o.signal == null && o.options.properties
@@ -51,7 +52,8 @@ JS = r"""async ([groups, quality]) => {
   let b; try { b = await shoot(); } finally { was.forEach(w => { w[0].visible = w[1]; }); }
   return {with: a, again: again, without: b, gates: gates.map(o => ({
     group: parseInt(o.options.properties.group, 10), type: o.options.type, state: +o.state, running: !!o.running,
-    home: [o.options.x, o.options.y], at: o.sprite ? [o.sprite.x, o.sprite.y] : null}))};
+    home: [o.options.x, o.options.y], at: o.sprite ? [o.sprite.x, o.sprite.y] : null,
+    turned: o.sprite ? (o.sprite.rotation || 0) * 180 / Math.PI - (o.options.rotation || 0) * 180 / Math.PI : null, blows: o.windEffect ? !!o.windEffect.visible : null}))};
 }"""
 
 
@@ -226,7 +228,7 @@ def replay(job: dict[str, Any], env: Any, ck: Checks, every: int, save: Path | N
     last = max(t for t, _ in own)
     target = conflict.get("target_groups") or []
     operator = next((r for r in ("fb", "wg") if hidden_groups(conflict, r) & set(target)), None)
-    out = {"episode": log["episode"], "level": level, "mechanism": conflict["mechanism"], "theta": conflict.get("theta"), "reports": [], "cells": [0, 0],
+    out = {"episode": log["episode"], "level": level, "mechanism": conflict["mechanism"], "theta": conflict.get("theta"), "reports": [], "not_judged": 0, "cells": [0, 0],
            "operator_pictures": 0, "gate_in_operators_picture_if_not_hidden": 0}
     cells: dict[str, list[tuple[int, int]]] = {"fb": [], "wg": []}
     for t in range(last + 1):
@@ -251,8 +253,19 @@ def replay(job: dict[str, Any], env: Any, ck: Checks, every: int, save: Path | N
                 dev = min((d for d in se.load_sidecar(level)["devices"] if d.get("group") == gate["group"] and d["type"] == gate["type"]),
                           key=lambda d: math.dist((d["x"], d["y"]), gate["home"]))
                 way = math.hypot(dev.get("open_dx") or 0, dev.get("open_dy") or 0)
-                if way and away is not None:               # the state is that of the switch; the gate itself takes some steps to get there
-                    row["share_of_its_way"] = round(away / way, 2)
+                # The state is that of the switch; the gate itself takes some steps to get there. Measured at its picture, not at its joint.
+                share = (float(gate["blows"]) if gate["blows"] is not None else away / way if way and away is not None
+                         else abs((gate["turned"] + 180) % 360 - 180) / abs(dev["open_dtheta"]) if dev.get("open_dtheta") and gate["turned"] is not None else None)
+                if share is None:
+                    out["not_judged"] += 1
+                else:
+                    row["share_of_its_way"] = round(share, 2)
+                    gone = share if head["open"] else 1 - share
+                    why = now[r].get("unlabelled_reason")
+                    if abs(gone - 0.5) > 0.06 and why in (None, OPPOSITE):
+                        ck("a report is a label where the gate looks like it, and none where it looks the opposite", (why == OPPOSITE) == (gone < 0.5),
+                           (now[r]["id"], row, why))
+                row["group"] = gate["group"]
                 out["reports"].append(row)
                 ck("a report says how the gate is", bool(gate["state"]) == head["open"], (now[r]["id"], row))
                 ck("the sender's picture shows the gate", max(px.values()) >= SIGHT_PX, (now[r]["id"], row))
@@ -359,7 +372,8 @@ def main(argv: list[str] | None = None) -> int:
             for x in r["reports"]:
                 if "share_of_its_way" in x:
                     gone = x["share_of_its_way"] if x["state"] else 1 - x["share_of_its_way"]
-                    on_way[f"L{r['level']} {x['msg'].split()[1]}"]["there" if gone > 0.8 else "on its way" if gone >= 0.2 else "looks the opposite"] += 1
+                    on_way[f"L{r['level']} {x['msg'].split()[1]}"]["there" if gone > 0.8 else "over half way" if gone >= 0.5 else "looks the opposite"] += 1
+        res["reports_not_judged"] = sum(r["not_judged"] for r in res["replayed"])
         res["gate_when_reported"] = {k: dict(v) for k, v in sorted(on_way.items())}
         hit, n = (sum(r["cells"][k] for r in res["replayed"]) for k in (0, 1))
         res["next_cell_was_the_aim"] = round(hit / n, 4) if n else None

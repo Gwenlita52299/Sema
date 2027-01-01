@@ -630,7 +630,7 @@ def run_teacher_takeover(
             verdict = gtd.judge_message(
                 role, proposed_msg, rec, q,
                 conflict=conflict, sidecar=sidecar,
-                steps_so_far=steps_rec, emit_step=off, task_info=task_info,
+                steps_so_far=steps_rec, emit_step=off, task_info=task_info, gate_ways=getattr(env, "gate_ways", None),
             )
 
             final_msg: str | None = None

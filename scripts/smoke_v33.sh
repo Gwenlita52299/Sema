@@ -27,7 +27,7 @@ teachers)                       # 小试权重不在本分支，从公开成绩�
     done
   done ;;
 stage1)                         # L15 的小试教师没练成，几乎每局都超时：不在这里，见 stage1_keep
-  $PY tools/gen_teacher_data.py $TRIAL --levels 17 21 27 31 --target-steps 4000 --target-twins 25 --pages 3 --seed 11 --out $RUN/stage1 ;;
+  $PY tools/gen_teacher_data.py $TRIAL --levels 17 21 27 31 --target-steps 4000 --target-twins 0 --max-twins-per-episode 16 --pages 4 --seed 11 --out $RUN/stage1 ;;
 stage1_keep)                    # 只查 L15 的画面、文本：连失败的局也留下
   $PY tools/gen_teacher_data.py $TRIAL --levels 15 --keep-failed --max-steps 150 --target-steps 300 --target-twins 0 --pages 2 --seed 12 --out $RUN/stage1_L15 ;;
 check)
