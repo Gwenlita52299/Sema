@@ -24,20 +24,42 @@
 
 ### 第一步，云端：只产记录
 
+`tools/record_run.py` 是外壳：看着生成器，出错就续跑，每半小时把记录提交推送一次，每分钟记一次内存。
+
 ```bash
 REC=experiments/stage1_v33_records
-python tools/gen_teacher_data.py --teacher-ckpt $TEACHERS --pages 4 --seed 0 --record-only \
-  --no-extra-steps --target-steps 250000 --target-twins 5000 --max-twins-per-episode 16 --max-twin-share-per-level 0.15 --out $REC/main
+python tools/record_run.py --out $REC/main -- --teacher-ckpt $TEACHERS --pages 4 --seed 0 --no-extra-steps \
+  --target-steps 250000 --target-twins 5000 --max-twins-per-episode 16 --max-twin-share-per-level 0.15
 # 门检用的孪生：另一个种子，不进训练
-python tools/gen_teacher_data.py --teacher-ckpt $TEACHERS --pages 4 --seed 1 --record-only \
-  --no-extra-steps --target-steps 5000 --target-twins 100 --max-twins-per-episode 16 --max-twin-share-per-level 0.15 --out $REC/twins_heldout
+python tools/record_run.py --out $REC/twins_heldout -- --teacher-ckpt $TEACHERS --pages 4 --seed 1 --no-extra-steps \
+  --target-steps 5000 --target-twins 100 --max-twins-per-episode 16 --max-twin-share-per-level 0.15
+# 随时核对：文件齐不齐、能不能重放（这里重放十分之一；不画图）
+python tools/render_records.py $REC/main --verify --shard 1/10
 ```
 
-- **产数期间每隔约半小时提交推送一次 `$REC`。** 容器会回收；重开后用同样的命令接着跑，已完成的局不重做。写到一半的文件叫 `*.part`，不要提交。
+- 在放记录的分支上跑；在 main 上它会拒绝。想停就 `kill -TERM` 外壳，它会先保存再退出。
+- **机器没了**：新机器克隆同一分支，跑同一条命令。最多丢最近半小时。
+- 推送失败不会停产，只在 `results/record_run/<名字>/events.jsonl` 里写 `"pushed": false`；**产数期间要偶尔看一眼这个文件**，`saved` 和 `pushed` 都应是 true。
 - **开跑前先把代码提交干净。** 记录里写着提交号和当时没提交的文件。
 - 一局一个 `records/<局>.json.xz`：局种子、场景、起点偏移、装饰外观编号、每步动作、消息、标签、孪生分叉点、权重哈希，以及每步 3 字节的物理校验。
 
-### 第二步，训练的机器：画图
+### 第二步，GPU 机器：一条命令准备好
+
+```bash
+git clone -b <放记录的分支> https://github.com/gwenlita52299/sema && cd sema
+python3 scripts/gpu_setup.py --records experiments/stage1_v33_records/main --twins experiments/stage1_v33_records/twins_heldout
+```
+
+依次：查显卡、驱动、显存（≥24 GB）、磁盘（≥200 GB）→ 装锁定版本的依赖、游戏、浏览器、权重 → 先画一小份对照记录，与云端画的逐张比哈希 → 画图并核对 → 打包 → 试训 12 步，打印峰值显存、每步时间和推算的总时间。
+
+- 每步做完就记下，重跑同一条命令从断的地方接着来。缺条件就停下说明（退出码 3）。记录与游戏对不上、或文件损坏，退出码 2。
+- **不要用 `setup_workspace.sh` 准备 GPU 机器。** 它不锁版本，装到的游戏、浏览器和包可能与产记录时不同。
+- 显存不够时它会提示加 `--chunk-size 8`；这时正式训练也要把 `grad_accum` 加倍。
+- **没验证：** 一切与显卡有关的部分，包括驱动检查、两个加速包能不能装上、显存和时间的读数。其余在全新克隆里用 CPU、试跑数据和极小模型走通过。
+
+下面是它里面画图那步单独跑的写法。
+
+### 第二步的细节：画图
 
 ```bash
 python tools/render_records.py $REC/main --out results/sft/v33_stage1 --pages 4

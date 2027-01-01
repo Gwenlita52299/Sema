@@ -125,7 +125,8 @@ def test_a_generator_that_outlives_its_shell_keeps_a_second_one_away(repo, tmp_p
 
 
 def test_new_records_are_saved_where_some_files_are_tracked_already(repo):
-    """`git add dir ":!*.part"` did not: two commits of the endurance run held the log and no record, and were reported as saved."""
+    """Two commits of the endurance run held the log and no record. The `git add` that did it works in a repository as small as this one: the test
+    that guards against it is the next."""
     root, git = repo
     out = root / "a" / "b" / "rec"
     (out / "records").mkdir(parents=True)

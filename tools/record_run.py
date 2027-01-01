@@ -52,7 +52,8 @@ def save(out: Path, trailers: list[str], push: bool) -> dict[str, Any]:
         other = [f for f in git("diff", "--cached", "--name-only").stdout.splitlines() if not f.startswith(rel + "/")]
         if other:
             return {"saved": False, "why": f"other files are staged: {other[:3]}"}
-        # Named one by one: `git add <dir> ":!*.part"` (git 2.43) passes over every new file in a folder that has tracked ones, and ends with 0.
+        # Named one by one: in this repository `git add <dir> ":!*.part"` (git 2.43) passes over the new files and ends with 0. Not so in a small
+        # repository; why is not known, so what was committed is looked at below.
         for names in ([out / "episodes.jsonl"] if lines else [],
                       [p for p in sorted(out.rglob("*")) if p.is_file() and p.suffix != ".part" and p != out / "episodes.jsonl"]):
             if names and (r := git("add", "--pathspec-from-file=-", stdin="\n".join(str(p.resolve().relative_to(ROOT)) for p in names))).returncode:
