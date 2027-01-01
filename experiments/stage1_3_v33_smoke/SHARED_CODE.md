@@ -7,6 +7,7 @@
 | a7961f9、9f8b80c | `matrix_runner.py`（另 `behavior_metrics.py`、`eval_matrix.py` 新增 REPORT 计数） | **矩阵每局记录带上场景**：前一提交管模型组，后一提交管 oracle 组 | θ=B 时 REPORT 真假判反，看不见的门判成看得见 |
 | 3a7241f | `voi_offline.py`、`eval_sema.py` | VoI 的局种子和模型请求的种子都低于 1_299_000_000 | 抽到选关和正式测试的种子段 |
 | 38f2275 | `gen_teacher_data.py`、`dagger_rewind.py`、`voi_offline.py`、`live_env.py`、`prompt_contract.py`、`sema_format.py`、`mech_validator.py` | REPORT 说的是开关；画面正相反的不当标签。**提示词版本变了**，旧数据和旧权重会被拒。`mech_validator.py` 只把“所指的门”提成函数，判定结果不变 | 学生会学到与画面相反的话 |
+| ae9d6f9 | `dagger_rewind.py` | 原地起跳也算卡住 | 学生原地跳到超时，教师从不接管 |
 | 9f8b80c | `gen_teacher_data.py` | 不当标签的消息只送消息头，不带模板说明 | 队友读到不实的说明 |
 | 9f8b80c | `eval_sema.py` | 假消息组的假 REPORT 只说门 | 假 REPORT 说“拉杆开着”，一眼能认出 |
 | 8e22f6c、38f2275 | `gen_teacher_data.py` | `--max-twins-per-episode`、`--max-twin-share-per-level`，默认值不变 | 孪生到不了 5,000 组 |

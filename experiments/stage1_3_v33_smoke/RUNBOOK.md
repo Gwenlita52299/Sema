@@ -100,7 +100,7 @@ python tools/eval_twins.py results/sft/v33_twins_heldout/stage1_twins.jsonl --mo
 | 项 | 数值 | 依据 |
 |---|---|---|
 | 训练行数 | 约 80 万 | 25 万步 × 2 + 5,000 组 × 60 |
-| 每行 token | 约 1,050 | 本次实测，含约 1 轮历史 |
+| 每行 token | 约 1,070 | 本次实测，含约 1 轮历史 |
 | 每个 epoch | 约 5.4 万块，8.5–9 亿 token | M=16 |
 | 优化步数 | 约 1.35 万（2 个 epoch，累积 8 块） | 同上 |
 | 显存：权重、梯度、动量 | 13.65 GB | 8.53 亿参数 × 16 字节 |

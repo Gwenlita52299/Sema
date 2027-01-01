@@ -9,7 +9,7 @@
    "outcome": "timeout",
    "steps": 450,
    "events": 3,
-   "unlabelled_messages": 2,
+   "unlabelled_messages": 6,
    "fork_steps": 5336,
    "return": -4.616316441357833,
    "gamma_phi_end": 0.0
