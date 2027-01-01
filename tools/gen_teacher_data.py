@@ -2184,6 +2184,8 @@ def generate_dataset(
 
     # Every episode that ended is one line here, kept or not; the line is written last.
     log = out / "episodes.jsonl"
+    if log.exists() and (text := log.read_bytes()) and not text.endswith(b"\n"):
+        log.write_bytes(text[:text.rfind(b"\n") + 1])      # killed while it wrote the last line: that episode is played again
     done = {r["episode"]: r for r in _read_jsonl(log)} if log.exists() else {}
     rows = list(done.values())
 

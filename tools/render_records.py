@@ -3,6 +3,7 @@
     python tools/render_records.py <run> --out results/sft/v3_stage1 --pages 4                 # the whole run
     python tools/render_records.py <run> --out ... --shard 1/4                                 # a quarter, here or on another machine
     python tools/render_records.py <run> --out ... --join                                      # only put finished episodes together
+    python tools/render_records.py <run> --verify --shard 1/10                                 # no pictures: is the run whole, can it be played?
 
 <run> is the folder of `gen_teacher_data.py --record-only` or `dagger_rewind.py --record-only` (run.json, episodes.jsonl, records/).
 Every episode is played again in the real game (tape.py). After every step the physical state is compared with the recorded one; at the first
@@ -17,6 +18,7 @@ import json
 import shutil
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -81,6 +83,40 @@ def draw(pool: Any, page: int, record: Path, out: Path, cfg: gtd.DataGenConfig) 
     return {"episode": ep, "steps": steps, "pictures": pictures, "seconds": time.time() - t0, "browser": pool.version(page), "recorded_with": rec["browser"]}
 
 
+def whole(src: Path, rows: list[dict[str, Any]], log: list[dict[str, Any]]) -> list[str]:
+    """What is wrong with the files of a run: every episode has one line, every line its record, and every
+    record can be read. (A record without a line was left by a run that was stopped at that moment; it is made again when the run goes on.)"""
+    bad = [f"{e}: {n} lines in episodes.jsonl" for e, n in Counter(r["episode"] for r in log).items() if n > 1]
+    files = {p.name[:-len(tape.SUFFIX)]: p for p in (src / "records").glob(f"*{tape.SUFFIX}")}
+    kept = {r["episode"]: r for r in rows}
+    bad += [f"{e}: no record" for e in sorted(set(kept) - set(files))]
+    for e in sorted(set(files) & set(kept)):
+        try:
+            rec, row = tape.read_record(files[e]), kept[e]
+        except Exception as exc:  # noqa: BLE001 - whatever a damaged file raises
+            bad.append(f"{e}: cannot be read: {type(exc).__name__}: {exc}")
+            continue
+        ids = [r["id"] for r in rec["rows"]]
+        if rec["episode"] != e or files[e].stat().st_size != row["record_bytes"] or len(set(ids)) != len(ids):
+            bad.append(f"{e}: not the file that its line speaks of, or rows twice")
+        if rec["kind"] == "stage1" and (rec["main_rows"] != 2 * row["n_steps"] or len(rec["twins"]) != row["twins"]
+                                        or [r["t"] for r in rec["rows"][:rec["main_rows"]:2]] != list(range(row["n_steps"]))):
+            bad.append(f"{e}: steps or twins are missing")
+    return bad
+
+
+def play_only(pool: Any, page: int, record: Path) -> dict[str, Any]:
+    rec = tape.read_record(record)
+    gtd.assert_train_level(rec["start"]["level"])
+    env = tape.open_start(pool, page, rec["start"])
+    env.draw = False
+    try:
+        steps = tape.play_chains(env, rec["tree"], lambda *_: None)
+    except tape.Mismatch as exc:
+        raise tape.Mismatch(f"{rec['episode']}: {exc}. Recorded with commit {rec['code']['commit'][:12]}") from exc
+    return {"steps": steps, "pictures": 0, "browser": pool.version(page), "recorded_with": rec["browser"]}
+
+
 def join(src: Path, out: Path, run: dict[str, Any], rows: list[dict[str, Any]], cfg: gtd.DataGenConfig) -> dict[str, Any]:
     drawn = [json.loads((out / "episodes" / r["episode"] / "drawn.json").read_text(encoding="utf-8")) for r in rows]
     for r, d in zip(rows, drawn):
@@ -111,14 +147,42 @@ def main(argv: list[str] | None = None) -> int:
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("run", type=Path)
-    ap.add_argument("--out", type=Path, required=True, help="where the dataset goes; not the folder of the records")
+    ap.add_argument("--out", type=Path, help="where the dataset goes; not the folder of the records")
     ap.add_argument("--pages", type=int, default=4)
     ap.add_argument("--shard", default="1/1", help="i/n: every n-th episode, beginning with the i-th")
     ap.add_argument("--join", action="store_true", help="draw nothing")
+    ap.add_argument("--verify", action="store_true", help="draw and write nothing: check the files of the run, and play the --shard of it")
     a = ap.parse_args(argv)
     i, n = (int(x) for x in a.shard.split("/"))
     if not 1 <= i <= n:
         raise SystemExit(f"--shard {a.shard}: i from 1 to n")
+    if (a.out is None) != a.verify:
+        raise SystemExit("give either --out or --verify")
+    if a.verify:
+        log = gtd._read_jsonl(a.run / "episodes.jsonl")
+        rows = [r for r in log if r.get("record_bytes")]
+        wrong = whole(a.run, rows, log)
+        res: dict[str, Any] = {"episodes_played": len(log), "records": len(rows), "wrong_files": wrong, "unfinished": sorted({p.name[:-len(tape.SUFFIX)] for p in (a.run / "records").glob(f"*{tape.SUFFIX}")} - {r["episode"] for r in rows}), "replayed": 0, "steps": 0, "mismatch": None}
+        mine = [r["episode"] for r in rows[i - 1::n]]
+
+        def one(page: int, ep: str) -> Any:
+            try:
+                return play_only(pool, page, a.run / "records" / f"{ep}{tape.SUFFIX}")
+            except tape.Mismatch as exc:
+                return exc
+
+        def count(_ep: str, got: Any) -> bool:
+            if isinstance(got, tape.Mismatch):
+                res["mismatch"] = res["mismatch"] or str(got)
+                return True
+            res.update(replayed=res["replayed"] + 1, steps=res["steps"] + got["steps"])
+            return False
+
+        if mine and not wrong:
+            with live_env.LivePool(a.pages) as pool:
+                res["failed_loads"] = pool.run(mine, one, count)
+        print(json.dumps(res, indent=1, ensure_ascii=False))
+        return 2 if wrong or res["mismatch"] else 1 if res.get("failed_loads") else 0
     out = a.out if a.out.is_absolute() else ROOT / a.out
     run = json.loads((a.run / "run.json").read_text(encoding="utf-8"))
     if not run.pop("record_only", None) or out.resolve() == a.run.resolve():
