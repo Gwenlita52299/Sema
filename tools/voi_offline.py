@@ -219,7 +219,7 @@ def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: i
             outcome = term
             break
         for role, msg in sent if t + 1 < max_steps else ():    # nothing follows the last step
-            kinds.append(msg.split()[0])
+            kinds.append(msg.partition(" ")[0])
             if len(kinds) - 1 in choose_events(kinds, max_events):
                 key = f"voi_{t}_{role}"
                 env.save_snapshot(key)

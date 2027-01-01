@@ -125,7 +125,7 @@ class CalibrationEvent:
 
     @property
     def kind(self) -> str:
-        return self.msg_text.split()[0]
+        return self.msg_text.partition(" ")[0]
 
 
 def bootstrapped_delta_j(ev: CalibrationEvent, gamma: float = 0.99) -> float:

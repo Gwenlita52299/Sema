@@ -1,0 +1,18 @@
+{
+ "same": true,
+ "differences": 0,
+ "examples": [],
+ "episodes": [
+  "L27_r1_s0_000001",
+  "L27_r1_s0_000003"
+ ],
+ "only_in_one": [],
+ "rows": 120,
+ "rows_by_level": {
+  "L27": 120
+ },
+ "twin_rows": 0,
+ "twin_pairs": 0,
+ "pictures": 248,
+ "picture_mb": 6.0
+}
