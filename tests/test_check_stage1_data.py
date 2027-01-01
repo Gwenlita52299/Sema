@@ -68,7 +68,7 @@ def test_pictures_of_twins_that_are_not_kept_are_removed(tmp_path):
     for n in names:
         (tmp_path / "twins" / n).touch()
     (tmp_path / "x_0001_fb_ego.jpg").touch()
-    assert gtd.drop_unused_frames(tmp_path, [SimpleNamespace(twin_id="x_t0001_wg")]) == 2
+    assert gtd.drop_unused_frames(tmp_path, [SimpleNamespace(twin_id="x_t0001_fb")]) == 2
     assert sorted(f.name for f in tmp_path.rglob("*.jpg")) == ["x_0001_fb_ego.jpg", *names[:2]]
 
 

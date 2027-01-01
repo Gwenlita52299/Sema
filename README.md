@@ -33,9 +33,9 @@ bash scripts/setup_workspace.sh
 Stage 1 and Stage 2 use. Training levels only.
 
 ```bash
-# Stage 1: teacher trajectories and message twins (requires Stage 0.5 strict-v3.2 0%-orphan oracle checkpoints).
+# Stage 1: teacher trajectories and message twins (requires the strict-v3.3 teachers of Stage 0.5).
 # Started again with the same settings, it continues where it stopped.
-python tools/gen_teacher_data.py --teacher-ckpt <strict-v3.2 oracle_comm checkpoint or dir> --pages 16 --out results/sft/v3_stage1
+python tools/gen_teacher_data.py --teacher-ckpt <directory of the teachers> --pages 4 --max-twins-per-episode 8 --out results/sft/v33_stage1
 
 # The same pipeline without a teacher, on the Stage 0 reference episodes. A test, not training data.
 python tools/gen_teacher_data.py --smoke-ref --levels 6 12 --pages 2 --target-steps 200 --target-twins 0 --out results/sft/smoke
@@ -47,6 +47,8 @@ python tools/dagger_rewind.py --round 1 --teacher-ckpt <checkpoint> --base-url h
 SFT, DAgger, evaluation, serving, RL and Stage 4 use one prompt (`tools/prompt_contract.py`): system prompt `v3`, one past turn
 with its action and reasoning, two views. Checkpoints carry `sema_prompt.json`, and every tool that asks a model stops when that
 differs from what it would send. Base weights and older checkpoints do not have the file: pass `--unchecked-prompt`.
+
+The formal runs, step by step, with time and size: `experiments/stage1_3_v33_smoke/RUNBOOK.md`.
 
 ## Smoke run of Stage 2 and 2.5
 

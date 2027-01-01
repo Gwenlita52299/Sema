@@ -1,0 +1,534 @@
+{
+ "not_for_conclusions": true,
+ "holdout_touched": 0,
+ "episodes_played": [
+  {
+   "episode": "L17_v0_00000",
+   "level": 17,
+   "seed": 735908833,
+   "outcome": "timeout",
+   "steps": 450,
+   "events": 3,
+   "unlabelled_messages": 2,
+   "fork_steps": 5336,
+   "return": -4.616316441357833,
+   "gamma_phi_end": 0.0
+  },
+  {
+   "episode": "L21_v0_00001",
+   "level": 21,
+   "seed": 1242825700,
+   "outcome": "success",
+   "steps": 119,
+   "events": 3,
+   "unlabelled_messages": 2,
+   "fork_steps": 1519,
+   "return": -2.3428957372531896,
+   "gamma_phi_end": 4.087334381588345
+  },
+  {
+   "episode": "L27_v0_00002",
+   "level": 27,
+   "seed": 701438950,
+   "outcome": "success",
+   "steps": 225,
+   "events": 3,
+   "unlabelled_messages": 7,
+   "fork_steps": 2595,
+   "return": -1.6815670898263664,
+   "gamma_phi_end": 1.4087400128149263
+  },
+  {
+   "episode": "L31_v0_00003",
+   "level": 31,
+   "seed": 353992520,
+   "outcome": "timeout",
+   "steps": 400,
+   "events": 3,
+   "unlabelled_messages": 8,
+   "fork_steps": 3748,
+   "return": -3.1225312627956745,
+   "gamma_phi_end": 0.0
+  }
+ ],
+ "terminal_potential": {
+  "episodes": [
+   {
+    "episode": "L17_v0_00000",
+    "outcome": "timeout",
+    "zero": -4.6163,
+    "keep": -4.6163
+   },
+   {
+    "episode": "L21_v0_00001",
+    "outcome": "success",
+    "zero": -2.3429,
+    "keep": 1.7444
+   },
+   {
+    "episode": "L27_v0_00002",
+    "outcome": "success",
+    "zero": -1.6816,
+    "keep": -0.2728
+   },
+   {
+    "episode": "L31_v0_00003",
+    "outcome": "timeout",
+    "zero": -3.1225,
+    "keep": -3.1225
+   }
+  ],
+  "messages": [
+   {
+    "event": "L17_v0_00000/0000/fb",
+    "msg": "NEED pink platform @1,6: waiting right in front of the closed mechanism, please activate its matching switch on your side",
+    "delta_j_keep": 0.0006,
+    "delta_j_zero": 0.0006,
+    "voi_h32_keep": 0.0113,
+    "voi_h32_zero": 0.0113
+   },
+   {
+    "event": "L17_v0_00000/0006/fb",
+    "msg": "REPORT green platform @3,4 closed: as it stands",
+    "delta_j_keep": 0.0,
+    "delta_j_zero": 0.0,
+    "voi_h32_keep": -0.0063,
+    "voi_h32_zero": -0.0063
+   },
+   {
+    "event": "L17_v0_00000/0007/wg",
+    "msg": "ACK #1: heading there",
+    "delta_j_keep": 0.0,
+    "delta_j_zero": 0.0,
+    "voi_h32_keep": -0.0094,
+    "voi_h32_zero": -0.0094
+   },
+   {
+    "event": "L21_v0_00001/0000/fb",
+    "msg": "HOLD white pulley @4,3: hold trigger",
+    "delta_j_keep": 0.3579,
+    "delta_j_zero": 0.1624,
+    "voi_h32_keep": 0.067,
+    "voi_h32_zero": 0.067
+   },
+   {
+    "event": "L21_v0_00001/0000/wg",
+    "msg": "HOLD white pulley @4,3",
+    "delta_j_keep": -3.3099,
+    "delta_j_zero": -1.3452,
+    "voi_h32_keep": -0.2868,
+    "voi_h32_zero": -0.2868
+   },
+   {
+    "event": "L21_v0_00001/0001/wg",
+    "msg": "ACK #1: on it",
+    "delta_j_keep": 0.0,
+    "delta_j_zero": 0.0,
+    "voi_h32_keep": -0.0122,
+    "voi_h32_zero": -0.0122
+   },
+   {
+    "event": "L27_v0_00002/0000/fb",
+    "msg": "HOLD blue platform @3,6",
+    "delta_j_keep": 1.3183,
+    "delta_j_zero": 1.8352,
+    "voi_h32_keep": 0.0154,
+    "voi_h32_zero": 0.0154
+   },
+   {
+    "event": "L27_v0_00002/0012/wg",
+    "msg": "ACK #1: copy that, I am heading directly to the matching trigger to unblock your route right away",
+    "delta_j_keep": 0.1474,
+    "delta_j_zero": 0.0664,
+    "voi_h32_keep": 0.1741,
+    "voi_h32_zero": 0.1741
+   },
+   {
+    "event": "L27_v0_00002/0013/wg",
+    "msg": "HOLD blue platform @3,6: hold for me",
+    "delta_j_keep": 0.0641,
+    "delta_j_zero": 0.0289,
+    "voi_h32_keep": -0.136,
+    "voi_h32_zero": -0.136
+   },
+   {
+    "event": "L31_v0_00003/0000/fb",
+    "msg": "HOLD white platform @6,6: keep pressed",
+    "delta_j_keep": 0.0698,
+    "delta_j_zero": 0.0419,
+    "voi_h32_keep": 0.0128,
+    "voi_h32_zero": 0.0128
+   },
+   {
+    "event": "L31_v0_00003/0081/wg",
+    "msg": "HOLD white platform @6,6: please stay on the momentary trigger continuously while I cross the moving platform and wait for release",
+    "delta_j_keep": -0.7107,
+    "delta_j_zero": -0.2681,
+    "voi_h32_keep": -0.02,
+    "voi_h32_zero": -0.02
+   },
+   {
+    "event": "L31_v0_00003/0082/wg",
+    "msg": "ACK #1",
+    "delta_j_keep": 0.0,
+    "delta_j_zero": 0.0,
+    "voi_h32_keep": -0.0199,
+    "voi_h32_zero": -0.0199
+   }
+  ]
+ },
+ "events_with_effect": 8,
+ "events_without_effect": 4,
+ "events": 12,
+ "episodes": 4,
+ "split": {
+  "fit": {
+   "episodes": 1,
+   "events": 3
+  },
+  "select": {
+   "episodes": 1,
+   "events": 3
+  },
+  "score": {
+   "episodes": 2,
+   "events": 6
+  }
+ },
+ "verdict": "\u8bd5\u8dd1\uff0c\u4e0d\u4f5c\u7ed3\u8bba",
+ "critic": {
+  "fitted_on_events": 3,
+  "critic_loss_total": 0.013460805639624596,
+  "critic_loss_v": 0.012372242286801338,
+  "critic_loss_q": 0.015407292172312737,
+  "critic_loss_cons": 0.0,
+  "critic_loss_cf": 0.00015909910143818706,
+  "v_pred_mean": -7.017401695251465,
+  "q_taken_mean": -7.043745517730713,
+  "critic_loss_initial": 6.848626613616943,
+  "calibration_steps": 300.0,
+  "truncated_branches": 12.0
+ },
+ "gate": {
+  "passed": null,
+  "status": "insufficient",
+  "verdict": "\u8bd5\u8dd1\uff0c\u4e0d\u4f5c\u7ed3\u8bba",
+  "selected_h_star": 8,
+  "sign_acc_threshold": 0.85,
+  "spearman_threshold": 0.75,
+  "n_events": 6,
+  "events_with_effect": 4,
+  "events_without_effect": 2,
+  "levels_with_effect": 2,
+  "min_events_with_effect": 200,
+  "min_levels_with_effect": 12,
+  "episodes": {
+   "fit": 1,
+   "select": 1,
+   "score": 2
+  },
+  "critic_calibrated": true,
+  "critic_metrics": {
+   "critic_loss_total": 0.013460805639624596,
+   "critic_loss_v": 0.012372242286801338,
+   "critic_loss_q": 0.015407292172312737,
+   "critic_loss_cons": 0.0,
+   "critic_loss_cf": 0.00015909910143818706,
+   "v_pred_mean": -7.017401695251465,
+   "q_taken_mean": -7.043745517730713,
+   "critic_loss_initial": 6.848626613616943,
+   "calibration_steps": 300.0,
+   "truncated_branches": 12.0
+  },
+  "per_horizon": {
+   "8": {
+    "horizon": 8,
+    "sign_accuracy": 0.75,
+    "sign_accuracy_ci95": [
+     0.5,
+     1.0
+    ],
+    "spearman_rho": 0.4058,
+    "spearman_rho_ci95": [
+     0.4058,
+     1.0
+    ],
+    "spearman_rho_effect_only": 0.4,
+    "rmse": 0.437676,
+    "mae": 0.289414,
+    "mean_std_across_k": 0.044205,
+    "mean_tau": 8.0,
+    "passes_gate": null
+   },
+   "32": {
+    "horizon": 32,
+    "sign_accuracy": 1.0,
+    "sign_accuracy_ci95": [
+     1.0,
+     1.0
+    ],
+    "spearman_rho": 0.9856,
+    "spearman_rho_ci95": [
+     0.9856,
+     1.0
+    ],
+    "spearman_rho_effect_only": 1.0,
+    "rmse": 0.470147,
+    "mae": 0.255861,
+    "mean_std_across_k": 0.032699,
+    "mean_tau": 32.0,
+    "passes_gate": null
+   },
+   "64": {
+    "horizon": 64,
+    "sign_accuracy": 0.75,
+    "sign_accuracy_ci95": [
+     0.5,
+     1.0
+    ],
+    "spearman_rho": 0.4058,
+    "spearman_rho_ci95": [
+     0.4058,
+     1.0
+    ],
+    "spearman_rho_effect_only": 0.4,
+    "rmse": 0.478179,
+    "mae": 0.275161,
+    "mean_std_across_k": 0.025744,
+    "mean_tau": 64.0,
+    "passes_gate": null
+   },
+   "tau_event": {
+    "horizon": "tau_event",
+    "sign_accuracy": 1.0,
+    "sign_accuracy_ci95": [
+     1.0,
+     1.0
+    ],
+    "spearman_rho": 0.9856,
+    "spearman_rho_ci95": [
+     0.9856,
+     1.0
+    ],
+    "spearman_rho_effect_only": 1.0,
+    "rmse": 1.079422,
+    "mae": 0.462778,
+    "mean_std_across_k": 0.365218,
+    "mean_tau": 148.08,
+    "passes_gate": null
+   }
+  },
+  "selection_per_horizon": {
+   "8": {
+    "horizon": 8,
+    "sign_accuracy": 1.0,
+    "sign_accuracy_ci95": null,
+    "spearman_rho": 1.0,
+    "spearman_rho_ci95": null,
+    "spearman_rho_effect_only": 1.0,
+    "rmse": 0.995631,
+    "mae": 0.589876,
+    "mean_std_across_k": 0.0,
+    "mean_tau": 8.0,
+    "passes_gate": null
+   },
+   "32": {
+    "horizon": 32,
+    "sign_accuracy": 0.6667,
+    "sign_accuracy_ci95": null,
+    "spearman_rho": 0.5,
+    "spearman_rho_ci95": null,
+    "spearman_rho_effect_only": 0.5,
+    "rmse": 1.056796,
+    "mae": 0.697453,
+    "mean_std_across_k": 0.064226,
+    "mean_tau": 32.0,
+    "passes_gate": null
+   },
+   "64": {
+    "horizon": 64,
+    "sign_accuracy": 0.6667,
+    "sign_accuracy_ci95": null,
+    "spearman_rho": 1.0,
+    "spearman_rho_ci95": null,
+    "spearman_rho_effect_only": 1.0,
+    "rmse": 0.502023,
+    "mae": 0.335938,
+    "mean_std_across_k": 0.347714,
+    "mean_tau": 60.67,
+    "passes_gate": null
+   },
+   "tau_event": {
+    "horizon": "tau_event",
+    "sign_accuracy": 0.6667,
+    "sign_accuracy_ci95": null,
+    "spearman_rho": 1.0,
+    "spearman_rho_ci95": null,
+    "spearman_rho_effect_only": 1.0,
+    "rmse": 0.490065,
+    "mae": 0.334097,
+    "mean_std_across_k": 0.354078,
+    "mean_tau": 78.83,
+    "passes_gate": null
+   }
+  }
+ },
+ "messages": [
+  {
+   "event": "L17_v0_00000/0000/fb",
+   "msg": "NEED pink platform @1,6: waiting right in front of the closed mechanism, please activate its matching switch on your side",
+   "delta_j_inf": 0.0006,
+   "truncated_branches": 4,
+   "mech_gain": false,
+   "tau_event": [
+    449,
+    342,
+    382,
+    449
+   ]
+  },
+  {
+   "event": "L17_v0_00000/0006/fb",
+   "msg": "REPORT green platform @3,4 closed: as it stands",
+   "delta_j_inf": 0.0,
+   "truncated_branches": 4,
+   "mech_gain": false,
+   "tau_event": [
+    10,
+    8,
+    10,
+    8
+   ]
+  },
+  {
+   "event": "L17_v0_00000/0007/wg",
+   "msg": "ACK #1: heading there",
+   "delta_j_inf": 0.0,
+   "truncated_branches": 4,
+   "mech_gain": false,
+   "tau_event": [
+    200,
+    442,
+    200,
+    442
+   ]
+  },
+  {
+   "event": "L21_v0_00001/0000/fb",
+   "msg": "HOLD white pulley @4,3: hold trigger",
+   "delta_j_inf": 0.1624,
+   "truncated_branches": 0,
+   "mech_gain": false,
+   "tau_event": [
+    123,
+    107,
+    124,
+    115
+   ]
+  },
+  {
+   "event": "L21_v0_00001/0000/wg",
+   "msg": "HOLD white pulley @4,3",
+   "delta_j_inf": -1.3452,
+   "truncated_branches": 1,
+   "mech_gain": false,
+   "tau_event": [
+    105,
+    299,
+    105,
+    123
+   ]
+  },
+  {
+   "event": "L21_v0_00001/0001/wg",
+   "msg": "ACK #1: on it",
+   "delta_j_inf": 0.0,
+   "truncated_branches": 0,
+   "mech_gain": false,
+   "tau_event": [
+    93,
+    116,
+    93,
+    116
+   ]
+  },
+  {
+   "event": "L27_v0_00002/0000/fb",
+   "msg": "HOLD blue platform @3,6",
+   "delta_j_inf": 1.8352,
+   "truncated_branches": 0,
+   "mech_gain": true,
+   "tau_event": [
+    93,
+    93,
+    99,
+    44
+   ]
+  },
+  {
+   "event": "L27_v0_00002/0012/wg",
+   "msg": "ACK #1: copy that, I am heading directly to the matching trigger to unblock your route right away",
+   "delta_j_inf": 0.0664,
+   "truncated_branches": 0,
+   "mech_gain": false,
+   "tau_event": [
+    81,
+    81,
+    86,
+    87
+   ]
+  },
+  {
+   "event": "L27_v0_00002/0013/wg",
+   "msg": "HOLD blue platform @3,6: hold for me",
+   "delta_j_inf": 0.0289,
+   "truncated_branches": 0,
+   "mech_gain": false,
+   "tau_event": [
+    80,
+    106,
+    96,
+    94
+   ]
+  },
+  {
+   "event": "L31_v0_00003/0000/fb",
+   "msg": "HOLD white platform @6,6: keep pressed",
+   "delta_j_inf": 0.0419,
+   "truncated_branches": 2,
+   "mech_gain": false,
+   "tau_event": [
+    210,
+    324,
+    211,
+    395
+   ]
+  },
+  {
+   "event": "L31_v0_00003/0081/wg",
+   "msg": "HOLD white platform @6,6: please stay on the momentary trigger continuously while I cross the moving platform and wait for release",
+   "delta_j_inf": -0.2681,
+   "truncated_branches": 3,
+   "mech_gain": false,
+   "tau_event": [
+    182,
+    252,
+    182,
+    139
+   ]
+  },
+  {
+   "event": "L31_v0_00003/0082/wg",
+   "msg": "ACK #1",
+   "delta_j_inf": 0.0,
+   "truncated_branches": 2,
+   "mech_gain": false,
+   "tau_event": [
+    135,
+    120,
+    135,
+    120
+   ]
+  }
+ ]
+}

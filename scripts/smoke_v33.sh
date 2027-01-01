@@ -33,11 +33,13 @@ stage1_keep)                    # 只查 L15 的画面、文本：连失败的�
 check)
   $PY tools/check_stage1_data.py $RUN/stage1 --replay 12 --pages 3 --save $RUN/reports --out $RUN/check.json
   $PY tools/check_stage1_data.py $RUN/stage1_L15 --replay 2 --pages 2 --save $RUN/reports --out $RUN/check_L15.json ;;
-speed)                          # 每次都是同样的头几局；机器上不能有别的活
+speed)                          # 机器上不能有别的活。先不做孪生，测每步的钱；再做孪生，测每组的钱。同一种子，开头几局相同
   for n in 1 2 4; do
     rm -rf "$RUN/speed_$n"
-    $PY tools/gen_teacher_data.py $TRIAL --levels 17 21 27 31 --target-steps 700 --target-twins 0 --pages $n --seed 21 --out "$RUN/speed_$n"
-  done ;;
+    $PY tools/gen_teacher_data.py $TRIAL --levels 17 21 27 31 --target-steps $((n * 450)) --target-twins 0 --max-twins-per-episode 0 --pages $n --seed 21 --out "$RUN/speed_$n"
+  done
+  rm -rf "$RUN/speed_twins"
+  $PY tools/gen_teacher_data.py $TRIAL --levels 17 21 27 31 --target-steps 1800 --target-twins 0 --max-twins-per-episode 8 --pages 4 --seed 21 --out "$RUN/speed_twins" ;;
 stage2)
   $PY tools/smoke_v33.py setup --run $RUN --model $MODEL
   step --name pack -- $PY tools/pack_sft.py $RUN/stage1 --pack-chunks --allow-smoke-data --chunk-size 4 --all-modes --prompt-style v3 --no-tar

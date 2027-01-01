@@ -1882,11 +1882,12 @@ def collect_episode_from_env(
 
 # ------------------------------------------------------------------ writer & CLI
 
-def drop_unused_frames(frames_dir: Path, twins: Iterable[Any]) -> int:
-    """The pictures of twins that are not kept. No row names them, and they were a fifth of all pictures."""
-    n = 0
-    for tw in twins:
-        for f in (frames_dir / "twins").glob(f"{tw.twin_id}_*.jpg"):
+def drop_unused_frames(frames_dir: Path, kept: Iterable[Any]) -> int:
+    """Remove the pictures of every twin but `kept`: of those with the same actions, and of those that the validator refused. No row names
+    them, and they were a fifth of all pictures."""
+    names, n = {tw.twin_id for tw in kept}, 0
+    for f in (frames_dir / "twins").glob("*.jpg"):
+        if re.sub(r"_(deliver|drop)_\d+_(fb|wg)_(ego|global)$", "", f.stem) not in names:
             f.unlink()
             n += 1
     return n
@@ -2177,7 +2178,7 @@ def generate_dataset(
                 for rows_ in (res["samples"], *(b for tw in twins for b in (tw.samples_a, tw.samples_b))):
                     mark_not_for_training(rows_)
             write_dataset_shards(ep_dir / ep, res["samples"], twins, cfg=cfg)
-            drop_unused_frames(frames / ep, [tw for tw in res["twins"] if not tw.action_diverged])
+            drop_unused_frames(frames / ep, twins)
         else:
             shutil.rmtree(frames / ep, ignore_errors=True)
         return {"episode": ep, "level": lv, "seed": res["seed"], "outcome": res["outcome"], "kept": kept, "n_steps": res["n_steps"],
