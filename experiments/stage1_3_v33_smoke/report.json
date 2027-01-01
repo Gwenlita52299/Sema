@@ -28,6 +28,22 @@
    "3 次迭代，搭档 ['self_play', 'frozen_sft', 'historical']；48 条消息，6 条做了真实分叉（VoI -0.1402、-0.1409、+0.0379、-0.0699），分叉重放与主轨迹一致；动作/门控/内容 token [160, 160, 316]，160 条回答（34 条发言）逐条对照原文，0 条不符；88/88 个张量有变化，最大 3.00e-04；重算 logprob 最大差 4.7e-06、平均差 2.3e-07（float32）；没有动作的回答 0 次"
   ]
  },
+ "rl_real": {
+  "messages": 0,
+  "reports": 0,
+  "verdicts": {},
+  "disagree": [],
+  "forked": 0,
+  "forks_replayed": 0,
+  "voi": [],
+  "opened_a_task": 0,
+  "heard_after": 0,
+  "iterations": 1,
+  "check": [
+   false,
+   "1 次迭代，搭档 ['self_play']；0 条消息，0 条做了真实分叉（VoI ），分叉重放与主轨迹一致；动作/门控/内容 token [24, 12, 0]，12 条回答（0 条发言）逐条对照原文，0 条不符；25/473 个张量有变化，最大 1.00e-05；重算 logprob 最大差 1.1e-01、平均差 2.2e-03（bf16）；没有动作的回答 0 次"
+  ]
+ },
  "matrix": {
   "oracle_comm": {
    "condition": "oracle_comm",
