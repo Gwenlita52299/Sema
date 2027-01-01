@@ -1111,7 +1111,9 @@ def judge_message(
     head = sf.parse_header(msg)
     if not rules.deliver_refused or head is None or q.refuses(sender, head, mv._char_pos(step_rec, sender)):
         return Verdict(silent=why)
-    return Verdict(msg, unlabelled=why)
+    # Without the note. The teacher chose the kind of the message alone; the note is from our templates, and here it is often untrue
+    # ("waiting in front of the closed mechanism" at an open gate), while the partner and the speaker's own history would hold it.
+    return Verdict(head["header"], unlabelled=why)
 
 
 def should_suppress_message(

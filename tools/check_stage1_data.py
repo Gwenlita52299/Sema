@@ -120,6 +120,7 @@ def check_rows(rows: list[dict[str, Any]], ck: Checks) -> dict[str, Any]:
             if text == r.get("msg"):
                 kinds[head["type"]] += 1
             note = text.partition(":")[2].strip()
+            ck("a message that is no label has no note", text == r.get("msg") or not note, (r["id"], text))
             notes[head["type"]][note] += 1
             ck("no text speaks of how a gate is drawn", not DRAWN.search(text), (r["id"], text))
             ck("no text gives a report as the reason", not BECAUSE.search(note), (r["id"], text))

@@ -111,3 +111,23 @@ def test_a_matrix_whose_cap_ends_inside_the_prefix_is_refused(tmp_path):
         else:
             with pytest.raises(SystemExit, match="prefix"):
                 mr.load_config(tmp_path / "c.json", False)
+
+
+def test_the_record_of_a_teacher_episode_says_its_scenario(tmp_path, monkeypatch):
+    """Without it a REPORT of the oracle_comm arm is judged as if no group were turned round and nothing hidden."""
+    import contextlib
+    from types import SimpleNamespace
+
+    import eval_matrix as em
+    import live_env
+    import voi_offline as vo
+
+    make = lambda env, conflict: (None, None)  # noqa: E731
+    make.manifest, make.horizon = {"all": {"path": "t.pt"}}, lambda level: 5
+    monkeypatch.setattr(gtd, "load_teacher", lambda *a, **kw: make)
+    monkeypatch.setattr(live_env, "LivePool", lambda n: contextlib.nullcontext(SimpleNamespace(open=lambda *a, **kw: SimpleNamespace(level=27))))
+    monkeypatch.setattr(vo, "play_episode", lambda *a, **kw: ([], {"outcome": "timeout", "steps": 0, "steps_log": []}))
+    (tmp_path / "episodes").mkdir()
+    specs = [(f"oracle_{k}", em.MatrixCellSpec("oracle_comm", "mech2", 0, 27), k) for k in (0, 1)]
+    done = mr.play_teacher({"cap": None, "teacher": "t", "trial_teachers": True}, specs, tmp_path)
+    assert all(ep["conflict"] == specs[0][1].to_conflict_config().to_dict() and ep["conflict"]["hidden"] for ep in done.values())

@@ -263,7 +263,7 @@ def play_teacher(c: dict[str, Any], specs: list[tuple[str, em.MatrixCellSpec, in
                 env = pool.open(0, spec.level, seed, conflict=conflict)
                 _, info = vo.play_episode(env, vo.teacher_decider(env, *make(env, conflict), 0.0, draw=False), episode=name, k=0,
                                           max_steps=min(make.horizon(spec.level), c["cap"] or make.horizon(spec.level)), seed=seed, max_events=0)
-                ep = {**info, "condition": "oracle_comm", "teacher_messages": TEACHER_MESSAGES, "checkpoint": (make.manifest.get(str(spec.level)) or make.manifest["all"])["path"], "errors": {}, "n_messages": sum(
+                ep = {**info, "condition": "oracle_comm", "conflict": conflict.to_dict(), "teacher_messages": TEACHER_MESSAGES, "checkpoint": (make.manifest.get(str(spec.level)) or make.manifest["all"])["path"], "errors": {}, "n_messages": sum(
                     bool(s[r]["msg"]) for s in info["steps_log"] for r in ("fb", "wg"))}
                 (out / "episodes" / f"{name}.json").write_text(json.dumps(ep, ensure_ascii=False), encoding="utf-8")
                 print(f"[matrix] {name}: {ep['outcome']} {ep['steps']} steps, {ep['n_messages']} messages", flush=True)
