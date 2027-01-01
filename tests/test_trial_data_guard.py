@@ -100,3 +100,14 @@ def test_the_matrix_judges_reports_with_the_scenario(level, theta):
     assert audit(sender_is_operator=False) == ({"total": 1, "wrong_state": 0, "not_seen": 0}, 1.0)
     assert audit(sender_is_operator=False, said_open=theta == "A") == ({"total": 1, "wrong_state": 1, "not_seen": 0}, 0.0)
     assert audit(sender_is_operator=True) == ({"total": 1, "wrong_state": 0, "not_seen": 1}, 0.0)
+
+
+def test_a_matrix_whose_cap_ends_inside_the_prefix_is_refused(tmp_path):
+    c = {"levels": [27], "mechanisms": ["mech2"], "seeds": [0], "teacher": "t", "models": {b: "m" for b in mr.BASELINES}, "prefix": {"27": ["e.json", 27]}}
+    for cap, ok in ((8, False), (27, False), (35, True), (None, True)):
+        (tmp_path / "c.json").write_text(json.dumps({**c, "cap": cap}))
+        if ok:
+            assert mr.load_config(tmp_path / "c.json", False)["cap"] == cap
+        else:
+            with pytest.raises(SystemExit, match="prefix"):
+                mr.load_config(tmp_path / "c.json", False)

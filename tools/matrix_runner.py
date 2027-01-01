@@ -67,6 +67,8 @@ def load_config(path: Path, allow_holdout: bool) -> dict[str, Any]:
         cs.assert_not_holdout(lv, allow_holdout=allow_holdout)
     if c["prefix"] and set(c["levels"]) & set(cs.HOLDOUT_LEVELS):
         raise SystemExit("an evaluation on holdout levels starts at the start of the level")
+    if c["cap"] and any(c["cap"] <= n for _, n in c["prefix"].values()):
+        raise SystemExit(f"{path}: 'cap' counts the steps of 'prefix' too, so no model would play a step")
     lacking = [b for b in BASELINES if BASELINES[b] is not None and b not in c["models"]]
     held = set(c["levels"]) & set(cs.HOLDOUT_LEVELS)
     if held and set(c["levels"]) - held:

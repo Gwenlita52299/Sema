@@ -8,6 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PY=.venv/bin/python RUN=results/v33_smoke T=results/trial_teachers MODEL=models/GameScaling-0.8B-S3 PORT=8094
+ONE="env OMP_NUM_THREADS=1 $PY"                 # the tiny model and the checks: more threads are 6-13 times slower here
 TRIAL="--teacher-ckpt $T --trial-teachers"
 if [ -z "${SEMA_CHROMIUM:-}" ] && [ -x /opt/pw-browsers/chromium ]; then export SEMA_CHROMIUM=/opt/pw-browsers/chromium; fi
 export HF_HUB_DISABLE_TELEMETRY=1 TOKENIZERS_PARALLELISM=false
@@ -40,34 +41,34 @@ speed)                          # 每次都是同样的头几局；机器上不�
 stage2)
   $PY tools/smoke_v33.py setup --run $RUN --model $MODEL
   step --name pack -- $PY tools/pack_sft.py $RUN/stage1 --pack-chunks --allow-smoke-data --chunk-size 4 --all-modes --prompt-style v3 --no-tar
-  step --name check --after pack -- env OMP_NUM_THREADS=1 $PY tools/train_sft.py --config $RUN/configs/check.json --check
+  step --name check --after pack -- $ONE tools/train_sft.py --config $RUN/configs/check.json --check
   step --name batch --after pack -- $PY tools/smoke_v33.py batch --run $RUN
   step --name sft_real --after batch -- $PY tools/train_sft.py --config $RUN/configs/sft_real.json
   step --name tiny_model -- $PY tools/smoke_models.py tiny-vlm --base $MODEL --out $RUN/tiny_model
-  step --name sft_tiny --after batch tiny_model -- $PY tools/train_sft.py --config $RUN/configs/sft_tiny.json
+  step --name sft_tiny --after batch tiny_model -- $ONE tools/train_sft.py --config $RUN/configs/sft_tiny.json
   step --name sharpen --after sft_tiny -- $PY tools/smoke_v33.py sharpen --run $RUN ;;
 dagger)                         # 学生是极小模型：它必然卡住，教师就要接管
   rm -rf "$RUN/dagger"
-  step --name dagger --serve "$PY tools/serve_gamescaling_mps.py --model $RUN/sft_tiny_sharp --device cpu --dtype float32 --ccg10 --close-think --port $PORT" \
+  step --name dagger --serve "$ONE tools/serve_gamescaling_mps.py --model $RUN/sft_tiny_sharp --device cpu --dtype float32 --ccg10 --close-think --port $PORT" \
     --health "http://127.0.0.1:$PORT/health" -- $PY tools/dagger_rewind.py $TRIAL --round 1 --levels 21 27 --base-url "http://127.0.0.1:$PORT/v1" \
     --max-tokens 96 --temperature 0 --prompt-style v3 --pages 1 --max-vlm-steps 60 --max-episodes 4 --target-steps 100000 --out $RUN/dagger
   step --name merge --after dagger -- $PY tools/dagger_rewind.py --round 1 --levels 17 21 27 31 --base-jsonl $RUN/stage1/stage1_main.jsonl \
     --merge-shards $RUN/stage1/stage1_twins.jsonl $RUN/dagger/dagger_r1.jsonl --out $RUN/merged
   step --name pack_merged --after merge -- $PY tools/pack_sft.py $RUN/merged --pack-chunks --allow-smoke-data --input-jsonl $RUN/merged/merged_r1.jsonl \
     --chunk-size 4 --prompt-style v3 --no-tar
-  step --name check_merged --after pack_merged -- env OMP_NUM_THREADS=1 $PY tools/train_sft.py --config $RUN/configs/check_merged.json --check ;;
+  step --name check_merged --after pack_merged -- $ONE tools/train_sft.py --config $RUN/configs/check_merged.json --check ;;
 voi)
   step --name voi -- $PY tools/voi_offline.py $TRIAL --levels 17 21 27 31 --episodes 4 --k 2 --max-events 3 --out $RUN/voi ;;
 rl)
   rm -rf "$RUN/rl_tiny"
-  step --name rl_tiny -- $PY tools/train_grpo.py --config $RUN/configs/rl_tiny.json ;;
+  step --name rl_tiny -- $ONE tools/train_grpo.py --config $RUN/configs/rl_tiny.json ;;
 rl_real)
   rm -rf "$RUN/rl_real"
   step --name rl_real -- $PY tools/train_grpo.py --config $RUN/configs/rl_real.json ;;
 matrix)
   rm -rf "$RUN/matrix"
   $PY tools/smoke_v33.py matrix --run $RUN
-  step --name matrix -- $PY tools/matrix_runner.py --config $RUN/configs/matrix.json --out $RUN/matrix ;;
+  step --name matrix -- $ONE tools/matrix_runner.py --config $RUN/configs/matrix.json --out $RUN/matrix ;;
 report)
   $PY tools/smoke_v33.py report --run $RUN ;;
 *) sed -n 2,8p "$0"; exit 2 ;;

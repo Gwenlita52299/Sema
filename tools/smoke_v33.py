@@ -45,7 +45,7 @@ def setup(run: Path, model: str) -> None:
         # On 16 GB only the language layers fit with AdamW in float32; the vision tower and the embeddings stay as they are.
         "sft_real": {**sft, "model": model, "data": f"{run}/batch_real.jsonl", "output_dir": f"{run}/sft_real", "max_steps": 6, "lr": 1e-4,
                      "freeze_vision": True, "freeze_embeddings": True, "verify_reload": True},
-        "sft_tiny": {**sft, "model": f"{run}/tiny_model", "data": f"{run}/batch_tiny.jsonl", "output_dir": f"{run}/sft_tiny", "max_steps": 240,
+        "sft_tiny": {**sft, "model": f"{run}/tiny_model", "data": f"{run}/batch_tiny.jsonl", "output_dir": f"{run}/sft_tiny", "max_steps": 160,
                      "lr": 6e-3, "logging_steps": 20, "gradient_checkpointing": False},
         "rl_tiny": {**rl, "model": f"{run}/sft_tiny_sharp", "output_dir": f"{run}/rl_tiny", "bf16_autocast": False, "lr": 1e-4, "cap": 10,
                     "voi_h_star": 5, "num_iterations": 3},
@@ -62,12 +62,11 @@ def setup(run: Path, model: str) -> None:
         (run / "configs" / f"{name}.json").write_text(json.dumps(c, indent=1), encoding="utf-8")
 
 
-def single(c: dict[str, Any], i: int, msg: str | None = None) -> dict[str, Any]:
-    """Step i of a packed chunk as a chunk of its own."""
+def single(c: dict[str, Any], i: int, msg: str | None, n: int) -> dict[str, Any]:
+    """Step i of a packed chunk as a chunk of its own, with another message or none."""
     s, before = dict(c["steps"][i]), ([*c["prefix_steps"][-1:], *c["steps"]])[i if c["prefix_steps"] else max(0, i - 1)]
-    if msg:
-        s["msg"] = msg
-    return {**c, "chunk_id": f"{c['chunk_id']}/{s['t']}/{msg or ''}", "chunk_size": 1, "prefix_steps": [before], "steps": [s], "t_start": s["t"], "t_end": s["t"]}
+    s["msg"] = msg
+    return {**c, "chunk_id": f"{c['chunk_id']}/{s['t']}/{n}", "chunk_size": 1, "prefix_steps": [before], "steps": [s], "t_start": s["t"], "t_end": s["t"]}
 
 
 def batches(run: Path) -> None:
@@ -77,10 +76,10 @@ def batches(run: Path) -> None:
     # The real model: a chunk of four steps with a REPORT in it.
     real = next(c for c in chunks if len(c["steps"]) == 4 and any(said(c, i).startswith("REPORT") for i in range(4)))
     (run / "batch_real.jsonl").write_text(json.dumps(real, ensure_ascii=False) + "\n", encoding="utf-8")
-    # The tiny model, which RL starts from: it is to say both REPORTs about one gate, and nothing. The texts are put in here.
+    # The tiny model, which RL starts from: it is to say both REPORTs about one gate, and nothing. All to one prompt: with a silent step of
+    # its own it learns the prompts by heart, and is silent at every other one. The texts are put in here.
     c, i = find(lambda c, i: c["level"] == LEVEL and said(c, i).startswith("REPORT"))
-    q, j = find(lambda c, i: c["level"] == LEVEL and not said(c, i) and not c["steps"][i].get("unlabelled_msg"))
-    rows = [single(c, i, f"REPORT {GATE} closed"), single(c, i, f"REPORT {GATE} open"), single(q, j)]
+    rows = [single(c, i, msg, n) for n, msg in enumerate((f"REPORT {GATE} closed", f"REPORT {GATE} open", None, None))]
     (run / "batch_tiny.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in rows), encoding="utf-8")
     print(real["chunk_id"], [said(real, k) for k in range(4)], "|", [x["steps"][0]["msg"] for x in rows])
 
@@ -89,9 +88,10 @@ def matrix(run: Path) -> None:
     cfg = json.loads((run / "configs" / "rl_tiny.json").read_text(encoding="utf-8"))
     ckpt = f"{run}/rl_tiny/checkpoint-iter-0003"
     start = next(f for f in sorted((run / "rl_tiny" / "rollouts").glob("iter_*/*_g*.json")))
+    steps = json.loads(start.read_text(encoding="utf-8"))["prefix"]["steps"]
     c = {"note": NOTE, "device": "cpu", "dtype": "float32", "max_tokens": 96, "temperature": 1.0, "levels": [LEVEL], "mechanisms": ["mech2"],
-         "seeds": [0], "episodes": 2, "cap": 8, "teacher": str(run.parent / "trial_teachers"), "trial_teachers": True,
-         "prefix": {str(LEVEL): [str(start), json.loads(start.read_text())["prefix"]["steps"]]},
+         "seeds": [0], "episodes": 2, "cap": steps + 8, "teacher": str(run.parent / "trial_teachers"), "trial_teachers": True,
+         "prefix": {str(LEVEL): [str(start), steps]},
          "models": {**{b: ckpt for b in ("sema", "no_comm", "equal_compute_no_comm", "sham_comm", "frozen_comm_rule_rl", "prompt_evolved")},
                     "sft_dagger": cfg["model"]}}
     (run / "configs" / "matrix.json").write_text(json.dumps(c, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -114,7 +114,8 @@ def rl_reports(rl: Path) -> dict[str, Any]:
             out["reports"] += 1
             gates = [d for d in steps[m["t"]]["mech"]["devices"] if d.get("g") == group and not d.get("trig")]
             truth = bool(gates[0]["state"]) == head["open"]
-            want = "report_not_seen" if group in hidden.hidden_gates(m["role"]) else "ok" if truth else "false_report"
+            named = f"REPORT {GATE}" == " ".join(m["msg"].split(":")[0].split()[:4])
+            want = "target_not_found" if not named else "report_not_seen" if group in hidden.hidden_gates(m["role"]) else "ok" if truth else "false_report"
             out["verdicts"][f"{m['reason']}"] += 1
             if m["reason"] != "duplicate_within_window" and (m["reason"] if m["invalid"] else "ok") != want:
                 out["disagree"].append([f.name, m["t"], m["role"], m["msg"], m["reason"], want])
