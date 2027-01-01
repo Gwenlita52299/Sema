@@ -124,6 +124,13 @@ def main(argv: list[str] | None = None) -> int:
     log.mkdir(parents=True, exist_ok=True)
     out.mkdir(parents=True, exist_ok=True)
 
+    # Held by the generator too: if only this process is killed, the generator plays on, and a second one must not write to the same files.
+    lock = (log / "lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit(f"{out} is being written: another record_run.py runs, or its generator still does (ps aux | grep gen_teacher_data)") from None
+
     def event(**kw: Any) -> None:
         line = json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **kw}, ensure_ascii=False)
         print(line, flush=True)
@@ -143,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
     code: int | None = None
     for n in range(a.restarts + 1):
         with (log / "generator.log").open("a", encoding="utf-8") as f:
-            proc = subprocess.Popen(command, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+            proc = subprocess.Popen(command, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT, start_new_session=True, pass_fds=(lock.fileno(),))
         family, minute = Family(proc.pid), 0.0
         event(event="started", run=n, pid=proc.pid)
         while proc.poll() is None and not stop:

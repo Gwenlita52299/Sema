@@ -96,3 +96,28 @@ def test_nothing_is_recorded_on_main(repo):
     git("commit", "-q", "--allow-empty", "-m", "x"), git("checkout", "-q", "-b", "main")
     with pytest.raises(SystemExit, match="main"):
         rr.main(["--out", "rec", "--", "--seed", "0"])
+
+
+def test_a_generator_that_outlives_its_shell_keeps_a_second_one_away(repo, tmp_path_factory):
+    import os
+    import signal
+    import time
+    root, git = repo
+    git("commit", "-q", "--allow-empty", "-m", "x")
+    (root / "tools").mkdir()
+    (root / "tools" / "gen_teacher_data.py").write_text("import os, time\nopen('pid', 'w').write(str(os.getpid()))\ntime.sleep(60)\n")
+    log = tmp_path_factory.mktemp("log")
+    args = ["--out", "rec", "--log", str(log), "--no-push", "--", "--seed", "0"]
+    code = f"import sys; sys.path.insert(0, {str(ROOT / 'tools')!r}); import record_run as r, pathlib; r.ROOT = pathlib.Path({str(root)!r}); sys.exit(r.main({args!r}))"
+    shell = subprocess.Popen([sys.executable, "-c", code])
+    for _ in range(100):
+        if (root / "pid").exists() and (root / "pid").read_text():
+            break
+        time.sleep(0.1)
+    shell.kill(), shell.wait()
+    pid = int((root / "pid").read_text())
+    try:
+        with pytest.raises(SystemExit, match="being written"):
+            rr.main(args)
+    finally:
+        os.kill(pid, signal.SIGKILL)
