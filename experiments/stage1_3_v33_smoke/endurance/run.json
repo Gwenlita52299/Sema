@@ -1,0 +1,108 @@
+{
+  "levels": [
+    17,
+    21,
+    27,
+    31
+  ],
+  "max_steps_per_ep": null,
+  "history_len": 1,
+  "jitter_px": 16.0,
+  "tau_priv_choices": [
+    0,
+    80
+  ],
+  "theta_choices": [
+    "A",
+    "B"
+  ],
+  "mech2_prob": 0.5,
+  "fog_radius_tiles": 6,
+  "delta_safe": 0.25,
+  "temp_min": 0.4,
+  "temp_max": 0.7,
+  "fork_horizon": 32,
+  "max_twin_share_per_level": 0.15,
+  "max_twins_per_ep": 16,
+  "seed": 41,
+  "jpeg_quality": 90,
+  "tier_probs": {
+    "L0": 0.35,
+    "L1": 0.3,
+    "L2": 0.2,
+    "L3": 0.15
+  },
+  "output_dir": "experiments/stage1_3_v33_smoke/endurance",
+  "teacher": "results/trial_teachers",
+  "smoke": false,
+  "keep_failed": false,
+  "teachers": {
+    "17": {
+      "path": "results/trial_teachers/oracle_comm/level_17.pt",
+      "sha256": "aedf3c45196381af",
+      "mode": "oracle_comm",
+      "selection": {
+        "oracle_comm": 1.87890625,
+        "oracle_comm_gru": 0.92578125
+      },
+      "temperature": 0.5,
+      "protocol": "strict-v3.2+report-trial",
+      "memory_rule": "own-sight-v3.1",
+      "scenario_rule": null,
+      "horizon": 450,
+      "trial": true
+    },
+    "21": {
+      "path": "results/trial_teachers/oracle_comm/level_21.pt",
+      "sha256": "8997dda21fa4f4b8",
+      "mode": "oracle_comm",
+      "selection": {
+        "oracle_comm": 1.9791666666666665,
+        "oracle_comm_gru": 1.9583333333333335
+      },
+      "temperature": 0.0,
+      "protocol": "strict-v3.2+report-trial",
+      "memory_rule": "own-sight-v3.1",
+      "scenario_rule": null,
+      "horizon": 300,
+      "trial": true
+    },
+    "27": {
+      "path": "results/trial_teachers/oracle_comm_gru/level_27.pt",
+      "sha256": "fb148229ad88afd6",
+      "mode": "oracle_comm_gru",
+      "selection": {
+        "oracle_comm": 1.5182291666666665,
+        "oracle_comm_gru": 1.9270833333333335
+      },
+      "temperature": 0.5,
+      "protocol": "strict-v3.2+report-trial",
+      "memory_rule": "own-sight-v3.1",
+      "scenario_rule": null,
+      "horizon": 400,
+      "trial": true
+    },
+    "31": {
+      "path": "results/trial_teachers/oracle_comm_gru/level_31.pt",
+      "sha256": "e6160eba53a8e04e",
+      "mode": "oracle_comm_gru",
+      "selection": {
+        "oracle_comm": 0.7890625,
+        "oracle_comm_gru": 1.8489583333333335
+      },
+      "temperature": 0.5,
+      "protocol": "strict-v3.2+report-trial",
+      "memory_rule": "own-sight-v3.1",
+      "scenario_rule": null,
+      "horizon": 400,
+      "trial": true
+    }
+  },
+  "image_version": "partner-gems-no-hints/decider-is-blind-v1/buried-gates-v1",
+  "cot_version": "next-cell/own-sight-v3.1",
+  "messages": "drawn at the selected temperature",
+  "message_version": "strict-v3.3/report-is-the-switch-v1",
+  "protocol": "strict-v3.3",
+  "scenarios": "decider-is-blind-v1/mech2-groups-v1",
+  "record_only": 1
+}
