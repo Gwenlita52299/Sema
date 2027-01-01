@@ -23,16 +23,27 @@
 
 ```bash
 python tools/gen_teacher_data.py --teacher-ckpt $TEACHERS --pages 4 --seed 0 \
-  --target-steps 250000 --target-twins 5000 --max-twins-per-episode 8 --out results/sft/v33_stage1
+  --target-steps 250000 --target-twins 5000 --max-twins-per-episode 16 --max-twin-share-per-level 0.15 --out results/sft/v33_stage1
 # 门检用的孪生：另一个种子，不进训练
 python tools/gen_teacher_data.py --teacher-ckpt $TEACHERS --pages 4 --seed 1 \
-  --target-steps 5000 --target-twins 100 --max-twins-per-episode 8 --out results/sft/v33_twins_heldout
+  --target-steps 5000 --target-twins 100 --max-twins-per-episode 16 --max-twin-share-per-level 0.15 --out results/sft/v33_twins_heldout
 # 检查：全部行 + 重放 24 局。退出码不是 0 就不要训练
 python tools/check_stage1_data.py results/sft/v33_stage1 --replay 24 --pages 4 --out results/sft/v33_stage1/check.json
 ```
 
 - 中断后用同样的命令再跑一次即可，已完成的局不重做。改了参数必须换 `--out`。
-- **`--max-twins-per-episode` 必须给。** 默认 2 时每千步约 6 组，25 万步只有约 1,600 组；程序会自动跑到 50 万步，仍不到 5,000 组。给 8 时每千步约 20 组。要 1 万组就得把步数也加倍，或再调大这个值（没测过）。
+- **`--max-twins-per-episode 16` 必须给。** 要在 25 万步内得到 5,000 组并留 20% 余量，每千步得有 24 组。4 个小试关实测（4,708 步）：
+
+  | 每局上限 | 每千步几组 | 去掉 L17 后 | 换算到 25 万步 |
+  |---|---|---|---|
+  | 2（默认） | 6.4 | 5.7 | 约 1,600 |
+  | 8 | 18.1 | 13.9 | 3,500–4,500 |
+  | 12 | 22.1 | 14.2 | 3,500–5,500 |
+  | 16 | 24.6 | 14.2 | 3,500–6,100 |
+
+  **16 在这 4 关上刚好够，但一半以上来自 L17。** 其他 3 关在 8 组左右就没有更多可用的消息，再调大上限也没用。其余 20 关没有教师可测，所以不能保证 5,000 组。
+- **跑到约 2 万步时先看一次**日志里的 `twins`：低于 400 组就说明到不了 5,000，程序会自动延长到最多 50 万步。这时先决定是接受更多步数，还是接受更少孪生。
+- `--max-twin-share-per-level 0.15`：任何一关最多拿目标数的 15%（750 组），拿满后该关不再做孪生。同一关有几页同时在跑时，可能略微超过。至少要有 7 关能出孪生，才到得了目标。
 - 机器核多就加 `--pages`。4 核上 4 页已经吃满；更多核的速度没测过。
 
 ### 实测速度
@@ -44,9 +55,9 @@ python tools/check_stage1_data.py results/sft/v33_stage1 --replay 24 --pages 4 -
 | 1 页，不做孪生 | 8.1 |
 | 2 页，不做孪生 | 12.6（两页都在忙的时段） |
 | 4 页，不做孪生 | 15.9 |
-| 4 页，每局最多 8 组孪生 | 每得到 1 组多花约 8.1 秒 |
+| 4 页，做孪生 | 每得到 1 组多花约 5.7–8.1 秒（两次测） |
 
-时间 = 播放步数 ÷ 15.9 + 孪生组数 × 8.1 秒。失败的局也要播放，只是不留下：小试教师只有约一半步数留下，正式教师应当高得多，下表给两种情形。
+时间 = 播放步数 ÷ 15.9 + 孪生组数 × 8.1 秒（取慢的那次）。失败的局也要播放，只是不留下：小试教师留下约 50%–70% 的步数，正式教师应当高得多，下表给两种情形。
 
 | 规模 | 留下 85% | 留下 50%（同小试） |
 |---|---|---|
@@ -96,6 +107,7 @@ python tools/eval_twins.py results/sft/v33_twins_heldout/stage1_twins.jsonl --mo
 | 显存：激活 | **不知道** | 没有 GPU 实测。规格写 H100 约 52 GB，也没有实测 |
 | 时间 | **不知道** | 小时 = 10.8 万块 × 每块秒数 ÷ 3600；每块秒数用上面 20 步的命令量（一步 = 8 块） |
 
+- 预热够用：学习率 1e-5，预热占总步数的 3%，正式约 400 步。试跑里 loss 冲到 1.78 是因为用了 1e-4 且不预热。建议留意前 400 步；若仍冲高，把 `warmup_ratio` 改成 0.06。
 - 建议先租 80 GB 显存的卡量一次。放不下就把 `--chunk-size` 改成 8 或 4 重新打包，同时把 `grad_accum` 加倍或四倍。
 - 打一个 4 轮的块，CPU 单线程约 0.06–0.2 秒。M=16 时每块约 0.3–0.8 秒，GPU 若更快就会等数据，所以配置里 `num_workers` 是 8。
 
@@ -119,6 +131,7 @@ python tools/voi_offline.py --teacher-ckpt $TEACHERS --levels <训练关> --epis
 
 - 门检要至少 200 个有影响的事件、来自至少 12 关，不够会写“样本不足”。
 - **它只开 1 个网页，慢。** 试跑 12 个事件用了 26 分钟（同时有别的活，每条消息只分叉 2 对）。正式规模前值得改成多页，这次没改。
+- 说话时画面正相反的 REPORT 不是标签，也就不量它的 VoI。
 - 它每局只取最先说的几条消息，所以 REPORT 很少被量到（12 条里 1 条）。正式测量前请决定要不要按消息种类分配。
 
 ## Stage 3：RL
