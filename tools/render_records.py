@@ -183,6 +183,10 @@ def main(argv: list[str] | None = None) -> int:
                 res["failed_loads"] = pool.run(mine, one, count)
         print(json.dumps(res, indent=1, ensure_ascii=False))
         return 2 if wrong or res["mismatch"] else 1 if res.get("failed_loads") else 0
+    log = gtd._read_jsonl(a.run / "episodes.jsonl")
+    if wrong := whole(a.run, [r for r in log if r.get("record_bytes")], log):
+        print(json.dumps({"wrong_files": wrong}, ensure_ascii=False))
+        return 2
     out = a.out if a.out.is_absolute() else ROOT / a.out
     run = json.loads((a.run / "run.json").read_text(encoding="utf-8"))
     if not run.pop("record_only", None) or out.resolve() == a.run.resolve():
