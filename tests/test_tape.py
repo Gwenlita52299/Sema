@@ -187,7 +187,13 @@ def test_recorded_and_drawn_later_is_the_same_data_as_drawn_at_once(tmp_path, ca
     k = next(i for i, a in enumerate(first["a"]) if a in "1267")
     first["a"] = first["a"][:k] + {"1": "2", "2": "1", "6": "7", "7": "6"}[first["a"][k]] + first["a"][k + 1:]
     file.write_bytes(lzma.compress(json.dumps(body).encode()))
+    assert render_records.main([str(records), "--out", str(tmp_path / "size"), "--pages", "1"]) == 2
+    assert "wrong_files" in capsys.readouterr().out and not (tmp_path / "size").exists()      # another file than the log speaks of
+    rows = [json.loads(x) for x in (records / "episodes.jsonl").read_text().splitlines()]
+    rows[0]["record_bytes"] = file.stat().st_size          # past that check: now only playing it can tell
+    (records / "episodes.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     assert render_records.main([str(records), "--out", str(tmp_path / "bad"), "--pages", "1"]) == 2
+    assert "STOPPED" in capsys.readouterr().err
     assert not list((tmp_path / "bad" / "episodes").iterdir())
 
 
@@ -200,6 +206,8 @@ def test_no_extra_steps_for_rare_twins_and_more_steps_go_on_from_there(tmp_path)
 
     first = run("a", 50, "--no-extra-steps")
     assert len(first) == 1 and len(run("b", 50)) == 2      # without the option: up to twice the steps
+    with (tmp_path / "a" / "episodes.jsonl").open("a") as f:
+        f.write('{"episode": "L05_s0_0000')                # killed in the middle of a line
     more = run("a", 100, "--no-extra-steps")
     assert len(more) == 2 and more[:1] == first
 
