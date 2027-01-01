@@ -15,6 +15,9 @@
 | 2e1d081 | `eval_twins.py`（新） | Stage 2 的 ΔP 门检命令 | 门检没法测 |
 | 8e22f6c、9f8b80c | `configs/rl/ctde_ccg_v3.json`、`configs/sft/v33_sema.json`（新） | 起点权重路径；v3.3 的 SFT 配置 | RL 找不到权重；没有现成 SFT 命令 |
 | a7961f9 | `gen_teacher_data.py`、`dagger_rewind.py`、`voi_offline.py`、`pack_sft.py`、`train_sft.py`、`train_grpo.py`、`prompt_contract.py`、`sft_eval.py`、`smoke_models.py` | 试跑教师开关（默认关）和 `not_for_training` 标记的拒绝 | 试跑数据可能混进正式训练 |
+| f2346a6 及其后 | `tape.py`、`render_records.py`、`compare_datasets.py`（新）；`gen_teacher_data.py`、`dagger_rewind.py` 加 `--record-only` | 先记录、后渲染。默认关 | 云端没法在没有大磁盘时产数 |
+| f2346a6 | `live_env.py`（`LivePool.open(look=)`） | 同一起点每次加载画面都一样。**不给 `look` 就和以前完全相同**；产数和 DAgger 现在都给。物理不变（新旧校验值相同） | 宝石浮动的相位随加载快慢变，图片无法重画 |
+| f2346a6 | `voi_offline.py`、`voi_estimator.py` | 名额按消息种类分配；汇总加按次数加权和按种类两张表；门槛和判定不变 | REPORT 几乎量不到 |
 | ed5f11a | `matrix_runner.py` | 步数上限不大于前缀时开跑前报错 | 除零 |
 
 只用于检查和试跑，可以不合并：`check_stage1_data.py`、`smoke_v33.py`、`scripts/smoke_v33.sh`、`smoke_stage3.py`。

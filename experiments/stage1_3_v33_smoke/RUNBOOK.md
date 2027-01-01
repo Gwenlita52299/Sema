@@ -13,13 +13,47 @@
 
 | 项 | 结果 |
 |---|---|
-| 4 核容器上产 25 万步 + 约 5,000 组孪生 | 约 16–20 小时（按下面的实测换算） |
-| 数据大小 | 约 46 GB，约 160 万个文件 |
-| 能不能在云端容器里产 | **不建议。** 本容器只剩 39 GB，放不下；闲置还会被回收 |
-| 能不能放 git | **不能。** 仓库现在约 0.7 GB，这批数据是它的约 65 倍 |
-| 建议放哪 | 直接在要训练的 GPU 机器上产，用 200 GB 以上的持久盘；备份打成 tar 放私有对象存储或私有 HF 数据集 |
+| **推荐做法** | **云端先产记录（不画图），记录进 git；图片以后在训练的机器上画** |
+| 4 核容器产 25 万步 + 5,000 组孪生的记录 | 约 9–11 小时（按下面的实测换算） |
+| 记录大小 | 约 9 MB，约 1,500 个文件，能进 git |
+| 以后画图 | 4 核约 4 小时，**不需要 GPU**；产出约 46 GB、约 160 万个文件 |
+| 图片放哪 | 放不进 git，也放不进本容器（剩约 30 GB）。直接在要训练的机器上画，用 200 GB 以上的持久盘。丢了可以从记录重画，不必备份 |
+| 若边产边画 | 约 16–20 小时 |
 
 ## Stage 1：产数
+
+### 第一步，云端：只产记录
+
+```bash
+REC=experiments/stage1_v33_records
+python tools/gen_teacher_data.py --teacher-ckpt $TEACHERS --pages 4 --seed 0 --record-only \
+  --target-steps 250000 --target-twins 5000 --max-twins-per-episode 16 --max-twin-share-per-level 0.15 --out $REC/main
+# 门检用的孪生：另一个种子，不进训练
+python tools/gen_teacher_data.py --teacher-ckpt $TEACHERS --pages 4 --seed 1 --record-only \
+  --target-steps 5000 --target-twins 100 --max-twins-per-episode 16 --max-twin-share-per-level 0.15 --out $REC/twins_heldout
+```
+
+- **产数期间每隔约半小时提交推送一次 `$REC`。** 容器会回收；重开后用同样的命令接着跑，已完成的局不重做。写到一半的文件叫 `*.part`，不要提交。
+- **开跑前先把代码提交干净。** 记录里写着提交号和当时没提交的文件。
+- 一局一个 `records/<局>.json.xz`：局种子、场景、起点偏移、装饰外观编号、每步动作、消息、标签、孪生分叉点、权重哈希，以及每步 3 字节的物理校验。
+
+### 第二步，训练的机器：画图
+
+```bash
+python tools/render_records.py $REC/main --out results/sft/v33_stage1 --pages 4
+python tools/render_records.py $REC/twins_heldout --out results/sft/v33_twins_heldout --pages 4
+# 检查：全部行 + 重放 24 局。退出码不是 0 就不要训练
+python tools/check_stage1_data.py results/sft/v33_stage1 --replay 24 --pages 4 --out results/sft/v33_stage1/check.json
+```
+
+- 中断后同样的命令接着画。分几台画：各加 `--shard 1/4` … `--shard 4/4`，再把各台的 `episodes/`、`frames/` 拷进同一个 `--out`，加 `--join` 跑一次。
+- 每步核对物理状态，第一处不符就停，退出码 2。这时换回记录里写的提交号再画。
+- **所有分片用同一版浏览器。** 物理在哪都一样，像素不保证；合并时发现混用会拒绝。
+- 画完的目录与直接产数的目录相同，下面各步照旧。DAgger 也有 `--record-only`，画法相同；但学生自己要看图，所以那里只省磁盘，不省时间。
+
+实测（4 关 12 局，2,842 步，29 组孪生，7,467 行）：14,934 张图片逐字节相同，样本逐字段相同；DAgger 两段 120 行、248 张图片也相同。记录和画图在同一台机器、同一版浏览器上做，**换机器没有试过**。
+
+### 也可以一步到位：边产边画
 
 ```bash
 python tools/gen_teacher_data.py --teacher-ckpt $TEACHERS --pages 4 --seed 0 \
@@ -27,9 +61,9 @@ python tools/gen_teacher_data.py --teacher-ckpt $TEACHERS --pages 4 --seed 0 \
 # 门检用的孪生：另一个种子，不进训练
 python tools/gen_teacher_data.py --teacher-ckpt $TEACHERS --pages 4 --seed 1 \
   --target-steps 5000 --target-twins 100 --max-twins-per-episode 16 --max-twin-share-per-level 0.15 --out results/sft/v33_twins_heldout
-# 检查：全部行 + 重放 24 局。退出码不是 0 就不要训练
-python tools/check_stage1_data.py results/sft/v33_stage1 --replay 24 --pages 4 --out results/sft/v33_stage1/check.json
 ```
+
+两种做法都适用：
 
 - 中断后用同样的命令再跑一次即可，已完成的局不重做。改了参数必须换 `--out`。
 - **`--max-twins-per-episode 16` 必须给。** 要在 25 万步内得到 5,000 组并留 20% 余量，每千步得有 24 组。4 个小试关实测（4,708 步）：
@@ -46,9 +80,31 @@ python tools/check_stage1_data.py results/sft/v33_stage1 --replay 24 --pages 4 -
 - `--max-twin-share-per-level 0.15`：任何一关最多拿目标数的 15%（750 组），拿满后该关不再做孪生。同一关有几页同时在跑时，可能略微超过。至少要有 7 关能出孪生，才到得了目标。
 - 机器核多就加 `--pages`。4 核上 4 页已经吃满；更多核的速度没测过。
 
-### 实测速度
+### 实测速度：只产记录，再画图
 
-只测了 L17、L21、L27、L31，用小试教师，机器上没有别的活。
+只测了 L17、L21、L27、L31，用小试教师，4 核，机器上没有别的活。“播放步”含失败的局和孪生的两个分支（每次分叉按 64 步算）。
+
+| 项 | 实测 |
+|---|---|
+| 产记录，1 个进程 4 页 | 约 27 播放步/秒（668 秒，留下 3,480 步 + 111 组） |
+| 产记录，4 个进程各 1 页 | 至少 30 播放步/秒；要分 4 个目录，不值得 |
+| 画图，4 页 | 约 40 步/秒（只画留下的） |
+| 记录大小 | 每千步约 23 KB，另加每组孪生约 0.7 KB；合起来每千步 30–52 KB |
+
+产记录时间主要花在教师的安全判断上，不在画图上，所以不画图只快约一半（同一批局：5 分 32 秒对 3 分 39 秒）。换算时按每留下 1 组孪生要分叉 1.7 次（实测 189 次得 111 组）：
+
+| 规模 | 产记录，留下 85% | 产记录，留下 54%（同小试） | 画图 | 记录大小 |
+|---|---|---|---|---|
+| 20 万步 + 4,000 组 | 7 小时 | 8 小时 | 3 小时 | 7 MB |
+| 25 万步 + 5,000 组 | 9 小时 | 10.5 小时 | 4 小时 | 9 MB |
+| 30 万步 + 6,000 组 | 10 小时 | 12.5 小时 | 5 小时 | 11 MB |
+| 50 万步 + 10,000 组 | 17 小时 | 21 小时 | 8 小时 | 18 MB |
+
+没测的：其余 20 关、连续跑十几小时。
+
+### 实测速度：边产边画
+
+同样的 4 关和教师。
 
 | 设置 | 播放步数 / 秒 |
 |---|---|
@@ -132,7 +188,7 @@ python tools/voi_offline.py --teacher-ckpt $TEACHERS --levels <训练关> --epis
 - 门检要至少 200 个有影响的事件、来自至少 12 关，不够会写“样本不足”。
 - **它只开 1 个网页，慢。** 试跑 12 个事件用了 26 分钟（同时有别的活，每条消息只分叉 2 对）。正式规模前值得改成多页，这次没改。
 - 说话时画面正相反的 REPORT 不是标签，也就不量它的 VoI。
-- 它每局只取最先说的几条消息，所以 REPORT 很少被量到（12 条里 1 条）。正式测量前请决定要不要按消息种类分配。
+- 名额：每局先给当局出现过的每种消息各留 1 个（取第一条），再按时间补满。稀少的种类因此被多抽，所以 `voi_summary.json` 里除了 `per_horizon`，还有 `as_often_as_said`（按说的次数加权）和 `by_kind`（按种类，REPORT 一定有一行）。**过门按未加权的判定；两者结论不同时要在报告里写明。**
 
 ## Stage 3：RL
 

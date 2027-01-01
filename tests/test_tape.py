@@ -158,3 +158,34 @@ def test_a_scenario_comes_back_from_its_record(mechanism):
     start = json.loads(json.dumps(tape.start_of(17, 3, conflict, (0.1 + 0.2, -1 / 3), 7)))
     level, seed, got, jitter, look = tape.open_start(Pool(), 0, start)
     assert (level, seed, jitter, look) == (17, 3, (0.1 + 0.2, -1 / 3), 7) and got.to_dict() == conflict.to_dict() and got.to_js_config() == conflict.to_js_config()
+
+
+@pytest.mark.skipif(not (Path(__file__).resolve().parents[1] / "third_party" / "GameScaling").exists(), reason="needs the game")
+def test_recorded_and_drawn_later_is_the_same_data_as_drawn_at_once(tmp_path, capsys):
+    """In the real game, with messages and a twin. Then a record whose action was changed: the drawing stops."""
+    import lzma
+
+    import compare_datasets
+    import render_records
+
+    def run(*extra):
+        return gtd.main(["--smoke-ref-comm", "--levels", "5", "--keep-failed", "--target-steps", "1", "--target-twins", "0", "--max-twins-per-episode", "1",
+                         "--max-steps", "60", "--pages", "1", *extra])
+
+    at_once, records, later = (tmp_path / n for n in ("at_once", "records", "later"))
+    assert run("--out", str(at_once)) == run("--record-only", "--out", str(records)) == 0
+    assert not (records / "frames").exists() and not (records / "stage1_main.jsonl").exists()
+    assert render_records.main([str(records), "--out", str(later), "--pages", "1"]) == 0
+    capsys.readouterr()
+    assert compare_datasets.main([str(at_once), str(later)]) == 0
+    same = json.loads(capsys.readouterr().out)
+    assert same["pictures"] > 100 and same["rows"] >= 100
+
+    file = next((records / "records").iterdir())
+    body = json.loads(lzma.decompress(file.read_bytes()))
+    first = body["tree"]["chains"][0]
+    k = next(i for i, a in enumerate(first["a"]) if a in "1267")
+    first["a"] = first["a"][:k] + {"1": "2", "2": "1", "6": "7", "7": "6"}[first["a"][k]] + first["a"][k + 1:]
+    file.write_bytes(lzma.compress(json.dumps(body).encode()))
+    assert render_records.main([str(records), "--out", str(tmp_path / "bad"), "--pages", "1"]) == 2
+    assert not list((tmp_path / "bad" / "episodes").iterdir())

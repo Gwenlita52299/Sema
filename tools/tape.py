@@ -305,8 +305,8 @@ def _moved(x: Any, old: str, new: str) -> Any:
 
 @lru_cache(maxsize=1)
 def code_version() -> dict[str, Any]:
-    git = lambda *a: subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True).stdout.strip()  # noqa: E731
-    return {"commit": git("rev-parse", "HEAD"), "changed_files": git("status", "--porcelain", "--untracked-files=no", "tools", "third_party").splitlines()}
+    git = lambda *a: subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True).stdout.rstrip()  # noqa: E731
+    return {"commit": git("rev-parse", "HEAD"), "changed_files": git("status", "--porcelain", "tools").splitlines()}
 
 
 def sha256(path: Path) -> str:
