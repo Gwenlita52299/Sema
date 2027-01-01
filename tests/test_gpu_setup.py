@@ -77,13 +77,14 @@ def repo(tmp_path, monkeypatch):
 
 def test_records_are_saved_without_half_written_ones_and_without_other_files(repo):
     root, git = repo
-    (root / "rec" / "episodes.jsonl").write_text('{"episode": "a"}\n')
+    (root / "rec" / "episodes.jsonl").write_text('{"episode": "a", "record_bytes": 1}\n')
     (root / "rec" / "records" / "a.json.xz").write_bytes(b"1")
     (root / "rec" / "records" / "b.json.xz.part").write_bytes(b"1")
+    (root / "rec" / "run.json").write_text("{}")
     (root / "other.py").write_text("x")
     got = rr.save(root / "rec", ["Co-Authored-By: n <n@example.com>"], push=False)
     assert got["saved"] and got["episodes"] == 1
-    assert git("ls-files").split() == ["rec/episodes.jsonl", "rec/records/a.json.xz"]
+    assert git("ls-files").split() == ["rec/episodes.jsonl", "rec/records/a.json.xz", "rec/run.json"]
     assert git("log", "-1", "--format=%b").strip() == "Co-Authored-By: n <n@example.com>"
     head = git("rev-parse", "HEAD")
     assert rr.save(root / "rec", [], push=False)["saved"] and git("rev-parse", "HEAD") == head      # nothing new, no commit
@@ -121,3 +122,27 @@ def test_a_generator_that_outlives_its_shell_keeps_a_second_one_away(repo, tmp_p
             rr.main(args)
     finally:
         os.kill(pid, signal.SIGKILL)
+
+
+def test_new_records_are_saved_where_some_files_are_tracked_already(repo):
+    """`git add dir ":!*.part"` did not: two commits of the endurance run held the log and no record, and were reported as saved."""
+    root, git = repo
+    out = root / "a" / "b" / "rec"
+    (out / "records").mkdir(parents=True)
+    (out / "NOTE").write_text("x")
+    git("add", "a"), git("commit", "-q", "-m", "x")
+    (out / "run.json").write_text("{}")
+    for n in range(2):
+        with (out / "episodes.jsonl").open("a") as f:
+            f.write(json.dumps({"episode": f"e{n}", "record_bytes": 1}) + "\n")
+        (out / "records" / f"e{n}.json.xz").write_bytes(b"1")
+        assert rr.save(out, [], push=False)["saved"]
+        assert f"a/b/rec/records/e{n}.json.xz" in git("ls-files").split()
+
+
+def test_a_commit_without_a_record_is_not_called_saved(repo):
+    root, _ = repo
+    (root / "rec" / "run.json").write_text("{}")
+    (root / "rec" / "episodes.jsonl").write_text('{"episode": "a", "record_bytes": 1}\n{"episode": "b", "record_bytes": null}\n')
+    got = rr.save(root / "rec", [], push=False)
+    assert not got["saved"] and "no record of 1" in got["why"]

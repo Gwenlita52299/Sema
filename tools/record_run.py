@@ -30,8 +30,16 @@ ROOT = Path(__file__).resolve().parents[1]
 NEVER = ("main", "master")
 
 
-def git(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+def git(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, input=stdin)
+
+
+def not_committed(rel: str) -> list[str]:
+    """Episodes that the committed log calls recorded and whose record is not in the same commit."""
+    files = set(git("ls-tree", "-r", "--name-only", "HEAD", "--", f"{rel}/").stdout.splitlines())
+    rows = [json.loads(x) for x in git("show", f"HEAD:{rel}/episodes.jsonl").stdout.splitlines()]
+    return [r["episode"] for r in rows if r.get("record_bytes") and f"{rel}/records/{r['episode']}.json.xz" not in files] + \
+        ([] if f"{rel}/run.json" in files or not rows else ["run.json"])
 
 
 def save(out: Path, trailers: list[str], push: bool) -> dict[str, Any]:
@@ -44,13 +52,17 @@ def save(out: Path, trailers: list[str], push: bool) -> dict[str, Any]:
         other = [f for f in git("diff", "--cached", "--name-only").stdout.splitlines() if not f.startswith(rel + "/")]
         if other:
             return {"saved": False, "why": f"other files are staged: {other[:3]}"}
-        for what in ([f"{rel}/episodes.jsonl"] if lines else [], [rel, ":!*.part"]):
-            if what and (r := git("add", "--", *what)).returncode:
+        # Named one by one: `git add <dir> ":!*.part"` (git 2.43) passes over every new file in a folder that has tracked ones, and ends with 0.
+        for names in ([out / "episodes.jsonl"] if lines else [],
+                      [p for p in sorted(out.rglob("*")) if p.is_file() and p.suffix != ".part" and p != out / "episodes.jsonl"]):
+            if names and (r := git("add", "--pathspec-from-file=-", stdin="\n".join(str(p.resolve().relative_to(ROOT)) for p in names))).returncode:
                 return {"saved": False, "why": r.stderr.strip()[-300:]}
         if git("diff", "--cached", "--quiet").returncode:
             r = git("commit", "-q", "-m", f"Records: {lines} episodes played in {rel}", *(x for t in trailers for x in ("--trailer", t)))
             if r.returncode:
                 return {"saved": False, "why": (r.stdout + r.stderr).strip()[-300:]}
+        if lines and (gone := not_committed(rel)):
+            return {"saved": False, "why": f"the commit has no record of {len(gone)} episodes, e.g. {gone[0]}"}
         res = {"saved": True, "episodes": lines, "commit": git("rev-parse", "--short", "HEAD").stdout.strip()}
         if push:
             branch = git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
