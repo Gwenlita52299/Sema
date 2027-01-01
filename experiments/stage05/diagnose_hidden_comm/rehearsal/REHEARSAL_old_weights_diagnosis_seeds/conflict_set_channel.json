@@ -1,0 +1,144 @@
+{
+ "rule": "conflict-set-v2",
+ "seed0": 1299600000,
+ "pairs": 128,
+ "complete": true,
+ "list_sha256": "f7cdbe3d565e5b6e93cf0aac2010a28fe497f182ccef5be2cd6a2aad2a1bf337",
+ "channel_family": {
+  "mech2": {
+   "1": {
+    "family": "oracle_comm_gru",
+    "wins": {
+     "oracle_comm": 0.62890625,
+     "oracle_comm_gru": 0.9375
+    }
+   },
+   "2": {
+    "family": "oracle_comm_gru",
+    "wins": {
+     "oracle_comm": 0.3359375,
+     "oracle_comm_gru": 0.6640625
+    }
+   },
+   "4": {
+    "family": "oracle_comm_gru",
+    "wins": {
+     "oracle_comm": 0.84375,
+     "oracle_comm_gru": 0.8671875
+    }
+   },
+   "7": {
+    "family": "oracle_comm_gru",
+    "wins": {
+     "oracle_comm": 0.9921875,
+     "oracle_comm_gru": 1.0
+    }
+   },
+   "8": {
+    "family": "oracle_comm_gru",
+    "wins": {
+     "oracle_comm": 0.0,
+     "oracle_comm_gru": 0.50390625
+    }
+   },
+   "9": {
+    "family": "oracle_comm",
+    "wins": {
+     "oracle_comm": 0.4765625,
+     "oracle_comm_gru": 0.0
+    }
+   },
+   "11": {
+    "family": "oracle_comm",
+    "wins": {
+     "oracle_comm": 0.48828125,
+     "oracle_comm_gru": 0.44921875
+    }
+   },
+   "15": {
+    "family": "oracle_comm_gru",
+    "wins": {
+     "oracle_comm": 0.0,
+     "oracle_comm_gru": 0.046875
+    }
+   },
+   "16": {
+    "family": "oracle_comm_gru",
+    "wins": {
+     "oracle_comm": 0.4453125,
+     "oracle_comm_gru": 0.5078125
+    }
+   },
+   "17": {
+    "family": "oracle_comm_gru",
+    "wins": {
+     "oracle_comm": 0.765625,
+     "oracle_comm_gru": 0.98828125
+    }
+   },
+   "19": {
+    "family": "oracle_comm_gru",
+    "wins": {
+     "oracle_comm": 0.0,
+     "oracle_comm_gru": 0.2578125
+    }
+   },
+   "20": {
+    "family": "oracle_comm_gru",
+    "wins": {
+     "oracle_comm": 0.94921875,
+     "oracle_comm_gru": 0.98828125
+    }
+   },
+   "21": {
+    "family": "oracle_comm_gru",
+    "wins": {
+     "oracle_comm": 0.95703125,
+     "oracle_comm_gru": 0.96484375
+    }
+   },
+   "23": {
+    "family": "oracle_comm_gru",
+    "wins": {
+     "oracle_comm": 0.23046875,
+     "oracle_comm_gru": 0.37890625
+    }
+   },
+   "24": {
+    "family": "oracle_comm",
+    "wins": {
+     "oracle_comm": 0.51171875,
+     "oracle_comm_gru": 0.2890625
+    }
+   },
+   "27": {
+    "family": "oracle_comm_gru",
+    "wins": {
+     "oracle_comm": 0.47265625,
+     "oracle_comm_gru": 0.9921875
+    }
+   },
+   "28": {
+    "family": "oracle_comm",
+    "wins": {
+     "oracle_comm": 0.46484375,
+     "oracle_comm_gru": 0.3515625
+    }
+   },
+   "30": {
+    "family": "oracle_comm",
+    "wins": {
+     "oracle_comm": 0.46875,
+     "oracle_comm_gru": 0.0546875
+    }
+   },
+   "31": {
+    "family": "oracle_comm_gru",
+    "wins": {
+     "oracle_comm": 0.484375,
+     "oracle_comm_gru": 0.890625
+    }
+   }
+  }
+ }
+}
