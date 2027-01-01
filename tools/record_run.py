@@ -7,12 +7,17 @@ What stands behind `--` goes to gen_teacher_data.py, which gets `--record-only -
 (it goes on from where it was), at most `--restarts` times. Every `--every` seconds, and at the end, <out> is committed and pushed to the branch
 that is checked out. On a new machine: clone, check out the branch, give the same command.
 
+If two saves in a row do not get to the remote, or one cannot be committed, a banner goes to the terminal at every save until one does; the
+generator plays on and nothing is lost that stays on this disk. The exit code is then 4, unless a later save did get through.
+`python tools/record_run.py --out <out> --status` tells how it stands, also while it runs: 0 all well, 4 look at it.
+
 <log> (default results/record_run/<name>, not in git) holds generator.log, events.jsonl and memory.csv: one line a minute with the memory of the
 generator and its browsers, their number, the episodes made and the free disk.
 """
 from __future__ import annotations
 
 import argparse
+import calendar
 import fcntl
 import json
 import os
@@ -31,7 +36,7 @@ NEVER = ("main", "master")
 
 
 def git(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, input=stdin)
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, input=stdin, timeout=600)   # a push that hangs counts as failed
 
 
 def not_committed(rel: str) -> list[str]:
@@ -73,6 +78,38 @@ def save(out: Path, trailers: list[str], push: bool) -> dict[str, Any]:
                     return {**res, "pushed": True}
             res.update(pushed=False, why=r.stderr.strip()[-300:])
         return res
+
+
+def unsaved(saves: list[dict[str, Any]]) -> str | None:
+    """Why somebody has to look, from the saves so far: the last one could not be committed, or the last two were not pushed."""
+    if saves and not saves[-1]["saved"]:
+        return f"NOT COMMITTED: {saves[-1].get('why')}"
+    failed = 0
+    for x in reversed(saves):
+        if x["saved"] and x.get("pushed") is not False:
+            break
+        failed += 1
+    return f"NOT PUSHED, {failed} times in a row: {saves[-1].get('why')}" if failed >= 2 else None
+
+
+def status(log: Path, every: float) -> int:
+    events = [json.loads(x) for x in (log / "events.jsonl").read_text(encoding="utf-8").splitlines()] if (log / "events.jsonl").exists() else []
+    if not events:
+        print(f"{log}: nothing was started")
+        return 4
+    saves = [e for e in events if e["event"] == "saved"]
+    since = [e for e in events if e["event"] == "started" or e["event"] == "saved"][-1]
+    age = time.time() - calendar.timegm(time.strptime(since["at"], "%Y-%m-%dT%H:%M:%SZ"))
+    why = unsaved(saves)
+    if not why and not events[-1].get("last"):
+        with (log / "lock").open("a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                why = "it does not run any more, and did not end by itself: give the same command again"
+            except BlockingIOError:
+                why = f"no save for {age / 60:.0f} minutes" if age > 1.5 * every else None
+    print(json.dumps({"ok": not why, "why": why, "last_save": saves[-1] if saves else None}, ensure_ascii=False))
+    return 4 if why else 0
 
 
 class Family:
@@ -123,8 +160,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--restarts", type=int, default=5)
     ap.add_argument("--no-push", action="store_true")
     ap.add_argument("--trailer", action="append", default=[], help="for the commit messages")
+    ap.add_argument("--status", action="store_true", help="start nothing; exit code 4 if somebody has to look")
     ap.add_argument("generator", nargs=argparse.REMAINDER, help="-- and the arguments of gen_teacher_data.py")
     a = ap.parse_args(argv)
+    if a.status:
+        return status(a.log or ROOT / "results" / "record_run" / a.out.name, a.every)
     gen = a.generator[1:] if a.generator[:1] == ["--"] else a.generator
     if not gen or any(x.split("=")[0] in ("--out", "--record-only") for x in gen):
         raise SystemExit("give the arguments of gen_teacher_data.py behind --, without --out and --record-only")
@@ -149,6 +189,19 @@ def main(argv: list[str] | None = None) -> int:
         print(line, flush=True)
         with (log / "events.jsonl").open("a", encoding="utf-8") as f:
             f.write(line + "\n")
+
+    saves: list[dict[str, Any]] = []
+
+    def keep(**kw: Any) -> None:
+        try:
+            saves.append(save(out, a.trailer, not a.no_push))
+        except Exception as exc:  # noqa: BLE001 - whatever git or the disk does, the generator plays on
+            saves.append({"saved": False, "why": f"{type(exc).__name__}: {exc}"[-300:]})
+        event(event="saved", **kw, **saves[-1])
+        if why := unsaved(saves):
+            bar = "!" * 100
+            print(f"\a\n{bar}\n!!  {out.name}: {why}\n!!  The generator plays on. The records are only on this machine: repair this before it goes away.\n{bar}\n",
+                  file=sys.stderr, flush=True)
 
     stop = False
 
@@ -181,16 +234,17 @@ def main(argv: list[str] | None = None) -> int:
                     f.write((",".join(row) + "\n" if new else "") + ",".join(map(str, row.values())) + "\n")
             if now - saved >= a.every:
                 saved = now
-                event(event="saved", **save(out, a.trailer, not a.no_push))
+                keep()
             time.sleep(1)
         code = proc.poll()
         event(event="stopped" if stop else "ended", run=n, code=code, processes_left=family.end())
         proc.wait()
         if stop or code == 0:
             break
-    last = save(out, a.trailer, not a.no_push)
-    event(event="saved", last=True, **last)
-    return 0 if (stop or code == 0) and last["saved"] and (a.no_push or last.get("pushed")) else 1
+    keep(last=True)
+    if unsaved(saves) or not saves[-1]["saved"] or saves[-1].get("pushed") is False:
+        return 4
+    return 0 if stop or code == 0 else 1
 
 
 if __name__ == "__main__":

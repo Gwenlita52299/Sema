@@ -147,3 +147,44 @@ def test_a_commit_without_a_record_is_not_called_saved(repo):
     (root / "rec" / "episodes.jsonl").write_text('{"episode": "a", "record_bytes": 1}\n{"episode": "b", "record_bytes": null}\n')
     got = rr.save(root / "rec", [], push=False)
     assert not got["saved"] and "no record of 1" in got["why"]
+
+
+def test_two_failed_pushes_in_a_row_are_an_alarm_until_one_gets_through():
+    ok, no, bad = {"saved": True, "pushed": True}, {"saved": True, "pushed": False, "why": "403"}, {"saved": False, "why": "disk"}
+    assert [bool(rr.unsaved(x)) for x in ([], [ok], [no], [no, ok, no], [no, no], [ok, no, no], [no, no, ok], [bad])] == \
+        [False, False, False, False, True, True, False, True]
+    assert rr.unsaved([{"saved": True}]) is None           # --no-push
+
+
+def test_the_generator_plays_on_when_nothing_can_be_pushed(repo, tmp_path_factory, monkeypatch, capsys):
+    import time
+    root, git = repo
+    git("commit", "-q", "--allow-empty", "-m", "x")
+    (root / "tools").mkdir()
+    (root / "tools" / "gen_teacher_data.py").write_text("""
+import json, pathlib, time
+out = pathlib.Path("rec")
+(out / "run.json").write_text("{}")
+for n in range(8):
+    (out / "records" / f"e{n}.json.xz").write_bytes(b"1")
+    with (out / "episodes.jsonl").open("a") as f:
+        f.write(json.dumps({"episode": f"e{n}", "record_bytes": 1}) + chr(10))
+    time.sleep(0.5)
+""")
+    sleep = time.sleep
+    monkeypatch.setattr(rr.time, "sleep", lambda s: sleep(min(s, 0.2)))
+    log = tmp_path_factory.mktemp("log")
+    args = ["--out", "rec", "--log", str(log), "--every", "1"]
+    assert rr.main([*args, "--", "--seed", "0"]) == 4      # there is no remote
+    err = capsys.readouterr().err
+    assert "NOT PUSHED, 2 times in a row" in err and "!!!!" in err
+    events = [json.loads(x) for x in (log / "events.jsonl").read_text().splitlines()]
+    assert [e["run"] for e in events if e["event"] == "started"] == [0] and events[-2]["code"] == 0      # never stopped or started again
+    assert len([x for x in git("ls-tree", "-r", "--name-only", "HEAD").split() if "records/" in x]) == 8
+    assert rr.main([*args, "--status"]) == 4
+    remote = tmp_path_factory.mktemp("remote")
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    git("remote", "add", "origin", str(remote))
+    (root / "tools" / "gen_teacher_data.py").write_text("")
+    assert rr.main([*args, "--", "--seed", "0"]) == 0 and rr.main([*args, "--status"]) == 0
+    assert subprocess.run(["git", "-C", str(remote), "log", "--oneline", "work"], capture_output=True, text=True).stdout

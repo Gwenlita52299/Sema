@@ -39,7 +39,8 @@ python tools/render_records.py $REC/main --verify --shard 1/10
 
 - 在放记录的分支上跑；在 main 上它会拒绝。想停就 `kill -TERM` 外壳，它会先保存再退出。
 - **机器没了**：新机器克隆同一分支，跑同一条命令。最多丢最近半小时。
-- 推送失败不会停产，只在 `results/record_run/<名字>/events.jsonl` 里写 `"pushed": false`；**产数期间要偶尔看一眼这个文件**，`saved` 和 `pushed` 都应是 true。
+- **每小时看一次**：`python tools/record_run.py --out $REC/main --status`。退出码 0 是正常，4 是要处理：连续两次没推上去、没能提交、太久没保存、或进程已经不在了。细节在 `results/record_run/<名字>/events.jsonl`。
+- 连续两次推送失败，终端会打出一圈感叹号，之后每次保存都打，直到推上去为止；生成器照常产，记录留在本机。结束时仍没推上去，退出码是 4。
 - **开跑前先把代码提交干净。** 记录里写着提交号和当时没提交的文件。
 - 一局一个 `records/<局>.json.xz`：局种子、场景、起点偏移、装饰外观编号、每步动作、消息、标签、孪生分叉点、权重哈希，以及每步 3 字节的物理校验。
 
