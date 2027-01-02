@@ -15,6 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+import batch_rollout as br  # noqa: E402
 import conflict_scenarios as cs  # noqa: E402
 import eval_sema as es  # noqa: E402
 import live_env  # noqa: E402
@@ -45,6 +46,23 @@ def test_no_way_in(seed):
         asyncio.run(env.play(None, [{"seed": 1}, {"seed": seed}], comm=False))
     with pytest.raises(RuntimeError, match="played once"):
         live_env.LivePool.open(object.__new__(live_env.LivePool), 0, 15, seed)
+
+
+@pytest.mark.parametrize("seed", [s + k for s in STRETCHES for k in (0, 127)])
+def test_the_pages_themselves_refuse_them(seed):
+    """The layer below LevelEnv, which scripts call directly, also for games without a scenario; nothing gets to a page."""
+    page = mock.Mock(evaluate=mock.AsyncMock(return_value="played"), goto=mock.AsyncMock(side_effect=AssertionError("loaded")))
+    pool = object.__new__(br.RolloutPool)
+    pool.managers, pool.base, pool.loads = [mock.Mock(page=page)], "http://127.0.0.1/", []
+    with pytest.raises(RuntimeError, match="played once"):
+        asyncio.run(pool.run_page(0, None, {"episodes": [{"seed": 1}, {"seed": seed}]}))
+    with pytest.raises(RuntimeError, match="played once"):
+        asyncio.run(pool.load(0, 15, seed=seed))
+    page.evaluate.assert_not_called()
+    assert asyncio.run(pool.run_page(0, None, {"episodes": [{"seed": 1}]})) == "played"
+    if seed >= sr.SELECTION2:
+        with sr.opened(seed - seed % 1000, 128):
+            assert asyncio.run(pool.run_page(0, None, {"episodes": [{"seed": seed}]})) == "played"
 
 
 def test_evaluation_and_rl_stop_before_them():

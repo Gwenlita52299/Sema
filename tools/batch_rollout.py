@@ -25,6 +25,7 @@ for _p in (str(Path(__file__).resolve().parent), str(GW)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 import record_demo as rd  # noqa: E402
+import seed_rounds as sr  # noqa: E402
 import sidecar_events as se  # noqa: E402
 
 OBS_DIM, HIDDEN, OUT = 358, 240, 16                       # observation version 1, see batch_rollout.js
@@ -173,7 +174,7 @@ class RolloutPool:
         if not allow_holdout and (level in se.HOLDOUT or level not in se.TRAIN_LEVELS):
             raise PermissionError(f"level {level} is not a training level")
         self.loads.append(level)
-        url = append_url_suffix(self.base, f"?level={level}&sema_seed={level_seed(level) if seed is None else seed}&sema_clock=fixed")
+        url = append_url_suffix(self.base, f"?level={level}&sema_seed={level_seed(level) if seed is None else sr.guard(seed)}&sema_clock=fixed")
         first = self.managers[i] is None
         if first:
             self.managers[i] = rd.make_manager(url, None, 1280, 720)
@@ -193,6 +194,8 @@ class RolloutPool:
         self.levels[i] = level
 
     async def run_page(self, i: int, weights: np.ndarray | None, cfg: dict) -> dict:
+        for ep in cfg["episodes"]:                         # whoever calls: a game of a seed that is played once stops here
+            sr.guard(ep.get("seed"))
         blob = None if weights is None else base64.b64encode(weights.astype("<f4").tobytes()).decode()
         return await self.pages[i].evaluate("([w, cfg]) => window.__semaBatchRollout(w, cfg)", [blob, cfg])
 
