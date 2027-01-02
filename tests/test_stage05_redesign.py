@@ -1398,6 +1398,39 @@ class TestStage05BenchAndAudit(unittest.TestCase):
             self.assertIsNone(json.loads((Path(tmp) / "oracle_delta_2.json").read_text())["left_out"])
             self.assertNotIn("名单只剩", (Path(tmp) / "oracle_delta_2.md").read_text())
 
+    def test_the_second_report_goes_level_by_level_right_behind_the_result(self):
+        """Fixed before any new result of level 15: every level with its sign, where a pass comes from, and what was known before."""
+        ids, first = [15, 17, 21, 27, 31], s5b.first_test()
+        opened = {"opened": "now", "commit": "0" * 40, "pairs": 128, "seed0": s5b.TEST_SEED0, "resumed": []}
+
+        def text(lost):
+            levels = [self._make_bench_level(lv) for lv in dp.TRAIN_LEVELS]
+            for L in levels:
+                for f in s5.COMM if L["level"] in lost else ():
+                    won = sum(e["win"] for e in L["families"]["no_comm_mlp"]["episodes"]["mech2"])
+                    for k, e in enumerate(L["families"][f]["episodes"]["mech2"]):
+                        e["win"] = k < won                 # as often as without a channel: delta J 0
+            rep = {**s5b.summarise(levels, conflict_set=self._conflict_set(ids)), "opened": opened, "first_test": first}
+            return rep["real_conflict"]["mech2"], s5b.markdown(rep)
+
+        known = "重测之前已经知道另外几关第一次正式测试的 ΔJ（L17 +0.449，L21 +0.449，L27 +0.488，L31 +0.371）；L15 是看过第一次结果之后单独重训的。"
+        r, all_won = text([])
+        self.assertEqual(r["result"], "PASS")
+        self.assertIn("L15 +0.500（> 0）；L17 +0.500（> 0）", all_won)
+        self.assertNotIn("没有显示通信有用", all_won)
+        r, lost = text([15])
+        self.assertEqual((r["result"], r["per_level"][15]["delta"]), ("PASS", 0.0))
+        self.assertIn("L15 +0.000（不大于 0）", lost)
+        self.assertIn("**通过来自另外 4 关（L17、L21、L27、L31），L15 没有显示通信有用。**", lost)
+        r, failed = text([15, 17, 21])
+        self.assertEqual(r["result"], "FAIL")
+        self.assertIn("**L15 没有显示通信有用。**", failed)
+        self.assertNotIn("通过来自", failed)
+        for t in (all_won, lost, failed):
+            self.assertIn(known, t)
+            self.assertTrue(t.index("| mech2 | 5: ") < t.index("逐关 ΔJ（判定") < t.index("| level | with channel"))      # nothing but that row before it
+            self.assertTrue(t.split("| mech2 | 5: ")[1].split("\n")[2].startswith("**逐关 ΔJ"))
+
     def test_final_test_size_is_fixed(self):
         self.assertEqual(s5b.TEST_PAIRS, 128)
         for argv, why in ((["--pairs", "64"], "128 pairs"), (["--pairs", "256"], "128 pairs"), (["--levels", "1"], "all levels together"),

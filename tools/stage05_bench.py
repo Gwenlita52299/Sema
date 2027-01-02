@@ -703,6 +703,8 @@ def markdown(rep: dict[str, Any]) -> str:
         for m, r in rep["real_conflict"].items():
             cell = lambda x: f"{x['delta']:+.3f} | [{x['ci95'][0]:+.3f}, {x['ci95'][1]:+.3f}] | {x['result']}"  # noqa: E731
             o.append(f"| {m} | {len(r['levels'])}: {r['levels']} | " + (f"{cell(r)} | {cell(r['plain'])}" if r["levels"] else f"- | - | {r['result']} | - | - | -") + " |")
+            if rep.get("first_test"):
+                o += level_by_level(r, rep["first_test"])
             o += ["", "| level | with channel | without | delta J | plain |", "|--:|---|---|--:|--:|"]
             o += [f"| {lv} | {x['oracle']} {x['comm_wins']:.3f} | {x['strong_no_comm']} {x['no_comm_wins']:.3f} | {x['delta']:+.3f} | {x['plain_delta']:+.3f} |"
                   for lv, x in r["per_level"].items()]
@@ -821,6 +823,19 @@ def both_tests(first: dict[str, Any], now: dict[str, Any], opened: dict[str, Any
             "made with knowledge of the first result, and the chance that one of two tests passes is larger than that of a single one.",
             "", "| | first | second |", "|---|---|---|", f"| delta J, mech2 | {cell(a)} | {cell(b)} |",
             *(f"| level {lv} | {gain(at(a, lv))} | {gain(at(b, lv))} |" for lv in sorted({*map(int, a["levels"]), *map(int, b["levels"])}))]
+
+
+def level_by_level(r: dict[str, Any], first: dict[str, Any]) -> list[str]:
+    """What stands right behind the result of the second test, whatever it is (fixed on 2027-01-02, before any new result of level 15 was seen)."""
+    name = lambda lvs: "、".join(f"L{lv}" for lv in lvs)  # noqa: E731
+    gain = {int(lv): x["delta"] for lv, x in r["per_level"].items()}
+    others = [lv for lv in r["levels"] if lv not in sr.REJUDGED]
+    known = [f"L{lv} {x['delta']:+.3f}" for lv, x in ((int(k), v) for k, v in first["mech2"]["per_level"].items()) if lv in others]
+    out = ["", f"**逐关 ΔJ（判定 {r['result']}）：**" + "；".join(f"L{lv} {gain[lv]:+.3f}（{'> 0' if gain[lv] > 0 else '不大于 0'}）" for lv in r["levels"]) + "。"]
+    flat = [lv for lv in sr.REJUDGED if lv in gain and gain[lv] <= 0]
+    if flat:
+        out += ["", f"**{f'通过来自另外 {len(others)} 关（{name(others)}），' if r['result'] == 'PASS' else ''}{name(flat)} 没有显示通信有用。**"]
+    return out + ["", f"重测之前已经知道另外几关第一次正式测试的 ΔJ（{'，'.join(known)}）；{name(sr.REJUDGED)} 是看过第一次结果之后单独重训的。"]
 
 
 def left_out(levels: list[dict[str, Any]], conflict_set: dict[str, Any]) -> dict[str, Any] | None:
