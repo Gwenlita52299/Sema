@@ -1,0 +1,166 @@
+{
+ "judged": {
+  "passed": false,
+  "conditions": {
+   "none >= 90 % in every run": true,
+   "better branch >= 70 % in every family, mean of the seeds": false,
+   "that branch >= 50 % in every run": false,
+   "theta = A >= 50 %, mean of the 8 runs": false
+  },
+  "better_branch": {
+   "oracle_comm": 0.0,
+   "no_comm_gru": 0.0,
+   "oracle_comm_gru": 0.08203125,
+   "no_comm_mlp": 0.0
+  },
+  "branch": {
+   "oracle_comm": "A",
+   "no_comm_gru": "A",
+   "oracle_comm_gru": "A",
+   "no_comm_mlp": "A"
+  },
+  "runs": {
+   "oracle_comm 11": {
+    "none": 0.9140625,
+    "A": 0.0,
+    "B": 0.0,
+    "mech1": 0.0
+   },
+   "oracle_comm 12": {
+    "none": 0.9453125,
+    "A": 0.0,
+    "B": 0.0,
+    "mech1": 0.0
+   },
+   "no_comm_gru 11": {
+    "none": 1.0,
+    "A": 0.0,
+    "B": 0.0,
+    "mech1": 0.0
+   },
+   "no_comm_gru 12": {
+    "none": 1.0,
+    "A": 0.0,
+    "B": 0.0,
+    "mech1": 0.0
+   },
+   "oracle_comm_gru 11": {
+    "none": 0.9765625,
+    "A": 0.0,
+    "B": 0.0,
+    "mech1": 0.0
+   },
+   "oracle_comm_gru 12": {
+    "none": 0.9609375,
+    "A": 0.1640625,
+    "B": 0.0,
+    "mech1": 0.0
+   },
+   "no_comm_mlp 11": {
+    "none": 0.9921875,
+    "A": 0.0,
+    "B": 0.0,
+    "mech1": 0.0
+   },
+   "no_comm_mlp 12": {
+    "none": 0.96875,
+    "A": 0.0,
+    "B": 0.0,
+    "mech1": 0.0
+   }
+  }
+ },
+ "last_weights_decide_nothing": {
+  "passed": false,
+  "conditions": {
+   "none >= 90 % in every run": false,
+   "better branch >= 70 % in every family, mean of the seeds": false,
+   "that branch >= 50 % in every run": false,
+   "theta = A >= 50 %, mean of the 8 runs": false
+  },
+  "better_branch": {
+   "oracle_comm": 0.0,
+   "no_comm_gru": 0.0,
+   "oracle_comm_gru": 0.0,
+   "no_comm_mlp": 0.0
+  },
+  "branch": {
+   "oracle_comm": "A",
+   "no_comm_gru": "A",
+   "oracle_comm_gru": "A",
+   "no_comm_mlp": "A"
+  },
+  "runs": {
+   "oracle_comm 11": {
+    "none": 0.921875,
+    "A": 0.0,
+    "B": 0.0,
+    "mech1": 0.0
+   },
+   "oracle_comm 12": {
+    "none": 0.9453125,
+    "A": 0.0,
+    "B": 0.0,
+    "mech1": 0.0
+   },
+   "no_comm_gru 11": {
+    "none": 1.0,
+    "A": 0.0,
+    "B": 0.0,
+    "mech1": 0.0
+   },
+   "no_comm_gru 12": {
+    "none": 0.9921875,
+    "A": 0.0,
+    "B": 0.0,
+    "mech1": 0.0
+   },
+   "oracle_comm_gru 11": {
+    "none": 0.8359375,
+    "A": 0.0,
+    "B": 0.0,
+    "mech1": 0.0
+   },
+   "oracle_comm_gru 12": {
+    "none": 0.9921875,
+    "A": 0.0,
+    "B": 0.0,
+    "mech1": 0.0
+   },
+   "no_comm_mlp 11": {
+    "none": 0.9921875,
+    "A": 0.0,
+    "B": 0.0,
+    "mech1": 0.0
+   },
+   "no_comm_mlp 12": {
+    "none": 0.859375,
+    "A": 0.0,
+    "B": 0.0,
+    "mech1": 0.0
+   }
+  }
+ },
+ "cut": {
+  "oracle_comm 11": {
+   "none": 0.2421875,
+   "mech1": 0.0,
+   "mech2": 0.0
+  },
+  "oracle_comm 12": {
+   "none": 0.0,
+   "mech1": 0.0,
+   "mech2": 0.0
+  },
+  "oracle_comm_gru 11": {
+   "none": 0.9375,
+   "mech1": 0.0,
+   "mech2": 0.0
+  },
+  "oracle_comm_gru 12": {
+   "none": 0.9375,
+   "mech1": 0.0,
+   "mech2": 0.0
+  }
+ }
+}

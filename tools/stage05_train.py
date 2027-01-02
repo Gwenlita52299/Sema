@@ -1189,6 +1189,12 @@ def ease_mask(ccs: list[cs.ConflictConfig], rng: np.random.Generator, g: float, 
     return [dataclasses.replace(cc, fog_radius_tiles=r, **plain) for cc in ccs]
 
 
+def piece_length(u: float, left: int, masked: bool, masked_to_end: float | None = None) -> int:
+    """How long a game from a point of the route may go on, `u` uniform in [0, 1): a short piece in 80 % and else to the end of the route and
+    beyond. `--masked-to-end`: of the pieces under the mask of mechanism II, that share goes on to the end."""
+    return SHORT if u < (1 - masked_to_end if masked and masked_to_end else 0.8) else int(1.3 * left) + 30
+
+
 def stall_steps(cc: cs.ConflictConfig | None) -> int:
     """Training games stop when neither character has come to a new place for so many steps. A delay does not count: with 80 steps
     in all, a game was cut at step 81 exactly when one character was held back by 80 and the other rightly waited."""
@@ -1967,6 +1973,7 @@ async def train(
     mix: tuple[tuple[str, float], ...] = MIX,
     b_practice: Path | None = None,
     mask_ease: float | None = None,
+    masked_to_end: float | None = None,
     msg_cost: float = DEFAULT_MSG_COST,
     beta_coma: float = DEFAULT_BETA_COMA,
     alpha_listen: float = DEFAULT_ALPHA_LISTEN,
@@ -1984,6 +1991,8 @@ async def train(
         raise ValueError("b_practice is for the families, with backplay; `view` makes its own starts with theta=B")
     if mask_ease is not None and (family not in FAMILIES or not 0 < mask_ease < 1):
         raise ValueError("mask_ease is for the families: the share of the steps, between 0 and 1, after which the mask is the full one")
+    if masked_to_end is not None and (family not in FAMILIES or not backplay or not 0 < masked_to_end < 1):
+        raise ValueError("masked_to_end is for the families, with backplay: a share between 0 and 1")
     family_mix = mix
     learner, t_start = Learner(family, seed, lr=3e-4 if tune else 5e-4), time.time()
     mix, n_eval = (
@@ -2065,7 +2074,8 @@ async def train(
                 "protocol": protocol,
                 "memory_rule": MEMORY_RULE,
                 **({"scenario_rule": SCENARIO_RULE, "mix": [list(m) for m in family_mix], "distill": [int(rounds), int(distill_batch)],
-                    "b_practice": practice_of(b_practice, len(env.b_starts)), **({"mask_ease": float(mask_ease)} if mask_ease else {})} if family in FAMILIES else {}),
+                    "b_practice": practice_of(b_practice, len(env.b_starts)), **({"mask_ease": float(mask_ease)} if mask_ease else {}),
+                    **({"masked_to_end": float(masked_to_end)} if masked_to_end else {})} if family in FAMILIES else {}),
                 "msg_cost": float(msg_cost) if learner.comm else 0.0,
                 "beta_coma": float(beta_coma) if learner.comm else 0.0,
                 "alpha_sig": float(alpha_sig) if learner.comm else 0.0,
@@ -2146,11 +2156,11 @@ async def train(
                         k = int(rng.choice(len(starts), p=w / w.sum()))
                         left = env.ref["steps"] - starts[k]["t0"]
                         late = int(rng.integers(0, max(1, min(80, env.H - starts[k]["t0"] - left - 20))))
+                        u = float(rng.random())
                         bp_cfg: dict[str, Any] = {
                             "seed": s,
                             "from": starts[k]["key"],
                             "t0": starts[k]["t0"] + late,
-                            "maxLen": SHORT if rng.random() < 0.8 else int(1.3 * left) + 30,
                         }
                         if rng.random() < 0.5 * (1 - pace[k]):
                             bp_cfg["explore"] = [12, 0.25]
@@ -2163,6 +2173,7 @@ async def train(
                             bp_cfg["conflict"] = fog.to_js_config()
                         else:
                             fog = None
+                        bp_cfg["maxLen"] = piece_length(u, left, fog is not None, masked_to_end)
                         bp_cfg["known"] = env.known(k, fog)
                         cfgs.append(bp_cfg)
                         info.append((starts[k], k, fog, None, None))
@@ -2494,6 +2505,7 @@ def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
                 "--alpha-listen", str(args.alpha_listen), "--alpha-sig", str(args.alpha_sig),
                 "--rounds", str(args.rounds), "--distill-batch", str(args.distill_batch), "--mix", *map(str, args.mix),
                 *(["--mask-ease", str(args.mask_ease)] if args.mask_ease and fam in FAMILIES else []),
+                *(["--masked-to-end", str(args.masked_to_end)] if args.masked_to_end and fam in FAMILIES else []),
                 *(["--b-practice", str(args.b_practice)] if args.b_practice and fam in FAMILIES and is_mech2_spatial_conflict(lv) else []),
             ]
             if fam == SKILL and raw(j).exists():
@@ -2538,6 +2550,8 @@ def main() -> int:
                     help="shares of the scenarios in distillation and training of the families")
     ap.add_argument("--b-practice", type=Path, metavar="DIR",
                     help="families: half of the starts on the way lie in games with theta=B, from DIR/level_XX.json (tools/b_practice.py); default: none")
+    ap.add_argument("--masked-to-end", type=float, metavar="SHARE",
+                    help="families: this share of the practice pieces under the mask of mechanism II goes on to the end of the route, instead of 0.2")
     ap.add_argument("--mask-ease", type=float, metavar="SHARE",
                     help="families: masks begin easy (the whole level seen, nothing hidden) and are the full ones after this share of the steps; default: always full")
     ap.add_argument("--msg-cost", type=float, default=DEFAULT_MSG_COST, help="sparse cost per emitted non-NONE message")
@@ -2568,7 +2582,7 @@ def main() -> int:
         distill_batch=a.distill_batch,
         mix=tuple((m, p) for (m, _), p in zip(MIX, a.mix)),
         b_practice=a.b_practice and a.b_practice / f"level_{a.level:02d}.json",
-        **({"mask_ease": a.mask_ease} if a.family in FAMILIES else {}),
+        **({"mask_ease": a.mask_ease, "masked_to_end": a.masked_to_end} if a.family in FAMILIES else {}),
         msg_cost=a.msg_cost,
         beta_coma=a.beta_coma,
         alpha_listen=a.alpha_listen,
