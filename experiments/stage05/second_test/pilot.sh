@@ -1,7 +1,7 @@
 #!/bin/bash
 # The pilot of PLAN.md, section 4. bash pilot.sh C "--mask-ease 0.6"      8 runs, 4 at a time, GRU first; what is done is skipped.
 cd "$(dirname "$0")/../../.." || exit 1
-export OMP_NUM_THREADS=1 ARM=$1 OPT=$2 D=experiments/stage05/second_test/pilot_$1
+export OMP_NUM_THREADS=1 SEMA_CHROMIUM=${SEMA_CHROMIUM:-/opt/pw-browsers/chromium} ARM=$1 OPT=$2 D=experiments/stage05/second_test/pilot_$1
 run() {
   out=$D/s$2; mkdir -p "$out/$1"
   [ -f "$out/$1/level_15.done" ] && exit 0
