@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import hashlib
 import json
 import subprocess
@@ -38,6 +39,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import conflict_scenarios as cs  # noqa: E402
 import dag_pbrs as dp  # noqa: E402
+import seed_rounds as sr  # noqa: E402
 import stage05_train as s5  # noqa: E402
 import teacher_obs as to  # noqa: E402
 import train_teacher as tt  # noqa: E402
@@ -45,10 +47,12 @@ import train_teacher as tt  # noqa: E402
 # The final test seeds, used once, after all weights are fixed. 2_000_000 was looked at in three pilots. Already used elsewhere:
 # [0, 1M) training scenarios, 1M screening, 1.01M confirmation, 1.6M stage05_solvable, 2M pilots and history, 3M B_L design,
 # 4M/5M/8.3M solvability witnesses, [1, 2**30) action sampling in training. This is above all of them and below 2**31 (JS int32).
-TEST_SEED0 = 1_500_000_000
+# 1_500_000_000 was played on 2027-01-02, result FAIL, and is spent (seed_rounds.py). This is the second test, of the same rules and thresholds.
+TEST_SEED0 = sr.TEST2
 TEST_PAIRS = 128                                           # of the final test: pairs per level and mechanism, and games without interference
-TEST_APPROVAL = s5.ROOT / "experiments" / "stage05" / "final_test_approved.json"   # {"seed0", "pairs", "approved"}: written when the user says so
-OPENED = s5.ROOT / "experiments" / "stage05" / "test_seeds_opened.json"
+TEST_APPROVAL = s5.ROOT / "experiments" / "stage05" / "final_test2_approved.json"   # {"seed0", "pairs", "approved"}: written when the user says so
+OPENED = s5.ROOT / "experiments" / "stage05" / "test2_seeds_opened.json"
+FINAL_TAG = "_2"                                           # of the files of this test: episodes_2.json, oracle_delta_2.json/.md; those without it are the first one
 DEV_SEED0 = 1_020_000                                      # --dev: trial runs on selection seeds, never reported as a result
 N_EPISODES: dict[str, int] = {"none": 32, "mech1": 64, "mech2": 64}   # 32 matched pairs for mech1 & mech2
 MECHS = tuple(N_EPISODES)
@@ -688,8 +692,10 @@ def markdown(rep: dict[str, Any]) -> str:
         o += ["", f"Final test seeds opened once, {w['opened']}, commit `{w['commit'][:7]}`, {w['pairs']} pairs per level and mechanism; "
               f"cut short and continued: {', '.join(w['resumed']) or 'no'}."
               + "".join(f" Report made again from the same games on {r['at']}, commit `{r['commit'][:7]}`." for r in w.get("reports", []))]
+    if rep.get("first_test"):
+        o += both_tests(rep["first_test"], rep["real_conflict"], rep["opened"])
     if rep.get("real_conflict"):
-        o += ["", "Levels chosen beforehand as real conflicts (`conflict_set.json`). Delta J = stronger family with a channel - max(stronger family "
+        o += ["", "Levels chosen beforehand as real conflicts (`conflict_set_2.json`). Delta J = stronger family with a channel - max(stronger family "
               "without one, 50%). The number of levels (6 -> 4) and this baseline were changed on 2026-12-31 (UTC), after a pilot on five levels had "
               "been seen and before the final test seeds were opened. `plain` is the computation used before, without the 50%; it decides nothing.",
               "", "| mechanism | levels | delta J | 95% CI | result | plain delta J | 95% CI | would be |", "|---|---|--:|---|---|--:|---|---|"]
@@ -795,15 +801,37 @@ async def run_all(
     return list(await asyncio.gather(*[one(lv) for lv in levels]))
 
 
+def first_test(root: Path = s5.ROOT) -> dict[str, Any]:
+    """What the first final test gave, from its own report, to stand next to the second."""
+    d = sr.read_first(sr.FIRST_REPORT, root)
+    return {"opened": d["opened"]["opened"], "commit": d["opened"]["commit"], "seed0": d["seed0"], "gates": d["gates"], "mech2": d["real_conflict"]["mech2"]}
+
+
+def both_tests(first: dict[str, Any], now: dict[str, Any], opened: dict[str, Any]) -> list[str]:
+    """The two final tests side by side. The second does not replace the first."""
+    a, b = first["mech2"], now["mech2"]
+    cell = lambda r: f"{r['result']}, {r['delta']:+.3f} [{r['ci95'][0]:+.3f}, {r['ci95'][1]:+.3f}]" if r["levels"] else r["result"]  # noqa: E731
+    at = lambda r, lv: {int(k): v for k, v in r["per_level"].items()}.get(lv)  # noqa: E731
+    gain = lambda x: f"{x['delta']:+.3f} ({x['oracle']} {x['comm_wins']:.3f}, {x['strong_no_comm']} {x['no_comm_wins']:.3f})" if x else "not in the list"  # noqa: E731
+    return ["", "## Both final tests", "",
+            f"The first one (seeds from {first['seed0']}, opened {first['opened']}) ended with {a['result']} and stays on record. The user then approved one more, on new "
+            f"seeds (from {opened['seed0']}), by the same rules and thresholds. In between the four families of level {', '.join(map(str, sr.REJUDGED))} were trained anew, all in the "
+            "same way, because the first test had shown that none of them had learned it; only that level was judged again for the list. The second test was therefore "
+            "made with knowledge of the first result, and the chance that one of two tests passes is larger than that of a single one.",
+            "", "| | first | second |", "|---|---|---|", f"| delta J, mech2 | {cell(a)} | {cell(b)} |",
+            *(f"| level {lv} | {gain(at(a, lv))} | {gain(at(b, lv))} |" for lv in sorted({*map(int, a["levels"]), *map(int, b["levels"])}))]
+
+
 def write_report(out: Path, levels: list[dict[str, Any]], chosen: dict[str, Any] | None, seed0: int, opened: dict[str, Any] | None) -> int:
     """Everything that follows from the games. `opened` is the record of the final test, None in a trial."""
     rep = dict(summarise(levels, paired=True, conflict_set=chosen), seed0=seed0)
     if opened:
         opened["finished"] = opened.get("finished") or datetime.now(timezone.utc).isoformat(timespec="seconds")
         rep["opened"] = opened
-    text = markdown(rep)
-    write_whole(out / "oracle_delta.json", json.dumps(rep, indent=1))
-    write_whole(out / "oracle_delta.md", text)
+        rep["first_test"] = first_test()
+    text, tag = markdown(rep), FINAL_TAG if opened else ""
+    write_whole(out / f"oracle_delta{tag}.json", json.dumps(rep, indent=1))
+    write_whole(out / f"oracle_delta{tag}.md", text)
     if opened:
         write_whole(OPENED, json.dumps(opened, indent=1) + "\n")
     print(text)
@@ -819,10 +847,10 @@ def main() -> int:
     ap.add_argument("--pairs", type=int, default=None,
                     help=f"matched pairs per level for mech1 and mech2, and games without interference; fixed at {TEST_PAIRS} except with --dev (32)")
     ap.add_argument("--resume", action="store_true", help="go on with a run on the final test seeds that was cut short")
-    ap.add_argument("--report", action="store_true", help="play nothing: make the report again from the games of the final test in --out/episodes.json")
+    ap.add_argument("--report", action="store_true", help="play nothing: make the report again from the games of this final test in --out/episodes_2.json")
     ap.add_argument("--jobs", type=int, default=4)
-    ap.add_argument("--conflict-set", type=Path, default=s5.ROOT / "experiments" / "stage05" / "conflict_set.json")
-    ap.add_argument("--dev", action="store_true", help="trial run on selection seeds instead of the final test seeds")
+    ap.add_argument("--conflict-set", type=Path, default=s5.ROOT / "experiments" / "stage05" / "conflict_set_2.json")
+    ap.add_argument("--dev", action="store_true", help="trial run on selection seeds instead of the final test seeds; needs an --out of its own")
     a = ap.parse_args()
     if not a.dev and a.pairs not in (None, TEST_PAIRS):
         ap.error(f"the final test plays {TEST_PAIRS} pairs per level and mechanism")
@@ -831,7 +859,12 @@ def main() -> int:
     if not a.dev and a.design is not None:
         ap.error("the final test takes its budgets from the weights files")
     a.pairs = (32 if a.dev else TEST_PAIRS) if a.pairs is None else a.pairs
-    seed0, table = DEV_SEED0 if a.dev else TEST_SEED0, a.out / "oracle_delta.json"
+    tag = "" if a.dev else FINAL_TAG
+    seed0, table, games = DEV_SEED0 if a.dev else TEST_SEED0, a.out / f"oracle_delta{tag}.json", a.out / f"episodes{tag}.json"
+    try:
+        sr.refuse_first([table, games], s5.ROOT)
+    except RuntimeError as e:
+        ap.error(str(e))
     if not a.dev and not a.report and table.exists() and json.loads(table.read_text()).get("seed0") == TEST_SEED0:
         ap.error(f"{table} already holds a run on the final test seeds; keep it and write a justified repeat to another --out")
 
@@ -845,9 +878,10 @@ def main() -> int:
         if set(a.levels) != set(dp.TRAIN_LEVELS):
             ap.error("the final test seeds are opened once, for all levels together")
         try:
+            sr.first_kept(s5.ROOT)
             chosen = cset.check_frozen(a.conflict_set, a.teachers)
             if a.report:
-                opened, levels = games_played(a.conflict_set, a.out / "episodes.json")
+                opened, levels = games_played(a.conflict_set, games)
             else:
                 check_test_approved()
                 check_trained_alike(a.teachers, a.levels)
@@ -864,9 +898,10 @@ def main() -> int:
     if not have:
         print("ERROR: no levels with all four trained families found.", file=sys.stderr)
         return 1
-    levels = asyncio.run(run_all(have, a.teachers, a.jobs, n_episodes=n_eps, design_dir=a.design, seed0=seed0))
+    with contextlib.nullcontext() if a.dev else sr.opened(TEST_SEED0, TEST_PAIRS):
+        levels = asyncio.run(run_all(have, a.teachers, a.jobs, n_episodes=n_eps, design_dir=a.design, seed0=seed0))
     text = json.dumps(levels, separators=(",", ":"))       # hours of games: kept before anything is computed from them
-    digest = write_whole(a.out / "episodes.json", text)
+    digest = write_whole(games, text)
     if not a.dev:
         opened.update(played=datetime.now(timezone.utc).isoformat(timespec="seconds"), episodes_sha256=digest)
         write_whole(OPENED, json.dumps(opened, indent=1) + "\n")

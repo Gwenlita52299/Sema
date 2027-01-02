@@ -1098,6 +1098,8 @@ class LevelEnv:
         protocol: str | None = PROTOCOL_STRICT,
         cut: bool = False,
     ) -> list[dict]:
+        for e in episodes:
+            cs.sr.guard(e.get("seed"))
         cfg: dict[str, Any] = {
             "episodes": episodes,
             "maxSteps": self.H,

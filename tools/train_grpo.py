@@ -1591,6 +1591,8 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
     if not out_dir.is_absolute():
         out_dir = ROOT / out_dir
 
+    ev.episode_seed(cfg.seed + (cfg.num_iterations - 1) * 100, 32, cfg.group_size - 1)       # stops now, not weeks later, if the last iteration would draw a closed seed
+
     # Validate resume / non-overwrite BEFORE creating or mutating any files in out_dir.
     resume_ckpt = resolve_resume_checkpoint(out_dir, cfg)
     resume_warnings: list[str] = []

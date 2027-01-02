@@ -23,10 +23,14 @@ from __future__ import annotations
 import json
 import math
 import random
+import sys
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Sequence
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import seed_rounds as sr  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SIDECARS_DIR = ROOT / "configs" / "sidecars"
@@ -563,6 +567,7 @@ def build_conflict_scenario(
             explicitly: there is no list of operators for it, and how students are tested there is not decided. The config carries the name.
     """
     assert_not_holdout(level, allow_holdout=allow_holdout)
+    sr.guard(seed)
     if mechanism not in MECHANISMS:
         raise ValueError(f"mechanism must be one of {MECHANISMS}, got {mechanism!r}")
 

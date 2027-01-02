@@ -372,7 +372,7 @@ def episode_seed(base: int | None, level: int, k: int) -> int | None:
     """The seed of episode k of a level; the same for every checkpoint evaluated with the same --seed."""
     if base is None or base < 0:
         return None
-    return base * 100000 + level * 1000 + k
+    return cs.sr.guard(base * 100000 + level * 1000 + k)
 
 
 REQUEST_SEEDS = 1_299_000_000              # gen_teacher_data.SCENARIO_SEEDS: no number of the level selection or of the final test, not even here
