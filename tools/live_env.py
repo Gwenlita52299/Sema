@@ -333,6 +333,7 @@ class LivePool:
             raise ValueError(f"level {lv} is not a training level")
         if conflict is not None and conflict.level != lv:
             raise ValueError(f"conflict scenario of level {conflict.level} on level {lv}")
+        cs.sr.guard(seed)
         self._wait(self._load(i, lv, int(seed)))
         env = LiveGameEnv(lambda coro: self._wait(self._or_crash(i, coro)), self._mgrs[i].page, lv, conflict)
         call = env._call

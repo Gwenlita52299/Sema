@@ -311,8 +311,8 @@ def speech_stats(samples: Iterable[dict[str, Any]]) -> dict[str, float]:
 
 # ------------------------------------------------------------------ Stage 0.5 / 4.1 direct wiring
 
-# Data and its measurements stay below the scenarios that choose the levels (stage05_conflict_set.SET_SEED0 = 1_400_000_000, and
-# OLD_SET_SEED0 = 1_300_000_000 of the choice before) and those of the final test (stage05_bench.TEST_SEED0 = 1_500_000_000). The last million is left out for seeds made from another one (`seed + t * 31`).
+# Data and its measurements stay below the scenarios that choose the levels and those of the final
+# tests: everything from seed_rounds.CLOSED_FROM = 1_300_000_000 on. The last million is left out for seeds made from another one (`seed + t * 31`).
 SCENARIO_SEEDS = 1_299_000_000
 
 

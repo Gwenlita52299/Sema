@@ -9,6 +9,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import conflict_scenarios as cs  # noqa: E402
 import gen_teacher_data as gtd  # noqa: E402
+import seed_rounds as sr  # noqa: E402
 import stage05_bench as bench  # noqa: E402
 import stage05_conflict_set as chosen  # noqa: E402
 
@@ -23,8 +24,8 @@ class Top(random.Random):
 
 
 def test_seeds_stay_below_the_selection_and_the_test():
-    first = min(chosen.OLD_SET_SEED0, chosen.SET_SEED0, bench.TEST_SEED0)      # the seeds of the first choice are spent, and stay out of the data
-    assert first == 1_300_000_000
+    first = min(*sr.SPENT, chosen.SET_SEED0, bench.TEST_SEED0)      # the spent ones stay out of the data too
+    assert first == sr.CLOSED_FROM == 1_300_000_000
     top = gtd.draw_scenario_seed(Top())
     assert top == gtd.SCENARIO_SEEDS - 1 and top + 1009 * 900 < first      # also those made from it: t * 31, 1009 per segment
     rng = random.Random(0)
