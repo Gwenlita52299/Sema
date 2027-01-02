@@ -1,0 +1,73 @@
+{
+  "not_for_training": true,
+  "pictures": "not drawn yet: tools/render_records.py",
+  "episodes_played": 2,
+  "episodes_kept": 2,
+  "outcomes": {
+    "success": 2
+  },
+  "failed_loads": 0,
+  "env_steps": 387,
+  "twin_pairs": 3,
+  "messages": 15,
+  "levels": [
+    21,
+    27
+  ],
+  "holdout_touched": 0,
+  "decisions": {},
+  "report_looks": {
+    "L27/0": {
+      "agrees": 2,
+      "opposite": 0,
+      "unknown": 0,
+      "share_opposite": 0.0
+    },
+    "L27/3": {
+      "agrees": 3,
+      "opposite": 0,
+      "unknown": 0,
+      "share_opposite": 0.0
+    }
+  },
+  "record_kb": 10.1,
+  "record_kb_per_1000_steps": 26.2,
+  "seconds_of_this_run": 152,
+  "config": {
+    "levels": [
+      21,
+      27
+    ],
+    "target_steps": 250,
+    "target_twin_pairs": 0,
+    "num_pages": 1,
+    "max_steps_per_ep": null,
+    "history_len": 1,
+    "jitter_px": 16.0,
+    "tau_priv_choices": [
+      0,
+      80
+    ],
+    "theta_choices": [
+      "A",
+      "B"
+    ],
+    "mech2_prob": 0.5,
+    "fog_radius_tiles": 6,
+    "delta_safe": 0.25,
+    "temp_min": 0.4,
+    "temp_max": 0.7,
+    "fork_horizon": 32,
+    "max_twin_share_per_level": null,
+    "max_twins_per_ep": 2,
+    "seed": 51,
+    "jpeg_quality": 90,
+    "tier_probs": {
+      "L0": 0.35,
+      "L1": 0.3,
+      "L2": 0.2,
+      "L3": 0.15
+    },
+    "output_dir": "experiments/stage1_3_v33_smoke/gpu_check"
+  }
+}

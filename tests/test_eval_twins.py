@@ -37,6 +37,8 @@ def branch(label, actions, frame, others=()):
 def test_the_question_is_the_first_step_with_another_action(frames):
     pairs, left = et.pairs_of(branch("deliver", [0, 0, 2], frames) + branch("drop", [0, 0, 1], frames), [MAN])
     assert not left and [(p["sample_deliver"]["t"], p["sample_drop"]["t"], p["kind"]) for p in pairs] == [(7, 7, "REPORT")]
+    marked, _ = et.pairs_of(branch("deliver", [0, 2], frames) + branch("drop", [0, 1], frames), [{**MAN, "trigger_unlabelled": "report_picture_opposite"}])
+    assert marked[0]["kind"] == "REPORT (no label)"
     right = cf.evaluate_twin_pairs(pairs, lambda _m, row: [float(i == row["ccg10_id"]) for i in range(10)])
     blind = cf.evaluate_twin_pairs(pairs, lambda _m, row: [0.1] * 10)
     assert right["mean_delta_p"] == 1.0 and right["stage2_gate_pass"] and blind["mean_delta_p"] == 0.0 and not blind["stage2_gate_pass"]

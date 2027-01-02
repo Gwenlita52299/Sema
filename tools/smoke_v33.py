@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections import Counter
 from pathlib import Path
@@ -21,6 +22,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import conflict_scenarios as cs  # noqa: E402
 import sema_format as sf  # noqa: E402
 import smoke_stage3 as s3  # noqa: E402
+import strict_v3 as sv  # noqa: E402
 
 NOTE = "试跑，不可用于训练或结论"
 # At the first request of the reference on level 27 Fireboy stands at the gate that may be turned round, and Watergirl, who operates it, is
@@ -115,7 +117,9 @@ def rl_reports(rl: Path) -> dict[str, Any]:
             gates = [d for d in steps[m["t"]]["mech"]["devices"] if d.get("g") == group and not d.get("trig")]
             truth = bool(gates[0]["state"]) == head["open"]
             named = f"REPORT {GATE}" == " ".join(m["msg"].split(":")[0].split()[:4])
-            want = "target_not_found" if not named else "report_not_seen" if group in hidden.hidden_gates(m["role"]) else "ok" if truth else "false_report"
+            me = steps[m["t"]]["mech"]["chars"][m["role"]]
+            far = min(math.dist((me["x"], me["y"]), (d["x"], d["y"])) for d in gates) > sv.RADIUS_PX
+            want = "target_not_found" if not named else "report_not_seen" if far or group in hidden.hidden_gates(m["role"]) else "ok" if truth else "false_report"
             out["verdicts"][f"{m['reason']}"] += 1
             if m["reason"] != "duplicate_within_window" and (m["reason"] if m["invalid"] else "ok") != want:
                 out["disagree"].append([f.name, m["t"], m["role"], m["msg"], m["reason"], want])

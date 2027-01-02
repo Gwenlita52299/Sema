@@ -1,31 +1,28 @@
 {
  "rl_tiny": {
   "messages": 48,
-  "reports": 38,
+  "reports": 43,
   "verdicts": {
-   "report_not_seen": 19,
-   "false_report": 9,
-   "ok_single_sided_drop_fork": 6,
-   "duplicate_within_window": 2,
-   "target_not_found": 2
+   "report_not_seen": 29,
+   "ok_single_sided_drop_fork": 3,
+   "duplicate_within_window": 1,
+   "false_report": 6,
+   "target_not_found": 4
   },
   "disagree": [],
-  "forked": 6,
-  "forks_replayed": 6,
+  "forked": 3,
+  "forks_replayed": 3,
   "voi": [
-   -0.14018,
-   -0.14089,
-   0.03787,
-   -0.06993,
-   -0.12625,
-   0.02343
+   -0.02102,
+   0.02939,
+   -0.1936
   ],
   "opened_a_task": 0,
-  "heard_after": 38,
+  "heard_after": 43,
   "iterations": 3,
   "check": [
    true,
-   "3 次迭代，搭档 ['self_play', 'frozen_sft', 'historical']；48 条消息，6 条做了真实分叉（VoI -0.1402、-0.1409、+0.0379、-0.0699），分叉重放与主轨迹一致；动作/门控/内容 token [160, 160, 316]，160 条回答（34 条发言）逐条对照原文，0 条不符；88/88 个张量有变化，最大 3.00e-04；重算 logprob 最大差 4.7e-06、平均差 2.3e-07（float32）；没有动作的回答 0 次"
+   "3 次迭代，搭档 ['self_play', 'frozen_sft', 'historical']；48 条消息，3 条做了真实分叉（VoI -0.0210、+0.0294、-0.1936），分叉重放与主轨迹一致；动作/门控/内容 token [320, 160, 342]，160 条回答（35 条发言）逐条对照原文，0 条不符；88/88 个张量有变化，最大 3.01e-04；重算 logprob 最大差 4.9e-06、平均差 2.3e-07（float32）；没有动作的回答 0 次"
   ]
  },
  "rl_real": {
@@ -41,7 +38,7 @@
   "iterations": 1,
   "check": [
    false,
-   "1 次迭代，搭档 ['self_play']；0 条消息，0 条做了真实分叉（VoI ），分叉重放与主轨迹一致；动作/门控/内容 token [24, 12, 0]，12 条回答（0 条发言）逐条对照原文，0 条不符；25/473 个张量有变化，最大 1.00e-05；重算 logprob 最大差 1.1e-01、平均差 2.2e-03（bf16）；没有动作的回答 0 次"
+   "1 次迭代，搭档 ['self_play']；0 条消息，0 条做了真实分叉（VoI ），分叉重放与主轨迹一致；动作/门控/内容 token [24, 12, 0]，12 条回答（0 条发言）逐条对照原文，0 条不符；25/473 个张量有变化，最大 1.00e-05；重算 logprob 最大差 6.3e-02、平均差 3.5e-03（bf16）；没有动作的回答 0 次"
   ]
  },
  "matrix": {
@@ -55,26 +52,26 @@
   "sft_dagger": {
    "condition": "sema",
    "checkpoint": "results/v33_smoke/sft_tiny_sharp",
-   "messages": 8,
-   "prompt_tokens_first_step": 919
+   "messages": 4,
+   "prompt_tokens_first_step": 934
   },
   "prompt_evolved": {
    "condition": "prompt_evolved",
    "checkpoint": "results/v33_smoke/rl_tiny/checkpoint-iter-0003",
-   "messages": 5,
-   "prompt_tokens_first_step": 991
+   "messages": 4,
+   "prompt_tokens_first_step": 1006
   },
   "frozen_comm_rule_rl": {
    "condition": "frozen_rule",
    "checkpoint": "results/v33_smoke/rl_tiny/checkpoint-iter-0003",
    "messages": 6,
-   "prompt_tokens_first_step": 965
+   "prompt_tokens_first_step": 980
   },
   "sham_comm": {
    "condition": "sham_comm",
    "checkpoint": "results/v33_smoke/rl_tiny/checkpoint-iter-0003",
-   "messages": 5,
-   "prompt_tokens_first_step": 919
+   "messages": 4,
+   "prompt_tokens_first_step": 934
   },
   "equal_compute_no_comm": {
    "condition": "equal_compute_no_comm",
@@ -91,15 +88,15 @@
   "sema": {
    "condition": "sema",
    "checkpoint": "results/v33_smoke/rl_tiny/checkpoint-iter-0003",
-   "messages": 5,
-   "prompt_tokens_first_step": 919
+   "messages": 4,
+   "prompt_tokens_first_step": 934
   }
  },
  "matrix_reports": [
   {
-   "total": 5,
-   "wrong_state": 4,
-   "not_seen": 4
+   "total": 4,
+   "wrong_state": 3,
+   "not_seen": 3
   }
  ]
 }

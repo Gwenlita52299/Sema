@@ -1,20 +1,20 @@
 {
   "schema_version": "v3.1",
   "not_for_training": true,
-  "episodes_played": 24,
-  "episodes_kept": 20,
+  "episodes_played": 28,
+  "episodes_kept": 23,
   "outcomes": {
-    "success": 20,
-    "timeout": 4
+    "success": 23,
+    "timeout": 5
   },
   "failed_loads": 0,
-  "env_steps": 4055,
+  "env_steps": 4708,
   "target_steps": 4000,
-  "main_samples": 8110,
-  "twin_pairs": 26,
-  "target_twin_pairs": 25,
-  "twins_dropped_same_actions": 14,
-  "twin_samples": 1584,
+  "main_samples": 9416,
+  "twin_pairs": 116,
+  "target_twin_pairs": 0,
+  "twins_dropped_same_actions": 48,
+  "twin_samples": 7030,
   "levels": [
     17,
     21,
@@ -25,33 +25,33 @@
   "cot_ccg10_aligned_rate": 1.0,
   "airborne_go_q_rate": 0.0,
   "msg_tier_counts": {
-    "L0": 159,
-    "L1": 137,
-    "L2": 94,
-    "L3": 60
+    "L0": 169,
+    "L1": 144,
+    "L2": 92,
+    "L3": 64
   },
-  "silent_negatives": 492,
-  "unlabelled_messages": 106,
+  "silent_negatives": 600,
+  "unlabelled_messages": 166,
   "speech": {
-    "samples": 8110,
-    "may_speak": 2822,
-    "said": 556,
-    "p_speak_sum": 539.342,
-    "labelled": 450,
-    "unlabelled": 106,
+    "samples": 9416,
+    "may_speak": 3068,
+    "said": 635,
+    "p_speak_sum": 619.704,
+    "labelled": 469,
+    "unlabelled": 166,
     "other": 0,
-    "drew_silence": 29,
-    "drew_speech": 45,
-    "situations": 4954,
-    "mixed_situations": 86,
-    "mixed_samples": 794,
-    "mixed_spoken": 131
+    "drew_silence": 32,
+    "drew_speech": 46,
+    "situations": 5432,
+    "mixed_situations": 94,
+    "mixed_samples": 998,
+    "mixed_spoken": 153
   },
   "decisions": {
     "A": {
-      "episodes": 6,
+      "episodes": 8,
       "operated_told": 0,
-      "operated_untold": 6,
+      "operated_untold": 8,
       "left_told": 0,
       "left_untold": 0
     },
@@ -63,14 +63,94 @@
       "left_untold": 0
     }
   },
+  "report_looks": {
+    "L17/0": {
+      "agrees": 18,
+      "opposite": 41,
+      "unknown": 0,
+      "share_opposite": 0.695
+    },
+    "L17/1": {
+      "agrees": 48,
+      "opposite": 0,
+      "unknown": 0,
+      "share_opposite": 0.0
+    },
+    "L17/2": {
+      "agrees": 20,
+      "opposite": 2,
+      "unknown": 0,
+      "share_opposite": 0.091
+    },
+    "L17/3": {
+      "agrees": 9,
+      "opposite": 2,
+      "unknown": 0,
+      "share_opposite": 0.182
+    },
+    "L17/5": {
+      "agrees": 13,
+      "opposite": 0,
+      "unknown": 0,
+      "share_opposite": 0.0
+    },
+    "L21/1": {
+      "agrees": 9,
+      "opposite": 0,
+      "unknown": 0,
+      "share_opposite": 0.0
+    },
+    "L21/3": {
+      "agrees": 6,
+      "opposite": 0,
+      "unknown": 0,
+      "share_opposite": 0.0
+    },
+    "L21/4": {
+      "agrees": 1,
+      "opposite": 0,
+      "unknown": 0,
+      "share_opposite": 0.0
+    },
+    "L27/0": {
+      "agrees": 47,
+      "opposite": 2,
+      "unknown": 0,
+      "share_opposite": 0.041
+    },
+    "L27/3": {
+      "agrees": 21,
+      "opposite": 0,
+      "unknown": 0,
+      "share_opposite": 0.0
+    },
+    "L27/4": {
+      "agrees": 32,
+      "opposite": 0,
+      "unknown": 0,
+      "share_opposite": 0.0
+    },
+    "L31/1": {
+      "agrees": 33,
+      "opposite": 0,
+      "unknown": 0,
+      "share_opposite": 0.0
+    },
+    "L31/3": {
+      "agrees": 19,
+      "opposite": 0,
+      "unknown": 0,
+      "share_opposite": 0.0
+    }
+  },
   "image_version": "partner-gems-no-hints/decider-is-blind-v1/buried-gates-v1",
   "cot_version": "next-cell/own-sight-v3.1",
-  "message_version": "strict-v3.3",
+  "message_version": "strict-v3.3/report-is-the-switch-v1",
   "aim_from": {
-    "against the way": 961,
-    "no way": 77,
-    "waiting": 239,
-    "way": 6833
+    "against the way": 1054,
+    "no way": 100,
+    "waiting": 282,
+    "way": 7980
   },
   "config": {
     "levels": [
@@ -80,8 +160,8 @@
       31
     ],
     "target_steps": 4000,
-    "target_twin_pairs": 25,
-    "num_pages": 3,
+    "target_twin_pairs": 0,
+    "num_pages": 4,
     "max_steps_per_ep": null,
     "history_len": 1,
     "jitter_px": 16.0,
@@ -99,6 +179,8 @@
     "temp_min": 0.4,
     "temp_max": 0.7,
     "fork_horizon": 32,
+    "max_twin_share_per_level": null,
+    "max_twins_per_ep": 16,
     "seed": 11,
     "jpeg_quality": 90,
     "tier_probs": {

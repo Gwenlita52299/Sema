@@ -7,7 +7,7 @@ and the history up to there must be the same bytes in both branches; a twin wher
 probability of the ten actions after the model's own reasoning, averaged over `--samples` answers (the same seeds in both branches).
 
 Use twins of other episodes than those of the training data: make them with another `--seed` of gen_teacher_data.py. REPORTs are most of
-the twins, so the result is given by kind of message too.
+the twins, so the result is given by kind of message too; "(no label)": the gate still looked the other way when it was said.
 """
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ def pairs_of(rows: Sequence[dict[str, Any]], manifest: Sequence[dict[str, Any]],
         elif not same(a[t], b[t]):
             left["the pictures differ before the actions do"] += 1
         else:
-            out.append({"twin_id": m["twin_id"], "kind": m["msg_a"].split()[0], "sample_deliver": a[t], "sample_drop": b[t]})
+            out.append({"twin_id": m["twin_id"], "kind": m["msg_a"].split()[0] + (" (no label)" if m.get("trigger_unlabelled") else ""), "sample_deliver": a[t], "sample_drop": b[t]})
     return out, dict(left)
 
 

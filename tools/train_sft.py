@@ -929,6 +929,18 @@ def reload_difference(model, saved: Path, item: dict) -> float:
 
 # ------------------------------------------------------------------ training CLI
 
+def cost_of(step_ends: list[float], items: int, per_step: int, epochs: float, peak: dict[str, float]) -> dict[str, Any]:
+    """Seconds of an optimizer step, waiting for the data included, and what the whole training would take. The first two steps are left out:
+    they compile and allocate."""
+    took = [b - a for a, b in zip(step_ends, step_ends[1:])]
+    used = took[2:] or took[-1:]
+    sec = sorted(used)[len(used) // 2] if used else None
+    steps = math.ceil(math.ceil(items / per_step) * epochs)
+    return {"steps_timed": len(used), "seconds_per_step": sec and round(sec, 3), "slowest_step": used and round(max(used), 3) or None,
+            "train_items": items, "items_per_step": per_step, "steps_of_whole_training": steps,
+            "hours_of_whole_training": sec and round(steps * sec / 3600, 2), **peak}
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config")
@@ -1076,6 +1088,35 @@ def main(argv: list[str]) -> int:
         def on_save(self, args, state, control, **_kw):
             pc.write(out / f"checkpoint-{state.global_step}", prompt)
 
+    class Cost(TrainerCallback):
+        ends: list[float] = []
+
+        def _now(self) -> None:
+            if torch.cuda.is_available() and dev != "cpu":
+                torch.cuda.synchronize()
+            self.ends.append(time.time())
+
+        def on_train_begin(self, args, state, control, **_kw):
+            self.ends = []
+            if torch.cuda.is_available() and dev != "cpu":
+                torch.cuda.reset_peak_memory_stats()
+            self._now()
+
+        def on_step_end(self, args, state, control, **_kw):
+            self._now()
+
+        def write(self) -> None:
+            import resource
+            peak = {"peak_process_gb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20, 2)}
+            if torch.cuda.is_available() and dev != "cpu":
+                peak.update(gpu=torch.cuda.get_device_name(), gpu_total_gb=round(torch.cuda.get_device_properties(0).total_memory / 2**30, 1),
+                            peak_gpu_allocated_gb=round(torch.cuda.max_memory_allocated() / 2**30, 2),
+                            peak_gpu_reserved_gb=round(torch.cuda.max_memory_reserved() / 2**30, 2))
+            res = cost_of(self.ends, n_train_items, int(cfg["per_device_batch"]) * int(cfg["grad_accum"]), float(cfg["epochs"]), peak)
+            (out / "cost.json").write_text(json.dumps(res, indent=1))
+            print(json.dumps({"cost": res}), flush=True)
+
+    cost = Cost()
     callbacks = []
     if cfg["eval_steps"] and not is_packed_input:
         import sft_eval
@@ -1093,11 +1134,12 @@ def main(argv: list[str]) -> int:
             cfg["eval_steps"], cfg["eval_max_new_tokens"], crop=bool(cfg.get("crop_viewport")),
         ))
     trainer = SemaTrainer(
-        model=model, args=args, train_dataset=ds, data_collator=make_collate(pad_id), callbacks=[*callbacks, SavePrompt()]
+        model=model, args=args, train_dataset=ds, data_collator=make_collate(pad_id), callbacks=[*callbacks, SavePrompt(), cost]
     )
     trainer.model_accepts_loss_kwargs = False
     trainer.loss_is_scaled_for_ga = False
     trainer.train(resume_from_checkpoint=cfg.get("resume"))
+    cost.write()
     for cb in callbacks:
         cb.final(trainer.model, trainer.state)
     final = out / "final"
