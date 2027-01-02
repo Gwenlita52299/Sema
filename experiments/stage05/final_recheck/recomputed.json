@@ -1,0 +1,144 @@
+{
+ "levels_played": true,
+ "per_level": {
+  "15": {
+   "comm": "oracle_comm",
+   "no_comm": "no_comm_gru",
+   "comm_wins": 0.0,
+   "no_comm_wins": 0.0,
+   "delta": -0.5,
+   "plain": 0.0,
+   "qualified": true
+  },
+  "17": {
+   "comm": "oracle_comm_gru",
+   "no_comm": "no_comm_gru",
+   "comm_wins": 0.94921875,
+   "no_comm_wins": 0.49609375,
+   "delta": 0.44921875,
+   "plain": 0.453125,
+   "qualified": true
+  },
+  "21": {
+   "comm": "oracle_comm_gru",
+   "no_comm": "no_comm_mlp",
+   "comm_wins": 0.98828125,
+   "no_comm_wins": 0.5390625,
+   "delta": 0.44921875,
+   "plain": 0.44921875,
+   "qualified": true
+  },
+  "27": {
+   "comm": "oracle_comm",
+   "no_comm": "no_comm_gru",
+   "comm_wins": 0.98828125,
+   "no_comm_wins": 0.5,
+   "delta": 0.48828125,
+   "plain": 0.48828125,
+   "qualified": true
+  },
+  "31": {
+   "comm": "oracle_comm_gru",
+   "no_comm": "no_comm_gru",
+   "comm_wins": 0.87109375,
+   "no_comm_wins": 0.46484375,
+   "delta": 0.37109375,
+   "plain": 0.40625,
+   "qualified": true
+  }
+ },
+ "delta": 0.2515625,
+ "ci": [
+  -0.12890625,
+  0.46875
+ ],
+ "plain": 0.359375,
+ "plain_ci": [
+  0.1765625,
+  0.471875
+ ],
+ "qualified": {
+  "levels": [
+   15,
+   17,
+   21,
+   27,
+   31
+  ],
+  "delta": 0.2515625,
+  "ci": [
+   -0.12890625,
+   0.46875
+  ]
+ },
+ "nominal": {
+  "1": 0.9296875,
+  "2": 0.921875,
+  "3": 1.0,
+  "4": 0.9921875,
+  "5": 0.9921875,
+  "6": 1.0,
+  "7": 0.984375,
+  "8": 0.984375,
+  "9": 0.96875,
+  "11": 1.0,
+  "12": 1.0,
+  "15": 0.984375,
+  "16": 0.984375,
+  "17": 0.9765625,
+  "19": 0.90625,
+  "20": 0.9765625,
+  "21": 0.9453125,
+  "23": 0.9609375,
+  "24": 0.9140625,
+  "26": 1.0,
+  "27": 0.984375,
+  "28": 0.9140625,
+  "30": 0.9921875,
+  "31": 0.9765625
+ },
+ "orphans": [
+  0,
+  332675
+ ],
+ "chatter": 0.0,
+ "orphans_both_families": 0,
+ "alike": {
+  "max_steps": true,
+  "seed": true,
+  "mix": true,
+  "distill": true,
+  "b_practice": true,
+  "backplay": true,
+  "selection_rule": true,
+  "active_budget": true,
+  "t_nom_view": true,
+  "steps": true
+ },
+ "unfit": {
+  "8": {
+   "oracle_comm_gru": 0.8046875
+  },
+  "19": {
+   "no_comm_gru": 0.8828125
+  },
+  "23": {
+   "oracle_comm_gru": 0.8984375
+  },
+  "28": {
+   "no_comm_gru": 0.8671875
+  },
+  "31": {
+   "oracle_comm": 0.8984375
+  }
+ },
+ "gates": {
+  "every_level": true,
+  "mean": true,
+  "core": true,
+  "delta": false,
+  "orphans": true,
+  "alike": true,
+  "silent": true
+ }
+}
