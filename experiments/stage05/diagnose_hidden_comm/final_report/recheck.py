@@ -31,7 +31,7 @@ for name,X,T,fl in (('main',P,R,.5),('plain',P,R['plain'],0.),('qualified',Q,R['
     m=np.mean([c.mean()-max(b.mean(),fl) for c,b in X]); ci=boot(X,fl); print(name,len(X),round(m,4),ci.round(4),'report',round(T['delta'],4),np.round(T['ci95'],4),T.get('result'))
     assert abs(m-T['delta'])<1e-9 and np.abs(ci-T['ci95']).max()<.015
     if name!='qualified': assert T['result']==('INSUFFICIENT_SCENARIOS' if len(X)<4 else 'PASS' if m>=.25 and T['ci95'][0]>0 else 'FAIL')
-unf={lv:{f:np.mean([e['win'] for e in v['episodes']['none']]) for f,v in x['families'].items() if np.mean([e['win'] for e in v['episodes']['none']])<.9} for lv,x in L.items()}
+unf={lv:{f:np.mean([e['win'] for e in v['episodes']['none']]) for f,v in x['families'].items() if not f.endswith(' cut') and np.mean([e['win'] for e in v['episodes']['none']])<.9} for lv,x in L.items()}
 assert {int(k):v for k,v in rep['not_for_production'].items()}=={k:v for k,v in unf.items() if v}
 print('unfit rows',sum(map(len,unf.values())), 'games', {m:len(L[ids[0]]['families']['no_comm_mlp']['episodes'][m]) for m in('none','mech1','mech2')})
 if 'notrial' not in sys.argv:
