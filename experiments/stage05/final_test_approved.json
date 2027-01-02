@@ -1,0 +1,7 @@
+{
+ "seed0": 1500000000,
+ "pairs": 128,
+ "approved": "2027-01-02",
+ "basis": "The user approved it in person in the session that plays the test, on 2027-01-02: \"批准正式测试\", in answer to the question whether to write and push this file and play the final test once. Before that, condition A, written down beforehand, was met and checked by the coordinating session: a list of at least 4 levels, the same when computed again independently, the families for the channel frozen and committed, the whole test suite without a failure.",
+ "scope": "Once: seeds from 1500000000, the 24 training levels, 128 pairs per level and mechanism, on the weights and the list frozen in cacc69ee62cbb3f03b987060d1a8683c58a1998e."
+}
