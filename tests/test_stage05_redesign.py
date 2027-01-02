@@ -841,7 +841,7 @@ class TestStage05BenchAndAudit(unittest.TestCase):
 
     def _conflict_set(self, chosen):
         return {"min_levels": cset.MIN_LEVELS, "chosen": {"mech2": chosen},
-                "levels": {"mech2": {str(lv): {"strong_no_comm": "no_comm_mlp", "in_set": lv in chosen} for lv in cset.candidates()}},
+                "levels": {"mech2": {str(lv): {"strong_no_comm": "no_comm_mlp", "in_set": lv in chosen, "why_not": [] if lv in chosen else ["x"]} for lv in cset.candidates()}},
                 "channel_family": {"mech2": {str(lv): {"family": "oracle_comm_gru"} for lv in cset.candidates()}}}
 
     def test_acceptance_on_the_frozen_levels(self):
@@ -1368,6 +1368,35 @@ class TestStage05BenchAndAudit(unittest.TestCase):
             self.assertIn("does not hold the games", go("--report")[1])
             self.assertIsNone(go()[0])
             self.assertEqual(len(played), 1)
+
+    def test_a_level_trained_anew_that_falls_out_of_the_list_is_named_first(self):
+        """Fixed before any new result of level 15: the first paragraph says that the result is without it, its numbers stand there, and the gates do
+        not change. In the list, nothing of this is said."""
+        levels = [self._make_bench_level(lv) for lv in dp.TRAIN_LEVELS]
+        for f in s5.COMM:                                  # level 15 is lost by the families with a channel
+            for e in next(L for L in levels if L["level"] == 15)["families"][f]["episodes"]["mech2"]:
+                e["win"] = False
+        four = self._conflict_set([17, 21, 27, 31])
+        four["levels"]["mech2"]["15"] = {"strong_no_comm": "no_comm_gru", "why_not": ["no_comm_gru manages without a channel (0.900 > 0.7)"]}
+        four["channel_family"]["mech2"]["15"] = {"family": "oracle_comm"}
+        opened = lambda: {"opened": "now", "commit": "0" * 40, "pairs": 128, "seed0": s5b.TEST_SEED0, "resumed": []}  # noqa: E731
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(s5b, "OPENED", Path(tmp) / "opened.json"), contextlib.redirect_stdout(io.StringIO()):
+            s5b.write_report(Path(tmp), levels, four, s5b.TEST_SEED0, opened())
+            d, text = json.loads((Path(tmp) / "oracle_delta_2.json").read_text()), (Path(tmp) / "oracle_delta_2.md").read_text()
+            self.assertEqual((d["real_conflict"]["mech2"]["result"], d["real_conflict"]["mech2"]["levels"]), ("PASS", [17, 21, 27, 31]))
+            self.assertEqual(d["gates"], json.loads(json.dumps(s5b.summarise(levels, conflict_set=four)["gates"])))
+            first = text.split("\n\n")[1]
+            for part in ("名单只剩 4 关，通过不含 L15", "不能说明通信在 L15 有用", "manages without a channel"):
+                self.assertIn(part, first)
+            gone = d["left_out"]
+            self.assertEqual((gone["with_them"]["levels"], gone["with_them"]["per_level"]["15"]["delta"]), ([15, 17, 21, 27, 31], -0.5))
+            self.assertEqual(gone["with_them"]["result"], "FAIL")
+            self.assertEqual(gone["wins"]["15"]["no_comm_gru"], {"A": 1.0, "B": 0.0})
+            self.assertIn("| 15 | 0.000 / 0.000 | ", text)
+            self.assertIn("如果把 L15 也算进去：FAIL", text)
+            s5b.write_report(Path(tmp), levels, self._conflict_set([15, 17, 21, 27, 31]), s5b.TEST_SEED0, opened())
+            self.assertIsNone(json.loads((Path(tmp) / "oracle_delta_2.json").read_text())["left_out"])
+            self.assertNotIn("名单只剩", (Path(tmp) / "oracle_delta_2.md").read_text())
 
     def test_final_test_size_is_fixed(self):
         self.assertEqual(s5b.TEST_PAIRS, 128)

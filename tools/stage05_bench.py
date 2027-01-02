@@ -675,6 +675,7 @@ def summarise(
 def markdown(rep: dict[str, Any]) -> str:
     o = [
         "# Stage 0.5: Teachers and Delta J_oracle (`strict-v3.3`)",
+        *(left_out_text(rep["left_out"], rep["real_conflict"]["mech2"]) if rep.get("left_out") else ()),
         "",
         "- Mech I is a description since 2026-12-31: no threshold, no result. Its metric: Active-Budget Win Rate `J_mech1 = I[win & (T - tau) <= B_L]` (`tau in {0, 80}`, fixed `H_L`).",
         "- Primary Mech II metric: Paired Win Rate on one fog-separated group `g*` (`configs/mech2_groups.json`), whose operator does not see its gates.",
@@ -822,13 +823,38 @@ def both_tests(first: dict[str, Any], now: dict[str, Any], opened: dict[str, Any
             *(f"| level {lv} | {gain(at(a, lv))} | {gain(at(b, lv))} |" for lv in sorted({*map(int, a["levels"]), *map(int, b["levels"])}))]
 
 
+def left_out(levels: list[dict[str, Any]], conflict_set: dict[str, Any]) -> dict[str, Any] | None:
+    """What has to be said when a level that was trained anew is not in the list (fixed on 2027-01-02, before any new result of it was seen):
+    how its four families did, and what the result would have been with it. Describes only. None if all of them are in the list."""
+    ids = [int(lv) for lv in conflict_set["chosen"]["mech2"]]
+    gone = [lv for lv in sr.REJUDGED if lv not in ids]
+    if not gone:
+        return None
+    by_id = {int(L["level"]): L for L in levels}
+    wins = {lv: {f: {th: float(episode_metric(by_id[lv], f, "mech2")[k::2].mean()) for k, th in enumerate("AB")} for f in s5.FAMILIES} for lv in gone}
+    return {"levels": gone, "why_not": {lv: conflict_set["levels"]["mech2"][str(lv)]["why_not"] for lv in gone}, "wins": wins,
+            "with_them": real_conflict_result(levels, {**conflict_set, "chosen": {"mech2": sorted(ids + gone)}})}
+
+
+def left_out_text(gone: dict[str, Any], real: dict[str, Any]) -> list[str]:
+    names, n, w = ", ".join(f"L{lv}" for lv in gone["levels"]), len(real["levels"]), gone["with_them"]
+    how = {"PASS": "通过", "FAIL": "不通过"}.get(real["result"], "场景不足")
+    return ["", f"**名单只剩 {n} 关，{how}不含 {names}，不能说明通信在 {names} 有用。** {names} 的四家重训后按规则重判落选（"
+            + "；".join(f"L{lv}：{'，'.join(why)}" for lv, why in gone["why_not"].items()) + "）。"
+            f"第一次不通过的原因是 {names}，所以这次的结果也不能说成“问题已修好所以通过”。",
+            "", f"以下只描述，不参与判定。{names} 在这次正式种子上的机制 II 胜率（θ=A / θ=B）和 ΔJ：", "",
+            "| 关 | " + " | ".join(s5.FAMILIES) + " | ΔJ（基准 max(不通信, 50%)） |", "|--:|" + "---|" * len(s5.FAMILIES) + "--:|",
+            *(f"| {lv} | " + " | ".join(f"{x[f]['A']:.3f} / {x[f]['B']:.3f}" for f in s5.FAMILIES) + f" | {w['per_level'][lv]['delta']:+.3f} |" for lv, x in gone["wins"].items()),
+            "", f"如果把 {names} 也算进去：{w['result']}，ΔJ {w['delta']:+.3f} [{w['ci95'][0]:+.3f}, {w['ci95'][1]:+.3f}]，{len(w['levels'])} 关。"]
+
+
 def write_report(out: Path, levels: list[dict[str, Any]], chosen: dict[str, Any] | None, seed0: int, opened: dict[str, Any] | None) -> int:
     """Everything that follows from the games. `opened` is the record of the final test, None in a trial."""
     rep = dict(summarise(levels, paired=True, conflict_set=chosen), seed0=seed0)
     if opened:
         opened["finished"] = opened.get("finished") or datetime.now(timezone.utc).isoformat(timespec="seconds")
         rep["opened"] = opened
-        rep["first_test"] = first_test()
+        rep["first_test"], rep["left_out"] = first_test(), left_out(levels, chosen)
     text, tag = markdown(rep), FINAL_TAG if opened else ""
     write_whole(out / f"oracle_delta{tag}.json", json.dumps(rep, indent=1))
     write_whole(out / f"oracle_delta{tag}.md", text)
