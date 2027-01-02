@@ -1,0 +1,15 @@
+{
+ "_note": "Stage 2, first SFT on the formal v3.3 data. The two controls take the same file: --baseline-mode no_comm --data .../packed_no_comm.jsonl --output_dir checkpoints/sft_v33_no_comm, and the same for equal_compute_no_comm. Not tested on a GPU: time 20 steps first.",
+ "model": "models/GameScaling-0.8B-S3",
+ "data": "results/sft/v33_stage1/packed_sema.jsonl",
+ "output_dir": "checkpoints/sft_v33",
+ "device": "cuda",
+ "epochs": 2,
+ "lr": 1e-5,
+ "per_device_batch": 1,
+ "grad_accum": 8,
+ "num_workers": 8,
+ "gradient_checkpointing": true,
+ "save_steps": 2000,
+ "verify_reload": true
+}

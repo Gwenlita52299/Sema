@@ -1,0 +1,105 @@
+{
+ "rl_tiny": {
+  "messages": 48,
+  "reports": 38,
+  "verdicts": {
+   "report_not_seen": 19,
+   "false_report": 9,
+   "ok_single_sided_drop_fork": 6,
+   "duplicate_within_window": 2,
+   "target_not_found": 2
+  },
+  "disagree": [],
+  "forked": 6,
+  "forks_replayed": 6,
+  "voi": [
+   -0.14018,
+   -0.14089,
+   0.03787,
+   -0.06993,
+   -0.12625,
+   0.02343
+  ],
+  "opened_a_task": 0,
+  "heard_after": 38,
+  "iterations": 3,
+  "check": [
+   true,
+   "3 次迭代，搭档 ['self_play', 'frozen_sft', 'historical']；48 条消息，6 条做了真实分叉（VoI -0.1402、-0.1409、+0.0379、-0.0699），分叉重放与主轨迹一致；动作/门控/内容 token [160, 160, 316]，160 条回答（34 条发言）逐条对照原文，0 条不符；88/88 个张量有变化，最大 3.00e-04；重算 logprob 最大差 4.7e-06、平均差 2.3e-07（float32）；没有动作的回答 0 次"
+  ]
+ },
+ "rl_real": {
+  "messages": 0,
+  "reports": 0,
+  "verdicts": {},
+  "disagree": [],
+  "forked": 0,
+  "forks_replayed": 0,
+  "voi": [],
+  "opened_a_task": 0,
+  "heard_after": 0,
+  "iterations": 1,
+  "check": [
+   false,
+   "1 次迭代，搭档 ['self_play']；0 条消息，0 条做了真实分叉（VoI ），分叉重放与主轨迹一致；动作/门控/内容 token [24, 12, 0]，12 条回答（0 条发言）逐条对照原文，0 条不符；25/473 个张量有变化，最大 1.00e-05；重算 logprob 最大差 1.1e-01、平均差 2.2e-03（bf16）；没有动作的回答 0 次"
+  ]
+ },
+ "matrix": {
+  "oracle_comm": {
+   "condition": "oracle_comm",
+   "checkpoint": "results/trial_teachers/oracle_comm_gru/level_27.pt",
+   "teacher_messages": "always its first choice (in the training data they are drawn at the selected temperature; win rates do not compare)",
+   "messages": 4,
+   "prompt_tokens_first_step": null
+  },
+  "sft_dagger": {
+   "condition": "sema",
+   "checkpoint": "results/v33_smoke/sft_tiny_sharp",
+   "messages": 8,
+   "prompt_tokens_first_step": 919
+  },
+  "prompt_evolved": {
+   "condition": "prompt_evolved",
+   "checkpoint": "results/v33_smoke/rl_tiny/checkpoint-iter-0003",
+   "messages": 5,
+   "prompt_tokens_first_step": 991
+  },
+  "frozen_comm_rule_rl": {
+   "condition": "frozen_rule",
+   "checkpoint": "results/v33_smoke/rl_tiny/checkpoint-iter-0003",
+   "messages": 6,
+   "prompt_tokens_first_step": 965
+  },
+  "sham_comm": {
+   "condition": "sham_comm",
+   "checkpoint": "results/v33_smoke/rl_tiny/checkpoint-iter-0003",
+   "messages": 5,
+   "prompt_tokens_first_step": 919
+  },
+  "equal_compute_no_comm": {
+   "condition": "equal_compute_no_comm",
+   "checkpoint": "results/v33_smoke/rl_tiny/checkpoint-iter-0003",
+   "messages": 0,
+   "prompt_tokens_first_step": 776
+  },
+  "no_comm": {
+   "condition": "no_comm",
+   "checkpoint": "results/v33_smoke/rl_tiny/checkpoint-iter-0003",
+   "messages": 0,
+   "prompt_tokens_first_step": 731
+  },
+  "sema": {
+   "condition": "sema",
+   "checkpoint": "results/v33_smoke/rl_tiny/checkpoint-iter-0003",
+   "messages": 5,
+   "prompt_tokens_first_step": 919
+  }
+ },
+ "matrix_reports": [
+  {
+   "total": 5,
+   "wrong_state": 4,
+   "not_seen": 4
+  }
+ ]
+}

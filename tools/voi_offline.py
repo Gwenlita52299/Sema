@@ -66,7 +66,8 @@ def teacher_decider(env: Any, teacher_fn: Callable[..., Any], header_fn: Callabl
         if not header:
             return a, None, cot, None
         msg = gtd.format_tiered_message(header, gtd.sample_msg_tier(rng), rng)
-        verdict = gtd.judge_message(role, msg, rec, q, conflict=env.conflict, sidecar=sidecar, task_info=info)
+        verdict = gtd.judge_message(role, msg, rec, q, conflict=env.conflict, sidecar=sidecar, task_info=info,
+                                    gate_ways=getattr(env, "gate_ways", None))
         return a, verdict.msg, cot, {**(info or {}), "unlabelled": verdict.unlabelled} if verdict.unlabelled else info
 
     return decide
@@ -214,7 +215,7 @@ def play_episode(env: Any, decide: Decide, *, episode: str, k: int, max_steps: i
             pairs: dict[str, list[ve.BranchRollout]] = {"deliver": [], "drop": []}
             switched = {"deliver": 0, "drop": 0}
             for i in range(k):
-                xi = random.Random(f"{seed}/{episode}/{t}/{role}/{i}").randrange(2**31)
+                xi = gtd.draw_scenario_seed(random.Random(f"{seed}/{episode}/{t}/{role}/{i}"))
                 for name in pairs:
                     env.load_snapshot(key)
                     q_b, track_b = gtd._task_queue_restore(snap), track.fork()
@@ -311,6 +312,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--episodes", type=int, default=2)
     ap.add_argument("--k", type=int, default=4, help="paired forks per message")
     ap.add_argument("--partial-teachers", action="store_true", help=gtd.PARTIAL_HELP)
+    ap.add_argument("--trial-teachers", action="store_true", help=gtd.TRIAL_HELP)
     ap.add_argument("--max-steps", type=int, help="step cap of an episode; by default, and at most, what the teacher was trained with")
     ap.add_argument("--max-events", type=int, default=8, help="forked messages per episode")
     ap.add_argument("--noise", type=float, default=0.02, help="teachers only: share of random actions")
@@ -336,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
     cap = lambda lv: a.max_steps or gtd.DEFAULT_MAX_STEPS  # noqa: E731
     if a.teacher_ckpt:
         make_teacher = gtd.load_teacher(a.teacher_ckpt, max_steps=a.max_steps or gtd.DEFAULT_MAX_STEPS, levels=a.levels,
-                                        allow_partial=a.partial_teachers)
+                                        allow_partial=a.partial_teachers, trial=a.trial_teachers)
         cap = lambda lv: min(make_teacher.horizon(lv), a.max_steps or make_teacher.horizon(lv))  # noqa: E731
         unusable = make_teacher.not_for_training
     elif a.smoke_ref_comm:
@@ -369,7 +371,7 @@ def main(argv: list[str] | None = None) -> int:
                 decide = vlm_decider(env, policy, a.prompt_style) if a.base_url else teacher_decider(
                     env, *make_teacher(env, conflict), a.noise)
                 events, info = play_episode(env, decide, episode=name, k=a.k, max_steps=cap(lv),
-                                            seed=random.Random(f"{a.seed}/{n}").randrange(2**31), max_events=a.max_events,
+                                            seed=gtd.draw_scenario_seed(random.Random(f"{a.seed}/{n}")), max_events=a.max_events,
                                             terminal_potential=a.terminal_potential)
                 part = ep_dir / f"{name}.part"
                 torch.save({"events": events, "info": info}, part)

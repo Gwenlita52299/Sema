@@ -148,7 +148,7 @@ class TestContext(TempCase):
         r[0]["not_for_training"] = True
         write(self.tmp / "stage1_main.jsonl", r)
         write(self.tmp / "stage1_twins.jsonl", rows(self.tmp, branch="drop"))
-        self.assertFalse(ps.main([str(self.tmp), "--pack-chunks", "--chunk-size", "4", "--prompt-style", "v3", "--no-tar"]))
+        self.assertFalse(ps.main([str(self.tmp), "--pack-chunks", "--allow-smoke-data", "--chunk-size", "4", "--prompt-style", "v3", "--no-tar"]))
         out = next(self.tmp.glob("packed*.jsonl"))
         chunks = [json.loads(x) for x in out.read_text().splitlines()]
         self.assertEqual({c["episode"] for c in chunks}, {"ep_main", "ep_drop"})

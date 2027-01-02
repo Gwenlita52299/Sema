@@ -385,6 +385,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--history-window", type=int, default=DEFAULT_HISTORY_WINDOW, help="prefix context turns (default 1)")
     ap.add_argument("--mode", choices=BASELINE_MODES, default="sema")
     ap.add_argument("--all-modes", action="store_true", help="emit packed jsonls for sema, no_comm, equal_compute_no_comm")
+    ap.add_argument("--allow-smoke-data", action="store_true",
+                    help="SMOKE RUNS ONLY: pack rows marked not_for_training; the chunks keep the mark, and train_sft.py refuses them")
     ap.add_argument("--no-tar", action="store_true", help="skip writing tarball when using --pack-chunks")
     a = ap.parse_args(argv)
     vdir = Path(a.version_dir) if Path(a.version_dir).is_absolute() else (ROOT / a.version_dir).resolve()
@@ -393,6 +395,9 @@ def main(argv: list[str] | None = None) -> int:
         stage1 = [p for p in (vdir / "stage1_main.jsonl", vdir / "stage1_twins.jsonl") if p.exists()]
         srcs = [Path(p) for p in a.input_jsonl] if a.input_jsonl else (stage1 or [vdir / "msg.jsonl"])
         rows = [json.loads(line) for src in srcs for line in src.read_text(encoding="utf-8").splitlines() if line.strip()]
+        marked = sum(bool(r.get("not_for_training")) for r in rows)
+        if marked and not a.allow_smoke_data:
+            raise SystemExit(f"{marked} of {len(rows)} rows are smoke-run data (not_for_training); nothing was packed")
         print(f"packing {', '.join(p.name for p in srcs)}", flush=True)
         modes = BASELINE_MODES if a.all_modes else (a.mode,)
         for m in modes:

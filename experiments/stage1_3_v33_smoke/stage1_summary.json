@@ -1,0 +1,112 @@
+{
+  "schema_version": "v3.1",
+  "not_for_training": true,
+  "episodes_played": 24,
+  "episodes_kept": 20,
+  "outcomes": {
+    "success": 20,
+    "timeout": 4
+  },
+  "failed_loads": 0,
+  "env_steps": 4055,
+  "target_steps": 4000,
+  "main_samples": 8110,
+  "twin_pairs": 26,
+  "target_twin_pairs": 25,
+  "twins_dropped_same_actions": 14,
+  "twin_samples": 1584,
+  "levels": [
+    17,
+    21,
+    27,
+    31
+  ],
+  "holdout_touched": 0,
+  "cot_ccg10_aligned_rate": 1.0,
+  "airborne_go_q_rate": 0.0,
+  "msg_tier_counts": {
+    "L0": 159,
+    "L1": 137,
+    "L2": 94,
+    "L3": 60
+  },
+  "silent_negatives": 492,
+  "unlabelled_messages": 106,
+  "speech": {
+    "samples": 8110,
+    "may_speak": 2822,
+    "said": 556,
+    "p_speak_sum": 539.342,
+    "labelled": 450,
+    "unlabelled": 106,
+    "other": 0,
+    "drew_silence": 29,
+    "drew_speech": 45,
+    "situations": 4954,
+    "mixed_situations": 86,
+    "mixed_samples": 794,
+    "mixed_spoken": 131
+  },
+  "decisions": {
+    "A": {
+      "episodes": 6,
+      "operated_told": 0,
+      "operated_untold": 6,
+      "left_told": 0,
+      "left_untold": 0
+    },
+    "B": {
+      "episodes": 5,
+      "operated_told": 0,
+      "operated_untold": 0,
+      "left_told": 5,
+      "left_untold": 0
+    }
+  },
+  "image_version": "partner-gems-no-hints/decider-is-blind-v1/buried-gates-v1",
+  "cot_version": "next-cell/own-sight-v3.1",
+  "message_version": "strict-v3.3",
+  "aim_from": {
+    "against the way": 961,
+    "no way": 77,
+    "waiting": 239,
+    "way": 6833
+  },
+  "config": {
+    "levels": [
+      17,
+      21,
+      27,
+      31
+    ],
+    "target_steps": 4000,
+    "target_twin_pairs": 25,
+    "num_pages": 3,
+    "max_steps_per_ep": null,
+    "history_len": 1,
+    "jitter_px": 16.0,
+    "tau_priv_choices": [
+      0,
+      80
+    ],
+    "theta_choices": [
+      "A",
+      "B"
+    ],
+    "mech2_prob": 0.5,
+    "fog_radius_tiles": 6,
+    "delta_safe": 0.25,
+    "temp_min": 0.4,
+    "temp_max": 0.7,
+    "fork_horizon": 32,
+    "seed": 11,
+    "jpeg_quality": 90,
+    "tier_probs": {
+      "L0": 0.35,
+      "L1": 0.3,
+      "L2": 0.2,
+      "L3": 0.15
+    },
+    "output_dir": "results/v33_smoke/stage1"
+  }
+}

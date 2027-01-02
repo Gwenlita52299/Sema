@@ -71,7 +71,7 @@ def setup(run: Path, model: str, device: str, scale: str) -> None:
            "data": f"{run}/fixed_batch.jsonl"}
     rl = {**{k: v for k, v in json.loads((ROOT / "configs/rl/ctde_ccg_v3.json").read_text()).items() if k != "_note"},
           "device": device, "bf16_autocast": autocast, "gradient_checkpointing": False, "conflict_mechanism": "none",
-          "smoke_level": LEVEL, "smoke_ref_prefix": True, "verify_forks": True,
+          "allow_smoke_model": True, "smoke_level": LEVEL, "smoke_ref_prefix": True, "verify_forks": True,
           "smoke_partners": PARTNERS, "num_iterations": 3, "save_every": 1, "keep_rollout_frames": True, "group_size": 2,
           "voi_max_extra_ratio": 10.0}                     # episodes of a few steps: every message is forked regardless
     configs = {

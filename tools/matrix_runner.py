@@ -55,7 +55,7 @@ BASELINES: dict[str, str | None] = {
 }
 DEFAULTS = {"episodes": 1, "cap": None, "cross_seed": False, "lambda_models": {}, "device": "cuda", "dtype": "bfloat16",
             "max_tokens": 256, "temperature": 1.0, **{k: pc.V31[k] for k in ("prompt_style", "hist_actions")},
-            "prompt_unchecked": False, "note": "", "prefix": {}, "hiding": cs.HIDING_RULE}
+            "prompt_unchecked": False, "note": "", "trial_teachers": False, "prefix": {}, "hiding": cs.HIDING_RULE}
 
 
 def load_config(path: Path, allow_holdout: bool) -> dict[str, Any]:
@@ -67,6 +67,8 @@ def load_config(path: Path, allow_holdout: bool) -> dict[str, Any]:
         cs.assert_not_holdout(lv, allow_holdout=allow_holdout)
     if c["prefix"] and set(c["levels"]) & set(cs.HOLDOUT_LEVELS):
         raise SystemExit("an evaluation on holdout levels starts at the start of the level")
+    if c["cap"] and any(c["cap"] <= n for _, n in c["prefix"].values()):
+        raise SystemExit(f"{path}: 'cap' counts the steps of 'prefix' too, so no model would play a step")
     lacking = [b for b in BASELINES if BASELINES[b] is not None and b not in c["models"]]
     held = set(c["levels"]) & set(cs.HOLDOUT_LEVELS)
     if held and set(c["levels"]) - held:
@@ -168,7 +170,8 @@ def to_record(ep: dict[str, Any], *, baseline: str, mechanism: str, seed: int, l
     msgs = [s[r]["msg"] for s in ep["steps_log"] for r in ("fb", "wg") if s.get(r, {}).get("msg")]
     keep = [{"t": s["t"], "pos": s.get("pos"), "mech": s.get("mech"), **{r: {"msg": (s.get(r) or {}).get("msg")} for r in ("fb", "wg")}}
             for s in ep["steps_log"]]
-    raw = {"level": level, "outcome": ep["outcome"], "steps_log": keep, "queue_log": ep.get("queue_log") or [], "n_messages": len(msgs)}
+    raw = {"level": level, "outcome": ep["outcome"], "steps_log": keep, "queue_log": ep.get("queue_log") or [], "n_messages": len(msgs),
+           "conflict": ep.get("conflict")}                 # who is not told what, and which groups are flipped: a REPORT is judged by it
     audit = bm.mech_validator_audit(raw)
     return em.EpisodeEvalRecord(
         baseline=baseline, mechanism=mechanism, seed=seed, level=level, success=ep["outcome"] == "success", steps=ep["steps"],
@@ -251,7 +254,8 @@ def play_teacher(c: dict[str, Any], specs: list[tuple[str, em.MatrixCellSpec, in
         return done
     threads = torch.get_num_threads()
     default = c["cap"] or gtd.DEFAULT_MAX_STEPS
-    make = gtd.load_teacher(c["teacher"], max_steps=default, levels=sorted({spec.level for _, spec, _ in todo}))
+    make = gtd.load_teacher(c["teacher"], max_steps=default, levels=sorted({spec.level for _, spec, _ in todo}),
+                            trial=c["trial_teachers"])   # smoke runs only (gen_teacher_data.TRIAL_HELP)
     try:
         with live_env.LivePool(1) as pool:
             for name, spec, k in todo:
@@ -259,7 +263,7 @@ def play_teacher(c: dict[str, Any], specs: list[tuple[str, em.MatrixCellSpec, in
                 env = pool.open(0, spec.level, seed, conflict=conflict)
                 _, info = vo.play_episode(env, vo.teacher_decider(env, *make(env, conflict), 0.0, draw=False), episode=name, k=0,
                                           max_steps=min(make.horizon(spec.level), c["cap"] or make.horizon(spec.level)), seed=seed, max_events=0)
-                ep = {**info, "condition": "oracle_comm", "teacher_messages": TEACHER_MESSAGES, "checkpoint": (make.manifest.get(str(spec.level)) or make.manifest["all"])["path"], "errors": {}, "n_messages": sum(
+                ep = {**info, "condition": "oracle_comm", "conflict": conflict.to_dict(), "teacher_messages": TEACHER_MESSAGES, "checkpoint": (make.manifest.get(str(spec.level)) or make.manifest["all"])["path"], "errors": {}, "n_messages": sum(
                     bool(s[r]["msg"]) for s in info["steps_log"] for r in ("fb", "wg"))}
                 (out / "episodes" / f"{name}.json").write_text(json.dumps(ep, ensure_ascii=False), encoding="utf-8")
                 print(f"[matrix] {name}: {ep['outcome']} {ep['steps']} steps, {ep['n_messages']} messages", flush=True)

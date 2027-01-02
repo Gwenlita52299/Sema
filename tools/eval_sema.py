@@ -60,6 +60,7 @@ RULE_NEED_DIST_PX = 192.0                    # mech_validator.BLOCKED_DIST_PX: f
 
 SHAM_COLORS = ("white", "yellow", "red", "blue", "green", "purple")
 SHAM_OBJECTS = ("platform", "lever", "button")
+SHAM_GATES = ("platform", "wind")          # a REPORT is about a gate: one about a lever would give itself away as false
 SHAM_WORDS = ("still", "here", "and", "now", "then", "some", "more", "time", "with", "that", "part", "again", "okay", "about")
 
 
@@ -279,7 +280,7 @@ def sham_message(orig_msg: str, rng: random.Random, devices: Sequence[dict] = ()
         free = [(c, r) for c in range(10) for r in range(8) if all(max(abs(c - x), abs(r - y)) > 1 for x, y in taken)]
         cell = rng.choice(free or [(c, r) for c in range(10) for r in range(8) if (c, r) not in taken])
         color = rng.choice([c for c in SHAM_COLORS if not head or c != head.get("color")])
-        obj = rng.choice([o for o in SHAM_OBJECTS if not head or o != head.get("obj")])
+        obj = rng.choice(SHAM_GATES if kind == "REPORT" else [o for o in SHAM_OBJECTS if not head or o != head.get("obj")])
         header = f"{'DO press' if kind == 'DO' else kind if kind in ('NEED', 'HOLD', 'REPORT') else 'NEED'} {color} {obj} @{cell[0]},{cell[1]}{state}"
     note = orig_msg.partition(":")[2].strip() if ":" in orig_msg else ""
     words: list[str] = []
@@ -374,10 +375,13 @@ def episode_seed(base: int | None, level: int, k: int) -> int | None:
     return base * 100000 + level * 1000 + k
 
 
+REQUEST_SEEDS = 1_299_000_000              # gen_teacher_data.SCENARIO_SEEDS: no number of the level selection or of the final test, not even here
+
+
 def request_seed(ep_seed: int | None, t: int, role: str) -> int | None:
     if ep_seed is None:
         return None
-    return (ep_seed * 1009 + 2 * t + (role == "fb")) % 2 ** 31
+    return (ep_seed * 1009 + 2 * t + (role == "fb")) % REQUEST_SEEDS
 
 
 def finish_text(content: str) -> str:

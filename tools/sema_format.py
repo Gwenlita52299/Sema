@@ -178,8 +178,8 @@ V3_COMMUNICATION = (
     "Send at most one <msg>HEADER[: note]</msg> only when coordination is needed (stay silent when independent). "
     "Primitives (c in 0..9, r in 0..7, #n = open task id): "
     "NEED <color> <obj> @c,r | HOLD <color> <obj> @c,r | READY #n | RELEASE #n | ACK #n | REPORT <color> <obj> @c,r open|closed. "
-    "REPORT tells your teammate the state you see now of something a button or lever controls "
-    "(open = moved from its rest position, or blowing); it opens no task and needs no answer. "
+    "REPORT tells your teammate the state of something near you that a button or lever controls: what it is switched to now "
+    "(open = away from its rest position, or blowing), though it may still be moving there. It opens no task and needs no answer. "
     "RELEASE #n closes your own task, only after you have passed what you asked for. "
     "A task without RELEASE is dropped 120 turns after it opened, without a message."
 )

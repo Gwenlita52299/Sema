@@ -1,0 +1,3058 @@
+{
+ "rows": 8110,
+ "twin_rows": 1584,
+ "marked_not_for_training": true,
+ "messages": {
+  "NEED": 24,
+  "ACK": 90,
+  "REPORT": 308,
+  "RELEASE": 33,
+  "HOLD": 35,
+  "READY": 17
+ },
+ "aims": {
+  "run_r": 2365,
+  "run_l": 1720,
+  "step_r": 1160,
+  "jump_l": 976,
+  "hold": 819,
+  "step_l": 641,
+  "stride_r": 587,
+  "jump_up": 549,
+  "jump_r": 499,
+  "stride_l": 378
+ },
+ "notes": {
+  "NEED": {
+   "stuck here": 20,
+   "": 12,
+   "need open": 9,
+   "cannot pass here until mechanism opens": 7,
+   "blocked at obstacle, please trigger matching switch": 7,
+   "blocked now": 6,
+   "my route is completely blocked here and I cannot reach the trigger from my platform": 2,
+   "waiting right in front of the closed mechanism, please activate its matching switch on your side": 1
+  },
+  "READY": {
+   "": 27,
+   "in position": 14,
+   "ready now": 10,
+   "reached staging spot, ready for your switch action": 8,
+   "in position next to the controlled platform, trigger it now so we can synchronize the crossing": 6,
+   "standing by": 6,
+   "positioned by gate, ready to cross now": 5,
+   "I have arrived at the exact crossing point and am waiting for the mechanism to open": 3
+  },
+  "ACK": {
+   "": 42,
+   "taking this task and heading to the switch": 11,
+   "received your task request, turning away from my corridor now to go operate the required mechanism": 10,
+   "acknowledged your request, moving toward the trigger now": 10,
+   "heading there": 7,
+   "on it": 7,
+   "copy that": 7,
+   "copy that, I am heading directly to the matching trigger to unblock your route right away": 6
+  },
+  "REPORT": {
+   "": 114,
+   "I am close enough to see it now": 34,
+   "seen here": 34,
+   "right now": 34,
+   "that is what I see from here": 29,
+   "as it stands": 27,
+   "I am close to it and can see its state, so take this into account before you use a control": 25,
+   "you may not be able to see this from where you are, so here is how it stands at the moment": 19
+  },
+  "RELEASE": {
+   "": 8,
+   "clear now": 6,
+   "let go": 6,
+   "crossed safely": 5,
+   "cleared the controlled zone, you can leave switch": 3,
+   "traversal complete on my side, feel free to step off the button and continue toward your exit": 2,
+   "I have safely crossed past the controlled mechanism to the far side, you can release the trigger now": 2,
+   "fully crossed past the gate, safe to release": 2
+  },
+  "HOLD": {
+   "": 14,
+   "keep this button pressed while I cross through": 8,
+   "stay on switch until I signal release": 7,
+   "keep pressed": 7,
+   "hold trigger": 3,
+   "please stay on the momentary trigger continuously while I cross the moving platform and wait for release": 2,
+   "hold the switch steady without stepping off early so the door stays open until I cross": 1
+  }
+ },
+ "twins": {
+  "pairs": 26,
+  "kinds": {
+   "REPORT": 19,
+   "HOLD": 5,
+   "NEED": 2
+  }
+ },
+ "theta_pairs": {
+  "pairs": [
+   {
+    "pair": "L27_000002",
+    "operator": "wg",
+    "steps_with_the_same_text_and_actions": 1,
+    "length": [
+     239,
+     163
+    ]
+   },
+   {
+    "pair": "L17_000000",
+    "operator": "fb",
+    "steps_with_the_same_text_and_actions": 9,
+    "length": [
+     322,
+     189
+    ]
+   },
+   {
+    "pair": "L17_000008",
+    "operator": "fb",
+    "steps_with_the_same_text_and_actions": 10,
+    "length": [
+     210,
+     142
+    ]
+   },
+   {
+    "pair": "L21_000017",
+    "operator": "wg",
+    "steps_with_the_same_text_and_actions": 17,
+    "length": [
+     121,
+     112
+    ]
+   },
+   {
+    "pair": "L27_000018",
+    "operator": "wg",
+    "steps_with_the_same_text_and_actions": 1,
+    "length": [
+     307,
+     170
+    ]
+   }
+  ],
+  "largest_share_of_changed_pixels_while_the_same": 0.00261
+ },
+ "operator_and_reports": {
+  "A": {
+   "operated before any report": 6
+  },
+  "B": {
+   "never operated": 5
+  }
+ },
+ "replayed": [
+  {
+   "episode": "L21_s11_000021",
+   "level": 21,
+   "mechanism": "mech2",
+   "theta": "B",
+   "reports": [
+    {
+     "t": 8,
+     "role": "wg",
+     "msg": "REPORT red wind @1,3 closed: I am close to it and can see its state, so take this into account before you use a control",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1256,
+      "global": 406
+     }
+    },
+    {
+     "t": 16,
+     "role": "fb",
+     "msg": "REPORT blue wind @7,2 closed: as it stands",
+     "label": true,
+     "state": 0,
+     "running": true,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1900,
+      "global": 363
+     }
+    },
+    {
+     "t": 22,
+     "role": "fb",
+     "msg": "REPORT yellow wind @9,4 closed",
+     "label": true,
+     "state": 0,
+     "running": true,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 487,
+      "global": 405
+     }
+    },
+    {
+     "t": 25,
+     "role": "wg",
+     "msg": "REPORT red wind @1,3 closed: I am close to it and can see its state, so take this into account before you use a control",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1944,
+      "global": 406
+     }
+    },
+    {
+     "t": 86,
+     "role": "fb",
+     "msg": "REPORT blue wind @7,2 closed",
+     "label": true,
+     "state": 0,
+     "running": true,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1901,
+      "global": 363
+     }
+    }
+   ],
+   "cells": [
+    103,
+    182
+   ],
+   "operator_pictures": 23,
+   "gate_in_operators_picture_if_not_hidden": 4,
+   "ended": "success"
+  },
+  {
+   "episode": "L27_s11_000006",
+   "level": 27,
+   "mechanism": "mech2",
+   "theta": "B",
+   "reports": [
+    {
+     "t": 1,
+     "role": "fb",
+     "msg": "REPORT white platform @5,6 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 12.4,
+     "pixels": {
+      "ego": 1769,
+      "global": 344
+     }
+    },
+    {
+     "t": 11,
+     "role": "fb",
+     "msg": "REPORT white platform @5,6 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 45.3,
+     "pixels": {
+      "ego": 1719,
+      "global": 331
+     }
+    },
+    {
+     "t": 21,
+     "role": "fb",
+     "msg": "REPORT white platform @5,6 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 45.3,
+     "pixels": {
+      "ego": 1719,
+      "global": 331
+     }
+    },
+    {
+     "t": 31,
+     "role": "fb",
+     "msg": "REPORT white platform @5,6 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 45.3,
+     "pixels": {
+      "ego": 1719,
+      "global": 331
+     }
+    },
+    {
+     "t": 41,
+     "role": "fb",
+     "msg": "REPORT white platform @5,6 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 45.3,
+     "pixels": {
+      "ego": 1719,
+      "global": 331
+     }
+    },
+    {
+     "t": 51,
+     "role": "fb",
+     "msg": "REPORT white platform @5,6 open: I am close enough to see it now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 45.3,
+     "pixels": {
+      "ego": 1716,
+      "global": 331
+     }
+    },
+    {
+     "t": 82,
+     "role": "fb",
+     "msg": "REPORT yellow wind @1,4 open: I am close to it and can see its state, so take this into account before you use a control",
+     "label": true,
+     "state": 1,
+     "running": true,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 2222,
+      "global": 479
+     }
+    },
+    {
+     "t": 87,
+     "role": "fb",
+     "msg": "REPORT blue platform @3,6 closed: seen here",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.3,
+     "pixels": {
+      "ego": 1022,
+      "global": 322
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 88,
+     "role": "fb",
+     "msg": "REPORT white platform @5,6 open: I am close to it and can see its state, so take this into account before you use a control",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 45.3,
+     "pixels": {
+      "ego": 712,
+      "global": 331
+     }
+    },
+    {
+     "t": 97,
+     "role": "fb",
+     "msg": "REPORT blue platform @3,6 closed: you may not be able to see this from where you are, so here is how it stands at the moment",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.3,
+     "pixels": {
+      "ego": 1651,
+      "global": 320
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 100,
+     "role": "fb",
+     "msg": "REPORT yellow wind @1,4 open: that is what I see from here",
+     "label": true,
+     "state": 1,
+     "running": true,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1955,
+      "global": 468
+     }
+    },
+    {
+     "t": 110,
+     "role": "fb",
+     "msg": "REPORT yellow wind @1,4 open: seen here",
+     "label": true,
+     "state": 1,
+     "running": true,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 3608,
+      "global": 989
+     }
+    },
+    {
+     "t": 133,
+     "role": "fb",
+     "msg": "REPORT yellow wind @0,3 closed: right now",
+     "label": true,
+     "state": 0,
+     "running": true,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 728,
+      "global": 434
+     }
+    },
+    {
+     "t": 143,
+     "role": "fb",
+     "msg": "REPORT yellow wind @0,5 closed",
+     "label": true,
+     "state": 0,
+     "running": true,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 3710,
+      "global": 801
+     }
+    },
+    {
+     "t": 152,
+     "role": "fb",
+     "msg": "REPORT blue platform @3,6 open: that is what I see from here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 603,
+      "global": 119
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 154,
+     "role": "fb",
+     "msg": "REPORT white platform @5,6 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 45.3,
+     "pixels": {
+      "ego": 1715,
+      "global": 331
+     }
+    }
+   ],
+   "cells": [
+    112,
+    306
+   ],
+   "operator_pictures": 33,
+   "gate_in_operators_picture_if_not_hidden": 14,
+   "ended": "success"
+  },
+  {
+   "episode": "L17_s11_000012",
+   "level": 17,
+   "mechanism": "mech2",
+   "theta": "B",
+   "reports": [
+    {
+     "t": 6,
+     "role": "fb",
+     "msg": "REPORT pink platform @1,6 closed: you may not be able to see this from where you are, so here is how it stands at the moment",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 700,
+      "global": 354
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 7,
+     "role": "fb",
+     "msg": "REPORT green platform @3,4 closed: as it stands",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1465,
+      "global": 336
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 9,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open: right now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1736,
+      "global": 329
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 11,
+     "role": "fb",
+     "msg": "REPORT white platform @5,5 closed: right now",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1489,
+      "global": 274
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 18,
+     "role": "fb",
+     "msg": "REPORT white platform @5,5 open: seen here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 53.4,
+     "pixels": {
+      "ego": 1740,
+      "global": 317
+     },
+     "share_of_its_way": 0.42
+    },
+    {
+     "t": 30,
+     "role": "fb",
+     "msg": "REPORT white platform @3,4 closed: right now",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 84.2,
+     "pixels": {
+      "ego": 2847,
+      "global": 703
+     },
+     "share_of_its_way": 0.66
+    },
+    {
+     "t": 31,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open: as it stands",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1736,
+      "global": 329
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 34,
+     "role": "fb",
+     "msg": "REPORT white platform @6,3 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 39.4,
+     "pixels": {
+      "ego": 1423,
+      "global": 358
+     },
+     "share_of_its_way": 0.31
+    },
+    {
+     "t": 42,
+     "role": "fb",
+     "msg": "REPORT white platform @6,3 closed: you may not be able to see this from where you are, so here is how it stands at the moment",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 118.7,
+     "pixels": {
+      "ego": 1678,
+      "global": 350
+     },
+     "share_of_its_way": 0.93
+    },
+    {
+     "t": 49,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1518,
+      "global": 329
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 51,
+     "role": "fb",
+     "msg": "REPORT white platform @3,3 open: that is what I see from here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 19.7,
+     "pixels": {
+      "ego": 1783,
+      "global": 336
+     },
+     "share_of_its_way": 0.15
+    },
+    {
+     "t": 58,
+     "role": "fb",
+     "msg": "REPORT white platform @3,3 closed",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 90.8,
+     "pixels": {
+      "ego": 2572,
+      "global": 683
+     },
+     "share_of_its_way": 0.71
+    },
+    {
+     "t": 60,
+     "role": "fb",
+     "msg": "REPORT blue platform @3,0 open: I am close to it and can see its state, so take this into account before you use a control",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 67.2,
+     "pixels": {
+      "ego": 1743,
+      "global": 335
+     },
+     "share_of_its_way": 0.7
+    },
+    {
+     "t": 65,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open: I am close enough to see it now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1564,
+      "global": 329
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 66,
+     "role": "fb",
+     "msg": "REPORT pink platform @7,3 closed: I am close to it and can see its state, so take this into account before you use a control",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1186,
+      "global": 342
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 68,
+     "role": "fb",
+     "msg": "REPORT white platform @6,3 closed: right now",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 1.4,
+     "pixels": {
+      "ego": 1636,
+      "global": 314
+     },
+     "share_of_its_way": 0.01
+    },
+    {
+     "t": 76,
+     "role": "fb",
+     "msg": "REPORT white platform @6,3 open: right now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 79.7,
+     "pixels": {
+      "ego": 1737,
+      "global": 351
+     },
+     "share_of_its_way": 0.62
+    },
+    {
+     "t": 78,
+     "role": "fb",
+     "msg": "REPORT pink platform @7,3 closed: that is what I see from here",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1232,
+      "global": 342
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 79,
+     "role": "fb",
+     "msg": "REPORT green platform @7,5 open: as it stands",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 128.3,
+     "pixels": {
+      "ego": 374,
+      "global": 361
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 86,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open: as it stands",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1736,
+      "global": 329
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 101,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1736,
+      "global": 329
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 108,
+     "role": "fb",
+     "msg": "REPORT blue platform @3,0 open: seen here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1748,
+      "global": 337
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 117,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1735,
+      "global": 329
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 119,
+     "role": "fb",
+     "msg": "REPORT blue platform @3,0 open: that is what I see from here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1745,
+      "global": 337
+     },
+     "share_of_its_way": 1.0
+    }
+   ],
+   "cells": [
+    118,
+    239
+   ],
+   "operator_pictures": 29,
+   "gate_in_operators_picture_if_not_hidden": 2,
+   "ended": "success"
+  },
+  {
+   "episode": "L31_s11_000015",
+   "level": 31,
+   "mechanism": "mech1",
+   "theta": null,
+   "reports": [
+    {
+     "t": 21,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 closed: seen here",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1785,
+      "global": 363
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 44,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: you may not be able to see this from where you are, so here is how it stands at the moment",
+     "label": false,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1359,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 65,
+     "role": "fb",
+     "msg": "REPORT blue platform @4,4 closed: I am close enough to see it now",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1728,
+      "global": 303
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 84,
+     "role": "fb",
+     "msg": "REPORT blue platform @4,4 open: seen here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.2,
+     "pixels": {
+      "ego": 1456,
+      "global": 294
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 87,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1256,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 132,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1780,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 135,
+     "role": "fb",
+     "msg": "REPORT blue platform @4,4 open: I am close enough to see it now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.2,
+     "pixels": {
+      "ego": 1339,
+      "global": 294
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 142,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: that is what I see from here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1788,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 149,
+     "role": "fb",
+     "msg": "REPORT blue platform @4,4 open: I am close enough to see it now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.2,
+     "pixels": {
+      "ego": 1345,
+      "global": 294
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 152,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: seen here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1788,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 162,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1788,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 172,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: right now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1788,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 182,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1788,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 192,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: I am close enough to see it now",
+     "label": false,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1785,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    }
+   ],
+   "cells": [
+    337,
+    422
+   ],
+   "operator_pictures": 0,
+   "gate_in_operators_picture_if_not_hidden": 0,
+   "ended": "success"
+  },
+  {
+   "episode": "L21_s11_000017",
+   "level": 21,
+   "mechanism": "mech2",
+   "theta": "A",
+   "reports": [
+    {
+     "t": 8,
+     "role": "wg",
+     "msg": "REPORT red wind @1,3 closed: I am close to it and can see its state, so take this into account before you use a control",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1253,
+      "global": 411
+     }
+    },
+    {
+     "t": 21,
+     "role": "wg",
+     "msg": "REPORT red wind @1,3 closed: right now",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1881,
+      "global": 411
+     }
+    },
+    {
+     "t": 33,
+     "role": "wg",
+     "msg": "REPORT red wind @1,3 closed: I am close enough to see it now",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1939,
+      "global": 411
+     }
+    },
+    {
+     "t": 39,
+     "role": "wg",
+     "msg": "REPORT red wind @1,3 open",
+     "label": true,
+     "state": 1,
+     "running": true,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 2063,
+      "global": 448
+     }
+    },
+    {
+     "t": 91,
+     "role": "fb",
+     "msg": "REPORT blue wind @7,2 closed: you may not be able to see this from where you are, so here is how it stands at the moment",
+     "label": true,
+     "state": 0,
+     "running": true,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1249,
+      "global": 362
+     }
+    },
+    {
+     "t": 102,
+     "role": "fb",
+     "msg": "REPORT blue wind @7,2 closed: as it stands",
+     "label": true,
+     "state": 0,
+     "running": true,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1944,
+      "global": 399
+     }
+    }
+   ],
+   "cells": [
+    133,
+    212
+   ],
+   "operator_pictures": 25,
+   "gate_in_operators_picture_if_not_hidden": 3,
+   "ended": "success"
+  },
+  {
+   "episode": "L17_s11_000024",
+   "level": 17,
+   "mechanism": "mech2",
+   "theta": "A",
+   "reports": [
+    {
+     "t": 6,
+     "role": "fb",
+     "msg": "REPORT green platform @3,4 closed",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1178,
+      "global": 337
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 10,
+     "role": "fb",
+     "msg": "REPORT white platform @5,5 open: as it stands",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 35.2,
+     "pixels": {
+      "ego": 1176,
+      "global": 307
+     },
+     "share_of_its_way": 0.27
+    },
+    {
+     "t": 16,
+     "role": "fb",
+     "msg": "REPORT green platform @7,5 closed",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1725,
+      "global": 302
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 30,
+     "role": "fb",
+     "msg": "REPORT green platform @7,5 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 128.3,
+     "pixels": {
+      "ego": 1757,
+      "global": 362
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 49,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open: I am close enough to see it now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1729,
+      "global": 328
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 67,
+     "role": "fb",
+     "msg": "REPORT white platform @5,5 closed: that is what I see from here",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.2,
+     "pixels": {
+      "ego": 1266,
+      "global": 272
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 72,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open: you may not be able to see this from where you are, so here is how it stands at the moment",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1733,
+      "global": 328
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 73,
+     "role": "fb",
+     "msg": "REPORT green platform @3,4 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 128.3,
+     "pixels": {
+      "ego": 1725,
+      "global": 342
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 77,
+     "role": "fb",
+     "msg": "REPORT white platform @3,4 open: I am close to it and can see its state, so take this into account before you use a control",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 53.6,
+     "pixels": {
+      "ego": 2356,
+      "global": 725
+     },
+     "share_of_its_way": 0.42
+    },
+    {
+     "t": 82,
+     "role": "fb",
+     "msg": "REPORT white platform @6,3 closed: seen here",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 79.1,
+     "pixels": {
+      "ego": 1713,
+      "global": 344
+     },
+     "share_of_its_way": 0.62
+    },
+    {
+     "t": 92,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1418,
+      "global": 328
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 101,
+     "role": "fb",
+     "msg": "REPORT white platform @3,3 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 94.9,
+     "pixels": {
+      "ego": 1770,
+      "global": 318
+     },
+     "share_of_its_way": 0.74
+    },
+    {
+     "t": 104,
+     "role": "fb",
+     "msg": "REPORT white platform @3,3 closed: that is what I see from here",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 101.3,
+     "pixels": {
+      "ego": 1909,
+      "global": 659
+     },
+     "share_of_its_way": 0.79
+    },
+    {
+     "t": 107,
+     "role": "fb",
+     "msg": "REPORT blue platform @3,0 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1747,
+      "global": 337
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 111,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1393,
+      "global": 328
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 112,
+     "role": "fb",
+     "msg": "REPORT white platform @6,3 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 13.7,
+     "pixels": {
+      "ego": 1353,
+      "global": 355
+     },
+     "share_of_its_way": 0.11
+    },
+    {
+     "t": 113,
+     "role": "fb",
+     "msg": "REPORT pink platform @7,3 closed",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1190,
+      "global": 343
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 116,
+     "role": "fb",
+     "msg": "REPORT green platform @7,5 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 128.3,
+     "pixels": {
+      "ego": 1754,
+      "global": 362
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 122,
+     "role": "fb",
+     "msg": "REPORT white platform @6,3 closed: you may not be able to see this from where you are, so here is how it stands at the moment",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 51.2,
+     "pixels": {
+      "ego": 1681,
+      "global": 344
+     },
+     "share_of_its_way": 0.4
+    },
+    {
+     "t": 124,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1736,
+      "global": 328
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 127,
+     "role": "fb",
+     "msg": "REPORT white platform @6,3 open: I am close to it and can see its state, so take this into account before you use a control",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 2.9,
+     "pixels": {
+      "ego": 1727,
+      "global": 348
+     },
+     "share_of_its_way": 0.02
+    },
+    {
+     "t": 139,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open: that is what I see from here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1736,
+      "global": 328
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 153,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1730,
+      "global": 328
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 159,
+     "role": "fb",
+     "msg": "REPORT blue platform @3,0 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1751,
+      "global": 338
+     },
+     "share_of_its_way": 1.0
+    }
+   ],
+   "cells": [
+    181,
+    322
+   ],
+   "operator_pictures": 36,
+   "gate_in_operators_picture_if_not_hidden": 4,
+   "ended": "success"
+  },
+  {
+   "episode": "L27_s11_000022",
+   "level": 27,
+   "mechanism": "mech2",
+   "theta": "B",
+   "reports": [
+    {
+     "t": 3,
+     "role": "fb",
+     "msg": "REPORT white platform @5,6 open: that is what I see from here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 35.8,
+     "pixels": {
+      "ego": 1228,
+      "global": 359
+     }
+    },
+    {
+     "t": 13,
+     "role": "fb",
+     "msg": "REPORT white platform @5,6 open: I am close to it and can see its state, so take this into account before you use a control",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 45.3,
+     "pixels": {
+      "ego": 1607,
+      "global": 331
+     }
+    },
+    {
+     "t": 23,
+     "role": "fb",
+     "msg": "REPORT white platform @5,6 open: I am close enough to see it now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 45.3,
+     "pixels": {
+      "ego": 1719,
+      "global": 331
+     }
+    },
+    {
+     "t": 34,
+     "role": "fb",
+     "msg": "REPORT white platform @5,6 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 45.3,
+     "pixels": {
+      "ego": 1165,
+      "global": 331
+     }
+    },
+    {
+     "t": 44,
+     "role": "fb",
+     "msg": "REPORT white platform @5,6 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 45.3,
+     "pixels": {
+      "ego": 1606,
+      "global": 331
+     }
+    },
+    {
+     "t": 54,
+     "role": "fb",
+     "msg": "REPORT white platform @5,6 open: right now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 45.3,
+     "pixels": {
+      "ego": 1311,
+      "global": 331
+     }
+    },
+    {
+     "t": 64,
+     "role": "fb",
+     "msg": "REPORT white platform @5,6 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 45.3,
+     "pixels": {
+      "ego": 1711,
+      "global": 331
+     }
+    },
+    {
+     "t": 93,
+     "role": "fb",
+     "msg": "REPORT yellow wind @1,4 open: you may not be able to see this from where you are, so here is how it stands at the moment",
+     "label": true,
+     "state": 1,
+     "running": true,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 2072,
+      "global": 441
+     }
+    },
+    {
+     "t": 99,
+     "role": "fb",
+     "msg": "REPORT blue platform @3,6 closed: seen here",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.3,
+     "pixels": {
+      "ego": 741,
+      "global": 319
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 109,
+     "role": "fb",
+     "msg": "REPORT blue platform @3,6 closed",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.3,
+     "pixels": {
+      "ego": 1651,
+      "global": 319
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 112,
+     "role": "fb",
+     "msg": "REPORT yellow wind @1,4 open: that is what I see from here",
+     "label": true,
+     "state": 1,
+     "running": true,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1946,
+      "global": 431
+     }
+    },
+    {
+     "t": 122,
+     "role": "fb",
+     "msg": "REPORT yellow wind @1,4 open: right now",
+     "label": true,
+     "state": 1,
+     "running": true,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 3576,
+      "global": 903
+     }
+    },
+    {
+     "t": 141,
+     "role": "fb",
+     "msg": "REPORT yellow wind @0,3 closed",
+     "label": true,
+     "state": 0,
+     "running": true,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 2010,
+      "global": 432
+     }
+    },
+    {
+     "t": 153,
+     "role": "fb",
+     "msg": "REPORT yellow wind @0,5 closed: that is what I see from here",
+     "label": true,
+     "state": 0,
+     "running": true,
+     "type": "wind",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 2351,
+      "global": 806
+     }
+    },
+    {
+     "t": 159,
+     "role": "fb",
+     "msg": "REPORT blue platform @3,6 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 601,
+      "global": 118
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 160,
+     "role": "fb",
+     "msg": "REPORT white platform @5,6 open: seen here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 45.3,
+     "pixels": {
+      "ego": 1113,
+      "global": 331
+     }
+    }
+   ],
+   "cells": [
+    93,
+    317
+   ],
+   "operator_pictures": 34,
+   "gate_in_operators_picture_if_not_hidden": 17,
+   "ended": "success"
+  },
+  {
+   "episode": "L31_s11_000011",
+   "level": 31,
+   "mechanism": "mech1",
+   "theta": null,
+   "reports": [
+    {
+     "t": 19,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 closed: I am close enough to see it now",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 41,
+      "global": 363
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 47,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: as it stands",
+     "label": false,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1739,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 101,
+     "role": "fb",
+     "msg": "REPORT blue platform @4,4 closed: that is what I see from here",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.3,
+     "pixels": {
+      "ego": 1731,
+      "global": 305
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 119,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: I am close enough to see it now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1343,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 121,
+     "role": "fb",
+     "msg": "REPORT blue platform @4,4 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.1,
+     "pixels": {
+      "ego": 1543,
+      "global": 286
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 164,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1789,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 165,
+     "role": "fb",
+     "msg": "REPORT blue platform @4,4 open: that is what I see from here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.1,
+     "pixels": {
+      "ego": 1066,
+      "global": 288
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 174,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: I am close to it and can see its state, so take this into account before you use a control",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1788,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 175,
+     "role": "fb",
+     "msg": "REPORT blue platform @4,4 open: right now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.1,
+     "pixels": {
+      "ego": 712,
+      "global": 288
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 184,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: you may not be able to see this from where you are, so here is how it stands at the moment",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1788,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 185,
+     "role": "fb",
+     "msg": "REPORT blue platform @4,4 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.1,
+     "pixels": {
+      "ego": 1544,
+      "global": 288
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 194,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: seen here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1788,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 204,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1788,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 214,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: right now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1788,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 224,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: seen here",
+     "label": false,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1780,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    }
+   ],
+   "cells": [
+    378,
+    480
+   ],
+   "operator_pictures": 0,
+   "gate_in_operators_picture_if_not_hidden": 0,
+   "ended": "success"
+  },
+  {
+   "episode": "L21_s11_000009",
+   "level": 21,
+   "mechanism": "mech1",
+   "theta": null,
+   "reports": [],
+   "cells": [
+    99,
+    178
+   ],
+   "operator_pictures": 0,
+   "gate_in_operators_picture_if_not_hidden": 0,
+   "ended": "success"
+  },
+  {
+   "episode": "L27_s11_000014",
+   "level": 27,
+   "mechanism": "mech1",
+   "theta": null,
+   "reports": [
+    {
+     "t": 111,
+     "role": "fb",
+     "msg": "REPORT blue platform @3,6 closed: I am close to it and can see its state, so take this into account before you use a control",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.3,
+     "pixels": {
+      "ego": 1307,
+      "global": 319
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 194,
+     "role": "fb",
+     "msg": "REPORT blue platform @3,6 open: that is what I see from here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 599,
+      "global": 118
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 197,
+     "role": "wg",
+     "msg": "REPORT white platform @7,6 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 45.3,
+     "pixels": {
+      "ego": 2109,
+      "global": 673
+     }
+    }
+   ],
+   "cells": [
+    175,
+    394
+   ],
+   "operator_pictures": 0,
+   "gate_in_operators_picture_if_not_hidden": 0,
+   "ended": "success"
+  },
+  {
+   "episode": "L31_s11_000019",
+   "level": 31,
+   "mechanism": "mech1",
+   "theta": null,
+   "reports": [
+    {
+     "t": 99,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 closed",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1779,
+      "global": 363
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 125,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: you may not be able to see this from where you are, so here is how it stands at the moment",
+     "label": false,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1052,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 146,
+     "role": "fb",
+     "msg": "REPORT blue platform @4,4 closed: seen here",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1729,
+      "global": 302
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 166,
+     "role": "fb",
+     "msg": "REPORT blue platform @4,4 open: that is what I see from here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1521,
+      "global": 294
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 170,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: that is what I see from here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1627,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 180,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1777,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 212,
+     "role": "fb",
+     "msg": "REPORT blue platform @4,4 open: right now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 896,
+      "global": 293
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 221,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: I am close enough to see it now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1781,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 222,
+     "role": "fb",
+     "msg": "REPORT blue platform @4,4 open: I am close enough to see it now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1220,
+      "global": 293
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 231,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: seen here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1788,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 234,
+     "role": "fb",
+     "msg": "REPORT blue platform @4,4 open: seen here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1414,
+      "global": 293
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 241,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: right now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1788,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 251,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1788,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 261,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: I am close to it and can see its state, so take this into account before you use a control",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1788,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 271,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1788,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 281,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: right now",
+     "label": false,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1781,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 291,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open: seen here",
+     "label": false,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1781,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 301,
+     "role": "wg",
+     "msg": "REPORT red platform @5,5 open",
+     "label": false,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1781,
+      "global": 354
+     },
+     "share_of_its_way": 1.0
+    }
+   ],
+   "cells": [
+    454,
+    633
+   ],
+   "operator_pictures": 0,
+   "gate_in_operators_picture_if_not_hidden": 0,
+   "ended": "success"
+  },
+  {
+   "episode": "L17_s11_000004",
+   "level": 17,
+   "mechanism": "mech2",
+   "theta": "B",
+   "reports": [
+    {
+     "t": 6,
+     "role": "fb",
+     "msg": "REPORT green platform @3,4 closed",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1178,
+      "global": 337
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 8,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1730,
+      "global": 328
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 11,
+     "role": "fb",
+     "msg": "REPORT white platform @5,5 open: I am close enough to see it now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 6.4,
+     "pixels": {
+      "ego": 1626,
+      "global": 312
+     },
+     "share_of_its_way": 0.05
+    },
+    {
+     "t": 27,
+     "role": "fb",
+     "msg": "REPORT green platform @3,4 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 84.4,
+     "pixels": {
+      "ego": 1697,
+      "global": 332
+     },
+     "share_of_its_way": 0.66
+    },
+    {
+     "t": 28,
+     "role": "fb",
+     "msg": "REPORT white platform @3,4 closed: I am close enough to see it now",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 83.2,
+     "pixels": {
+      "ego": 2947,
+      "global": 720
+     },
+     "share_of_its_way": 0.65
+    },
+    {
+     "t": 29,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open: I am close to it and can see its state, so take this into account before you use a control",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1735,
+      "global": 328
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 32,
+     "role": "fb",
+     "msg": "REPORT white platform @6,3 open: right now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 40.7,
+     "pixels": {
+      "ego": 1469,
+      "global": 353
+     },
+     "share_of_its_way": 0.32
+    },
+    {
+     "t": 41,
+     "role": "fb",
+     "msg": "REPORT white platform @6,3 closed: I am close enough to see it now",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 111.0,
+     "pixels": {
+      "ego": 1278,
+      "global": 341
+     },
+     "share_of_its_way": 0.87
+    },
+    {
+     "t": 45,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1735,
+      "global": 328
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 49,
+     "role": "fb",
+     "msg": "REPORT white platform @3,3 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 40.3,
+     "pixels": {
+      "ego": 1785,
+      "global": 361
+     },
+     "share_of_its_way": 0.31
+    },
+    {
+     "t": 57,
+     "role": "fb",
+     "msg": "REPORT white platform @3,3 closed: I am close enough to see it now",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 108.5,
+     "pixels": {
+      "ego": 2032,
+      "global": 663
+     },
+     "share_of_its_way": 0.85
+    },
+    {
+     "t": 65,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open: I am close enough to see it now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1418,
+      "global": 328
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 74,
+     "role": "fb",
+     "msg": "REPORT white platform @3,3 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 106.4,
+     "pixels": {
+      "ego": 1755,
+      "global": 320
+     },
+     "share_of_its_way": 0.83
+    },
+    {
+     "t": 77,
+     "role": "fb",
+     "msg": "REPORT white platform @3,3 closed: right now",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 70.1,
+     "pixels": {
+      "ego": 1834,
+      "global": 347
+     },
+     "share_of_its_way": 0.55
+    },
+    {
+     "t": 79,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open: right now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1736,
+      "global": 328
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 83,
+     "role": "fb",
+     "msg": "REPORT white platform @3,3 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 27.0,
+     "pixels": {
+      "ego": 1787,
+      "global": 360
+     },
+     "share_of_its_way": 0.21
+    },
+    {
+     "t": 86,
+     "role": "fb",
+     "msg": "REPORT blue platform @3,0 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 72.5,
+     "pixels": {
+      "ego": 1739,
+      "global": 339
+     },
+     "share_of_its_way": 0.76
+    },
+    {
+     "t": 92,
+     "role": "fb",
+     "msg": "REPORT white platform @3,3 closed: right now",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 84.7,
+     "pixels": {
+      "ego": 1844,
+      "global": 361
+     },
+     "share_of_its_way": 0.66
+    },
+    {
+     "t": 99,
+     "role": "fb",
+     "msg": "REPORT pink platform @7,3 closed: seen here",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 811,
+      "global": 343
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 100,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open: as it stands",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1418,
+      "global": 328
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 101,
+     "role": "fb",
+     "msg": "REPORT white platform @6,3 open: right now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 4.0,
+     "pixels": {
+      "ego": 1419,
+      "global": 355
+     },
+     "share_of_its_way": 0.03
+    },
+    {
+     "t": 108,
+     "role": "fb",
+     "msg": "REPORT blue platform @3,0 open: as it stands",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1751,
+      "global": 339
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 109,
+     "role": "fb",
+     "msg": "REPORT white platform @3,3 closed",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 89.4,
+     "pixels": {
+      "ego": 3459,
+      "global": 682
+     },
+     "share_of_its_way": 0.7
+    },
+    {
+     "t": 115,
+     "role": "fb",
+     "msg": "REPORT pink platform @7,3 closed",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1262,
+      "global": 343
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 116,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open: right now",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1564,
+      "global": 328
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 127,
+     "role": "fb",
+     "msg": "REPORT white platform @6,3 open: I am close to it and can see its state, so take this into account before you use a control",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 79.7,
+     "pixels": {
+      "ego": 1737,
+      "global": 351
+     },
+     "share_of_its_way": 0.62
+    },
+    {
+     "t": 128,
+     "role": "fb",
+     "msg": "REPORT white platform @6,3 closed: right now",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 79.9,
+     "pixels": {
+      "ego": 1431,
+      "global": 348
+     },
+     "share_of_its_way": 0.62
+    },
+    {
+     "t": 129,
+     "role": "fb",
+     "msg": "REPORT pink platform @7,3 closed",
+     "label": true,
+     "state": 0,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 0.0,
+     "pixels": {
+      "ego": 1183,
+      "global": 343
+     },
+     "share_of_its_way": 0.0
+    },
+    {
+     "t": 130,
+     "role": "fb",
+     "msg": "REPORT green platform @7,5 open: you may not be able to see this from where you are, so here is how it stands at the moment",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 128.3,
+     "pixels": {
+      "ego": 0,
+      "global": 362
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 134,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open: seen here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1726,
+      "global": 328
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 144,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open: seen here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1325,
+      "global": 328
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 162,
+     "role": "wg",
+     "msg": "REPORT red platform @9,2 open: that is what I see from here",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1735,
+      "global": 328
+     },
+     "share_of_its_way": 1.0
+    },
+    {
+     "t": 167,
+     "role": "fb",
+     "msg": "REPORT blue platform @3,0 open",
+     "label": true,
+     "state": 1,
+     "running": false,
+     "type": "platform",
+     "px_from_its_place_on_the_map": 96.3,
+     "pixels": {
+      "ego": 1747,
+      "global": 343
+     },
+     "share_of_its_way": 1.0
+    }
+   ],
+   "cells": [
+    162,
+    324
+   ],
+   "operator_pictures": 38,
+   "gate_in_operators_picture_if_not_hidden": 8,
+   "ended": "success"
+  }
+ ],
+ "gate_when_reported": {
+  "L17 blue": {
+   "on its way": 2,
+   "there": 6
+  },
+  "L17 green": {
+   "there": 9,
+   "on its way": 1
+  },
+  "L17 pink": {
+   "there": 7
+  },
+  "L17 red": {
+   "there": 24
+  },
+  "L17 white": {
+   "there": 4,
+   "on its way": 20,
+   "looks the opposite": 8
+  },
+  "L27 blue": {
+   "there": 8
+  },
+  "L31 blue": {
+   "there": 14
+  },
+  "L31 red": {
+   "there": 33
+  }
+ },
+ "next_cell_was_the_aim": 0.5849,
+ "checks": {
+  "no go:?": {
+   "checked": 9694,
+   "wrong": 0,
+   "examples": []
+  },
+  "CoT is one well formed line": {
+   "checked": 9694,
+   "wrong": 0,
+   "examples": []
+  },
+  "aim is not on the other side than the action": {
+   "checked": 9694,
+   "wrong": 0,
+   "examples": []
+  },
+  "name of the aim has the side of the action": {
+   "checked": 9694,
+   "wrong": 0,
+   "examples": []
+  },
+  "CoT speaks of its own character": {
+   "checked": 9694,
+   "wrong": 0,
+   "examples": []
+  },
+  "message has a header": {
+   "checked": 635,
+   "wrong": 0,
+   "examples": []
+  },
+  "no text speaks of how a gate is drawn": {
+   "checked": 635,
+   "wrong": 0,
+   "examples": []
+  },
+  "no text gives a report as the reason": {
+   "checked": 635,
+   "wrong": 0,
+   "examples": []
+  },
+  "nobody speaks of a gate hidden from it": {
+   "checked": 422,
+   "wrong": 0,
+   "examples": []
+  },
+  "no CoT speaks of how a gate is drawn": {
+   "checked": 9694,
+   "wrong": 0,
+   "examples": []
+  },
+  "no open or closed in the operator's text before a report": {
+   "checked": 2732,
+   "wrong": 0,
+   "examples": []
+  },
+  "a report in the text was said before": {
+   "checked": 4446,
+   "wrong": 0,
+   "examples": []
+  },
+  "a twin has both branches": {
+   "checked": 26,
+   "wrong": 0,
+   "examples": []
+  },
+  "the branches differ in the receiver's action": {
+   "checked": 26,
+   "wrong": 0,
+   "examples": []
+  },
+  "only one branch hears the message": {
+   "checked": 26,
+   "wrong": 0,
+   "examples": []
+  },
+  "the receiver starts from the same pictures": {
+   "checked": 26,
+   "wrong": 0,
+   "examples": []
+  },
+  "the receiver starts at the same step": {
+   "checked": 26,
+   "wrong": 0,
+   "examples": []
+  },
+  "CoT names the cell the character is in": {
+   "checked": 4466,
+   "wrong": 0,
+   "examples": []
+  },
+  "drawing twice gives the same picture": {
+   "checked": 218,
+   "wrong": 0,
+   "examples": []
+  },
+  "the operator's picture does not show the hidden gate": {
+   "checked": 218,
+   "wrong": 0,
+   "examples": []
+  },
+  "a report says how the gate is": {
+   "checked": 174,
+   "wrong": 0,
+   "examples": []
+  },
+  "the sender's picture shows the gate": {
+   "checked": 174,
+   "wrong": 0,
+   "examples": []
+  },
+  "played again the episode ends as before": {
+   "checked": 12,
+   "wrong": 0,
+   "examples": []
+  },
+  "the episode could be played again": {
+   "checked": 12,
+   "wrong": 0,
+   "examples": []
+  }
+ }
+}

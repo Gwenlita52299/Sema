@@ -51,7 +51,7 @@ def test_the_partner_hears_what_is_no_label(tmp_path):
     res = _episode(tmp_path, SCRIPT)
     by = {(s["role"], s["t"]): s for s in res["samples"]}
     s = by["fb", 2]
-    assert s["unlabelled_msg"].startswith("READY #2") and s["unlabelled_reason"] == "false_done_suppressed"
+    assert s["unlabelled_msg"] == "READY #2" and s["unlabelled_reason"] == "false_done_suppressed"
     assert s["msg"] is None and s["comm_primitive"] == "NONE" and not s["is_silent_negative"] and s["negative_type"] is None
     heard = by["wg", 2 + sf.DELAY]["current"]["extra"]
     assert "READY #2" in heard and "[ready]" in heard
@@ -162,3 +162,14 @@ def test_voi_delivers_them_and_measures_only_labels():
     assert [e.msg_text.split(":")[0] for e in events] == [ASK, ASK]
     assert info["unlabelled_messages"] == 1
     assert [e.get("event") for e in info["queue_log"]] == ["enqueued", "enqueued", "ready"]
+
+
+def test_what_is_no_label_is_said_without_its_note():
+    """The note is ours, not the teacher's, and says what is not so."""
+    q, rec = sf.TaskQueue(level=5), _env().get_step_record()
+    for d in _make_level5_sidecar()["devices"]:
+        if d.get("group") is not None:
+            rec["mechanisms"].setdefault("groups", {})[str(d["group"])] = 1
+    v = gtd.judge_message("fb", f"{ASK}: waiting right in front of the closed mechanism", rec, q, sidecar=_make_level5_sidecar(),
+                          task_info={"group": 2, "from": "fb"})
+    assert (v.msg, v.unlabelled) == (ASK, "unblocked")

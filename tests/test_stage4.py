@@ -91,7 +91,8 @@ def test_ccr_is_measured_on_training_levels_and_nowhere_else():
 
 def test_sham_messages_keep_form_and_length_and_nothing_else():
     devices = se.load_sidecar(5)["devices"]
-    for i, said in enumerate(["NEED green platform @5,4: my route is blocked here", "HOLD blue lever @2,3", "ACK #1: on it", "READY #2"] * 25):
+    for i, said in enumerate(["NEED green platform @5,4: my route is blocked here", "HOLD blue lever @2,3", "ACK #1: on it", "READY #2",
+                              "REPORT green platform @5,4 open: seen here", "REPORT blue wind @2,3 closed"] * 25):
         sham = es.sham_message(said, random.Random(i), devices)
         a, b = sf.parse_header(said), sf.parse_header(sham)
         assert b["type"] == a["type"] and "sham" not in sham.lower()
@@ -100,6 +101,7 @@ def test_sham_messages_keep_form_and_length_and_nothing_else():
             assert b["ref"] > 50                           # no such task
         else:
             assert not mv._match_device(se.load_sidecar(5), b["cell"]) and b["cell"] != a["cell"]
+            assert a["type"] != "REPORT" or b["obj"] in es.SHAM_GATES      # nobody reports a lever
 
 
 def test_frozen_rule_asks_for_what_is_shut_in_front_of_it():

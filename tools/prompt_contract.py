@@ -28,7 +28,9 @@ OLD_IMAGES = "gems-vanish"
 COT = "next-cell/own-sight-v3.1"
 OLD_COT = "far-goal"
 # Which messages the system prompt explains and the queue shows (strict_v3.PROTOCOL). Without a mark: before REPORT.
-MESSAGES = sv.PROTOCOL
+# "/report-is-the-switch-v1", from 2027-01-01 on: the prompt says that open|closed of a REPORT is what the control has switched to, while
+# the gate may still be moving.
+MESSAGES = sv.PROTOCOL + "/report-is-the-switch-v1"
 OLD_MESSAGES = sv.V32
 V31: dict[str, Any] = {"prompt_style": "v3", "hist_actions": "full", "history": 1, "vision_mode": "dual", "images": IMAGES, "cot": COT,
                        "messages": MESSAGES}
@@ -67,6 +69,13 @@ def require_v31(asked: dict[str, Any], where: str) -> None:
 
 def write(ckpt: Path, trained: dict[str, Any]) -> None:
     (Path(ckpt) / FILE).write_text(json.dumps(trained, indent=1) + "\n", encoding="utf-8")
+
+
+SMOKE = "not_for_training"                                 # in FILE: made with smoke-run data, or from weights that were
+
+
+def is_smoke(ckpt: str | Path) -> bool:
+    return bool((read(ckpt) or {}).get(SMOKE))
 
 
 def read(ckpt: str | Path) -> dict[str, Any] | None:

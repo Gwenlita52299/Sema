@@ -192,6 +192,11 @@ class LiveGameEnv:
         it up. The recorder has no position for buttons and levers, and the one on the map is some pixels off."""
         return self.bodies()["devices"]
 
+    def gate_ways(self) -> dict[str, float | None]:
+        """Device id -> how far it is on its way from rest (0) to open (1) now, by the limits of its joint in the engine."""
+        ways = self._call(_WAYS_JS)
+        return {d["id"]: ways[d["i"]] for d in self.get_step_record()["mechanisms"]["devices"]}
+
     def bodies(self) -> dict[str, Any]:
         """`device_places()` and `chars`, the exact positions of both characters' bodies by role: the recorder rounds to 0.1 px."""
         if self._bodies is None:
@@ -427,6 +432,16 @@ class LivePool:
 
 
 # ------------------------------------------------------------------ stand-in teacher and VLM client
+
+# How far every gate has gone: 0 at rest, 1 at the other limit of its own joint; a fan: whether its wind is drawn. null: nothing to tell it by.
+_WAYS_JS = """() => { const g = window.__fbwg_game || Phaser.GAMES[0], s = g.state.getCurrentState();
+  return s.objects.map(o => { if (!o || !o.options || o.signal != null) return null;
+    if (o.options.type === 'wind') return o.windEffect ? +!!o.windEffect.visible : null;
+    const j = o.joint; if (!j || o.options.type !== 'platform') return null;
+    const turns = !j.GetJointTranslation, now = turns ? j.GetJointAngleRadians() : j.GetJointTranslation(), lo = j.GetLowerLimit(), hi = j.GetUpperLimit();
+    const end = turns && o.options.properties.dtheta > 0 ? hi : lo;
+    return end ? Math.min(1, Math.max(0, now / end)) : null; }); }"""
+
 
 _PLACES_JS = """() => { const g = window.__fbwg_game || Phaser.GAMES[0], s = g.state.getCurrentState();
   const bodyOf = o => { const b = o.body || (o.sprite && o.sprite.body) || (o.platform && o.platform.body) || null, j = o.joint;

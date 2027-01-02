@@ -12,7 +12,7 @@ import gen_teacher_data as gtd  # noqa: E402
 import stage05_bench as bench  # noqa: E402
 import stage05_conflict_set as chosen  # noqa: E402
 
-USERS = ("gen_teacher_data", "measure_message_funnel", "check_aim", "dagger_rewind")
+USERS = ("gen_teacher_data", "measure_message_funnel", "check_aim", "dagger_rewind", "voi_offline")
 
 
 class Top(random.Random):
@@ -46,4 +46,10 @@ def test_the_conflict_of_an_episode_gets_such_a_seed(monkeypatch):
 def test_nobody_draws_them_otherwise():
     for name in USERS:
         text = (ROOT / "tools" / f"{name}.py").read_text(encoding="utf-8")
-        assert "draw_scenario_seed(rng)" in text and not re.search(r"2 ?\*\* ?3[012]|1 ?<< ?3[012]", text), name
+        assert re.search(r"draw_scenario_seed\(r", text) and not re.search(r"2 ?\*\* ?3[012]|1 ?<< ?3[012]", text), name
+
+
+def test_the_seed_of_a_request_stays_below_them_too():
+    import eval_sema as es
+    assert es.REQUEST_SEEDS == gtd.SCENARIO_SEEDS
+    assert all(0 <= es.request_seed(s, t, r) < gtd.SCENARIO_SEEDS for s in (0, 7, 1_471_817, gtd.SCENARIO_SEEDS - 1) for t in (0, 700) for r in ("fb", "wg"))

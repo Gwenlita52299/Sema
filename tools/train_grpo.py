@@ -77,6 +77,7 @@ class TrainGRPOConfig:
     image_height: int = sf.COMPACT_HEIGHT
     crop_viewport: bool = True
     prompt_style: str = "v3"
+    allow_smoke_model: bool = False             # SMOKE RUNS ONLY: weights made with smoke-run data are refused otherwise
     prompt_unchecked: bool = False              # start from weights that do not say which prompt they were trained with
     temperature: float = 1.0
     max_tokens: int = 96
@@ -1617,8 +1618,14 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
                 "final": str(resume_ckpt),
             }
 
-    for path in {model_src, cfg.ref_model, cfg.frozen_sft_partner or cfg.ref_model}:
-        pc.check_checkpoint(path if Path(path).is_absolute() else ROOT / path, prompt_of(cfg), unchecked=cfg.prompt_unchecked)
+    sources = [path if Path(path).is_absolute() else ROOT / path
+               for path in sorted({str(model_src), str(cfg.ref_model), str(cfg.frozen_sft_partner or cfg.ref_model)})]
+    for path in sources:
+        pc.check_checkpoint(path, prompt_of(cfg), unchecked=cfg.prompt_unchecked)
+    smoke = [str(path) for path in sources if pc.is_smoke(path)]
+    if smoke and not cfg.allow_smoke_model:
+        raise SystemExit(f"made with smoke-run data (not_for_training): {smoke}")
+    trained_with = {**prompt_of(cfg), **({pc.SMOKE: True} if smoke else {})}
 
     out_dir.mkdir(parents=True, exist_ok=True)
     metrics_path = out_dir / "metrics.jsonl"
@@ -1975,7 +1982,7 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
                 saved_ckpt = save_checkpoint(
                     out_dir, f"checkpoint-iter-{it + 1:04d}", model, processor,
                     _state_payload(it + 1),
-                    optimizer=optimizer, rng=rng, extra=critic_state(critic, critic_optimizer, voi_est), prompt=prompt_of(cfg),
+                    optimizer=optimizer, rng=rng, extra=critic_state(critic, critic_optimizer, voi_est), prompt=trained_with,
                 )
                 partner_pool.add_checkpoint(str(saved_ckpt))
     finally:
@@ -1991,7 +1998,7 @@ def run_training(cfg: TrainGRPOConfig) -> dict:
         out_dir, "final", model, processor,
         _state_payload(cfg.num_iterations),
         optimizer=None if already_saved_full else optimizer,
-        rng=rng, extra=critic_state(critic, critic_optimizer, voi_est), prompt=prompt_of(cfg),
+        rng=rng, extra=critic_state(critic, critic_optimizer, voi_est), prompt=trained_with,
     )
     return {
         "iterations": len(history),

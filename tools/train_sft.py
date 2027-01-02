@@ -966,6 +966,10 @@ def main(argv: list[str]) -> int:
     train_rows, heldout_rows = read_rows(ROOT / cfg["data"], cfg)
     is_packed_input = bool(train_rows and "steps" in train_rows[0] and isinstance(train_rows[0]["steps"], list))
     prompt = prompt_of_rows(train_rows, cfg)
+    if pc.is_smoke(cfg["model"]) and not cfg["allow_smoke_data"]:
+        raise SystemExit(f"{cfg['model']} was trained with smoke-run data (not_for_training)")
+    if pc.is_smoke(cfg["model"]) or any(r.get("not_for_training") for r in train_rows):
+        prompt[pc.SMOKE] = True                            # train_grpo.py refuses these weights unless it is a smoke run too
 
     if cfg.get("pack_trajectories") and not is_packed_input and train_rows and train_rows[0].get("schema_version") == "v3.1":
         chunks = ps.pack_trajectories(
