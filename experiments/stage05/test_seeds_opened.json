@@ -1,0 +1,12 @@
+{
+ "opened": "2027-01-02T11:46:14+00:00",
+ "commit": "9044349c8ea7b0592d3321ddcc1a1b52ec2c54ce",
+ "conflict_set_sha256": "3f8bf78de443d586d0799444d35d525b73e89841e0ea9153fc758a495752fba9",
+ "channel_sha256": "311d6f3c3f2162f6cebca2f2e2734302e60e3c371818b6af9fad15668f6c4769",
+ "seed0": 1500000000,
+ "pairs": 128,
+ "resumed": [],
+ "finished": "2027-01-02T12:22:46+00:00",
+ "played": "2027-01-02T12:22:37+00:00",
+ "episodes_sha256": "9a98b0da064bc278cd7e2ed449107340da91cf02cb87e17bc6cd379c5e1a2eae"
+}
