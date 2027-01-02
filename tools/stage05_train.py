@@ -89,6 +89,7 @@ VIEW_MIX = (("none", 0.15), ("mech1", 0.30), ("open_A", 0.05), ("open_B", 0.50))
 VIEW_PAUSE, VIEW_PAUSE_AT_START = 0.70, 0.50              # share of its delayed games with a practice pause; of these, from step 0
 VIEW_SEEDS = (0, 1, 2)                                    # on every level; the best by pick_view() is used, all are reported
 VIEW_DELAYS = (20, 40, 60, 80)
+MASK_EASE_RADIUS = 48                                     # tiles: farther than any two points of a level (39 x 29)
 
 TEMPERATURES = (0.0, 0.5, 1.0)
 # Model selection of the four families, fixed before any benchmark result (see family_selection_score / pick_finalists):
@@ -1178,6 +1179,16 @@ def view_delay_scenario(level: int, seed: int, rng: np.random.Generator) -> tupl
     return {"seed": int(seed), "conflict": cc.to_js_config(), "jitter": _jitter_for(level, seed)}, cc
 
 
+def ease_mask(ccs: list[cs.ConflictConfig], rng: np.random.Generator, g: float, hide: float) -> list[cs.ConflictConfig]:
+    """Training only, with `--mask-ease`: the same easier mask for all games of a pair. They see as far as a radius drawn between that of the
+    mechanism and, at g = 1, the whole level; what the rule hides is hidden with probability `hide`. g = 0 is the mask of the mechanism."""
+    if g <= 0:
+        return ccs
+    r = int(round(rng.uniform(cs.MECH2_FOG_RADIUS_TILES, cs.MECH2_FOG_RADIUS_TILES + g * (MASK_EASE_RADIUS - cs.MECH2_FOG_RADIUS_TILES))))
+    plain = {} if rng.random() < hide else {"hidden": {}, "hiding_rule": cs.PLAIN_FOG}
+    return [dataclasses.replace(cc, fog_radius_tiles=r, **plain) for cc in ccs]
+
+
 def stall_steps(cc: cs.ConflictConfig | None) -> int:
     """Training games stop when neither character has come to a new place for so many steps. A delay does not count: with 80 steps
     in all, a game was cut at step 81 exactly when one character was held back by 80 and the other rightly waited."""
@@ -1797,6 +1808,7 @@ async def distill(
     batch: int = DISTILL_BATCH,
     alpha_sig: float = DEFAULT_ALPHA_SIG,
     mix: tuple[tuple[str, float], ...] = MIX,
+    mask_ease: float | None = None,
 ) -> None:
     """Causal matched-pair DAgger distillation from `view` into MLP or GRU families.
 
@@ -1823,6 +1835,9 @@ async def distill(
             if mech in ("mech1", "mech2"):
                 role = ("fb", "wg")[int(rng.integers(2))]
                 ps = paired_scenario(env.level, mech, s % EVAL_SEED0, delayed_role=role)
+                if mask_ease:                              # every radius, hidden or not: what RL goes through later
+                    ccs = ease_mask([cc for _, cc in ps], rng, 1.0, 0.5)
+                    ps = [(dict(e, conflict=cc.to_js_config()), cc) for (e, _), cc in zip(ps, ccs)]
                 cfgs_p = [dict(ep_cfg, seed=s, stall=stall_steps(cc)) for ep_cfg, cc in ps]
                 info_p = [(None, cc) for _, cc in ps]
                 pair_groups.append((cfgs_p, info_p))
@@ -1951,6 +1966,7 @@ async def train(
     distill_batch: int = DISTILL_BATCH,
     mix: tuple[tuple[str, float], ...] = MIX,
     b_practice: Path | None = None,
+    mask_ease: float | None = None,
     msg_cost: float = DEFAULT_MSG_COST,
     beta_coma: float = DEFAULT_BETA_COMA,
     alpha_listen: float = DEFAULT_ALPHA_LISTEN,
@@ -1966,6 +1982,8 @@ async def train(
         raise ValueError(f"the mix needs shares of {[m for m, _ in MIX]} that add up to 1, got {mix}")
     if b_practice is not None and (family not in FAMILIES or not backplay):
         raise ValueError("b_practice is for the families, with backplay; `view` makes its own starts with theta=B")
+    if mask_ease is not None and (family not in FAMILIES or not 0 < mask_ease < 1):
+        raise ValueError("mask_ease is for the families: the share of the steps, between 0 and 1, after which the mask is the full one")
     family_mix = mix
     learner, t_start = Learner(family, seed, lr=3e-4 if tune else 5e-4), time.time()
     mix, n_eval = (
@@ -2025,7 +2043,7 @@ async def train(
         if b_practice is not None:
             await env.add_b_practice(b_practice)
         if family in FAMILIES and init:
-            await distill(learner, env, init, rng, rounds, distill_batch, alpha_sig=alpha_sig, mix=family_mix)
+            await distill(learner, env, init, rng, rounds, distill_batch, alpha_sig=alpha_sig, mix=family_mix, mask_ease=mask_ease)
 
         next_eval, eval_every, clock = (0 if family in FAMILIES and init else VIEW_EVAL_EVERY if family == VIEW else 200_000), VIEW_EVAL_EVERY if family == VIEW else 200_000, np.zeros(3)
         protocol = PROTOCOL_STRICT if learner.comm else None
@@ -2047,7 +2065,7 @@ async def train(
                 "protocol": protocol,
                 "memory_rule": MEMORY_RULE,
                 **({"scenario_rule": SCENARIO_RULE, "mix": [list(m) for m in family_mix], "distill": [int(rounds), int(distill_batch)],
-                    "b_practice": practice_of(b_practice, len(env.b_starts))} if family in FAMILIES else {}),
+                    "b_practice": practice_of(b_practice, len(env.b_starts)), **({"mask_ease": float(mask_ease)} if mask_ease else {})} if family in FAMILIES else {}),
                 "msg_cost": float(msg_cost) if learner.comm else 0.0,
                 "beta_coma": float(beta_coma) if learner.comm else 0.0,
                 "alpha_sig": float(alpha_sig) if learner.comm else 0.0,
@@ -2076,6 +2094,10 @@ async def train(
                         # Matched pairs `(tau=0, tau=80)` and `(theta=A, theta=B)` for all 4 families
                         role = ("fb", "wg")[int(rng.integers(2))]
                         ps = paired_scenario(level, mech, s % EVAL_SEED0, delayed_role=role)
+                        if mask_ease:
+                            g = max(0.0, 1.0 - steps / (mask_ease * max_steps))
+                            ccs = ease_mask([cc for _, cc in ps], rng, g, 1.0 - g)
+                            ps = [(dict(e, conflict=cc.to_js_config()), cc) for (e, _), cc in zip(ps, ccs)]
                         pid = pair_counter
                         pair_counter += 1
                         for ep_cfg, cc in ps:
@@ -2471,6 +2493,7 @@ def queue(jobs: list[tuple[int, str]], n: int, args: argparse.Namespace) -> int:
                 "--msg-cost", str(args.msg_cost), "--beta-coma", str(args.beta_coma),
                 "--alpha-listen", str(args.alpha_listen), "--alpha-sig", str(args.alpha_sig),
                 "--rounds", str(args.rounds), "--distill-batch", str(args.distill_batch), "--mix", *map(str, args.mix),
+                *(["--mask-ease", str(args.mask_ease)] if args.mask_ease and fam in FAMILIES else []),
                 *(["--b-practice", str(args.b_practice)] if args.b_practice and fam in FAMILIES and is_mech2_spatial_conflict(lv) else []),
             ]
             if fam == SKILL and raw(j).exists():
@@ -2515,6 +2538,8 @@ def main() -> int:
                     help="shares of the scenarios in distillation and training of the families")
     ap.add_argument("--b-practice", type=Path, metavar="DIR",
                     help="families: half of the starts on the way lie in games with theta=B, from DIR/level_XX.json (tools/b_practice.py); default: none")
+    ap.add_argument("--mask-ease", type=float, metavar="SHARE",
+                    help="families: masks begin easy (the whole level seen, nothing hidden) and are the full ones after this share of the steps; default: always full")
     ap.add_argument("--msg-cost", type=float, default=DEFAULT_MSG_COST, help="sparse cost per emitted non-NONE message")
     ap.add_argument("--beta-coma", type=float, default=DEFAULT_BETA_COMA, help="weight on COMA counterfactual Delta V_comm")
     ap.add_argument("--alpha-listen", type=float, default=DEFAULT_ALPHA_LISTEN, help="initial annealed listener-sensitivity weight")
@@ -2543,6 +2568,7 @@ def main() -> int:
         distill_batch=a.distill_batch,
         mix=tuple((m, p) for (m, _), p in zip(MIX, a.mix)),
         b_practice=a.b_practice and a.b_practice / f"level_{a.level:02d}.json",
+        **({"mask_ease": a.mask_ease} if a.family in FAMILIES else {}),
         msg_cost=a.msg_cost,
         beta_coma=a.beta_coma,
         alpha_listen=a.alpha_listen,

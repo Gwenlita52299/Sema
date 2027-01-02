@@ -284,7 +284,7 @@ def bootstrap(diffs: list[np.ndarray], n: int = 4000, seed: int = 0) -> tuple[fl
     return (float(lo), float(hi))
 
 
-TRAINING_OPTIONS = ("mix", "distill", "b_practice", "backplay")      # of a run, in the metadata of its weights
+TRAINING_OPTIONS = ("mix", "distill", "b_practice", "mask_ease", "backplay")      # of a run, in the metadata of its weights
 
 
 def verify_family_fairness(levels: list[dict[str, Any]]) -> dict[str, Any]:
